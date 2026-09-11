@@ -1,0 +1,117 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Services\AuthService;
+use App\Support\ApiResponse;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class AuthController extends Controller
+{
+    public function __construct(
+        private readonly AuthService $authService
+    ) {}
+
+    public function signup(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => 'required|string|min:8',
+            'phone' => 'nullable|string|max:30',
+            'business_name' => 'nullable|string|max:255',
+            'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
+            'currency' => 'nullable|string|size:3',
+            'timezone' => 'nullable|string|max:50',
+        ]);
+
+        $result = $this->authService->signup($validated);
+
+        return ApiResponse::success([
+            'user' => [
+                'id' => $result['user']->id,
+                'name' => $result['user']->name,
+                'email' => $result['user']->email,
+                'phone' => $result['user']->phone,
+                'avatar_url' => $result['user']->avatar_url,
+            ],
+            'business' => [
+                'id' => $result['business']->id,
+                'name' => $result['business']->name,
+                'type' => $result['business']->type->value,
+                'currency' => $result['business']->currency,
+                'timezone' => $result['business']->timezone,
+            ],
+            'token' => $result['token'],
+        ], [], 201);
+    }
+
+    public function login(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email',
+            'password' => 'required|string',
+        ]);
+
+        $result = $this->authService->login($validated['email'], $validated['password']);
+
+        if (!$result) {
+            return ApiResponse::error(
+                'INVALID_CREDENTIALS',
+                'Invalid email or password.',
+                401
+            );
+        }
+
+        return ApiResponse::success([
+            'user' => [
+                'id' => $result['user']->id,
+                'name' => $result['user']->name,
+                'email' => $result['user']->email,
+                'phone' => $result['user']->phone,
+                'avatar_url' => $result['user']->avatar_url,
+            ],
+            'business' => $result['business'] ? [
+                'id' => $result['business']->id,
+                'name' => $result['business']->name,
+                'type' => $result['business']->type->value,
+                'currency' => $result['business']->currency,
+                'timezone' => $result['business']->timezone,
+            ] : null,
+            'token' => $result['token'],
+        ]);
+    }
+
+    public function me(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $businesses = $user->businesses()->wherePivot('is_active', true)->get();
+
+        return ApiResponse::success([
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'avatar_url' => $user->avatar_url,
+            ],
+            'businesses' => $businesses->map(fn ($b) => [
+                'id' => $b->id,
+                'name' => $b->name,
+                'type' => $b->type->value,
+                'role' => $b->pivot->role,
+                'currency' => $b->currency,
+            ]),
+        ]);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        $request->user()->currentAccessToken()?->delete();
+
+        return ApiResponse::success(['message' => 'Successfully logged out.']);
+    }
+}

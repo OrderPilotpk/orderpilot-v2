@@ -1,0 +1,196 @@
+<?php
+
+namespace App\Domain\AI\Runtime;
+
+use App\Domain\AI\Clients\GeminiLlmClient;
+use App\Domain\AI\Tools\AiToolRegistry;
+use Illuminate\Support\Facades\Log;
+
+class AgentRuntime
+{
+    private const MAX_TURNS = 5;
+
+    public function __construct(
+        private readonly GeminiLlmClient $client,
+        private readonly AiToolRegistry $toolRegistry
+    ) {}
+
+    /**
+     * Execute an agentic conversational turn with tool-calling loop.
+     *
+     * @param string $systemInstruction
+     * @param array<int, array{role: string, text: string}> $history
+     * @param string $incomingText
+     * @param array<string, mixed> $context
+     * @return array{reply: string, used_tools: array<int, string>, intent: string, confidence: float, handoff_required: bool, provider: string, model: string, http_status: int, tool_traces: array<int, array<string, mixed>>}
+     */
+    public function run(
+        string $systemInstruction,
+        array $history,
+        string $incomingText,
+        array $context
+    ): array {
+        // 1. Build initial contents
+        $contents = [];
+
+        foreach ($history as $msg) {
+            $role = in_array(strtolower($msg['role']), ['customer', 'user', 'client']) ? 'user' : 'model';
+            $text = trim((string) ($msg['text'] ?? ''));
+            if ($text !== '') {
+                $contents[] = [
+                    'role' => $role,
+                    'parts' => [
+                        ['text' => $text],
+                    ],
+                ];
+            }
+        }
+
+        $contents[] = [
+            'role' => 'user',
+            'parts' => [
+                ['text' => $incomingText],
+            ],
+        ];
+
+        $tools = $this->toolRegistry->getGeminiDeclarations();
+        $usedTools = [];
+        $toolTraces = [];
+        $finalReply = '';
+        $turns = 0;
+        $lastHttpStatus = 200;
+        $executedCalls = [];
+        $lastSuccessfulMutation = null;
+
+        while ($turns < self::MAX_TURNS) {
+            $turns++;
+
+            try {
+                $response = $this->client->generateContent($contents, $tools, $systemInstruction);
+                $lastHttpStatus = $response['http_status'] ?? 200;
+            } catch (\Throwable $e) {
+                Log::error("AgentRuntime Gemini generation failed on turn {$turns}: " . $e->getMessage());
+
+                // If a mutation already succeeded in this run, do NOT fail or re-run mutations.
+                // Return authoritative, customer-safe response generated from the real Laravel tool result.
+                if ($lastSuccessfulMutation !== null) {
+                    $mTool = $lastSuccessfulMutation['tool'];
+                    $mRes = $lastSuccessfulMutation['result'];
+
+                    $finalReply = match ($mTool) {
+                        'Create_Order' => "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!",
+                        'Add_To_Cart' => ($mRes['added_item']['name'] ?? 'Item') . " aapke cart mein add ho gaya hai! Total: " . ($mRes['total'] ?? '') . " PKR. Order confirm karne ke liye apna delivery address bata dein.",
+                        'Update_Quantity' => "Aapka cart update ho gaya hai. Total: " . ($mRes['total'] ?? '') . " PKR.",
+                        'Remove_From_Cart' => ($mRes['removed_item']['name'] ?? 'Item') . " aapke cart se hata diya gaya hai.",
+                        default => "Aapka request process ho gaya hai.",
+                    };
+                    $lastHttpStatus = 200;
+                    break;
+                }
+
+                throw $e;
+            }
+
+            if (!empty($response['function_calls'])) {
+                // Model requested one or more tool calls
+                $rawModelContent = $response['raw_content'] ?? null;
+                if (!empty($rawModelContent)) {
+                    if (!empty($rawModelContent['parts'])) {
+                        foreach ($rawModelContent['parts'] as &$p) {
+                            if (isset($p['functionCall'])) {
+                                if (empty($p['functionCall']['args'])) {
+                                    $p['functionCall']['args'] = (object) [];
+                                } elseif (is_array($p['functionCall']['args'])) {
+                                    $p['functionCall']['args'] = (object) $p['functionCall']['args'];
+                                }
+                            }
+                        }
+                        unset($p);
+                    }
+                    $contents[] = $rawModelContent;
+                }
+
+                $toolResponseParts = [];
+
+                foreach ($response['function_calls'] as $call) {
+                    $toolName = $call['name'];
+                    $usedTools[] = $toolName;
+
+                    // Per-turn idempotency protection: do not execute identical tool call twice in same turn
+                    $callSignature = $toolName . ':' . md5(json_encode($call['args']));
+                    if (isset($executedCalls[$callSignature])) {
+                        Log::info("Native AI idempotency: reusing result for {$toolName}");
+                        $result = $executedCalls[$callSignature];
+                    } else {
+                        Log::info("Native AI executing tool: {$toolName}", [
+                            'args' => $call['args'],
+                            'context' => ['business_id' => $context['business_id'] ?? null],
+                        ]);
+
+                        $result = $this->toolRegistry->execute($toolName, $call['args'], $context);
+                        $executedCalls[$callSignature] = $result;
+                    }
+
+                    // Track mutation tools for transactional safety
+                    if (in_array($toolName, ['Add_To_Cart', 'Update_Quantity', 'Remove_From_Cart', 'Create_Order'], true)) {
+                        if (!empty($result['success'])) {
+                            $lastSuccessfulMutation = [
+                                'tool' => $toolName,
+                                'result' => $result,
+                            ];
+                        }
+                    }
+
+                    $toolTraces[] = [
+                        'tool' => $toolName,
+                        'args' => $call['args'],
+                        'result' => $result,
+                    ];
+
+                    $toolResponseParts[] = [
+                        'functionResponse' => [
+                            'name' => $toolName,
+                            'response' => empty($result) ? (object) [] : $result,
+                        ],
+                    ];
+                }
+
+                $contents[] = [
+                    'role' => 'user',
+                    'parts' => $toolResponseParts,
+                ];
+
+                // Continue loop to let model synthesize final answer from tool output
+                continue;
+            }
+
+            // Model returned textual response without further tool calls
+            $finalReply = (string) ($response['text'] ?? '');
+            break;
+        }
+
+        if (empty($finalReply) && empty($usedTools)) {
+            $finalReply = "Ji batayein, main aapki kya madad kar sakta hoon?";
+        }
+
+        // Determine intent based on tools and text
+        $intent = 'general';
+        if (in_array('Search_Catalog', $usedTools, true) || in_array('Browse_Catalog', $usedTools, true)) {
+            $intent = 'catalog_query';
+        }
+
+        $confidence = !empty($usedTools) ? 0.98 : 0.90;
+
+        return [
+            'reply' => trim($finalReply),
+            'used_tools' => array_values(array_unique($usedTools)),
+            'intent' => $intent,
+            'confidence' => $confidence,
+            'handoff_required' => false,
+            'provider' => 'Gemini',
+            'model' => $this->client->getModel(),
+            'http_status' => $lastHttpStatus,
+            'tool_traces' => $toolTraces,
+        ];
+    }
+}

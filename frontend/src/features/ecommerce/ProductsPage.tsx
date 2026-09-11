@@ -1,0 +1,346 @@
+import { useState } from 'react';
+import { useEcommerce } from '../../hooks/useEcommerce';
+import { useUIStore } from '../../store/ui.store';
+import { Product, ProductVariant } from '../../types';
+import { SearchInput } from '../../components/shared/SearchInput';
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../../components/ui/table';
+import { Button } from '../../components/ui/button';
+import { Switch } from '../../components/ui/switch';
+import { formatPKR } from '../../lib/utils';
+import {
+  Plus,
+  Upload,
+  ShoppingBag,
+  Edit2,
+  Trash2,
+  Tag,
+  Sparkles,
+  Package,
+} from 'lucide-react';
+import { ProductFormModal } from './ProductFormModal';
+import { ProductCsvImportModal } from './ProductCsvImportModal';
+
+export function ProductsPage() {
+  const { products, categories, updateProduct, deleteProduct } = useEcommerce();
+  const categoryList = categories.length > 0
+    ? categories
+    : ['All Products', 'Hoodies & Sweatshirts', 'T-Shirts & Tops', 'Jackets & Outerwear', 'Pants & Joggers', 'Caps & Accessories'];
+
+  const {
+    isAddProductModalOpen,
+    setAddProductModalOpen,
+    isProductCSVImportModalOpen,
+    setProductCSVImportModalOpen,
+  } = useUIStore();
+
+  const [selectedCategory, setSelectedCategory] = useState('All Products');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  // Filter products
+  const filteredProducts = products.filter((p) => {
+    // Category
+    if (selectedCategory !== 'All Products' && p.category !== selectedCategory) {
+      return false;
+    }
+    // Status
+    if (statusFilter === 'active' && !p.isActive) return false;
+    if (statusFilter === 'inactive' && p.isActive) return false;
+
+    // Search
+    if (!searchQuery) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.sku && p.sku.toLowerCase().includes(q)) ||
+      p.description.toLowerCase().includes(q) ||
+      (p.aiDetails?.aliases && p.aiDetails.aliases.some((a) => a.toLowerCase().includes(q)))
+    );
+  });
+
+  const handleEditProduct = (prod: Product) => {
+    setEditingProduct(prod);
+    setAddProductModalOpen(true);
+  };
+
+  const handleCloseModal = () => {
+    setEditingProduct(null);
+    setAddProductModalOpen(false);
+  };
+
+  const handleToggleActive = async (id: string, current: boolean) => {
+    await updateProduct({ id, updates: { isActive: !current } });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-brand-border">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+              Products Catalog
+            </h1>
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+              {products.length} Products
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+            Manage your store catalog, pricing, variants, and AI knowledge for WhatsApp inquiries.
+          </p>
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Button
+            variant="outline"
+            onClick={() => setProductCSVImportModalOpen(true)}
+            className="text-xs h-9 gap-1.5 font-semibold text-brand-navy border-brand-border hover:bg-brand-bg"
+          >
+            <Upload className="w-3.5 h-3.5 text-brand-muted" />
+            <span>Import CSV</span>
+          </Button>
+
+          <Button
+            onClick={() => {
+              setEditingProduct(null);
+              setAddProductModalOpen(true);
+            }}
+            className="text-xs h-9 gap-1.5 font-semibold bg-brand-primary hover:bg-brand-primary-hover text-white shadow-sm"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Product</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Filter Controls Ribbon */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {/* Category Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+          {categoryList.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border ${
+                selectedCategory === cat
+                  ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
+                  : 'bg-white text-brand-slate border-brand-border hover:bg-brand-bg'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        {/* Status Filter & Search */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as any)}
+            className="h-10 px-3 rounded-xl border border-brand-border text-xs bg-white text-brand-slate outline-none focus:border-brand-primary"
+          >
+            <option value="all">All Status</option>
+            <option value="active">Active Only</option>
+            <option value="inactive">Inactive Only</option>
+          </select>
+
+          <div className="w-full sm:w-60">
+            <SearchInput
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search products or SKU..."
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Products Table */}
+      <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[80px]">Image</TableHead>
+              <TableHead>Product</TableHead>
+              <TableHead>Category</TableHead>
+              <TableHead>Price (PKR)</TableHead>
+              <TableHead>Stock</TableHead>
+              <TableHead>WhatsApp AI</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-[100px] text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredProducts.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="h-36 text-center text-brand-muted text-sm">
+                  No products found matching the criteria.
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredProducts.map((prod) => (
+                <TableRow key={prod.id} className="hover:bg-brand-bg/40">
+                  {/* Image */}
+                  <TableCell>
+                    <div className="w-12 h-12 rounded-lg bg-slate-100 border border-brand-border overflow-hidden flex items-center justify-center shrink-0">
+                      {prod.imageUrl ? (
+                        <img
+                          src={prod.imageUrl}
+                          alt={prod.name}
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            // Fallback on error
+                            (e.currentTarget as HTMLElement).style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <ShoppingBag className="w-5 h-5 text-brand-muted" />
+                      )}
+                    </div>
+                  </TableCell>
+
+                  {/* Product Details & Variants */}
+                  <TableCell>
+                    <div>
+                      <p className="font-bold text-xs text-brand-navy">{prod.name}</p>
+                      {prod.sku && (
+                        <span className="text-[10px] text-brand-muted font-mono block">
+                          SKU: {prod.sku}
+                        </span>
+                      )}
+                      {prod.variants && prod.variants.length > 0 && (
+                        <div className="flex items-center gap-1 mt-1 flex-wrap">
+                          <span className="text-[10px] font-semibold text-brand-muted">Variants:</span>
+                          {prod.variants.slice(0, 3).map((v) => (
+                            <span
+                              key={v.id}
+                              className="text-[10px] bg-brand-bg px-1.5 py-0.5 rounded border border-slate-200 text-brand-slate"
+                            >
+                              {v.value}
+                            </span>
+                          ))}
+                          {prod.variants.length > 3 && (
+                            <span className="text-[10px] text-brand-muted">
+                              +{prod.variants.length - 3} more
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </TableCell>
+
+                  {/* Category */}
+                  <TableCell className="text-xs text-brand-slate">
+                    {prod.category}
+                  </TableCell>
+
+                  {/* Price */}
+                  <TableCell>
+                    <div>
+                      <span className="font-bold text-xs text-brand-navy">
+                        {formatPKR(prod.price)}
+                      </span>
+                      {prod.compareAtPrice && prod.compareAtPrice > prod.price && (
+                        <span className="block text-[10px] text-brand-muted line-through">
+                          {formatPKR(prod.compareAtPrice)}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+
+                  {/* Stock */}
+                  <TableCell>
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
+                        (prod.stock ?? 0) > 10
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : (prod.stock ?? 0) > 0
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-rose-50 text-rose-700'
+                      }`}
+                    >
+                      {prod.stock !== undefined ? `${prod.stock} in stock` : 'Unlimited'}
+                    </span>
+                  </TableCell>
+
+                  {/* AI Knowledge Tag */}
+                  <TableCell>
+                    {prod.aiDetails?.aliases && prod.aiDetails.aliases.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        {prod.aiDetails.aliases.length} Aliases
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-brand-muted">Standard</span>
+                    )}
+                  </TableCell>
+
+                  {/* Status Toggle */}
+                  <TableCell>
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={prod.isActive}
+                        onCheckedChange={() => handleToggleActive(prod.id, prod.isActive)}
+                      />
+                      <span className="text-[11px] font-medium text-brand-muted">
+                        {prod.isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+                  </TableCell>
+
+                  {/* Actions */}
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleEditProduct(prod)}
+                        className="h-8 w-8 p-0 text-brand-slate"
+                        title="Edit Product"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          if (confirm(`Are you sure you want to delete "${prod.name}"?`)) {
+                            await deleteProduct(prod.id);
+                          }
+                        }}
+                        className="h-8 w-8 p-0 text-rose-500 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200"
+                        title="Delete Product"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      {/* Modals */}
+      <ProductFormModal
+        isOpen={isAddProductModalOpen}
+        onClose={handleCloseModal}
+        productToEdit={editingProduct}
+      />
+
+      <ProductCsvImportModal
+        isOpen={isProductCSVImportModalOpen}
+        onClose={() => setProductCSVImportModalOpen(false)}
+      />
+    </div>
+  );
+}

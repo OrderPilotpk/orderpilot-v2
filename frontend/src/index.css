@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: #F8FAF9;
+    --foreground: #1E293B;
+    --card: #FFFFFF;
+    --card-foreground: #081D2A;
+    --popover: #FFFFFF;
+    --popover-foreground: #081D2A;
+    --primary: #16A34A;
+    --primary-foreground: #FFFFFF;
+    --secondary: #F0F3F1;
+    --secondary-foreground: #081D2A;
+    --muted: #F1F5F3;
+    --muted-foreground: #667085;
+    --accent: #E8F5EE;
+    --accent-foreground: #16A34A;
+    --destructive: #EF4444;
+    --destructive-foreground: #FFFFFF;
+    --border: #E5E7EB;
+    --input: #E5E7EB;
+    --ring: #16A34A;
+    --radius: 0.75rem;
+  }
+
+  * {
+    @apply border-brand-border;
+  }
+
+  body {
+    @apply bg-brand-bg text-brand-slate antialiased selection:bg-brand-primary-light selection:text-brand-primary-hover;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+/* Subtle background grid pattern for auth & landing */
+.bg-grid-pattern {
+  background-image: radial-gradient(rgba(22, 163, 74, 0.08) 1px, transparent 1px),
+    radial-gradient(rgba(8, 29, 42, 0.04) 1px, #F8FAF9 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Custom crisp scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}

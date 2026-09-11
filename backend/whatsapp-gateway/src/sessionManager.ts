@@ -1,0 +1,369 @@
+import makeWASocket, {
+  DisconnectReason,
+  useMultiFileAuthState,
+  WASocket,
+  proto,
+} from '@whiskeysockets/baileys';
+import QRCode from 'qrcode';
+import fs from 'fs';
+import path from 'path';
+import { Boom } from '@hapi/boom';
+import { logger } from './logger';
+import { WebhookDispatcher } from './webhook';
+import { resolveIncomingJidInfo, normalizeOutboundTarget } from './jidUtils';
+import { MessageStatusTracker } from './messageStatusTracker';
+
+export type SessionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'qr_ready'
+  | 'connected'
+  | 'reconnecting'
+  | 'logged_out'
+  | 'failed';
+
+export interface SessionInfo {
+  sessionId: string;
+  status: SessionStatus;
+  phone: string | null;
+  qr: string | null;
+  lastError: string | null;
+  connectedAt: string | null;
+}
+
+export class SessionManager {
+  private sessions = new Map<string, {
+    socket: WASocket;
+    status: SessionStatus;
+    phone: string | null;
+    qr: string | null;
+    lastError: string | null;
+    connectedAt: string | null;
+  }>();
+
+  private sessionsDir: string;
+  private dispatcher: WebhookDispatcher;
+  private statusTracker = new MessageStatusTracker();
+
+  constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
+    this.sessionsDir = sessionsDir;
+    this.dispatcher = dispatcher;
+
+    if (!fs.existsSync(sessionsDir)) {
+      fs.mkdirSync(sessionsDir, { recursive: true });
+    }
+  }
+
+  async initExistingSessions(): Promise<void> {
+    try {
+      const entries = fs.readdirSync(this.sessionsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          const sessionId = entry.name;
+          logger.info({ sessionId }, 'Auto-restoring existing session from disk');
+          await this.createSession(sessionId).catch((err) => {
+            logger.warn({ sessionId, err: err?.message }, 'Failed to auto-restore session');
+          });
+        }
+      }
+    } catch (err: any) {
+      logger.error({ err: err?.message }, 'Error scanning sessions directory');
+    }
+  }
+
+  async createSession(sessionId: string): Promise<SessionInfo> {
+    const existing = this.sessions.get(sessionId);
+    if (existing && (existing.status === 'connected' || existing.status === 'connecting' || existing.status === 'qr_ready')) {
+      return this.getSessionInfo(sessionId)!;
+    }
+
+    const sessionPath = path.join(this.sessionsDir, sessionId);
+    const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
+
+    // Load tracked outbound messages from disk for this session
+    this.statusTracker.loadTrackedMessagesFromDisk(sessionId, this.sessionsDir);
+
+    logger.info({ sessionId }, 'Starting Baileys socket');
+
+    const socket = makeWASocket({
+      auth: state,
+      printQRInTerminal: false,
+      logger: pinoLoggerShim,
+      browser: ['OrderPilot', 'Chrome', '1.0.0'],
+      syncFullHistory: false,
+    });
+
+    const sessionRecord = {
+      socket,
+      status: 'connecting' as SessionStatus,
+      phone: null as string | null,
+      qr: null as string | null,
+      lastError: null as string | null,
+      connectedAt: null as string | null,
+    };
+
+    this.sessions.set(sessionId, sessionRecord);
+
+    socket.ev.on('creds.update', saveCreds);
+
+    socket.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        sessionRecord.status = 'qr_ready';
+        try {
+          const qrDataUrl = await QRCode.toDataURL(qr);
+          sessionRecord.qr = qrDataUrl;
+          await this.dispatcher.dispatch('connection.qr', sessionId, {
+            qr: qrDataUrl,
+            raw_qr: qr,
+          });
+        } catch (e: any) {
+          logger.error({ err: e?.message }, 'Error rendering QR to DataURL');
+        }
+      }
+
+      if (connection === 'close') {
+        const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+        const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+
+        logger.warn({ sessionId, statusCode, shouldReconnect }, 'Connection closed');
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          sessionRecord.status = 'logged_out';
+          sessionRecord.qr = null;
+          sessionRecord.phone = null;
+          await this.dispatcher.dispatch('connection.logged_out', sessionId, {
+            reason: 'logged_out',
+          });
+          // Remove session directory on logout
+          this.destroySessionFolder(sessionId);
+          this.sessions.delete(sessionId);
+        } else {
+          sessionRecord.status = 'reconnecting';
+          await this.dispatcher.dispatch('connection.reconnecting', sessionId, {
+            statusCode,
+          });
+          // Auto reconnect after short delay
+          setTimeout(() => {
+            this.createSession(sessionId).catch(() => {});
+          }, 3000);
+        }
+      } else if (connection === 'open') {
+        const userJid = socket.user?.id || '';
+        const phone = userJid.split(':')[0] || userJid.split('@')[0];
+
+        sessionRecord.status = 'connected';
+        sessionRecord.phone = phone;
+        sessionRecord.qr = null;
+        sessionRecord.connectedAt = new Date().toISOString();
+
+        logger.info({ sessionId, phone }, 'WhatsApp socket connection established');
+
+        await this.dispatcher.dispatch('connection.connected', sessionId, {
+          phone,
+          display_phone_number: `+${phone}`,
+          user_id: userJid,
+          connected_at: sessionRecord.connectedAt,
+        });
+      }
+    });
+
+    // Inbound Messages Listener
+    socket.ev.on('messages.upsert', async (m) => {
+      if (m.type !== 'notify') return;
+
+      for (const msg of m.messages) {
+        if (!msg.message || msg.key.fromMe) continue;
+
+        const jidInfo = resolveIncomingJidInfo(msg.key);
+        if (jidInfo.remoteJid.endsWith('@g.us') || jidInfo.remoteJid === 'status@broadcast') {
+          // Ignore group messages and status broadcasts for OrderPilot 1:1 inbox
+          continue;
+        }
+
+        const messageId = msg.key.id;
+        const textContent =
+          msg.message?.conversation ||
+          msg.message?.extendedTextMessage?.text ||
+          msg.message?.imageMessage?.caption ||
+          '';
+
+        const messageType = msg.message?.conversation || msg.message?.extendedTextMessage
+          ? 'text'
+          : msg.message?.imageMessage
+          ? 'image'
+          : msg.message?.audioMessage
+          ? 'audio'
+          : msg.message?.documentMessage
+          ? 'document'
+          : 'unknown';
+
+        const pushName = msg.pushName || '';
+
+        logger.info({
+          sessionId,
+          messageId,
+          remoteJid: jidInfo.remoteJid,
+          remoteJidAlt: jidInfo.remoteJidAlt,
+          senderPn: jidInfo.senderPn,
+          participant: jidInfo.participant,
+          participantAlt: jidInfo.participantAlt,
+          serverType: jidInfo.serverType,
+          alternatePnJid: jidInfo.alternatePnJid,
+          canonicalReplyJid: jidInfo.canonicalReplyJid,
+          realPhone: jidInfo.realPhone,
+          textContent,
+        }, 'Incoming WhatsApp message received');
+
+        await this.dispatcher.dispatch('message.received', sessionId, {
+          whatsapp_message_id: messageId,
+          from_phone: jidInfo.realPhone,
+          phone: jidInfo.realPhone,
+          remote_jid: jidInfo.remoteJid,
+          sender_jid: jidInfo.remoteJid,
+          canonical_reply_jid: jidInfo.canonicalReplyJid,
+          alternate_pn_jid: jidInfo.alternatePnJid,
+          server_type: jidInfo.serverType,
+          push_name: pushName,
+          message_type: messageType,
+          content: textContent,
+          timestamp: msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now(),
+          raw: {
+            key: msg.key,
+          },
+        });
+      }
+    });
+
+    // Message Status Updates (Delivered, Read, Failed)
+    socket.ev.on('messages.update', async (updates) => {
+      for (const update of updates) {
+        const evaluation = this.statusTracker.evaluateUpdate(
+          sessionId,
+          update.key,
+          update.update?.status
+        );
+
+        // Safe temporary diagnostic logging (Requirement 2)
+        logger.info({
+          sessionId,
+          whatsapp_message_id: update.key?.id,
+          remoteJid: update.key?.remoteJid,
+          fromMe: update.key?.fromMe,
+          rawStatus: update.update?.status,
+          normalizedStatus: evaluation.normalizedStatus,
+          shouldDispatch: evaluation.shouldDispatch,
+          reason: evaluation.reason,
+        }, 'Message status update evaluated');
+
+        if (evaluation.shouldDispatch && evaluation.normalizedStatus && update.key?.id) {
+          await this.dispatcher.dispatch('message.status', sessionId, {
+            whatsapp_message_id: update.key.id,
+            status: evaluation.normalizedStatus,
+          });
+          this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+        }
+      }
+    });
+
+    return this.getSessionInfo(sessionId)!;
+  }
+
+  getSessionInfo(sessionId: string): SessionInfo | null {
+    const s = this.sessions.get(sessionId);
+    if (!s) return null;
+    return {
+      sessionId,
+      status: s.status,
+      phone: s.phone,
+      qr: s.qr,
+      lastError: s.lastError,
+      connectedAt: s.connectedAt,
+    };
+  }
+
+  async reconnectSession(sessionId: string): Promise<SessionInfo> {
+    const s = this.sessions.get(sessionId);
+    if (s?.socket) {
+      try {
+        s.socket.end(new Error('Manual reconnect'));
+      } catch {}
+    }
+    return this.createSession(sessionId);
+  }
+
+  async deleteSession(sessionId: string): Promise<boolean> {
+    const s = this.sessions.get(sessionId);
+    if (s?.socket) {
+      try {
+        await s.socket.logout();
+      } catch {}
+      try {
+        s.socket.end(new Error('Manual logout'));
+      } catch {}
+    }
+    this.destroySessionFolder(sessionId);
+    this.sessions.delete(sessionId);
+    return true;
+  }
+
+  async sendMessage(sessionId: string, target: string, content: string, clientMessageId?: string): Promise<{ success: boolean; messageId: string; targetJid: string }> {
+    const s = this.sessions.get(sessionId);
+    if (!s || s.status !== 'connected') {
+      throw new Error('WhatsApp session is not connected');
+    }
+
+    const jid = normalizeOutboundTarget(target);
+
+    logger.info({ sessionId, target, jid, content }, 'Sending outbound WhatsApp message');
+
+    const result = await s.socket.sendMessage(jid, { text: content });
+    const messageId = result?.key?.id || `sent_${Date.now()}`;
+
+    // Track outbound message in memory and disk
+    this.statusTracker.trackOutboundMessage(sessionId, messageId, 'sent');
+    this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+
+    await this.dispatcher.dispatch('message.sent', sessionId, {
+      whatsapp_message_id: messageId,
+      client_message_id: clientMessageId,
+      to_phone: target,
+      target_jid: jid,
+      status: 'sent',
+    });
+
+    return {
+      success: true,
+      messageId,
+      targetJid: jid,
+    };
+  }
+
+  private destroySessionFolder(sessionId: string): void {
+    const sessionPath = path.join(this.sessionsDir, sessionId);
+    if (fs.existsSync(sessionPath)) {
+      try {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+        logger.info({ sessionId }, 'Destroyed session credentials from disk');
+      } catch (err: any) {
+        logger.warn({ sessionId, err: err?.message }, 'Failed to delete session directory');
+      }
+    }
+  }
+
+  getStatusTracker(): MessageStatusTracker {
+    return this.statusTracker;
+  }
+}
+
+const pinoLoggerShim = {
+  level: 'silent',
+  trace: () => {},
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+  fatal: () => {},
+  child: () => pinoLoggerShim,
+} as any;

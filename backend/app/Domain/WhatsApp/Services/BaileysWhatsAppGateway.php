@@ -1,0 +1,138 @@
+<?php
+
+namespace App\Domain\WhatsApp\Services;
+
+use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Models\WhatsAppConnection;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+class BaileysWhatsAppGateway implements WhatsAppGateway
+{
+    private string $baseUrl;
+    private string $secret;
+
+    public function __construct()
+    {
+        $this->baseUrl = config('services.whatsapp_gateway.url', env('BAILEYS_GATEWAY_URL', 'http://localhost:3001'));
+        $this->secret = config('services.whatsapp_gateway.secret', env('GATEWAY_SECRET', 'orderpilot_gateway_secret_key_12345'));
+    }
+
+    public function connect(WhatsAppConnection $connection): array
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->post("{$this->baseUrl}/internal/sessions", [
+                    'sessionId' => $sessionId,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data') ?? [];
+            }
+
+            Log::error('Baileys connect failed', [
+                'business_id' => $connection->business_id,
+                'gateway_http_status' => $response->status(),
+                'error' => $response->json('error') ?? 'Failed to connect to WhatsApp gateway',
+            ]);
+            return [
+                'status' => 'failed',
+                'error' => $response->json('error') ?? 'Failed to connect to WhatsApp gateway',
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Baileys connect exception', [
+                'business_id' => $connection->business_id,
+                'gateway_base_url' => $this->baseUrl,
+                'error' => $e->getMessage(),
+            ]);
+            return [
+                'status' => 'failed',
+                'error' => 'Gateway unavailable',
+            ];
+        }
+    }
+
+    public function disconnect(WhatsAppConnection $connection): bool
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(6)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->delete("{$this->baseUrl}/internal/sessions/{$sessionId}");
+
+            return $response->successful();
+        } catch (\Throwable $e) {
+            Log::error('Baileys disconnect exception', ['error' => $e->getMessage()]);
+            return false;
+        }
+    }
+
+    public function reconnect(WhatsAppConnection $connection): array
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(8)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->post("{$this->baseUrl}/internal/sessions/{$sessionId}/reconnect");
+
+            return $response->json('data') ?? ['status' => 'reconnecting'];
+        } catch (\Throwable $e) {
+            Log::error('Baileys reconnect exception', ['error' => $e->getMessage()]);
+            return ['status' => 'failed', 'error' => 'Gateway unavailable'];
+        }
+    }
+
+    public function sendMessage(WhatsAppConnection $connection, string $toPhone, string $content, array $options = []): array
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+        $target = $options['to_jid'] ?? $toPhone;
+
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->post("{$this->baseUrl}/internal/sessions/{$sessionId}/messages", [
+                    'toPhone' => $target,
+                    'targetJid' => $target,
+                    'content' => $content,
+                    'clientMessageId' => $options['client_message_id'] ?? null,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data') ?? ['success' => true];
+            }
+
+            return [
+                'success' => false,
+                'error' => $response->json('error') ?? 'Failed to send message',
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Baileys sendMessage exception', ['error' => $e->getMessage()]);
+            return [
+                'success' => false,
+                'error' => 'Gateway unavailable',
+            ];
+        }
+    }
+
+    public function getConnectionStatus(WhatsAppConnection $connection): string
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(5)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->get("{$this->baseUrl}/internal/sessions/{$sessionId}");
+
+            if ($response->successful()) {
+                return $response->json('data.status') ?? $connection->status;
+            }
+        } catch (\Throwable) {}
+
+        return $connection->status ?? 'disconnected';
+    }
+}

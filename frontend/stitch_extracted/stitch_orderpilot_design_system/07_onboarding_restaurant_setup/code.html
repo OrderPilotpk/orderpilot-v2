@@ -1,0 +1,360 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>OrderPilot — Onboarding: Restaurant Setup &amp; Categories</title>
+<!-- Tailwind CSS v3 with Plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Google Fonts: Inter -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              green: '#16A34A',
+              'green-dark': '#15803D',
+              'green-light': '#DCFCE7',
+              navy: '#081D2A',
+              'navy-light': '#0D2B3E',
+              bg: '#F8FAF9',
+              border: '#E5E7EB',
+              muted: '#667085',
+              subtle: '#98A2B3'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="base-typography">
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #F8FAF9;
+      color: #081D2A;
+      -webkit-font-smoothing: antialiased;
+    }
+  </style>
+<style data-purpose="custom-scrollbars">
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F8FAF9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #E5E7EB;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #98A2B3;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-green-100 selection:text-green-800">
+<!-- BEGIN: TopBar -->
+<header class="w-full bg-white border-b border-brand-border px-6 sm:px-10 py-3.5 flex items-center justify-between" data-purpose="onboarding-header">
+<div class="flex items-center space-x-6">
+<!-- OrderPilot Logo -->
+<img alt="OrderPilot Logo" class="h-9 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBSJOj1UPnLT-3slQlstNbRJ6-AiEz_Esz5zUYyAWmguu_WXFPEDy7Xu9Sd-IvukjfTXq-aOOaxTNY9PD7a0QOMbLdWk7LkY6GZhVaAkiLwD5GqBoqnFGDpcKyrtnn1oEVaP_8dhIhzcxVc2rSm5QHGL415vozyJR5kE-_-a-AAixbt7GyHYEYrWJ786HMMuySLwzXpHaAtGlYOFAi3YrXPrBwz1mtxDgSkKhM0wLTcH9y1Bvd-62gP">
+<span class="hidden md:inline-block text-xs font-semibold uppercase tracking-wider text-brand-muted bg-gray-100 px-2.5 py-1 rounded-full">Restaurant Setup</span>
+</div>
+<!-- Step progress indicator -->
+<div class="flex items-center space-x-4 text-sm">
+<div class="flex items-center space-x-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-brand-green"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-brand-green"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-brand-green"></span>
+<span class="w-2.5 h-2.5 rounded-full bg-gray-200"></span>
+</div>
+<span class="text-xs font-medium text-brand-muted">Step 3 of 4</span>
+</div>
+</header>
+<!-- END: TopBar -->
+<!-- BEGIN: MainContent -->
+<main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center">
+<!-- Title Area -->
+<div class="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2" data-purpose="screen-title">
+<div>
+<div class="flex items-center space-x-2.5 mb-1">
+<span class="p-1.5 bg-green-50 text-brand-green rounded-lg">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</span>
+<h1 class="text-2xl font-bold tracking-tight text-brand-navy">Let's set up your Restaurant</h1>
+</div>
+<p class="text-sm text-brand-muted">Here's a preview of your setup. You can customize this later in Settings.</p>
+</div>
+<span class="inline-flex items-center text-xs font-medium text-green-700 bg-green-50 border border-green-200 rounded-md px-2.5 py-1 self-start sm:self-auto">
+<span class="w-1.5 h-1.5 rounded-full bg-brand-green mr-1.5 animate-pulse"></span>
+        Hyderabad, Sindh Storefront
+      </span>
+</div>
+<!-- Main Container Card with Side Subnav -->
+<div class="bg-white rounded-xl border border-brand-border shadow-sm flex flex-col lg:flex-row overflow-hidden min-h-[580px]" data-purpose="onboarding-card-frame">
+<!-- BEGIN: LeftSubNav -->
+<aside class="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-brand-border bg-gray-50/50 p-4 shrink-0" data-purpose="left-substeps-navigation">
+<nav class="space-y-1">
+<!-- Item 1: Active -->
+<a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg bg-green-50 text-brand-green font-medium text-sm border border-green-200/80 transition-colors" href="#">
+<svg class="w-4 h-4 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M4 6h16M4 10h16M4 14h16M4 18h16" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+<span>Menu &amp; Categories</span>
+</a>
+<!-- Item 2 -->
+<a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-gray-100 font-medium text-sm transition-colors" href="#">
+<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+<span>Ordering Flow</span>
+</a>
+<!-- Item 3 -->
+<a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-gray-100 font-medium text-sm transition-colors" href="#">
+<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+<path d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+<span>Delivery &amp; Pickup</span>
+</a>
+<!-- Item 4 -->
+<a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-gray-100 font-medium text-sm transition-colors" href="#">
+<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+<span>Opening Hours</span>
+</a>
+<!-- Item 5 -->
+<a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-gray-100 font-medium text-sm transition-colors" href="#">
+<svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+<span>WhatsApp Assistant</span>
+</a>
+</nav>
+<!-- Quick Help Box in Sidebar -->
+<div class="mt-8 p-3 rounded-lg bg-white border border-brand-border text-xs text-brand-muted">
+<p class="font-semibold text-brand-navy mb-1 flex items-center">
+<svg class="w-3.5 h-3.5 text-brand-green mr-1" fill="currentColor" viewBox="0 0 20 20">
+<path clip-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" fill-rule="evenodd"></path>
+</svg>
+            Automated Catalog
+          </p>
+          OrderPilot extracts menu items from your categories to feed directly into Roman Urdu AI conversations.
+        </div>
+</aside>
+<!-- END: LeftSubNav -->
+<!-- BEGIN: RightContentArea -->
+<section class="flex-1 p-6 lg:p-8 space-y-8 overflow-y-auto" data-purpose="right-content-panels">
+<!-- SECTION 1: Menu & Categories -->
+<div data-purpose="category-configuration-section">
+<div class="flex items-center justify-between mb-3">
+<div>
+<h2 class="text-base font-semibold text-brand-navy">Menu &amp; Categories</h2>
+<p class="text-xs text-brand-muted">Add your menu categories and items. You can import or add manually.</p>
+</div>
+<button class="inline-flex items-center px-3 py-1.5 border border-brand-border rounded-lg text-xs font-semibold text-brand-navy bg-white hover:bg-gray-50 transition shadow-sm" type="button">
+<svg class="w-3.5 h-3.5 mr-1 text-brand-green" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M12 4v16m8-8H4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"></path>
+</svg>
+              Add Category
+            </button>
+</div>
+<!-- Category Pills / Cards Grid -->
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+<!-- Burgers -->
+<div class="p-3 bg-white border border-brand-border hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-all cursor-pointer group shadow-xs">
+<div class="w-10 h-10 rounded-full bg-orange-50 flex items-center justify-center text-xl mb-1.5 group-hover:scale-105 transition-transform">
+                🍔
+              </div>
+<span class="text-xs font-semibold text-brand-navy">Burgers</span>
+<span class="text-[11px] text-brand-muted mt-0.5">12 items</span>
+</div>
+<!-- Pizzas -->
+<div class="p-3 bg-white border border-brand-border hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-all cursor-pointer group shadow-xs">
+<div class="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center text-xl mb-1.5 group-hover:scale-105 transition-transform">
+                🍕
+              </div>
+<span class="text-xs font-semibold text-brand-navy">Pizzas</span>
+<span class="text-[11px] text-brand-muted mt-0.5">10 items</span>
+</div>
+<!-- Biryani & Karahi -->
+<div class="p-3 bg-white border border-brand-border hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-all cursor-pointer group shadow-xs">
+<div class="w-10 h-10 rounded-full bg-amber-50 flex items-center justify-center text-xl mb-1.5 group-hover:scale-105 transition-transform">
+                🍲
+              </div>
+<span class="text-xs font-semibold text-brand-navy truncate max-w-full">Biryani &amp; Karahi</span>
+<span class="text-[11px] text-brand-muted mt-0.5">14 items</span>
+</div>
+<!-- Beverages -->
+<div class="p-3 bg-white border border-brand-border hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-all cursor-pointer group shadow-xs">
+<div class="w-10 h-10 rounded-full bg-emerald-50 flex items-center justify-center text-xl mb-1.5 group-hover:scale-105 transition-transform">
+                🥤
+              </div>
+<span class="text-xs font-semibold text-brand-navy">Beverages</span>
+<span class="text-[11px] text-brand-muted mt-0.5">8 items</span>
+</div>
+<!-- Desserts -->
+<div class="p-3 bg-white border border-brand-border hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-all cursor-pointer group shadow-xs">
+<div class="w-10 h-10 rounded-full bg-pink-50 flex items-center justify-center text-xl mb-1.5 group-hover:scale-105 transition-transform">
+                🍧
+              </div>
+<span class="text-xs font-semibold text-brand-navy">Desserts</span>
+<span class="text-[11px] text-brand-muted mt-0.5">6 items</span>
+</div>
+<!-- Add Category Card -->
+<button class="p-3 border-2 border-dashed border-gray-200 hover:border-brand-green rounded-xl text-center flex flex-col items-center justify-center transition-colors group" type="button">
+<div class="w-9 h-9 rounded-full bg-gray-50 flex items-center justify-center text-gray-400 group-hover:text-brand-green group-hover:bg-green-50 mb-1 transition">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M12 4v16m8-8H4" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</div>
+<span class="text-xs font-medium text-brand-muted group-hover:text-brand-green">+ Add</span>
+</button>
+</div>
+</div>
+<hr class="border-brand-border">
+<!-- SECTION 2: Ordering Flow -->
+<div data-purpose="ordering-flow-selection">
+<div class="mb-3">
+<h2 class="text-base font-semibold text-brand-navy">Ordering Flow</h2>
+<p class="text-xs text-brand-muted">Choose how customers place orders via WhatsApp</p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+<!-- Card 1: WhatsApp Order (Selected) -->
+<div class="relative p-4 rounded-xl border-2 border-brand-green bg-green-50/20 cursor-pointer shadow-xs transition hover:shadow-sm">
+<div class="flex items-start justify-between">
+<div class="w-9 h-9 rounded-lg bg-green-100 flex items-center justify-center text-brand-green mb-3">
+<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+<path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2z"></path>
+</svg>
+</div>
+<span class="w-5 h-5 rounded-full bg-brand-green text-white flex items-center justify-center">
+<svg class="w-3 h-3 stroke-[3]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round"></path>
+</svg>
+</span>
+</div>
+<h3 class="text-sm font-semibold text-brand-navy">WhatsApp Order</h3>
+<p class="text-xs text-brand-muted mt-1 leading-relaxed">Customers place orders directly via WhatsApp chat with AI.</p>
+<div class="mt-3 inline-flex items-center text-[11px] font-medium text-brand-green">
+<span>Recommended for Pakistan</span>
+</div>
+</div>
+<!-- Card 2: Menu + Cart Webview -->
+<div class="relative p-4 rounded-xl border border-brand-border bg-white cursor-pointer hover:border-gray-300 shadow-xs transition">
+<div class="flex items-start justify-between">
+<div class="w-9 h-9 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600 mb-3">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</div>
+</div>
+<h3 class="text-sm font-semibold text-brand-navy">Menu + Cart</h3>
+<p class="text-xs text-brand-muted mt-1 leading-relaxed">Customers browse interactive menu and place orders in cart.</p>
+</div>
+<!-- Card 3: Catalog Only -->
+<div class="relative p-4 rounded-xl border border-brand-border bg-white cursor-pointer hover:border-gray-300 shadow-xs transition">
+<div class="flex items-start justify-between">
+<div class="w-9 h-9 rounded-lg bg-gray-100 flex items-center justify-center text-brand-navy mb-3">
+<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</div>
+</div>
+<h3 class="text-sm font-semibold text-brand-navy">Catalog Only</h3>
+<p class="text-xs text-brand-muted mt-1 leading-relaxed">Show products and drive inquiries via WhatsApp chat.</p>
+</div>
+</div>
+</div>
+<hr class="border-brand-border">
+<!-- SECTION 3: Delivery Settings (Hyderabad Context) -->
+<div data-purpose="hyderabad-delivery-settings">
+<div class="mb-3">
+<h2 class="text-base font-semibold text-brand-navy">Delivery Settings (Hyderabad)</h2>
+<p class="text-xs text-brand-muted">Configure default fulfillment, local areas, and fees</p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+<!-- Service Modes Toggles -->
+<div class="p-4 rounded-lg bg-gray-50 border border-brand-border space-y-3">
+<label class="text-xs font-semibold text-brand-navy uppercase tracking-wider block">Service Modes</label>
+<div class="flex items-center justify-between">
+<span class="text-xs font-medium text-brand-navy">Home Delivery</span>
+<input checked="" class="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green" type="checkbox">
+</div>
+<div class="flex items-center justify-between">
+<span class="text-xs font-medium text-brand-navy">Takeaway / Pickup</span>
+<input checked="" class="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green" type="checkbox">
+</div>
+<div class="flex items-center justify-between">
+<span class="text-xs font-medium text-brand-navy">Dine-in Reservations</span>
+<input class="h-4 w-4 rounded border-gray-300 text-brand-green focus:ring-brand-green" type="checkbox">
+</div>
+</div>
+<!-- Parameters (Prep time, fees, areas) -->
+<div class="p-4 rounded-lg bg-gray-50 border border-brand-border space-y-3">
+<div class="grid grid-cols-2 gap-3">
+<div>
+<label class="text-xs font-medium text-brand-navy block mb-1">Estimated Prep Time</label>
+<input class="w-full text-xs rounded-md border-brand-border focus:border-brand-green focus:ring-brand-green bg-white py-1.5" type="text" value="20-30 mins">
+</div>
+<div>
+<label class="text-xs font-medium text-brand-navy block mb-1">Standard Delivery Fee</label>
+<input class="w-full text-xs rounded-md border-brand-border focus:border-brand-green focus:ring-brand-green bg-white py-1.5 font-medium" type="text" value="PKR 150">
+</div>
+</div>
+<div>
+<label class="text-xs font-medium text-brand-navy block mb-1">Active Delivery Areas</label>
+<div class="flex flex-wrap gap-1.5">
+<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-white border border-brand-border text-brand-navy">
+                    Latifabad (Units 1-12)
+                  </span>
+<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-white border border-brand-border text-brand-navy">
+                    Qasimabad
+                  </span>
+<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-white border border-brand-border text-brand-navy">
+                    Autobahn Road
+                  </span>
+<span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-white border border-brand-border text-brand-navy">
+                    Saddar
+                  </span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- END: RightContentArea -->
+</div>
+</main>
+<!-- END: MainContent -->
+<!-- BEGIN: BottomNavFooter -->
+<footer class="w-full bg-white border-t border-brand-border px-6 sm:px-10 py-4 shadow-sm" data-purpose="onboarding-footer-navigation">
+<div class="max-w-7xl mx-auto flex items-center justify-between">
+<!-- Back Link -->
+<button class="inline-flex items-center text-sm font-medium text-brand-muted hover:text-brand-navy transition" type="button">
+<svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M10 19l-7-7m0 0l7-7m-7 7h18" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+        Back
+      </button>
+<!-- Primary Next / Continue CTA -->
+<div class="flex items-center space-x-4">
+<button class="px-7 py-2.5 rounded-lg bg-[#081D2A] hover:bg-[#0D2B3E] text-white text-sm font-semibold tracking-wide transition shadow-sm flex items-center" type="button">
+<span>Continue</span>
+<svg class="w-4 h-4 ml-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M14 5l7 7m0 0l-7 7m7-7H3" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</button>
+</div>
+</div>
+</footer>
+<!-- END: BottomNavFooter -->
+</body></html>

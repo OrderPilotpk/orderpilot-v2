@@ -1,0 +1,37 @@
+<?php
+
+namespace App\Models;
+
+use App\Domain\MultiTenancy\Traits\BelongsToBusiness;
+use App\Domain\MultiTenancy\Traits\HasUuid;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class KnowledgeChunk extends Model
+{
+    use HasFactory, HasUuid, BelongsToBusiness;
+
+    protected $fillable = [
+        'business_id',
+        'source_id',
+        'content',
+        'chunk_index',
+        'metadata',
+        'embedding',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'chunk_index' => 'integer',
+            'metadata' => 'array',
+            'embedding' => 'array',
+        ];
+    }
+
+    public function source(): BelongsTo
+    {
+        return $this->belongsTo(KnowledgeSource::class, 'source_id');
+    }
+}

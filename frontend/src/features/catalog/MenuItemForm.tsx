@@ -1,0 +1,467 @@
+import { useState, useEffect } from 'react';
+import { useCatalog } from '../../hooks/useCatalog';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '../../components/ui/dialog';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { Switch } from '../../components/ui/switch';
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from '../../components/ui/accordion';
+import { MenuItem } from '../../types';
+import { Sparkles, Plus, Trash2 } from 'lucide-react';
+
+interface MenuItemFormProps {
+  initialItem?: MenuItem | null;
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps) {
+  const { categories, createItem, updateItem } = useCatalog();
+
+  // Primary form fields
+  const [name, setName] = useState('');
+  const [categoryId, setCategoryId] = useState('cat_burgers');
+  const [price, setPrice] = useState<number | ''>(850);
+  const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [isAvailable, setIsAvailable] = useState(true);
+
+  // AI Details (Optional, collapsed by default)
+  const [aliases, setAliases] = useState('');
+  const [ingredients, setIngredients] = useState('');
+  const [spiceLevel, setSpiceLevel] = useState<'none' | 'mild' | 'medium' | 'hot'>('mild');
+  const [dietaryType, setDietaryType] = useState<'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other'>('halal');
+  const [servingSize, setServingSize] = useState('1 Person');
+  const [prepTimeMinutes, setPrepTimeMinutes] = useState(15);
+  const [variants, setVariants] = useState<{ id: string; name: string; price: number }[]>([]);
+  const [addOns, setAddOns] = useState<{ id: string; name: string; price: number }[]>([]);
+
+  useEffect(() => {
+    if (initialItem) {
+      setName(initialItem.name);
+      setCategoryId(initialItem.categoryId);
+      setPrice(initialItem.price);
+      setDescription(initialItem.description);
+      setImageUrl(initialItem.imageUrl || '');
+      setIsAvailable(initialItem.isAvailable);
+
+      if (initialItem.aiDetails) {
+        setAliases(initialItem.aiDetails.aliases.join(', '));
+        setIngredients(initialItem.aiDetails.ingredients.join(', '));
+        setSpiceLevel(initialItem.aiDetails.spiceLevel);
+        setDietaryType(initialItem.aiDetails.dietaryType as any);
+        setServingSize(initialItem.aiDetails.servingSize);
+        setPrepTimeMinutes(initialItem.aiDetails.prepTimeMinutes);
+        setVariants(initialItem.aiDetails.variants || []);
+        setAddOns(initialItem.aiDetails.addOns || []);
+      }
+    } else {
+      setName('');
+      setCategoryId('cat_burgers');
+      setPrice(850);
+      setDescription('');
+      setImageUrl('');
+      setIsAvailable(true);
+      setAliases('');
+      setIngredients('');
+      setSpiceLevel('mild');
+      setDietaryType('halal');
+      setServingSize('1 Person');
+      setPrepTimeMinutes(15);
+      setVariants([]);
+      setAddOns([]);
+    }
+  }, [initialItem, isOpen]);
+
+  const handleAddVariant = () => {
+    setVariants([...variants, { id: `var_${Date.now()}`, name: '', price: 0 }]);
+  };
+
+  const handleRemoveVariant = (index: number) => {
+    setVariants(variants.filter((_, i) => i !== index));
+  };
+
+  const handleAddAddOn = () => {
+    setAddOns([...addOns, { id: `add_${Date.now()}`, name: '', price: 0 }]);
+  };
+
+  const handleRemoveAddOn = (index: number) => {
+    setAddOns(addOns.filter((_, i) => i !== index));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const selectedCategory = categories.find((c) => c.id === categoryId);
+
+    const payload = {
+      name,
+      categoryId,
+      categoryName: selectedCategory?.name || 'Burgers',
+      price: Number(price) || 0,
+      description,
+      imageUrl: imageUrl || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400&auto=format&fit=crop&q=80',
+      isAvailable,
+      aiDetails: {
+        aliases: aliases ? aliases.split(',').map((s) => s.trim()).filter(Boolean) : [],
+        ingredients: ingredients ? ingredients.split(',').map((s) => s.trim()).filter(Boolean) : [],
+        spiceLevel,
+        dietaryType,
+        servingSize,
+        prepTimeMinutes: Number(prepTimeMinutes) || 15,
+        variants: variants.filter((v) => v.name.trim().length > 0),
+        addOns: addOns.filter((a) => a.name.trim().length > 0),
+      },
+    };
+
+    if (initialItem) {
+      await updateItem({ id: initialItem.id, updates: payload });
+    } else {
+      await createItem(payload);
+    }
+
+    onClose();
+  };
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {initialItem ? 'Edit Menu Item' : 'Add Menu Item'}
+          </DialogTitle>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Primary Form Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Name *
+              </label>
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Chicken Biryani"
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Category *
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="flex h-10 w-full rounded-lg border border-brand-border bg-white px-3 py-2 text-sm text-brand-slate focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15 outline-none"
+              >
+                {categories.filter(c => c.id !== 'cat_all').map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Price (PKR) *
+              </label>
+              <div className="relative flex items-center">
+                <span className="absolute left-3 text-xs font-bold text-brand-muted pointer-events-none">
+                  PKR
+                </span>
+                <Input
+                  type="number"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value ? Number(e.target.value) : '')}
+                  className="pl-13 font-semibold"
+                  placeholder="850"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Description
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Item description..."
+                className="w-full text-xs p-3 rounded-lg border border-brand-border focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15 outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Image URL
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="url"
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://images.unsplash.com/..."
+                />
+                {imageUrl && (
+                  <img
+                    src={imageUrl}
+                    alt="Preview"
+                    className="w-10 h-10 rounded-lg object-cover border border-brand-border shrink-0"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between sm:col-span-2 p-3 rounded-xl border border-brand-border bg-brand-bg/50">
+              <div>
+                <span className="font-semibold text-xs text-brand-navy block">
+                  Availability
+                </span>
+                <span className="text-[11px] text-brand-muted">
+                  Toggle on if item is active and available to order
+                </span>
+              </div>
+              <Switch checked={isAvailable} onCheckedChange={setIsAvailable} />
+            </div>
+          </div>
+
+          {/* AI Details (Optional) — Collapsed by default */}
+          <div className="pt-2">
+            <Accordion type="single" collapsible className="border border-brand-border rounded-xl px-4 bg-brand-bg/30">
+              <AccordionItem value="ai-details" className="border-0">
+                <AccordionTrigger className="hover:no-underline py-3">
+                  <div className="flex items-center gap-2 text-left">
+                    <Sparkles className="w-4 h-4 text-brand-primary shrink-0" />
+                    <div>
+                      <span className="font-bold text-sm text-brand-navy block">
+                        AI Details (Optional)
+                      </span>
+                      <span className="text-[11px] font-normal text-brand-muted">
+                        Structured menu knowledge used by WhatsApp AI for accurate customer replies.
+                      </span>
+                    </div>
+                  </div>
+                </AccordionTrigger>
+                <AccordionContent className="pt-3 pb-4 space-y-4">
+                  {/* Aliases */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-brand-navy block">
+                      Aliases (Comma separated)
+                    </label>
+                    <Input
+                      value={aliases}
+                      onChange={(e) => setAliases(e.target.value)}
+                      placeholder="e.g. zinger, zinger burger, crispy burger"
+                    />
+                  </div>
+
+                  {/* Ingredients */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-brand-navy block">
+                      Ingredients (Comma separated)
+                    </label>
+                    <Input
+                      value={ingredients}
+                      onChange={(e) => setIngredients(e.target.value)}
+                      placeholder="e.g. Chicken, Bun, Mayo, Lettuce"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Spice Level
+                      </label>
+                      <select
+                        value={spiceLevel}
+                        onChange={(e) => setSpiceLevel(e.target.value as any)}
+                        className="w-full text-xs h-9 rounded-lg border border-brand-border bg-white px-2.5 outline-none"
+                      >
+                        <option value="none">None</option>
+                        <option value="mild">Mild</option>
+                        <option value="medium">Medium</option>
+                        <option value="hot">Hot</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Dietary Type
+                      </label>
+                      <select
+                        value={dietaryType}
+                        onChange={(e) => setDietaryType(e.target.value as any)}
+                        className="w-full text-xs h-9 rounded-lg border border-brand-border bg-white px-2.5 outline-none"
+                      >
+                        <option value="halal">Halal</option>
+                        <option value="vegetarian">Vegetarian</option>
+                        <option value="non_vegetarian">Non-Vegetarian</option>
+                        <option value="vegan">Vegan</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Serving Size
+                      </label>
+                      <Input
+                        value={servingSize}
+                        onChange={(e) => setServingSize(e.target.value)}
+                        placeholder="e.g. 1 Person / 2 People"
+                        className="h-9 text-xs"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Prep Time (Mins)
+                      </label>
+                      <Input
+                        type="number"
+                        value={prepTimeMinutes}
+                        onChange={(e) => setPrepTimeMinutes(Number(e.target.value))}
+                        placeholder="15"
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Variants */}
+                  <div className="space-y-2 pt-2 border-t border-brand-border/60">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Variants
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleAddVariant}
+                        className="text-xs text-brand-primary hover:underline font-semibold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Variant
+                      </button>
+                    </div>
+                    {variants.map((v, idx) => (
+                      <div key={v.id} className="flex items-center gap-2">
+                        <Input
+                          placeholder="e.g. Regular"
+                          value={v.name}
+                          onChange={(e) => {
+                            const copy = [...variants];
+                            copy[idx].name = e.target.value;
+                            setVariants(copy);
+                          }}
+                          className="text-xs h-9"
+                        />
+                        <div className="relative w-32 shrink-0">
+                          <span className="absolute left-2.5 top-2 text-[11px] font-bold text-brand-muted">
+                            PKR
+                          </span>
+                          <Input
+                            type="number"
+                            placeholder="Price"
+                            value={v.price || ''}
+                            onChange={(e) => {
+                              const copy = [...variants];
+                              copy[idx].price = Number(e.target.value);
+                              setVariants(copy);
+                            }}
+                            className="text-xs h-9 pl-11"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveVariant(idx)}
+                          className="p-1.5 text-status-danger hover:opacity-80"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Add-ons */}
+                  <div className="space-y-2 pt-2 border-t border-brand-border/60">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-brand-navy block">
+                        Add-ons
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleAddAddOn}
+                        className="text-xs text-brand-primary hover:underline font-semibold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Add-on
+                      </button>
+                    </div>
+                    {addOns.map((a, idx) => (
+                      <div key={a.id} className="flex items-center gap-2">
+                        <Input
+                          placeholder="e.g. Extra Cheese"
+                          value={a.name}
+                          onChange={(e) => {
+                            const copy = [...addOns];
+                            copy[idx].name = e.target.value;
+                            setAddOns(copy);
+                          }}
+                          className="text-xs h-9"
+                        />
+                        <div className="relative w-32 shrink-0">
+                          <span className="absolute left-2.5 top-2 text-[11px] font-bold text-brand-muted">
+                            PKR
+                          </span>
+                          <Input
+                            type="number"
+                            placeholder="Price"
+                            value={a.price || ''}
+                            onChange={(e) => {
+                              const copy = [...addOns];
+                              copy[idx].price = Number(e.target.value);
+                              setAddOns(copy);
+                            }}
+                            className="text-xs h-9 pl-11"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAddOn(idx)}
+                          className="p-1.5 text-status-danger hover:opacity-80"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          </div>
+
+          <div className="pt-3 border-t border-brand-border flex justify-end gap-2.5">
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="default" className="font-bold">
+              Save Item
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,0 +1,189 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Login - OrderPilot</title>
+<!-- Tailwind CSS v3 with Plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              navy: '#0B192C',
+              'navy-hover': '#15253b',
+              green: '#22c55e',
+              'green-dark': '#16a34a',
+              bg: '#F8FAF9'
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+<style data-purpose="custom-decorations">
+    /* Subtle background grid pattern for high-end SaaS feel */
+    .bg-pattern {
+      background-image: radial-gradient(rgba(22, 163, 74, 0.08) 1px, transparent 1px), radial-gradient(rgba(11, 25, 44, 0.04) 1px, #F8FAF9 1px);
+      background-size: 28px 28px;
+      background-position: 0 0, 14px 14px;
+    }
+  </style>
+</head>
+<body class="bg-pattern min-h-screen flex items-center justify-center p-4 sm:p-6 text-slate-800 antialiased selection:bg-green-100 selection:text-green-800">
+<!-- BEGIN: AuthContainer -->
+<main class="w-full max-w-[440px] flex flex-col items-center">
+<!-- Card Wrapper -->
+<div class="w-full bg-white rounded-2xl border border-slate-200/90 shadow-[0_8px_30px_rgb(0,0,0,0.06)] p-7 sm:p-9 relative overflow-hidden" data-purpose="auth-card">
+<!-- Top Subtle Brand Accent Line -->
+<div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500"></div>
+<!-- BEGIN: CardHeader -->
+<header class="flex flex-col items-center text-center mb-7">
+<!-- Logo -->
+<a aria-label="OrderPilot Homepage" class="inline-block focus:outline-none focus:ring-2 focus:ring-green-500/20 rounded-lg transition-transform hover:scale-[1.02] mb-5" href="#">
+<img alt="OrderPilot.pk - Smart Orders. Simplified." class="h-14 w-auto object-contain max-w-[200px]" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCm88zHRgTzyVCLxDsaSydJQJEeqYErZiebgMRwCc0mVgwPOF1XduTU_0UT-IW2O3ODvocIu-5oMoPQNr4cqQPyKH5mSzL0307VZUFYBYxdwkpnm0uCaXbWMlrQiD8rLH-yHMLzab5V4OVbw5k9A_NWXKpUqMxhSC3IeyJFa9iZDV3SJ0OyUIRDnuBjMNrbtXNKY9nIhvtglWp5EMi0lyqyGyuNNl63oCzjP865H6IE_ms7TPIVCfzZK--SULNWrB9vPA">
+</a>
+<!-- Title & Subtitle -->
+<h1 class="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mb-1.5">
+          Welcome back to OrderPilot
+        </h1>
+<p class="text-sm text-slate-500 font-normal">
+          Log in to your account to continue
+        </p>
+</header>
+<!-- END: CardHeader -->
+<!-- BEGIN: LoginForm -->
+<form action="#" class="space-y-4" method="POST" onsubmit="event.preventDefault();">
+<!-- Email Input Field -->
+<div class="space-y-1.5 text-left">
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700" for="email">
+            Email
+          </label>
+<div class="relative">
+<input class="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/15 focus:outline-none transition-all shadow-sm" id="email" name="email" placeholder="you@business.com" required="" type="email">
+</div>
+</div>
+<!-- Password Input Field -->
+<div class="space-y-1.5 text-left">
+<div class="flex items-center justify-between">
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700" for="password">
+              Password
+            </label>
+<a class="text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:underline transition-colors focus:outline-none focus:underline" href="#">
+              Forgot password?
+            </a>
+</div>
+<div class="relative">
+<input class="w-full h-11 px-3.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:border-green-600 focus:ring-2 focus:ring-green-600/15 focus:outline-none transition-all shadow-sm tracking-widest placeholder:tracking-normal" id="password" name="password" placeholder="••••••••••••" required="" type="password">
+</div>
+</div>
+<!-- Remember Me Checkbox -->
+<div class="flex items-center pt-0.5">
+<input class="h-4 w-4 rounded border-slate-300 text-brand-green focus:ring-brand-green/30 focus:ring-offset-0 cursor-pointer" id="remember-me" name="remember-me" type="checkbox">
+<label class="ml-2 block text-xs font-medium text-slate-600 select-none cursor-pointer" for="remember-me">
+            Remember me
+          </label>
+</div>
+<!-- Primary Action Submit Button -->
+<div class="pt-1">
+<button class="w-full h-11 inline-flex items-center justify-center rounded-lg bg-brand-navy hover:bg-brand-navy-hover text-white text-sm font-semibold tracking-wide transition-all shadow hover:shadow-md active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-slate-900 focus:ring-offset-2" type="submit">
+            Log in
+          </button>
+</div>
+</form>
+<!-- END: LoginForm -->
+<!-- BEGIN: SocialDivider -->
+<div class="relative my-5">
+<div aria-hidden="true" class="absolute inset-0 flex items-center">
+<div class="w-full border-t border-slate-200"></div>
+</div>
+<div class="relative flex justify-center text-xs">
+<span class="bg-white px-3 text-slate-400 font-normal">
+            or continue with
+          </span>
+</div>
+</div>
+<!-- END: SocialDivider -->
+<!-- BEGIN: SocialActions -->
+<div class="w-full">
+<button class="w-full h-11 flex items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-slate-400/20 shadow-sm" type="button">
+<!-- Google 'G' Icon SVG -->
+<svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 24 24">
+<path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"></path>
+<path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"></path>
+<path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"></path>
+<path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"></path>
+</svg>
+<span>Continue with Google</span>
+</button>
+</div>
+<!-- END: SocialActions -->
+<!-- BEGIN: CardFooterLink -->
+<footer class="mt-6 text-center text-xs sm:text-sm text-slate-600">
+        Don't have an account? 
+        <a class="font-semibold text-brand-green hover:text-brand-green-dark hover:underline focus:outline-none focus:underline transition-colors ml-0.5" href="#">
+          Sign up
+        </a>
+</footer>
+<!-- END: CardFooterLink -->
+<!-- BEGIN: BottomMascotIllustration -->
+<!-- Clean SVG mascot robot with laptop & growth chart inspired by OrderPilot branding -->
+<div aria-hidden="true" class="mt-6 pt-4 border-t border-slate-100 flex items-end justify-center" data-purpose="mascot-badge">
+<div class="relative flex items-center justify-center">
+<svg class="w-28 h-14" fill="none" viewBox="0 0 160 80" xmlns="http://www.w3.org/2000/svg">
+<!-- Desk Base Line -->
+<path d="M10 74H150" stroke="#E2E8F0" stroke-linecap="round" stroke-width="2"></path>
+<!-- Growth Chart / Stats Card on Desk -->
+<g transform="translate(100, 36)">
+<rect fill="#FFFFFF" height="34" rx="4" stroke="#E2E8F0" stroke-width="1.5" width="38" x="0" y="0"></rect>
+<!-- Mini bars -->
+<rect fill="#CBD5E1" height="8" rx="1" width="4" x="6" y="20"></rect>
+<rect fill="#86EFAC" height="14" rx="1" width="4" x="13" y="14"></rect>
+<rect fill="#22C55E" height="20" rx="1" width="4" x="20" y="8"></rect>
+<path d="M6 18L14 12L22 6L28 10" stroke="#16A34A" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"></path>
+</g>
+<!-- Robot Body -->
+<g transform="translate(24, 6)">
+<!-- Antenna -->
+<circle cx="34" cy="5" fill="#22C55E" r="4"></circle>
+<line stroke="#0B192C" stroke-linecap="round" stroke-width="2.5" x1="34" x2="34" y1="9" y2="16"></line>
+<!-- Robot Head Outer -->
+<rect fill="#FFFFFF" height="32" rx="14" stroke="#0B192C" stroke-width="2.5" width="40" x="14" y="16"></rect>
+<!-- Robot Ear Details -->
+<rect fill="#22C55E" height="14" rx="3" width="6" x="8" y="24"></rect>
+<rect fill="#22C55E" height="14" rx="3" width="6" x="54" y="24"></rect>
+<!-- Robot Screen / Face -->
+<rect fill="#0B192C" height="20" rx="8" width="28" x="20" y="22"></rect>
+<!-- Eyes -->
+<circle cx="28" cy="30" fill="#22C55E" r="3"></circle>
+<circle cx="40" cy="30" fill="#22C55E" r="3"></circle>
+<!-- Smile -->
+<path d="M31 36C32.5 38 35.5 38 37 36" stroke="#22C55E" stroke-linecap="round" stroke-width="1.5"></path>
+<!-- Robot Torso -->
+<path d="M19 50C19 46 22 46 25 46H43C46 46 49 46 49 50V68H19V50Z" fill="#FFFFFF" stroke="#0B192C" stroke-width="2.5"></path>
+<rect fill="#22C55E" height="3" rx="1.5" width="10" x="29" y="52"></rect>
+<!-- Laptop -->
+<path d="M46 48L68 48C70 48 71 49 71 51L68 68H43L46 48Z" fill="#0B192C"></path>
+<circle cx="57" cy="58" fill="#22C55E" r="2.5"></circle>
+<!-- Laptop Keyboard Base -->
+<path d="M38 68H76C77 68 77 69 76 70L72 71H34L38 68Z" fill="#1E293B"></path>
+</g>
+<!-- Small celebratory spark -->
+<circle cx="82" cy="22" fill="#10B981" r="1.5"></circle>
+<circle cx="140" cy="28" fill="#22C55E" r="2"></circle>
+</svg>
+</div>
+</div>
+<!-- END: BottomMascotIllustration -->
+</div>
+<!-- Security / Country Note -->
+<div class="mt-5 flex items-center justify-center gap-1.5 text-xs text-slate-600">
+<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+<span>Empowering businesses across Pakistan • High Performance &amp; Secured</span>
+</div>
+</main>
+<!-- END: AuthContainer -->
+</body></html>

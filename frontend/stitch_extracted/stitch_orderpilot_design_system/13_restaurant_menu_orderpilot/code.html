@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full">
+<!-- Interactive Script for Filtering & Modal Experience -->
+<script>
+    document.addEventListener('DOMContentLoaded', () => {
+      // Highlight Menu nav item in shell sidebar dynamically if not set
+      const menuNav = document.querySelector('aside [data-path="menu"]');
+      if (menuNav) {
+        menuNav.className = "flex items-center justify-between px-gutter-sm py-2 rounded-xl bg-primary-container text-on-primary-container font-semibold transition-colors group";
+        const icon = menuNav.querySelector('.material-symbols-outlined');
+        if (icon) icon.className = "material-symbols-outlined text-[20px] text-on-primary-container";
+      }
+
+      // Quick filter pills toggle
+      const filterPills = document.querySelectorAll('.filter-pill');
+      filterPills.forEach(pill => {
+        pill.addEventListener('click', () => {
+          filterPills.forEach(p => {
+            p.classList.remove('bg-primary-container', 'text-on-primary-container', 'font-semibold', 'shadow-sm');
+            p.classList.add('bg-surface-card', 'text-text-muted', 'hover:bg-surface-container-low', 'hover:text-text-dark');
+          });
+          pill.classList.remove('bg-surface-card', 'text-text-muted', 'hover:bg-surface-container-low', 'hover:text-text-dark');
+          pill.classList.add('bg-primary-container', 'text-on-primary-container', 'font-semibold', 'shadow-sm');
+        });
+      });
+
+      // Simple Table Search Filter
+      const searchInput = document.getElementById('menu-item-search');
+      const tableRows = document.querySelectorAll('#menu-items-table-body tr');
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          const val = e.target.value.toLowerCase();
+          tableRows.forEach(row => {
+            const text = row.innerText.toLowerCase();
+            row.style.display = text.includes(val) ? '' : 'none';
+          });
+        });
+      }
+    });
+
+    function toggleStock(button) {
+      const isChecked = button.getAttribute('data-active') === 'true';
+      const badge = button.closest('tr').querySelector('.availability-badge');
+      const dot = badge.querySelector('.status-dot');
+      const text = badge.querySelector('.status-text');
+      const thumb = button.querySelector('.switch-thumb');
+
+      if (isChecked) {
+        button.setAttribute('data-active', 'false');
+        button.classList.remove('bg-primary-container');
+        button.classList.add('bg-surface-variant');
+        thumb.classList.remove('translate-x-4');
+        thumb.classList.add('translate-x-0');
+        badge.className = 'availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm';
+        dot.className = 'status-dot w-1.5 h-1.5 rounded-full bg-error';
+        text.innerText = 'Unavailable';
+      } else {
+        button.setAttribute('data-active', 'true');
+        button.classList.remove('bg-surface-variant');
+        button.classList.add('bg-primary-container');
+        thumb.classList.remove('translate-x-0');
+        thumb.classList.add('translate-x-4');
+        badge.className = 'availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm';
+        dot.className = 'status-dot w-1.5 h-1.5 rounded-full bg-primary';
+        text.innerText = 'Available';
+      }
+    }
+  </script>
+<!-- Content Container -->
+<div class="px-gutter-lg py-gutter-lg flex flex-col gap-6 max-w-[1600px] mx-auto w-full">
+<!-- Top Sub-Navigation / Breadcrumb Bar -->
+<div class="flex flex-wrap items-center justify-between gap-4">
+<div class="flex items-center gap-2">
+<a class="font-label-md text-label-md text-primary hover:underline flex items-center gap-1" href="#">
+<span class="material-symbols-outlined text-[16px]">storefront</span>
+<span>Burger House Hyd</span>
+</a>
+<span class="text-text-placeholder font-mono-data text-mono-data">/</span>
+<span class="font-label-md text-label-md text-text-muted">Operations</span>
+<span class="text-text-placeholder font-mono-data text-mono-data">/</span>
+<span class="font-label-md text-label-md text-text-dark font-semibold">Menu Management</span>
+</div>
+<!-- Segmented View Tabs -->
+<div class="inline-flex p-1 rounded-xl bg-surface-container-low border border-border-subtle shadow-sm">
+<button class="px-3.5 py-1.5 rounded-lg bg-surface-card text-text-dark font-body-md-medium text-body-md-medium shadow-sm transition-all flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px] text-primary">restaurant_menu</span>
+<span>Items (24)</span>
+</button>
+<button class="px-3.5 py-1.5 rounded-lg text-text-muted hover:text-text-dark font-body-md-medium text-body-md-medium transition-colors flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">category</span>
+<span>Categories (6)</span>
+</button>
+<button class="px-3.5 py-1.5 rounded-lg text-text-muted hover:text-text-dark font-body-md-medium text-body-md-medium transition-colors flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">layers</span>
+<span>Add-ons &amp; Modifiers</span>
+</button>
+</div>
+</div>
+<!-- Page Header Banner Card -->
+<div class="bg-surface-card rounded-xl p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative overflow-hidden">
+<div class="absolute -right-8 -bottom-10 w-48 h-48 bg-primary/5 rounded-full pointer-events-none blur-2xl"></div>
+<div class="flex items-start gap-4">
+<div class="w-12 h-12 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[28px]">lunch_dining</span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-3">
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Menu Management</h1>
+<span class="px-2 py-0.5 rounded-full bg-status-success/10 text-status-success font-label-sm text-label-sm font-semibold">Live on WhatsApp</span>
+</div>
+<p class="font-body-md text-body-md text-text-muted mt-1 max-w-2xl">
+            Create, update, and organize your Pakistani restaurant menu catalog. Real-time updates automatically propagate to your WhatsApp AI ordering assistant.
+          </p>
+</div>
+</div>
+<!-- Action Buttons -->
+<div class="flex items-center gap-3 shrink-0">
+<button class="px-4 py-2.5 rounded-xl bg-surface-card hover:bg-surface-container-low text-text-dark font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm transition-all active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px] text-text-muted">upload_file</span>
+<span>Import CSV</span>
+</button>
+<button class="px-4 py-2.5 rounded-xl bg-surface-card hover:bg-surface-container-low text-text-dark font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm transition-all active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px] text-text-muted">download</span>
+<span>Export</span>
+</button>
+<button class="px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm hover:shadow transition-all active:scale-[0.98]" type="button">
+<span class="material-symbols-outlined text-[20px]">add</span>
+<span>Add Menu Item</span>
+</button>
+</div>
+</div>
+<!-- Quick Stats Bar -->
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-surface-container-low flex items-center justify-center text-secondary shrink-0">
+<span class="material-symbols-outlined text-[22px]">inventory_2</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider font-semibold">Total Dishes</p>
+<p class="font-headline-md text-headline-md text-text-dark leading-tight mt-0.5">24</p>
+</div>
+</div>
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-primary-fixed/50 flex items-center justify-center text-on-primary-fixed shrink-0">
+<span class="material-symbols-outlined text-[22px]">check_circle</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider font-semibold">Available Now</p>
+<p class="font-headline-md text-headline-md text-primary leading-tight mt-0.5">22</p>
+</div>
+</div>
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-error-container/60 flex items-center justify-center text-on-error-container shrink-0">
+<span class="material-symbols-outlined text-[22px]">pause_circle</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider font-semibold">Sold Out / Paused</p>
+<p class="font-headline-md text-headline-md text-status-danger leading-tight mt-0.5">2</p>
+</div>
+</div>
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-secondary-container/60 flex items-center justify-center text-secondary shrink-0">
+<span class="material-symbols-outlined text-[22px]">sell</span>
+</div>
+<div>
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider font-semibold">Avg. Order Item</p>
+<p class="font-headline-md text-headline-md text-text-dark leading-tight mt-0.5">PKR 650</p>
+</div>
+</div>
+</div>
+<!-- Filter Bar & Search Controls -->
+<div class="bg-surface-card rounded-xl p-4 shadow-sm flex flex-col gap-4">
+<div class="flex flex-col md:flex-row items-center justify-between gap-3">
+<!-- Search Input -->
+<div class="w-full md:w-96 relative">
+<span class="material-symbols-outlined absolute left-3 top-2.5 text-text-placeholder text-[20px]">search</span>
+<input class="w-full pl-10 pr-4 py-2 bg-canvas-bg rounded-xl font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder focus:bg-surface-card focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all" id="menu-item-search" placeholder="Search menu items by name, tag, or ingredient..." type="text"/>
+</div>
+<!-- Filter Dropdowns -->
+<div class="flex items-center gap-2.5 w-full md:w-auto justify-end flex-wrap">
+<div class="relative">
+<select class="appearance-none bg-canvas-bg hover:bg-surface-container-low text-text-dark font-body-sm text-body-sm rounded-xl pl-3 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors cursor-pointer">
+<option>All Categories</option>
+<option>Karahi &amp; Handi</option>
+<option>Burgers</option>
+<option>Biryani</option>
+<option>BBQ &amp; Grills</option>
+<option>Beverages</option>
+<option>Desserts</option>
+</select>
+<span class="material-symbols-outlined text-text-muted text-[18px] absolute right-2.5 top-2.5 pointer-events-none">expand_more</span>
+</div>
+<div class="relative">
+<select class="appearance-none bg-canvas-bg hover:bg-surface-container-low text-text-dark font-body-sm text-body-sm rounded-xl pl-3 pr-8 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors cursor-pointer">
+<option>All Availability</option>
+<option>In Stock (Available)</option>
+<option>Sold Out (Unavailable)</option>
+</select>
+<span class="material-symbols-outlined text-text-muted text-[18px] absolute right-2.5 top-2.5 pointer-events-none">expand_more</span>
+</div>
+<button class="px-3 py-2 bg-canvas-bg hover:bg-surface-container-low text-text-slate font-body-sm text-body-sm rounded-xl flex items-center gap-1.5 transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px] text-text-muted">tune</span>
+<span>More Filters</span>
+</button>
+</div>
+</div>
+<!-- Quick Category Pills -->
+<div class="flex items-center gap-2 overflow-x-auto pt-2 pb-1 border-t border-border-subtle">
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-primary-container text-on-primary-container font-label-md text-label-md shrink-0 shadow-sm transition-all flex items-center gap-1.5" type="button">
+<span>All Items</span>
+<span class="bg-primary-fixed text-on-primary-fixed-variant px-1.5 py-0.2 rounded-full text-[10px]">24</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>Burgers</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">8</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>Karahi &amp; Handi</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">6</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>Biryani</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">5</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>BBQ &amp; Grills</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">6</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>Beverages</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">4</span>
+</button>
+<button class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-card text-text-muted hover:bg-surface-container-low hover:text-text-dark font-label-md text-label-md shrink-0 transition-all flex items-center gap-1.5" type="button">
+<span>Desserts</span>
+<span class="bg-surface-container text-secondary px-1.5 py-0.2 rounded-full text-[10px]">3</span>
+</button>
+<button class="ml-auto px-3 py-1 rounded-full bg-canvas-bg hover:bg-surface-container text-primary font-label-sm text-label-sm shrink-0 flex items-center gap-1 transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px]">add_circle</span>
+<span>Add Category</span>
+</button>
+</div>
+</div>
+<!-- Main Menu Items Table -->
+<div class="bg-surface-card rounded-xl shadow-sm overflow-hidden flex flex-col">
+<div class="overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-canvas-bg text-text-muted font-label-sm text-label-sm uppercase tracking-wider">
+<th class="py-3 px-4 w-12 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</th>
+<th class="py-3 px-4 min-w-[280px]">Item Details</th>
+<th class="py-3 px-4 min-w-[140px]">Category</th>
+<th class="py-3 px-4 min-w-[130px]">Price (PKR)</th>
+<th class="py-3 px-4 min-w-[140px]">Availability</th>
+<th class="py-3 px-4 min-w-[120px]">Stock Switch</th>
+<th class="py-3 px-4 min-w-[120px]">Last Updated</th>
+<th class="py-3 px-4 text-right min-w-[90px]">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-border-subtle" id="menu-items-table-body">
+<!-- Row 1: Chicken Karahi -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Traditional Pakistani chicken karahi cooked in iron wok with fresh tomatoes, ginger juliennes, green chilies, cilantro garnish, vibrant red aromatic gravy, studio food photography, warm overhead lighting" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDeGSmfc4WnyhXU3pRYRmI-3FguUupbkCWVKZWUlu40i18wZiuDoTliNzhu8WXz_T0NDyUpzOC5kqBh7X6iwtAc6bQX0RHTSVb-p2rJZLMdK8bAIa-uzFsHeNaSGjuG_zqvtAImdqIUQ1eL1hQBX7-nZ5EhqqNAEitHCquINs0FI5LZKRo7nCcxkJaPJryfHqhtKTL-hD8rtKD2sbvnC_guMSjQw-r-tX-gdqbZqT093b8DuvXAC54H"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Chicken Karahi (Half / Full)</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Traditional desi chicken karahi cooked in fresh tomatoes &amp; spices</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-secondary bg-surface-container px-1.5 py-0.5 rounded">Desi Special</span>
+<span class="font-label-sm text-label-sm text-text-muted">Serves 2-3</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-warning"></span>
+                  Karahi &amp; Handi
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 1,350</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 12, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2: Zinger Burger -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Golden crisp fried chicken zinger burger in a glazed sesame brioche bun with shredded fresh iceberg lettuce and creamy mayonnaise dressing, fast food commercial style photo" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAjh2dhzeI9AdzV360oe2kyneDRLn2XT7cknXrcsUr-E57r5rIQdX5Kg1SE852AaTTOIbNBkNxW-xH50katUZizQApJaLZ0GVO2MpPHf1eO2VURaI76tVfSDOQpKY7BgBLSG4Pck30VRSrHkMXAa8G5bDXuDXkLkcpzHypyq1Slg5XTvKHgrh7X2MhlDAz6_Xp_SJTou4N3bLhaSoderRbLwpBoILRG0TLgmrl7dGTHPaPtfBiUU6Aw"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Zinger Burger</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Crispy fried breast fillet with signature mayo in sesame brioche bun</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-primary bg-primary-fixed/30 px-1.5 py-0.5 rounded">Bestseller</span>
+<span class="font-label-sm text-label-sm text-text-muted">Single Patty</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-info"></span>
+                  Burgers
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 750</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 12, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 3: Special Chicken Dum Biryani -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Plate of hot Pakistani chicken biryani with golden spiced long basmati rice grains, roasted chicken thigh, fried brown onions, mint garnish and boiled egg slice, mouthwatering close-up" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBkiblth-x5PALMFxZInuxJ9LVEqlV5_EDNCkDNQ5E6E6YBB8Z-otK7WIrBy-PV39WjPvvlUhtSsM_gUypSFyNqY0fVFxF4ZYh017cPL7Z0szZmNzXxvoWv7DHEq59-H8Tlhf1aPaMx8ivOXCJQdN93k6YlOOsaAnkOLZPre_4Aa0BP2YWXcbSInODugcA1gpsBzxfPqevsNwewBzeJq6yOrv3KOSE1LI2m8Kxi-AiSHr2P4-hJtuwZ"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Special Chicken Dum Biryani</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Aromatic basmati rice cooked with tender spiced chicken, served with raita</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-text-muted">Includes Raita + Salad</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-warning"></span>
+                  Biryani
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 950</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 12, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 4: Loaded Cheese Fries -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Crispy golden potato fries platter drenched with melted yellow cheddar cheese sauce, grilled chicken tikka cubes, sliced jalapenos, and chipotle mayo drizzle" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDgSeGhMduDx6BnQb7kDznB9nW01h7_xc261VFWNy_4mbDVaRbVX8O3SHxEjyKEVuE-SfseB5eUUOjRuVCUsswPQ2fAKKSQ_eL_utfxSJyr33VTFNVlJY2ozmcDV2jjIsJ4Gvd4DpodEu6bFXcpeQCqH7Ej6TbBVONTDSg9B79mJ1yZBl1qQuJDiuhdormOkpKZ8s-YG5OFeIfeAgMPtciPuknzsmONtW2sX_Ix6KHdoTbmVEYcE8q2"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Loaded Cheese Fries</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Crispy fries topped with liquid cheese sauce, chicken chunks &amp; jalapeños</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-text-muted">Appetizer / Snack</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-info"></span>
+                  Burgers
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 450</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 11, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 5: Beef Seekh Kebab -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Four Pakistani skewered beef seekh kebabs char-grilled over coal with grill marks, served with fresh onion rings, mint yogurt raita, and lemon wedges" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAji9dyke3hY1awirHop45CJW5Bs6ol_xGjI7oj2YrrWsHv-wEa0ane-jVfw0YUePT3_SMs1o6y4F6jgfpmFH0Lxw-j2YgBJYc6vgMTxE58A2Djs8w9ayf8eSRbHqddRyT1X4yK2sovSzlY875ZKeyU_t5W6fZ7zL4v7uTLovKoc-_WxLIeuQyBbksHVE6PjVHpNc-8qdULC6JlqdQh00M47pYCWS1gy_N-AHB3RyTLTQy5L4tctoC1"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Beef Seekh Kebab (4 Pcs)</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Juicy minced beef skewers flame-grilled to perfection with mint dip</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-secondary bg-surface-container px-1.5 py-0.5 rounded">Charcoal Grilled</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-warning"></span>
+                  BBQ &amp; Grills
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 750</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 11, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 6: Chicken Paratha Roll -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Crispy golden layered paratha roll wrapped in parchment paper stuffed with smoky BBQ chicken boti, sliced onions, and creamy garlic mayonnaise sauce" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDjJ9DwbTBKQgHsS7Jn5gv1uV1tPhsG-d5bvK9w9y6aZ38Lf_Q2oMFVIR0zaVP393Am3XAsd94aiXG1QILjbo8lx6ExQk0_-niEzqssLbPMH3Nun4mUJpI5oz5LQzXDo_4EcgaPmRdORFnpk_6wxnWvgmTYizg7bOmnbnGD9EB2Q4syalB0BZKoLbTXhkZ08kWSxlYc60M6ZJt0CWOCQkYKoigT9-vad3mmde4_r9fUnHAZ8qtojCzY"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Chicken Mayo Garlic Paratha Roll</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Crisp flaky paratha loaded with smoky boti and garlic mayo chutney</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-text-muted">Single Roll</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-info"></span>
+                  Burgers
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 450</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 11, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 7: Fresh Mint Lemonade -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Chilled emerald green fresh mint margarita lemonade in highball glass with crushed ice, lemon slice on rim, mint leaves floating, water droplets on glass" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDOVVUcpl84C4sS3jh0B_S2jLx0WwROKb_-Owj7Q2wlJHUdv9pjLjFHz-iliiTy4QNpt_bDlq_9g7DKHvyEAod3KS8ywk-2HME5CCjVI8RAJ9Rh01RuDOsUvpbUgINDwIsmhRyH72dO51_cxMtPTea_JHwqnFFJi7MYQ_zcaBpnVA8zVWGzSsLC5jwfK19W2AeehH5KhLLVFFHs0-3M0m9mt9GnSbZCYrFLFicuouFsB9yS0UkZ43c9"/>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Fresh Mint Lemonade</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Fresh mint leaves blended with chilled lemon soda and crushed ice</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-text-muted">350 ml Glass</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-info"></span>
+                  Beverages
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 220</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-primary"></span>
+<span class="status-text font-semibold">Available</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-primary-container rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="true" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-4 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 11, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 8: Gulab Jamun (Unavailable Stock) -->
+<tr class="hover:bg-canvas-bg/60 transition-colors group bg-error-container/10">
+<td class="py-3.5 px-4 text-center">
+<input class="rounded accent-primary cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-4">
+<div class="flex items-center gap-3">
+<div class="w-14 h-14 rounded-xl border border-border-subtle overflow-hidden bg-surface-container-low shrink-0 shadow-sm relative opacity-75">
+<img class="w-full h-full object-cover" data-alt="Two warm glossy brown traditional Pakistani gulab jamuns in clear cardamom sugar syrup garnished with crushed green pistachios in a ceramic dessert bowl" src="https://lh3.googleusercontent.com/aida-public/AB6AXuA3UCV9Y9ejMXpEWb52J-vEMgE6PIwPqbdMTHvo672tW2rd3Jo2dlECkHlZObrjmcd007iRE0t8ypdaS1yFKOztnk9lo6c4Ys0up2hVfLRc3WDZ2JXbgtjkw2C0JwU-rnh1nZwP2FtpetvqBFFxOwu4AODKo3UU2VjXlGzcGza5EYHXOMdp_0060TsVzQdO9-_9FlMFd75JoVCA5uOoqXweMXs9hZadfgcTWJSaHT_89mHr9uzvFlbW"/>
+<div class="absolute inset-0 bg-text-dark/20 flex items-center justify-center">
+<span class="material-symbols-outlined text-surface-card text-[18px]">block</span>
+</div>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-body-md-medium text-body-md-medium text-text-dark leading-snug">Gulab Jamun (2 Pcs)</span>
+<span class="font-body-sm text-body-sm text-text-muted line-clamp-1">Soft milk dumplings in warm sugar cardamom syrup</span>
+<div class="flex items-center gap-2 mt-1">
+<span class="font-label-sm text-label-sm text-status-danger bg-error-container px-1.5 py-0.5 rounded font-semibold">Out of Stock</span>
+</div>
+</div>
+</div>
+</td>
+<td class="py-3.5 px-4">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container-low text-secondary font-label-md text-label-md">
+<span class="w-1.5 h-1.5 rounded-full bg-status-danger"></span>
+                  Desserts
+                </span>
+</td>
+<td class="py-3.5 px-4">
+<span class="font-mono-data text-mono-data font-semibold text-text-dark">PKR 300</span>
+</td>
+<td class="py-3.5 px-4">
+<span class="availability-badge inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-label-sm text-label-sm">
+<span class="status-dot w-1.5 h-1.5 rounded-full bg-error"></span>
+<span class="status-text font-semibold">Unavailable</span>
+</span>
+</td>
+<td class="py-3.5 px-4">
+<button class="w-10 h-6 bg-surface-variant rounded-full p-1 transition-colors relative flex items-center focus:outline-none" data-active="false" onclick="toggleStock(this)" type="button">
+<div class="switch-thumb w-4 h-4 bg-surface-card rounded-full shadow-sm transform translate-x-0 transition-transform"></div>
+</button>
+</td>
+<td class="py-3.5 px-4 font-mono-data text-mono-data text-text-muted">
+                May 10, 2025
+              </td>
+<td class="py-3.5 px-4 text-right">
+<div class="inline-flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-primary hover:bg-canvas-bg transition-colors" title="Edit Item" type="button">
+<span class="material-symbols-outlined text-[18px]">edit</span>
+</button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="More Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Pagination Controls -->
+<div class="px-6 py-4 border-t border-border-subtle bg-canvas-bg flex flex-col sm:flex-row items-center justify-between gap-4">
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm text-text-muted">
+            Showing <span class="font-semibold text-text-dark">1</span> to <span class="font-semibold text-text-dark">8</span> of <span class="font-semibold text-text-dark">24</span> items
+          </span>
+<span class="text-text-placeholder">•</span>
+<select class="bg-surface-card border border-border-subtle rounded-lg px-2 py-1 font-label-sm text-label-sm text-text-slate focus:outline-none">
+<option>8 per page</option>
+<option>16 per page</option>
+<option>24 per page</option>
+</select>
+</div>
+<div class="flex items-center gap-1">
+<button class="w-8 h-8 rounded-lg border border-border-subtle bg-surface-card text-text-muted hover:text-text-dark flex items-center justify-center transition-colors disabled:opacity-40" disabled="" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_left</span>
+</button>
+<button class="w-8 h-8 rounded-lg bg-primary-container text-on-primary-container font-label-md text-label-md font-semibold flex items-center justify-center shadow-sm" type="button">
+            1
+          </button>
+<button class="w-8 h-8 rounded-lg border border-border-subtle bg-surface-card text-text-slate hover:bg-surface-container-low font-label-md text-label-md flex items-center justify-center transition-colors" type="button">
+            2
+          </button>
+<button class="w-8 h-8 rounded-lg border border-border-subtle bg-surface-card text-text-slate hover:bg-surface-container-low font-label-md text-label-md flex items-center justify-center transition-colors" type="button">
+            3
+          </button>
+<button class="w-8 h-8 rounded-lg border border-border-subtle bg-surface-card text-text-muted hover:text-text-dark flex items-center justify-center transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_right</span>
+</button>
+</div>
+</div>
+</div>
+<!-- AI WhatsApp Assistant Sync Helper Banner -->
+<div class="bg-surface-card rounded-xl p-5 border border-primary/20 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative overflow-hidden">
+<div class="flex items-center gap-3.5">
+<div class="w-10 h-10 rounded-xl bg-status-success/15 text-status-success flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[24px]">smart_toy</span>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-2">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">AI WhatsApp Live Menu Sync</span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/10 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse"></span>
+              Auto-sync active
+            </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted">
+            OrderPilot automatically syncs active item prices, categories, and stock availability directly with your automated WhatsApp Urdu &amp; English ordering flows.
+          </p>
+</div>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<button class="px-3.5 py-1.5 rounded-xl border border-border-subtle bg-surface-card hover:bg-surface-container-low text-text-slate font-label-md text-label-md flex items-center gap-1.5 transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px] text-text-muted">refresh</span>
+<span>Force Re-index</span>
+</button>
+<button class="px-3.5 py-1.5 rounded-xl bg-primary-fixed text-on-primary-fixed-variant hover:bg-primary-fixed-dim font-label-md text-label-md font-semibold flex items-center gap-1.5 transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px]">tune</span>
+<span>Configure AI Responses</span>
+</button>
+</div>
+</div>
+</div>
+</div></main></div></body></html>

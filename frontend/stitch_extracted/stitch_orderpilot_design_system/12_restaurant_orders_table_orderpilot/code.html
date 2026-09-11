@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full">
+<!-- Dynamic Operational Canvas Wrapper -->
+<div class="p-gutter-md md:p-gutter-lg space-y-gutter-md">
+<!-- Header Section: Title, Subtitle, and Global View Switchers -->
+<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+<div>
+<div class="flex items-center gap-3">
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Orders</h1>
+<span class="px-2 py-0.5 rounded-full text-label-sm font-label-sm bg-status-success/15 text-status-success font-semibold flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse"></span> Live Stream
+          </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted mt-0.5">Manage and track all restaurant orders across sales channels and fulfillment stages</p>
+</div>
+<!-- Action Cluster -->
+<div class="flex flex-wrap items-center gap-2.5">
+<!-- View Toggle (Kanban vs Table) -->
+<div class="flex items-center p-1 rounded-xl bg-surface-container-high/60 shadow-sm">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark transition-colors flex items-center justify-center" title="Kanban Board View" type="button">
+<span class="material-symbols-outlined text-[18px]">view_kanban</span>
+</button>
+<button class="p-1.5 rounded-lg bg-surface-card text-status-success shadow-sm flex items-center justify-center font-semibold" title="Table View" type="button">
+<span class="material-symbols-outlined text-[18px]">table_rows</span>
+</button>
+</div>
+<!-- Filter Quick Button -->
+<button class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-card shadow-sm hover:bg-surface-container-low transition-colors text-text-slate font-body-md-medium text-body-md-medium" type="button">
+<span class="material-symbols-outlined text-[18px] text-text-muted">tune</span>
+<span>Filters</span>
+<span class="w-5 h-5 rounded-full bg-surface-container text-text-dark font-label-sm text-label-sm flex items-center justify-center">2</span>
+</button>
+<!-- Date Picker Button -->
+<button class="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-card shadow-sm hover:bg-surface-container-low transition-colors text-text-slate font-body-md-medium text-body-md-medium" type="button">
+<span class="material-symbols-outlined text-[18px] text-text-muted">event</span>
+<span>May 12, 2025</span>
+<span class="material-symbols-outlined text-[16px] text-text-placeholder">expand_more</span>
+</button>
+<!-- Export CSV Button -->
+<button class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-card shadow-sm hover:bg-surface-container-low transition-colors text-text-slate font-body-md-medium text-body-md-medium" type="button">
+<span class="material-symbols-outlined text-[18px] text-text-muted">file_download</span>
+<span>Export</span>
+</button>
+<!-- New Order Primary Trigger -->
+<button class="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-status-success hover:bg-primary text-on-primary font-body-md-medium text-body-md-medium shadow-sm hover:shadow transition-all" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>New Order</span>
+</button>
+</div>
+</div>
+<!-- Metrics & Context Bar -->
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+<div class="p-3.5 rounded-xl bg-surface-card shadow-sm flex items-center justify-between">
+<div class="min-w-0">
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Total Orders</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">126</p>
+</div>
+<div class="w-9 h-9 rounded-xl bg-primary-fixed/50 flex items-center justify-center text-primary shrink-0">
+<span class="material-symbols-outlined text-[20px]">receipt_long</span>
+</div>
+</div>
+<div class="p-3.5 rounded-xl bg-surface-card shadow-sm flex items-center justify-between">
+<div class="min-w-0">
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Active Pipeline</p>
+<p class="font-headline-sm text-headline-sm text-status-warning mt-0.5">14</p>
+</div>
+<div class="w-9 h-9 rounded-xl bg-status-warning/15 flex items-center justify-center text-status-warning shrink-0">
+<span class="material-symbols-outlined text-[20px]">pending_actions</span>
+</div>
+</div>
+<div class="p-3.5 rounded-xl bg-surface-card shadow-sm flex items-center justify-between">
+<div class="min-w-0">
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Gross Sales (Today)</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">PKR 52,430</p>
+</div>
+<div class="w-9 h-9 rounded-xl bg-secondary-container/60 flex items-center justify-center text-secondary shrink-0">
+<span class="material-symbols-outlined text-[20px]">payments</span>
+</div>
+</div>
+<div class="p-3.5 rounded-xl bg-surface-card shadow-sm flex items-center justify-between">
+<div class="min-w-0">
+<p class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Avg Ticket Size</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">PKR 1,580</p>
+</div>
+<div class="w-9 h-9 rounded-xl bg-tertiary-fixed/60 flex items-center justify-center text-tertiary shrink-0">
+<span class="material-symbols-outlined text-[20px]">analytics</span>
+</div>
+</div>
+</div>
+<!-- Interactive Filtering Row -->
+<div class="p-3 rounded-xl bg-surface-card shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+<!-- Search Input with Localized Hint -->
+<div class="relative flex-1 max-w-lg">
+<span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-text-placeholder text-[18px]">search</span>
+<input class="w-full pl-9 pr-14 py-2 rounded-lg bg-canvas-bg font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder outline-none focus:bg-surface-card shadow-inner" id="orderSearchInput" placeholder="Search by order ID, name or phone (+92...)" type="text"/>
+<span class="absolute right-3 top-1/2 -translate-y-1/2 font-mono-data text-[10px] text-text-muted bg-surface-container px-1.5 py-0.5 rounded">⌘K</span>
+</div>
+<!-- Quick Filter Selectors -->
+<div class="flex flex-wrap items-center gap-2">
+<div class="relative">
+<select class="appearance-none pl-3 pr-8 py-2 rounded-lg bg-canvas-bg text-text-slate font-body-sm text-body-sm hover:bg-surface-container-low outline-none cursor-pointer">
+<option>All Status</option>
+<option>New (3)</option>
+<option>Confirmed (3)</option>
+<option>Preparing (2)</option>
+<option>Ready (2)</option>
+<option>Completed (116)</option>
+</select>
+<span class="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]">arrow_drop_down</span>
+</div>
+<div class="relative">
+<select class="appearance-none pl-3 pr-8 py-2 rounded-lg bg-canvas-bg text-text-slate font-body-sm text-body-sm hover:bg-surface-container-low outline-none cursor-pointer">
+<option>All Channels</option>
+<option>WhatsApp (84)</option>
+<option>Website (28)</option>
+<option>Walk-in (14)</option>
+</select>
+<span class="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]">arrow_drop_down</span>
+</div>
+<div class="relative">
+<select class="appearance-none pl-3 pr-8 py-2 rounded-lg bg-canvas-bg text-text-slate font-body-sm text-body-sm hover:bg-surface-container-low outline-none cursor-pointer">
+<option>All Payment Methods</option>
+<option>Cash on Delivery (COD)</option>
+<option>JazzCash</option>
+<option>EasyPaisa</option>
+<option>Direct Card / POS</option>
+</select>
+<span class="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none text-[16px]">arrow_drop_down</span>
+</div>
+<button class="p-2 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" title="Reset Filters" type="button">
+<span class="material-symbols-outlined text-[18px]">restart_alt</span>
+</button>
+</div>
+</div>
+<!-- Data Table Container -->
+<div class="rounded-xl bg-surface-card shadow-sm overflow-hidden flex flex-col">
+<div class="overflow-x-auto">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-canvas-bg/80 text-text-muted font-label-md text-label-md tracking-wider uppercase select-none">
+<th class="py-3.5 pl-4 pr-2 w-10">
+<input class="rounded accent-status-success cursor-pointer w-4 h-4" id="selectAllCheckbox" type="checkbox"/>
+</th>
+<th class="py-3.5 px-3">Order ID</th>
+<th class="py-3.5 px-3">Customer</th>
+<th class="py-3.5 px-3">Phone</th>
+<th class="py-3.5 px-3">Delivery Area</th>
+<th class="py-3.5 px-3">Channel</th>
+<th class="py-3.5 px-3 text-center">Items</th>
+<th class="py-3.5 px-3 text-right">Total</th>
+<th class="py-3.5 px-3 text-center">Status</th>
+<th class="py-3.5 px-3 text-right">Time</th>
+<th class="py-3.5 pr-4 pl-2 text-right">Actions</th>
+</tr>
+</thead>
+<tbody class="divide-y-0 text-text-dark font-body-sm text-body-sm">
+<!-- Row 1: ORD-1805 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1805
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Arsalan Khan
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 321 2345678
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Qasimabad, Hyd
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">4</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 2,150
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-info/15 text-status-info font-label-sm text-label-sm font-semibold">
+                  New
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                1 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-success hover:bg-primary-fixed/30" title="Quick Accept" type="button">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2: ORD-1804 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1804
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Ali Raza
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 333 9876543
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Latifabad Unit 7
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-secondary-container/60 text-secondary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">language</span> Website
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">2</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 950
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-info/15 text-status-info font-label-sm text-label-sm font-semibold">
+                  New
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                2 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-success hover:bg-primary-fixed/30" title="Quick Accept" type="button">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 3: ORD-1803 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1803
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Saad Mughal
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 300 1234567
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Qasimabad
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">3</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,450
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-info/15 text-status-info font-label-sm text-label-sm font-semibold">
+                  New
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                4 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-success hover:bg-primary-fixed/30" title="Quick Accept" type="button">
+<span class="material-symbols-outlined text-[18px]">check</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 4: ORD-1802 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1802
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Muhammad Bilal
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 312 3456789
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Latifabad Unit 9
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">5</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 2,350
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+                  Confirmed
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                6 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-warning hover:bg-status-warning/15" title="Move to Kitchen" type="button">
+<span class="material-symbols-outlined text-[18px]">skillet</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 5: ORD-1801 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1801
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Fatima Tariq
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 331 2345675
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Latifabad Unit 8
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-secondary-container/60 text-secondary font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">language</span> Website
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">3</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,750
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+                  Confirmed
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                8 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-warning hover:bg-status-warning/15" title="Move to Kitchen" type="button">
+<span class="material-symbols-outlined text-[18px]">skillet</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 6: ORD-1800 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1800
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Usman Shaikh
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 332 8765432
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Latifabad Unit 10
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">2</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,100
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+                  Confirmed
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                10 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-warning hover:bg-status-warning/15" title="Move to Kitchen" type="button">
+<span class="material-symbols-outlined text-[18px]">skillet</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 7: ORD-1799 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1799
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Ali Hassan
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 333 2345671
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Qasimabad
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">4</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,600
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-label-sm text-label-sm font-semibold">
+                  Preparing
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                12 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-info hover:bg-status-info/15" title="Mark Ready" type="button">
+<span class="material-symbols-outlined text-[18px]">room_service</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 8: ORD-1798 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1798
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Ayesha Khan
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 321 8765433
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Latifabad Unit 5
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">3</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,250
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-label-sm text-label-sm font-semibold">
+                  Preparing
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                15 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-info hover:bg-status-info/15" title="Mark Ready" type="button">
+<span class="material-symbols-outlined text-[18px]">room_service</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 9: ORD-1797 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1797
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Noman Ahmed
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 322 7654321
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Autobahn Road
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">5</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 1,350
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary font-label-sm text-label-sm font-semibold">
+                  Ready
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                20 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-success hover:bg-status-success/15" title="Dispatch Driver" type="button">
+<span class="material-symbols-outlined text-[18px]">two_wheeler</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 10: ORD-1796 -->
+<tr class="hover:bg-surface-container-low transition-colors group cursor-pointer">
+<td class="py-3.5 pl-4 pr-2">
+<input class="row-checkbox rounded accent-status-success cursor-pointer w-4 h-4" type="checkbox"/>
+</td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-status-success font-semibold whitespace-nowrap">
+                #ORD-1796
+              </td>
+<td class="py-3.5 px-3 font-body-md-medium text-body-md-medium text-text-dark whitespace-nowrap">
+                Zohaib Ansari
+              </td>
+<td class="py-3.5 px-3 font-mono-data text-mono-data text-text-muted whitespace-nowrap">
+                +92 300 9876541
+              </td>
+<td class="py-3.5 px-3 text-text-slate whitespace-nowrap">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[15px] text-text-placeholder">location_on</span>
+                  Qasimabad
+                </span>
+</td>
+<td class="py-3.5 px-3 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[13px]">chat</span> WhatsApp
+                </span>
+</td>
+<td class="py-3.5 px-3 text-center font-mono-data whitespace-nowrap">
+<span class="px-2 py-0.5 rounded-md bg-canvas-bg text-text-slate">2</span>
+</td>
+<td class="py-3.5 px-3 text-right font-mono-data text-mono-data font-semibold text-text-dark whitespace-nowrap">
+                PKR 950
+              </td>
+<td class="py-3.5 px-3 text-center whitespace-nowrap">
+<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary font-label-sm text-label-sm font-semibold">
+                  Ready
+                </span>
+</td>
+<td class="py-3.5 px-3 text-right text-text-muted font-label-sm text-label-sm whitespace-nowrap">
+                22 min ago
+              </td>
+<td class="py-3.5 pr-4 pl-2 text-right whitespace-nowrap">
+<div class="flex items-center justify-end gap-1 opacity-80 group-hover:opacity-100">
+<button class="p-1 rounded-lg text-text-muted hover:text-status-success hover:bg-status-success/15" title="Dispatch Driver" type="button">
+<span class="material-symbols-outlined text-[18px]">two_wheeler</span>
+</button>
+<button class="p-1 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg" title="Options" type="button">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<!-- Table Footer & Pagination Navigation -->
+<div class="p-3.5 bg-surface-card flex flex-col sm:flex-row items-center justify-between gap-3 select-none">
+<div class="flex items-center gap-2">
+<span class="font-body-sm text-body-sm text-text-muted">
+            Showing <strong class="text-text-dark font-body-md-medium">1</strong> to <strong class="text-text-dark font-body-md-medium">10</strong> of <strong class="text-text-dark font-body-md-medium">126</strong> orders
+          </span>
+<span class="hidden sm:inline-block text-text-placeholder">•</span>
+<span class="hidden sm:inline-flex items-center gap-1 font-label-sm text-label-sm text-text-muted">
+<span class="w-2 h-2 rounded-full bg-status-success"></span> Auto-sync active
+          </span>
+</div>
+<div class="flex items-center gap-1">
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors disabled:opacity-30 disabled:pointer-events-none" disabled="" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_left</span>
+</button>
+<button class="w-8 h-8 rounded-lg bg-status-success text-on-primary font-body-md-medium text-body-md-medium flex items-center justify-center shadow-sm" type="button">
+            1
+          </button>
+<button class="w-8 h-8 rounded-lg text-text-slate hover:bg-canvas-bg font-body-md text-body-md flex items-center justify-center transition-colors" type="button">
+            2
+          </button>
+<button class="w-8 h-8 rounded-lg text-text-slate hover:bg-canvas-bg font-body-md text-body-md flex items-center justify-center transition-colors" type="button">
+            3
+          </button>
+<span class="w-8 h-8 flex items-center justify-center text-text-placeholder font-mono-data text-mono-data">...</span>
+<button class="w-8 h-8 rounded-lg text-text-slate hover:bg-canvas-bg font-body-md text-body-md flex items-center justify-center transition-colors" type="button">
+            13
+          </button>
+<button class="p-1.5 rounded-lg text-text-muted hover:text-text-dark hover:bg-canvas-bg transition-colors" type="button">
+<span class="material-symbols-outlined text-[18px]">chevron_right</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Active Kitchen Status Banner (Bottom Visual Context) -->
+<div class="p-4 rounded-xl bg-surface-card shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-xl bg-status-warning/15 flex items-center justify-center text-status-warning shrink-0">
+<span class="material-symbols-outlined text-[22px]">restaurant</span>
+</div>
+<div>
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Kitchen Peak Load: 4 Orders in Prep Queue</p>
+<p class="font-label-sm text-label-sm text-text-muted">Estimated prep turnaround for Burger House Hyd: 14-18 mins</p>
+</div>
+</div>
+<div class="flex items-center gap-2 self-end sm:self-auto">
+<span class="px-2.5 py-1 rounded-lg bg-canvas-bg text-text-slate font-mono-data text-label-sm">Riders Active: 5/6</span>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-text-dark font-body-md-medium text-body-md-medium transition-colors" type="button">
+          Open Kitchen Display
+        </button>
+</div>
+</div>
+</div>
+</div>
+<script>
+  // Light table interactions for checkbox toggles and search feedback
+  const selectAll = document.getElementById('selectAllCheckbox');
+  const rowCheckboxes = document.querySelectorAll('.row-checkbox');
+
+  if (selectAll && rowCheckboxes.length) {
+    selectAll.addEventListener('change', (e) => {
+      rowCheckboxes.forEach(cb => cb.checked = e.target.checked);
+    });
+  }
+
+  // Keyboard shortcut for Cmd+K search focus
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      const search = document.getElementById('orderSearchInput');
+      if (search) search.focus();
+    }
+  });
+</script></main></div></body></html>

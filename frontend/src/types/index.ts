@@ -1,0 +1,431 @@
+export type BusinessVertical = 
+  | 'restaurant'
+  | 'salon'
+  | 'ecommerce'
+  | 'clinic'
+  | 'agency'
+  | 'other';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: 'owner' | 'manager' | 'operator';
+  avatarUrl?: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  vertical: BusinessVertical;
+  city: string;
+  area: string;
+  address: string;
+  phone: string;
+  whatsappPhone: string;
+  whatsappConnected: boolean;
+  currency: string;
+  timezone: string;
+  prepTimeMinutes?: number;
+  deliveryFee?: number;
+  minOrder?: number;
+}
+
+export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';
+
+export interface OrderItemModifier {
+  name: string;
+  price: number;
+}
+
+export interface OrderItem {
+  id: string;
+  menuItemId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  variant?: string;
+  addOns?: OrderItemModifier[];
+  specialInstructions?: string;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  deliveryAddress: string;
+  area: string;
+  status: OrderStatus;
+  items: OrderItem[];
+  subtotal: number;
+  deliveryFee: number;
+  discount: number;
+  total: number;
+  paymentMethod: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa';
+  paymentStatus: 'pending' | 'paid';
+  createdAt: string;
+  updatedAt: string;
+  notes?: string;
+  source: 'whatsapp' | 'manual';
+}
+
+export interface MenuItemAIDetails {
+  aliases: string[];
+  ingredients: string[];
+  spiceLevel: 'none' | 'mild' | 'medium' | 'hot';
+  dietaryType: 'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other';
+  servingSize: string;
+  prepTimeMinutes: number;
+  variants: { id: string; name: string; price: number }[];
+  addOns: { id: string; name: string; price: number }[];
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  price: number;
+  description: string;
+  imageUrl?: string;
+  isAvailable: boolean;
+  aiDetails?: MenuItemAIDetails;
+}
+
+export interface MenuCategory {
+  id: string;
+  name: string;
+  itemCount: number;
+  sortOrder: number;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  area: string;
+  address: string;
+  totalOrders: number;
+  totalSpent: number;
+  lastOrderDate: string;
+  isVip: boolean;
+  notes?: string;
+  tags: string[];
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  sender: 'customer' | 'ai' | 'operator';
+  senderName?: string;
+  content: string;
+  timestamp: string;
+  status: 'sent' | 'delivered' | 'read';
+}
+
+export interface Conversation {
+  id: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  area: string;
+  unreadCount: number;
+  lastMessage: string;
+  lastMessageTime: string;
+  isAiHandled: boolean;
+  isTakeoverActive: boolean;
+  tags: string[];
+  recentOrderNumber?: string;
+  messages: ChatMessage[];
+}
+
+export interface BroadcastCampaign {
+  id: string;
+  name: string;
+  messageText: string;
+  targetAudience: 'all' | 'active_30d' | 'inactive_60d' | 'vip';
+  recipientCount: number;
+  sentAt: string;
+  status: 'completed' | 'scheduled' | 'draft';
+  deliveredCount: number;
+  readCount: number;
+  deliveryRate: number;
+}
+
+export interface FAQItem {
+  id: string;
+  category: string;
+  question: string;
+  answer: string;
+  isActive: boolean;
+  aiUsageCount: number;
+}
+
+export interface KnowledgeFile {
+  id: string;
+  filename: string;
+  fileSize: number;
+  fileType: string;
+  uploadedAt: string;
+  status: 'ready' | 'processing' | 'failed';
+  tokenCount: number;
+}
+
+export interface BusinessSettings {
+  businessName: string;
+  phone: string;
+  whatsappPhone: string;
+  whatsappConnected: boolean;
+  email: string;
+  address: string;
+  area: string;
+  city: string;
+  description?: string;
+  openingTime: string;
+  closingTime: string;
+  deliveryFee: number;
+  minOrderAmount: number;
+  aiReplyStyle: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
+  aiResponseLength: 'short' | 'balanced';
+  aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean };
+  aiActive: boolean;
+  fallbackMessage: string;
+}
+
+// ==========================================
+// SALON / BARBER VERTICAL TYPES
+// ==========================================
+
+export type SalonBookingStatus = 'confirmed' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
+
+export interface SalonStaff {
+  id: string;
+  name: string;
+  role: string;
+  phone: string;
+  rating: number;
+  isAvailable: boolean;
+}
+
+export interface SalonService {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  durationMinutes: number;
+  description: string;
+  isActive: boolean;
+  staffIds: string[];
+}
+
+export interface SalonBooking {
+  id: string;
+  bookingNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  area: string;
+  serviceId: string;
+  serviceName: string;
+  staffId: string;
+  staffName: string;
+  date: string;
+  time: string;
+  durationMinutes: number;
+  price: number;
+  status: SalonBookingStatus;
+  notes?: string;
+  source: 'whatsapp' | 'manual';
+}
+
+// ==========================================
+// ECOMMERCE VERTICAL TYPES
+// ==========================================
+
+export type EcommerceOrderStatus = 
+  | 'new' 
+  | 'confirmed' 
+  | 'processing' 
+  | 'shipped' 
+  | 'delivered' 
+  | 'cancelled';
+
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+export type PaymentMethod = 'cod' | 'bank_transfer' | 'card' | 'jazzcash' | 'easypaisa';
+
+export type FulfillmentType = 'delivery' | 'digital';
+
+export interface ProductVariant {
+  id: string;
+  name: string; // e.g., "Size", "Color"
+  value: string; // e.g., "M", "L", "Black", "Navy"
+  priceAdjustment?: number; // e.g., +200 or 0
+  sku?: string;
+  isAvailable?: boolean;
+}
+
+export interface ProductAIDetails {
+  aliases?: string[];
+  material?: string;
+  sizes?: string[];
+  colors?: string[];
+  keyFacts?: string[];
+  faqNotes?: string;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  price: number;
+  compareAtPrice?: number;
+  sku?: string;
+  stock?: number;
+  imageUrl?: string;
+  isActive: boolean;
+  variants?: ProductVariant[];
+  aiDetails?: ProductAIDetails;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EcommerceOrderItem {
+  id: string;
+  productId: string;
+  name: string;
+  price: number;
+  quantity: number;
+  variant?: string; // e.g., "Size: L, Color: Black"
+  sku?: string;
+  imageUrl?: string;
+}
+
+export interface EcommerceOrder {
+  id: string;
+  orderNumber: string; // e.g., "#ORD-EC-1042"
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  deliveryAddress: string;
+  area: string;
+  city: string;
+  status: EcommerceOrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  fulfillmentType: FulfillmentType;
+  items: EcommerceOrderItem[];
+  subtotal: number;
+  deliveryFee: number;
+  discount: number;
+  total: number;
+  notes?: string;
+  trackingNumber?: string;
+  createdAt: string;
+  updatedAt: string;
+  source: 'whatsapp' | 'web' | 'manual';
+}
+
+// ==========================================
+// CLINIC VERTICAL TYPES
+// ==========================================
+
+export type ClinicAppointmentStatus =
+  | 'pending'
+  | 'confirmed'
+  | 'checked_in'
+  | 'completed'
+  | 'cancelled';
+
+export interface ClinicStaff {
+  id: string;
+  name: string;
+  role: string; // e.g., "Lead Dental Surgeon", "Consultant Orthodontist"
+  phone: string;
+  rating?: number;
+  isAvailable: boolean;
+}
+
+export interface ClinicService {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  durationMinutes: number;
+  description: string;
+  isActive: boolean;
+  staffIds: string[];
+}
+
+export interface ClinicAppointment {
+  id: string;
+  appointmentNumber: string; // e.g. "APT-301"
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  area: string;
+  serviceId: string;
+  serviceName: string;
+  staffId: string;
+  staffName: string;
+  date: string; // YYYY-MM-DD
+  time: string; // e.g. "04:30 PM"
+  durationMinutes: number;
+  price: number;
+  status: ClinicAppointmentStatus;
+  notes?: string;
+  source: 'whatsapp' | 'manual';
+}
+
+// ----------------------------------------------------
+// Shared Inquiries & Service Domain Types (Agency & Other)
+// ----------------------------------------------------
+export type InquiryStatus =
+  | 'new'
+  | 'contacted'
+  | 'qualified'
+  | 'closed'
+  | 'lost';
+
+export interface InquiryServiceRef {
+  id: string;
+  name: string;
+}
+
+export interface Inquiry {
+  id: string;
+  inquiryNumber: string; // e.g. "INQ-201" or "INQ-OT-1"
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string;
+  serviceId: string;
+  serviceName: string;
+  messageSummary: string; // Customer requirement summary
+  source: 'whatsapp' | 'manual';
+  status: InquiryStatus;
+  lastContactDate: string; // e.g. "12 min ago" or "2026-03-08"
+  createdAt: string;
+  notes?: string;
+}
+
+export interface AgencyService {
+  id: string;
+  name: string;
+  description: string;
+  startingPrice: number;
+  turnaroundTime?: string; // e.g. "2-3 weeks"
+  faqNotes?: string;
+  isActive: boolean;
+}
+
+// Backward-compatibility aliases for shared inquiry domain
+export type AgencyInquiryStatus = InquiryStatus;
+export type AgencyInquiry = Inquiry;
+

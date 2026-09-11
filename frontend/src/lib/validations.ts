@@ -1,0 +1,64 @@
+import { z } from 'zod';
+
+export const loginSchema = z.object({
+  email: z.string().email('Please enter a valid business email'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  rememberMe: z.boolean().default(false),
+});
+
+export type LoginFormData = z.infer<typeof loginSchema>;
+
+export const signupSchema = z.object({
+  name: z.string().min(2, 'Name must be at least 2 characters'),
+  email: z.string().email('Please enter a valid email address'),
+  phone: z.string().min(10, 'Please enter a valid 10-11 digit phone number'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  agreeTerms: z.literal(true, {
+    errorMap: () => ({ message: 'You must agree to the Terms of Service' }),
+  }),
+});
+
+export type SignupFormData = z.infer<typeof signupSchema>;
+
+export const menuItemSchema = z.object({
+  name: z.string().min(2, 'Item name must be at least 2 characters'),
+  categoryId: z.string().min(1, 'Please select a category'),
+  price: z.number({ invalid_type_error: 'Price must be a number' }).positive('Price must be greater than 0'),
+  description: z.string().optional().default(''),
+  imageUrl: z.string().optional().default(''),
+  isAvailable: z.boolean().default(true),
+  aiDetails: z.object({
+    aliases: z.array(z.string()).default([]),
+    ingredients: z.array(z.string()).default([]),
+    spiceLevel: z.enum(['none', 'mild', 'medium', 'hot']).default('mild'),
+    dietaryType: z.enum(['halal', 'vegetarian', 'non_vegetarian', 'vegan', 'other']).default('halal'),
+    servingSize: z.string().default('1 Person'),
+    prepTimeMinutes: z.number().nonnegative().default(15),
+    variants: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string().min(1, 'Variant name required'),
+        price: z.number().nonnegative(),
+      })
+    ).default([]),
+    addOns: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string().min(1, 'Add-on name required'),
+        price: z.number().nonnegative(),
+      })
+    ).default([]),
+  }).optional(),
+});
+
+export type MenuItemFormData = z.infer<typeof menuItemSchema>;
+
+export const quickOrderSchema = z.object({
+  customerName: z.string().min(2, 'Customer name must be at least 2 characters'),
+  customerPhone: z.string().min(10, 'Valid phone number required'),
+  area: z.string().min(2, 'Delivery area is required'),
+  deliveryAddress: z.string().min(3, 'Address is required'),
+  notes: z.string().optional(),
+});
+
+export type QuickOrderFormData = z.infer<typeof quickOrderSchema>;

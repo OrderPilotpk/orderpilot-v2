@@ -1,0 +1,212 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>OrderPilot - Onboarding: Business Information</title>
+<!-- Google Font: Inter -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<!-- Tailwind CSS v3 with Forms Plugin -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script data-purpose="tailwind-config">
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              green: '#16A34A',
+              navy: '#081D2A',
+              bg: '#F8FAF9',
+              border: '#E5E7EB',
+              text: '#667085',
+              muted: '#98A2B3',
+            }
+          },
+          boxShadow: {
+            'subtle': '0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05)',
+            'card': '0 4px 6px -1px rgba(0, 0, 0, 0.04), 0 2px 4px -2px rgba(0, 0, 0, 0.03)',
+          }
+        }
+      }
+    }
+  </script>
+<!-- Custom Styles for Form Elements and Radii -->
+<style data-purpose="custom-styling">
+    body {
+      background-color: #F8FAF9;
+      color: #081D2A;
+    }
+    .rounded-card {
+      border-radius: 12px;
+    }
+    .rounded-input {
+      border-radius: 9px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans bg-brand-bg antialiased text-slate-800 selection:bg-green-100 selection:text-green-800">
+<!-- BEGIN: MainHeader -->
+<header class="w-full pt-8 pb-4 flex justify-center items-center">
+<!-- Brand Logo Centered -->
+<a aria-label="OrderPilot Home" class="inline-block transition-transform hover:opacity-95" href="#">
+<img alt="orderpilot.pk - Smart Orders. Simplified." class="h-11 md:h-12 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB9ZlnEa8f_4D_teGWoazFlpTzWrgQGwnyGPgVPDK01EVLp5O50Jf06INSHa4pPcE9vBYHQVNSFyd4ssp1BGcKjilDQdu_mOjXdSS-z9KRVIr1hgVTLgxKZIy_8HL56s1PNdulfzbQlUuQd878XL3Akb8q8IzaEmDuXxMRzz1obexymBbNR4z2kpdY2W6JHNMj6Pozxl1yxFAwzug7PMpW5A2NRHXdR-yT2hfuom8fMDK4efwB4jxP7">
+</a>
+</header>
+<!-- END: MainHeader -->
+<!-- BEGIN: MainContent -->
+<main class="flex-1 flex flex-col items-center justify-start px-4 pb-14 pt-2">
+<!-- Step Indicator Container -->
+<nav aria-label="Onboarding Progress" class="flex items-center justify-center gap-2 mb-6">
+<!-- Step 1 (Completed) -->
+<span class="w-2.5 h-2.5 rounded-full bg-brand-green" title="Step 1: Business Type"></span>
+<!-- Step 2 (Active) -->
+<span class="w-6 h-2.5 rounded-full bg-brand-green transition-all" title="Step 2: Business Information (Active)"></span>
+<!-- Step 3 (Pending) -->
+<span class="w-2.5 h-2.5 rounded-full bg-slate-300" title="Step 3: Setup Preview"></span>
+<!-- Step 4 (Pending) -->
+<span class="w-2.5 h-2.5 rounded-full bg-slate-300" title="Step 4: Operational Settings"></span>
+<!-- Step 5 (Pending) -->
+<span class="w-2.5 h-2.5 rounded-full bg-slate-300" title="Step 5: Completion"></span>
+</nav>
+<!-- Main Card Container -->
+<section class="w-full max-w-xl bg-white border border-brand-border rounded-card shadow-card p-6 md:p-8" data-purpose="onboarding-form-card">
+<!-- Card Header -->
+<div class="mb-7">
+<h1 class="text-2xl font-bold tracking-tight text-brand-navy">Business Information</h1>
+<p class="text-sm text-brand-text mt-1">Tell us about your business in Pakistan. We'll set up your WhatsApp AI assistant with this data.</p>
+</div>
+<!-- Business Information Form -->
+<form action="#" class="space-y-5" method="POST" onsubmit="event.preventDefault();">
+<!-- Field: Business Name -->
+<div data-purpose="form-group-name">
+<label class="block text-xs font-semibold text-brand-navy mb-1.5 uppercase tracking-wide" for="business-name">
+            Business Name <span class="text-red-500">*</span>
+</label>
+<input class="w-full rounded-input border-brand-border px-3.5 py-2.5 text-sm text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green shadow-subtle transition-colors" id="business-name" name="business_name" placeholder="e.g. Urban Bites Hyderabad" required="" type="text" value="Urban Bites Hyderabad">
+</div>
+<!-- Field: WhatsApp Number -->
+<div data-purpose="form-group-whatsapp">
+<div class="flex items-center justify-between mb-1.5">
+<label class="block text-xs font-semibold text-brand-navy uppercase tracking-wide" for="whatsapp-number">
+              Business WhatsApp Number <span class="text-red-500">*</span>
+</label>
+<span class="text-[11px] font-medium text-brand-green flex items-center gap-1 bg-green-50 px-2 py-0.5 rounded-full border border-green-200">
+<span class="w-1.5 h-1.5 rounded-full bg-brand-green"></span> WhatsApp First
+            </span>
+</div>
+<div class="relative flex rounded-input shadow-subtle">
+<!-- Pakistan Country Prefix & Flag -->
+<div class="inline-flex items-center gap-1.5 px-3 rounded-l-input border border-r-0 border-brand-border bg-slate-50 text-slate-700 text-xs font-medium select-none">
+<!-- Pakistan Flag SVG Icon -->
+<svg class="w-4 h-3 rounded-sm shadow-xs flex-shrink-0" viewBox="0 0 640 480">
+<rect fill="#01411C" height="480" width="640"></rect>
+<rect fill="#FFFFFF" height="480" width="160"></rect>
+<circle cx="432" cy="240" fill="#FFFFFF" r="120"></circle>
+<circle cx="456" cy="222" fill="#01411C" r="110"></circle>
+<polygon fill="#FFFFFF" points="460,165 470,195 500,195 476,214 485,244 460,226 435,244 444,214 420,195 450,195"></polygon>
+</svg>
+<span>+92</span>
+</div>
+<input class="block w-full min-w-0 flex-1 rounded-r-input border-brand-border px-3.5 py-2.5 text-sm text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green" id="whatsapp-number" name="whatsapp_number" placeholder="3XX XXXXXXX" required="" type="tel" value="312 3456789">
+</div>
+<p class="text-[11px] text-brand-muted mt-1">This number will be connected to your AI assistant for customer orders and inquiries.</p>
+</div>
+<!-- Field: Business Email -->
+<div data-purpose="form-group-email">
+<label class="block text-xs font-semibold text-brand-navy mb-1.5 uppercase tracking-wide" for="business-email">
+            Business Email
+          </label>
+<input class="w-full rounded-input border-brand-border px-3.5 py-2.5 text-sm text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green shadow-subtle transition-colors" id="business-email" name="business_email" placeholder="hello@yourbusiness.pk" type="email" value="hello@urbanbites.pk">
+</div>
+<!-- Field: Business Address -->
+<div data-purpose="form-group-address">
+<label class="block text-xs font-semibold text-brand-navy mb-1.5 uppercase tracking-wide" for="business-address">
+            Business Address <span class="text-red-500">*</span>
+</label>
+<input class="w-full rounded-input border-brand-border px-3.5 py-2.5 text-sm text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green shadow-subtle transition-colors" id="business-address" name="business_address" placeholder="Shop / Unit #, Area, City" required="" type="text" value="House # 12, Latifabad Unit 7, Hyderabad, Sindh, Pakistan">
+</div>
+<!-- Operating Hours & Open Days Grid -->
+<div class="pt-1 border-t border-slate-100" data-purpose="operating-schedule-section">
+<label class="block text-xs font-semibold text-brand-navy mb-2 uppercase tracking-wide">
+            Operating Hours &amp; Days
+          </label>
+<!-- Opening and Closing Hours -->
+<div class="grid grid-cols-2 gap-3 mb-3">
+<div>
+<span class="block text-[11px] font-medium text-brand-text mb-1">Opening Time</span>
+<input class="w-full rounded-input border-brand-border px-3 py-2 text-xs text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green" name="opening_time" type="text" value="12:00 PM">
+</div>
+<div>
+<span class="block text-[11px] font-medium text-brand-text mb-1">Closing Time</span>
+<input class="w-full rounded-input border-brand-border px-3 py-2 text-xs text-brand-navy placeholder:text-brand-muted focus:border-brand-green focus:ring-1 focus:ring-brand-green" name="closing_time" type="text" value="12:00 AM Midnight">
+</div>
+</div>
+<!-- Open Days Toggle Selector -->
+<div class="space-y-1">
+<span class="block text-[11px] font-medium text-brand-text">Active Days</span>
+<div aria-label="Select Operating Days" class="flex flex-wrap gap-1.5" role="group">
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Mon</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Tue</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Wed</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Thu</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Fri</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Sat</button>
+<button class="px-2.5 py-1 text-xs font-semibold rounded-md bg-green-50 text-brand-green border border-green-200 hover:bg-green-100" type="button">Sun</button>
+</div>
+</div>
+</div>
+<!-- Localization Dropdowns: Timezone & Currency -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 border-t border-slate-100" data-purpose="localization-settings">
+<!-- Timezone Selection -->
+<div>
+<label class="block text-xs font-semibold text-brand-navy mb-1.5 uppercase tracking-wide" for="timezone-select">
+              Timezone
+            </label>
+<div class="relative">
+<select class="w-full rounded-input border-brand-border px-3.5 py-2.5 text-xs text-brand-navy focus:border-brand-green focus:ring-1 focus:ring-brand-green bg-white shadow-subtle cursor-pointer pr-8" id="timezone-select" name="timezone">
+<option selected="" value="Asia/Karachi">(GMT+05:00) Asia/Karachi</option>
+<option value="Asia/Dubai">(GMT+04:00) Asia/Dubai</option>
+</select>
+</div>
+</div>
+<!-- Currency Selection -->
+<div>
+<label class="block text-xs font-semibold text-brand-navy mb-1.5 uppercase tracking-wide" for="currency-select">
+              Currency
+            </label>
+<div class="relative">
+<select class="w-full rounded-input border-brand-border px-3.5 py-2.5 text-xs text-brand-navy focus:border-brand-green focus:ring-1 focus:ring-brand-green bg-white shadow-subtle cursor-pointer pr-8 font-medium" id="currency-select" name="currency">
+<option selected="" value="PKR">PKR - Pakistani Rupee (Rs)</option>
+</select>
+</div>
+</div>
+</div>
+<!-- Actions: Continue and Back Buttons -->
+<div class="pt-5 space-y-3" data-purpose="form-actions">
+<!-- Primary Continue Button -->
+<button class="w-full rounded-input bg-brand-navy hover:bg-[#06141D] text-white text-sm font-semibold py-3 px-4 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-brand-navy focus:ring-offset-2 flex items-center justify-center gap-2" type="submit">
+<span>Continue</span>
+<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M14 5l7 7m0 0l-7 7m7-7H3" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+</svg>
+</button>
+<!-- Back Button -->
+<div class="text-center">
+<button class="text-xs font-medium text-brand-text hover:text-brand-navy transition-colors inline-flex items-center gap-1.5 py-1 px-3" type="button">
+<span>← Back</span>
+</button>
+</div>
+</div>
+</form>
+</section>
+</main>
+<!-- END: MainContent -->
+<!-- BEGIN: SimpleFooter -->
+<footer class="w-full py-4 text-center border-t border-slate-200/60 bg-transparent text-[12px] text-brand-muted">
+<p>© 2026 OrderPilot.pk — Multipurpose WhatsApp AI Business Platform. Hyderabad, Sindh, Pakistan.</p>
+</footer>
+<!-- END: SimpleFooter -->
+</body></html>

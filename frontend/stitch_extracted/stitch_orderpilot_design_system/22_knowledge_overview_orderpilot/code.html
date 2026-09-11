@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full">
+<!-- Active Sidebar Nav Sync via Client JS (Target Knowledge Item) -->
+<script>
+    (function syncKnowledgeNav() {
+      const targetPath = 'knowledge';
+      const navLinks = document.querySelectorAll('aside nav a');
+      navLinks.forEach(link => {
+        if (link.getAttribute('data-path') === targetPath) {
+          link.className = "flex items-center justify-between px-gutter-sm py-2 rounded-xl bg-primary-container text-on-primary-container font-semibold transition-colors group shadow-sm";
+          const icon = link.querySelector('.material-symbols-outlined');
+          if (icon) {
+            icon.className = "material-symbols-outlined text-[20px] text-on-primary-container";
+            icon.style.fontVariationSettings = "'FILL' 1";
+          }
+        }
+      });
+    })();
+  </script>
+<!-- Main Canvas Container -->
+<div class="px-gutter-md md:px-gutter-lg py-6 max-w-7xl mx-auto w-full space-y-6">
+<!-- Top Breadcrumb & Page Title Bar -->
+<div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+<div class="space-y-1.5">
+<div class="flex items-center gap-2 font-label-md text-label-md text-text-muted">
+<span>AI Engine</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span>Knowledge Base</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span class="text-text-dark font-body-md-medium">Overview</span>
+</div>
+<div class="flex items-center gap-3">
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Knowledge Base</h1>
+<span class="px-2.5 py-0.5 rounded-full bg-primary-fixed/60 text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold inline-flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse"></span>
+            Live on WhatsApp
+          </span>
+</div>
+<p class="font-body-md text-body-md text-text-muted max-w-3xl">
+          Teach OrderPilot what it should know about your business. OrderPilot AI uses this information to answer customer inquiries on WhatsApp accurately with zero hallucinations.
+        </p>
+</div>
+<!-- Action CTAs -->
+<div class="flex items-center gap-2.5 shrink-0 self-start lg:self-center">
+<button class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface-card text-text-dark font-body-md-medium text-body-md-medium shadow-sm hover:bg-canvas-bg transition-colors" type="button">
+<span class="material-symbols-outlined text-status-info text-[18px]">auto_awesome</span>
+<span>Test AI Responses</span>
+</button>
+<div class="relative inline-flex" id="addSourceDropdownContainer">
+<button class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-status-success text-surface-card font-body-md-medium text-body-md-medium shadow-sm hover:bg-primary-container transition-all" id="addSourceBtn" type="button">
+<span class="material-symbols-outlined text-[20px]">add</span>
+<span>Add Knowledge Source</span>
+<span class="material-symbols-outlined text-[18px]">expand_more</span>
+</button>
+<!-- Contextual Dropdown Menu -->
+<div class="hidden absolute right-0 top-full mt-2 w-56 rounded-xl bg-surface-card shadow-xl p-1.5 z-30 space-y-0.5" id="addSourceMenu">
+<button class="w-full flex items-center gap-2.5 px-3 py-2 text-left rounded-xl hover:bg-canvas-bg transition-colors font-body-sm text-body-sm text-text-dark" type="button">
+<span class="material-symbols-outlined text-status-success text-[18px]">upload_file</span>
+<span>Upload Document (PDF/DOC)</span>
+</button>
+<button class="w-full flex items-center gap-2.5 px-3 py-2 text-left rounded-xl hover:bg-canvas-bg transition-colors font-body-sm text-body-sm text-text-dark" type="button">
+<span class="material-symbols-outlined text-status-info text-[18px]">quiz</span>
+<span>Add Quick FAQ Pair</span>
+</button>
+<button class="w-full flex items-center gap-2.5 px-3 py-2 text-left rounded-xl hover:bg-canvas-bg transition-colors font-body-sm text-body-sm text-text-dark" type="button">
+<span class="material-symbols-outlined text-status-warning text-[18px]">language</span>
+<span>Connect Website Link</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Knowledge Health & Status Banner -->
+<div class="bg-surface-card rounded-xl p-5 md:p-6 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-6">
+<!-- Left: Optimization Gauge & Status -->
+<div class="flex items-center gap-4">
+<div class="relative w-16 h-16 shrink-0 flex items-center justify-center">
+<!-- Circular Progress SVG -->
+<svg class="w-16 h-16 transform -rotate-90" viewbox="0 0 36 36">
+<path class="text-surface-container" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3.5"></path>
+<path class="text-status-success stroke-current" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke-dasharray="96, 100" stroke-linecap="round" stroke-width="3.5"></path>
+</svg>
+<div class="absolute inset-0 flex flex-col items-center justify-center">
+<span class="font-headline-sm text-headline-sm text-text-dark font-bold leading-none">96%</span>
+<span class="font-label-sm text-label-sm text-text-muted text-[9px] uppercase tracking-tighter">Score</span>
+</div>
+</div>
+<div class="space-y-1 min-w-0">
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-text-dark">AI Readiness: Highly Optimized</h2>
+<span class="px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">Active</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted">
+            All primary menu items, Latifabad delivery rules, and operating hours are indexed. Ready to automatically answer WhatsApp chats.
+          </p>
+</div>
+</div>
+<!-- Right: Summary Metrics Grid -->
+<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 xl:gap-4 shrink-0">
+<div class="p-3 bg-canvas-bg rounded-xl">
+<p class="font-label-sm text-label-sm text-text-muted">Sources Connected</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">5 Sources</p>
+<span class="font-label-sm text-label-sm text-status-success inline-flex items-center gap-0.5 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">check_circle</span>
+            100% Synced
+          </span>
+</div>
+<div class="p-3 bg-canvas-bg rounded-xl">
+<p class="font-label-sm text-label-sm text-text-muted">Active FAQs</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">28 Answers</p>
+<span class="font-label-sm text-label-sm text-text-muted inline-flex items-center gap-0.5 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">chat_bubble_outline</span>
+            High usage
+          </span>
+</div>
+<div class="p-3 bg-canvas-bg rounded-xl">
+<p class="font-label-sm text-label-sm text-text-muted">Synced Documents</p>
+<p class="font-headline-sm text-headline-sm text-text-dark mt-0.5">4 Files</p>
+<span class="font-label-sm text-label-sm text-text-muted inline-flex items-center gap-0.5 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">attach_file</span>
+            1.8 MB total
+          </span>
+</div>
+<div class="p-3 bg-canvas-bg rounded-xl">
+<p class="font-label-sm text-label-sm text-text-muted">Last Cloud Sync</p>
+<p class="font-mono-data text-mono-data text-text-dark mt-0.5">11:20 AM</p>
+<span class="font-label-sm text-label-sm text-status-success inline-flex items-center gap-0.5 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">sync</span>
+            Up to date
+          </span>
+</div>
+</div>
+</div>
+<!-- Official WhatsApp Guardrail Callout Banner -->
+<div class="px-4 py-3 bg-primary-fixed/20 rounded-xl flex items-center justify-between gap-3">
+<div class="flex items-center gap-2.5 min-w-0">
+<span class="material-symbols-outlined text-primary text-[20px] shrink-0">verified_user</span>
+<p class="font-body-sm text-body-sm text-on-primary-fixed-variant truncate">
+<span class="font-body-md-medium text-body-md-medium">Zero-Hallucination Guardrails:</span> OrderPilot answers customer questions strictly using your verified business data below. Any unknown inquiries are routed straight to Ali Raza.
+        </p>
+</div>
+<span class="font-label-sm text-label-sm text-on-primary-fixed-variant whitespace-nowrap bg-surface-card/70 px-2 py-0.5 rounded-full font-semibold">
+        WhatsApp Cloud API Linked
+      </span>
+</div>
+<!-- Knowledge Modules Grid (6 Core Cards) -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+<!-- Card 1: Business Information -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-status-success/15 flex items-center justify-center text-status-success group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">store</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+              7/7 Fields Complete
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Business Information</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Core details including operating hours, Latifabad delivery areas, minimum orders, and payment terms.
+            </p>
+</div>
+<!-- Snippet Box -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-1.5 font-body-sm text-body-sm">
+<div class="flex items-center gap-2 text-text-dark">
+<span class="material-symbols-outlined text-[16px] text-text-muted">schedule</span>
+<span class="font-body-md-medium text-body-md-medium truncate">12:00 PM – 02:00 AM Daily</span>
+</div>
+<div class="flex items-center gap-2 text-text-muted">
+<span class="material-symbols-outlined text-[16px] text-text-muted">local_shipping</span>
+<span class="truncate">Latifabad Units 1–12 &amp; Qasimabad</span>
+</div>
+<div class="flex items-center gap-2 text-text-muted">
+<span class="material-symbols-outlined text-[16px] text-text-muted">payments</span>
+<span class="truncate">COD • JazzCash • Raast Pay</span>
+</div>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">Updated yesterday</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>Edit Information</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Card 2: Files & Documents -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-status-info/15 flex items-center justify-center text-status-info group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">description</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-info/15 text-status-info font-label-sm text-label-sm font-semibold">
+              4 Files Synced
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Files &amp; Documents</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Upload PDFs, menus, catering sheets, or guidelines for OrderPilot to reference during chats.
+            </p>
+</div>
+<!-- Snippet List -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-1.5 font-body-sm text-body-sm">
+<div class="flex items-center justify-between text-text-dark">
+<span class="truncate flex items-center gap-1.5 font-mono-data text-mono-data">
+<span class="material-symbols-outlined text-[16px] text-error">picture_as_pdf</span>
+                menu-summer-2025.pdf
+              </span>
+<span class="font-label-sm text-label-sm text-status-success font-medium">Ready</span>
+</div>
+<div class="flex items-center justify-between text-text-dark">
+<span class="truncate flex items-center gap-1.5 font-mono-data text-mono-data">
+<span class="material-symbols-outlined text-[16px] text-error">picture_as_pdf</span>
+                delivery_zones_hyd.pdf
+              </span>
+<span class="font-label-sm text-label-sm text-status-success font-medium">Ready</span>
+</div>
+<div class="flex items-center justify-between text-text-muted">
+<span class="truncate flex items-center gap-1.5 font-mono-data text-mono-data">
+<span class="material-symbols-outlined text-[16px] text-status-info">article</span>
+                catering_packages.docx
+              </span>
+<span class="font-label-sm text-label-sm text-text-muted font-medium">+1 more</span>
+</div>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">1.8 MB storage used</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>Manage Files (4)</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Card 3: Website & Online Links -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-tertiary-fixed/60 flex items-center justify-center text-tertiary group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">language</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold inline-flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success"></span>
+              Live &amp; Synced
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Website &amp; Online Links</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Sync your official digital ordering page or Instagram menu link to automatically ingest price updates.
+            </p>
+</div>
+<!-- Snippet Box -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-2 font-body-sm text-body-sm">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-status-success">link</span>
+<a class="font-body-md-medium text-body-md-medium text-status-success hover:underline truncate" href="#">
+                orderpilot.pk/burgerhousehyd
+              </a>
+</div>
+<div class="flex items-center justify-between font-label-sm text-label-sm text-text-muted">
+<span>Last crawl: 2 hours ago</span>
+<span class="text-status-success">Auto-refreshes daily</span>
+</div>
+<div class="flex items-center gap-2 pt-1">
+<span class="px-2 py-0.5 rounded bg-surface-card font-label-sm text-label-sm text-text-muted">Instagram linked</span>
+<span class="px-2 py-0.5 rounded bg-surface-card font-label-sm text-label-sm text-text-muted">Facebook linked</span>
+</div>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">SSL Secure</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>Manage Links</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Card 4: Products & Menu Catalog -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-status-warning/15 flex items-center justify-center text-status-warning group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">restaurant</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-primary-fixed/50 text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold">
+              24 Menu Items
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Products &amp; Menu Catalog</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Direct sync with your restaurant catalog, pricing in PKR, combo variants, and Roman Urdu aliases.
+            </p>
+</div>
+<!-- Snippet Box -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-2 font-body-sm text-body-sm">
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Zinger Supreme Meal</span>
+<span class="font-mono-data text-mono-data text-text-dark">PKR 650</span>
+</div>
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Beef Smoky Double Smash</span>
+<span class="font-mono-data text-mono-data text-text-dark">PKR 890</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted truncate">
+              Includes pizza fries, karahi wings, and shake add-ons.
+            </p>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">Synced with Menu tab</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>View Items (24)</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Card 5: Frequently Asked Questions (FAQs) -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">live_help</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+              28 FAQs Active
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Frequently Asked Questions</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Common customer questions with exact answers to ensure instant, confident responses on WhatsApp.
+            </p>
+</div>
+<!-- Snippet Box -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-2 font-body-sm text-body-sm">
+<div class="text-text-dark truncate">
+<span class="font-body-md-medium text-body-md-medium">Q:</span> Latifabad Unit 7 delivery charges?
+            </div>
+<div class="text-text-muted text-body-sm font-body-sm truncate pl-4">
+              “Delivery is free on orders above PKR 1,500, else PKR 120.”
+            </div>
+<div class="text-text-dark truncate">
+<span class="font-body-md-medium text-body-md-medium">Q:</span> Family hall seating available?
+            </div>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">98% hit rate</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>Manage FAQs (28)</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Card 6: Additional AI Instructions -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow group">
+<div class="space-y-3.5">
+<div class="flex items-start justify-between">
+<div class="w-10 h-10 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant group-hover:scale-105 transition-transform">
+<span class="material-symbols-outlined text-[22px]">tune</span>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+              Configured
+            </span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Additional AI Instructions</h3>
+<p class="font-body-sm text-body-sm text-text-muted mt-1">
+              Custom rules for tone of voice, Roman Urdu formatting, greeting styles, and escalation thresholds.
+            </p>
+</div>
+<!-- Snippet Box -->
+<div class="p-3 bg-canvas-bg rounded-xl space-y-1.5 font-body-sm text-body-sm">
+<div class="flex items-center justify-between text-text-dark">
+<span class="text-text-muted">Tone:</span>
+<span class="font-body-md-medium text-body-md-medium">Warm, Crisp &amp; Hospitable</span>
+</div>
+<div class="flex items-center justify-between text-text-dark">
+<span class="text-text-muted">Language:</span>
+<span class="font-body-md-medium text-body-md-medium">Roman Urdu &amp; English bilingual</span>
+</div>
+<div class="flex items-center justify-between text-text-dark">
+<span class="text-text-muted">Escalation:</span>
+<span class="font-body-md-medium text-body-md-medium">Notify Ali Raza on disputes</span>
+</div>
+</div>
+</div>
+<div class="mt-4 pt-3 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">Strict Guardrails Active</span>
+<button class="inline-flex items-center gap-1 font-body-md-medium text-body-md-medium text-status-success hover:text-primary transition-colors" type="button">
+<span>Edit Instructions</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Interactive AI Response Quick Tester Sandbox Modal/Panel (Collapsible) -->
+<div class="bg-surface-card rounded-xl p-5 shadow-sm space-y-4" id="quickTesterCard">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-3">
+<div class="w-8 h-8 rounded-full bg-status-info/15 flex items-center justify-center text-status-info">
+<span class="material-symbols-outlined text-[18px]">psychology</span>
+</div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Quick Test: Verify Knowledge Coverage</h3>
+<p class="font-body-sm text-body-sm text-text-muted">Type any customer question to see how OrderPilot replies in real-time before sending to WhatsApp.</p>
+</div>
+</div>
+<button class="text-text-muted hover:text-text-dark p-1 rounded-xl hover:bg-canvas-bg transition-colors" id="closeTesterBtn" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+<div class="lg:col-span-6 space-y-2">
+<label class="font-label-md text-label-md text-text-slate block">Simulate Customer WhatsApp Message</label>
+<div class="relative">
+<input class="w-full px-3.5 py-2.5 rounded-xl bg-canvas-bg text-text-dark font-body-sm text-body-sm outline-none shadow-sm focus:ring-2 focus:ring-status-success/20 transition-all" id="testQueryInput" type="text" value="Kya Latifabad Unit 7 mein delivery available hai aur charges kitnay hain?"/>
+<button class="absolute right-2 top-2 px-3 py-1 bg-status-success text-surface-card rounded-xl font-label-md text-label-md hover:bg-primary-container transition-colors" id="runTestBtn" type="button">
+              Test
+            </button>
+</div>
+<div class="flex flex-wrap gap-1.5 pt-1">
+<span class="font-label-sm text-label-sm text-text-muted self-center">Try prompt:</span>
+<button class="preset-btn px-2 py-0.5 rounded bg-canvas-bg font-label-sm text-label-sm text-text-slate hover:bg-surface-container transition-colors" data-prompt="Burger House ki timing kya hai?" type="button">
+              “Burger House ki timing kya hai?”
+            </button>
+<button class="preset-btn px-2 py-0.5 rounded bg-canvas-bg font-label-sm text-label-sm text-text-slate hover:bg-surface-container transition-colors" data-prompt="Kya card payment accept hoti hai?" type="button">
+              “Kya card payment accept hoti hai?”
+            </button>
+</div>
+</div>
+<div class="lg:col-span-6 bg-canvas-bg rounded-xl p-3.5 space-y-2">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-status-success font-semibold flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+              Verified Output (Source: Latifabad Delivery Matrix &amp; Business Info)
+            </span>
+<span class="font-mono-data text-mono-data text-text-muted text-[11px]">Latency: 180ms</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-dark bg-surface-card p-3 rounded-xl shadow-sm leading-relaxed" id="testResponseOutput">
+            Ji bilkul! Latifabad Unit 7 mein humari delivery 12:00 PM se 2:00 AM tak active hoti hai. Agar aapka order PKR 1,500 ya us say zyada ka ho toh delivery bilkul FREE hai, warna normal delivery charges sirf PKR 120 hain. Kya aap menu check karna chahengay? 🍔
+          </p>
+</div>
+</div>
+</div>
+<!-- Need Help Banner (Matching Mockup Panel 3 / Image 30) -->
+<div class="bg-surface-card rounded-xl p-6 shadow-sm flex flex-col md:flex-row items-center justify-between gap-6 relative overflow-hidden">
+<!-- Background subtle decorative tone -->
+<div class="absolute -right-10 -bottom-10 w-48 h-48 bg-primary-fixed/20 rounded-full blur-2xl pointer-events-none"></div>
+<div class="space-y-2 max-w-2xl relative z-10">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-status-warning text-[22px]">lightbulb</span>
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Need help setting up your restaurant knowledge base?</h3>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted">
+          A complete knowledge base helps OrderPilot provide accurate and helpful responses to your customers without any hallucinations. Download our pre-made Pakistani restaurant FAQ template or schedule a 10-minute setup review with an OrderPilot onboarding specialist.
+        </p>
+<div class="pt-2 flex flex-wrap items-center gap-3">
+<button class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-canvas-bg font-body-md-medium text-body-md-medium text-text-dark hover:bg-surface-container transition-colors shadow-sm" type="button">
+<span class="material-symbols-outlined text-status-success text-[18px]">download</span>
+<span>Download FAQ Template (.xlsx)</span>
+</button>
+<a class="inline-flex items-center gap-1.5 font-body-md-medium text-body-md-medium text-status-success hover:underline" href="#">
+<span>Learn Best Practices</span>
+<span class="material-symbols-outlined text-[16px]">open_in_new</span>
+</a>
+</div>
+</div>
+<!-- Right Illustration Element -->
+<div class="shrink-0 relative z-10 flex items-center justify-center p-4 bg-canvas-bg rounded-xl">
+<svg class="w-24 h-24 text-status-success" fill="none" viewbox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+<rect fill="#F0FDF4" height="55" rx="8" stroke="#16A34A" stroke-width="2.5" width="70" x="15" y="25"></rect>
+<path d="M30 45H70" stroke="#16A34A" stroke-linecap="round" stroke-width="2.5"></path>
+<path d="M30 55H60" stroke="#16A34A" stroke-linecap="round" stroke-width="2.5"></path>
+<path d="M30 65H45" stroke="#16A34A" stroke-linecap="round" stroke-width="2.5"></path>
+<circle cx="75" cy="20" fill="#FEF3C7" r="14" stroke="#F59E0B" stroke-width="2"></circle>
+<path d="M75 13V17M75 23V27M68 20H72M78 20H82" stroke="#F59E0B" stroke-linecap="round" stroke-width="2"></path>
+</svg>
+</div>
+</div>
+</div>
+<!-- Client-side Logic for Interactive Micro-actions -->
+<script>
+    // Dropdown toggle
+    const addSourceBtn = document.getElementById('addSourceBtn');
+    const addSourceMenu = document.getElementById('addSourceMenu');
+    if (addSourceBtn && addSourceMenu) {
+      addSourceBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        addSourceMenu.classList.toggle('hidden');
+      });
+      document.addEventListener('click', (e) => {
+        if (!addSourceMenu.contains(e.target) && !addSourceBtn.contains(e.target)) {
+          addSourceMenu.classList.add('hidden');
+        }
+      });
+    }
+
+    // Quick Tester interactions
+    const testQueryInput = document.getElementById('testQueryInput');
+    const runTestBtn = document.getElementById('runTestBtn');
+    const testResponseOutput = document.getElementById('testResponseOutput');
+    const presetButtons = document.querySelectorAll('.preset-btn');
+    const quickTesterCard = document.getElementById('quickTesterCard');
+    const closeTesterBtn = document.getElementById('closeTesterBtn');
+
+    if (closeTesterBtn && quickTesterCard) {
+      closeTesterBtn.addEventListener('click', () => {
+        quickTesterCard.classList.add('hidden');
+      });
+    }
+
+    presetButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const prompt = btn.getAttribute('data-prompt');
+        if (testQueryInput && prompt) {
+          testQueryInput.value = prompt;
+          triggerSimulatedResponse(prompt);
+        }
+      });
+    });
+
+    if (runTestBtn && testQueryInput) {
+      runTestBtn.addEventListener('click', () => {
+        triggerSimulatedResponse(testQueryInput.value);
+      });
+      testQueryInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          triggerSimulatedResponse(testQueryInput.value);
+        }
+      });
+    }
+
+    function triggerSimulatedResponse(query) {
+      if (!testResponseOutput) return;
+      testResponseOutput.innerHTML = `<span class="text-text-muted flex items-center gap-2"><span class="w-3 h-3 rounded-full border-2 border-status-success border-t-transparent animate-spin"></span> OrderPilot AI indexing verified sources...</span>`;
+      setTimeout(() => {
+        if (query.toLowerCase().includes('timing')) {
+          testResponseOutput.innerText = "Burger House Hyd rozana dopehar 12:00 PM se raat 2:00 AM tak open rehta hai. Dine-in, takeaway aur Latifabad / Qasimabad ke liye WhatsApp delivery 24/7 orders receive karti hai.";
+        } else if (query.toLowerCase().includes('card') || query.toLowerCase().includes('payment')) {
+          testResponseOutput.innerText = "Ji han, hum Cash on Delivery (COD), JazzCash, Raast Pay, aur onsite delivery pe debit/credit card machine support karte hain.";
+        } else {
+          testResponseOutput.innerText = "Ji bilkul! Latifabad Unit 7 mein humari delivery 12:00 PM se 2:00 AM tak active hoti hai. Agar aapka order PKR 1,500 ya us say zyada ka ho toh delivery bilkul FREE hai, warna normal delivery charges sirf PKR 120 hain. Kya aap menu check karna chahengay? 🍔";
+        }
+      }, 350);
+    }
+  </script>
+</div></main></div></body></html>

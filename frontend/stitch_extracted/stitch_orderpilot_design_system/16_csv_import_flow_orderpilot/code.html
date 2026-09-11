@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full">
+<!-- Underlying Menu Screen Workspace (Visible through backdrop & realistic contextual layer) -->
+<div class="relative w-full min-h-[calc(100vh-64px)] p-gutter-lg filter blur-[2px] opacity-75 select-none pointer-events-none">
+<!-- Header of Background Screen -->
+<div class="flex items-center justify-between mb-gutter-md">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Menu Management</h1>
+<p class="font-body-sm text-body-sm text-text-muted mt-0.5">Configure your catalog, Roman Urdu aliases, and live POS pricing.</p>
+</div>
+<div class="flex items-center gap-3">
+<button class="px-3.5 py-2 rounded-xl bg-surface-card text-text-dark font-body-md-medium text-body-md-medium shadow-sm flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">download</span>
+<span>Export Menu</span>
+</button>
+<button class="px-4 py-2 rounded-xl bg-status-success text-on-primary font-body-md-medium text-body-md-medium shadow-sm flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Add New Dish</span>
+</button>
+</div>
+</div>
+<!-- Category Tabs Filter -->
+<div class="flex items-center gap-2 mb-gutter-md overflow-x-auto pb-1">
+<span class="px-3 py-1.5 rounded-full bg-primary-container text-on-primary-container font-label-md text-label-md">All Items (34)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">Burgers (8)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">Karahi &amp; Handi (6)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">Biryani (4)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">BBQ &amp; Grills (7)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">Beverages (5)</span>
+<span class="px-3 py-1.5 rounded-full bg-surface-card text-text-muted font-label-md text-label-md">Desserts (4)</span>
+</div>
+<!-- Dummy Background Table Skeleton -->
+<div class="bg-surface-card rounded-xl p-4 shadow-sm space-y-3">
+<div class="h-10 bg-canvas-bg rounded-lg"></div>
+<div class="h-12 bg-canvas-bg/60 rounded-lg"></div>
+<div class="h-12 bg-canvas-bg/60 rounded-lg"></div>
+<div class="h-12 bg-canvas-bg/60 rounded-lg"></div>
+</div>
+</div>
+<!-- Modal Backdrop Layer (Clean Minimalist Utility Aesthetic) -->
+<div class="fixed inset-0 top-16 left-64 z-50 bg-[#081D2A]/40 backdrop-blur-sm flex items-center justify-center p-gutter-md overflow-y-auto">
+<!-- Centered Modal Container -->
+<div class="relative w-full max-w-[880px] bg-surface-card rounded-2xl shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+<!-- Modal Header -->
+<div class="px-gutter-lg pt-5 pb-4 bg-surface-card flex items-start justify-between">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-xl bg-status-success/15 flex items-center justify-center text-status-success shrink-0">
+<span class="material-symbols-outlined text-[22px]">upload_file</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<h2 class="font-headline-md text-headline-md text-text-dark leading-tight">Import Menu Items</h2>
+<span class="px-2 py-0.5 rounded-full bg-secondary-container text-text-dark font-label-sm text-label-sm">CSV / Excel</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted mt-0.5">Quickly bulk upload or update your restaurant menu catalog via spreadsheet.</p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-xl bg-canvas-bg hover:bg-surface-container text-text-muted hover:text-text-dark transition-colors flex items-center justify-center" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- 4-Step Stepper Header -->
+<div class="px-gutter-lg py-3.5 bg-canvas-bg">
+<div class="grid grid-cols-4 gap-2 relative">
+<!-- Step 1: Download Template (Completed) -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface-card cursor-pointer group hover:shadow-sm transition-all" onclick="showStepPreview('step1')">
+<div class="w-7 h-7 rounded-full bg-status-success text-on-primary flex items-center justify-center font-label-md text-label-md shrink-0">
+<span class="material-symbols-outlined text-[16px]">check</span>
+</div>
+<div class="min-w-0">
+<span class="block font-label-sm text-label-sm text-status-success leading-none uppercase">Step 1</span>
+<span class="font-body-sm text-body-sm text-text-dark truncate block leading-tight font-medium">Download</span>
+</div>
+</div>
+<!-- Step 2: Upload CSV File (Completed) -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface-card cursor-pointer group hover:shadow-sm transition-all" onclick="showStepPreview('step2')">
+<div class="w-7 h-7 rounded-full bg-status-success text-on-primary flex items-center justify-center font-label-md text-label-md shrink-0">
+<span class="material-symbols-outlined text-[16px]">check</span>
+</div>
+<div class="min-w-0">
+<span class="block font-label-sm text-label-sm text-status-success leading-none uppercase">Step 2</span>
+<span class="font-body-sm text-body-sm text-text-dark truncate block leading-tight font-medium">Upload File</span>
+</div>
+</div>
+<!-- Step 3: Preview & Validate (Active) -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-primary-container text-on-primary-container shadow-sm">
+<div class="w-7 h-7 rounded-full bg-on-primary text-primary flex items-center justify-center font-label-md text-label-md font-bold shrink-0">
+              3
+            </div>
+<div class="min-w-0">
+<span class="block font-label-sm text-label-sm text-on-primary-container/80 leading-none uppercase">Active</span>
+<span class="font-body-sm text-body-sm text-on-primary-container truncate block leading-tight font-semibold">Preview &amp; Check</span>
+</div>
+</div>
+<!-- Step 4: Import Complete (Upcoming) -->
+<div class="flex items-center gap-2.5 p-2 rounded-xl bg-surface-card/70 opacity-70 cursor-not-allowed">
+<div class="w-7 h-7 rounded-full bg-canvas-bg text-text-muted flex items-center justify-center font-label-md text-label-md shrink-0">
+              4
+            </div>
+<div class="min-w-0">
+<span class="block font-label-sm text-label-sm text-text-muted leading-none uppercase">Step 4</span>
+<span class="font-body-sm text-body-sm text-text-muted truncate block leading-tight font-medium">Finish Import</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Main Step 3 Interactive Body -->
+<div class="px-gutter-lg py-4 flex flex-col gap-4 overflow-y-auto max-h-[634px]" id="step-content-area">
+<!-- File Info Bar & Validation Summary Badges -->
+<div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-canvas-bg">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-status-success/10 text-status-success flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-[20px]">description</span>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="font-body-md-medium text-body-md-medium text-text-dark truncate">menu_import_burgerhouse_hyd.csv</span>
+<span class="material-symbols-outlined text-[16px] text-status-success">check_circle</span>
+</div>
+<span class="font-mono-data text-mono-data text-text-muted">12.4 KB • Uploaded 2 mins ago • UTF-8</span>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<!-- Badges -->
+<div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-card shadow-sm text-text-slate font-label-md text-label-md">
+<span class="text-text-muted">Total:</span>
+<span class="font-bold text-text-dark">12 rows</span>
+</div>
+<div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-success/15 text-status-success font-label-md text-label-md">
+<span class="material-symbols-outlined text-[14px]">check</span>
+<span class="font-bold">11 Valid</span>
+</div>
+<div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-status-danger/15 text-status-danger font-label-md text-label-md">
+<span class="material-symbols-outlined text-[14px]">error</span>
+<span class="font-bold">1 Flagged</span>
+</div>
+<button class="ml-1 text-primary hover:text-primary-container font-label-md text-label-md flex items-center gap-1 transition-colors" type="button">
+<span class="material-symbols-outlined text-[16px]">sync</span>
+<span>Replace</span>
+</button>
+</div>
+</div>
+<!-- Non-blocking Warning Info Banner -->
+<div class="p-3.5 rounded-xl bg-status-warning/10 flex items-start gap-3">
+<span class="material-symbols-outlined text-[20px] text-status-warning shrink-0 mt-0.5">info</span>
+<div class="flex-1">
+<p class="font-body-md-medium text-body-md-medium text-text-dark leading-tight">1 item contains non-blocking formatting notes</p>
+<p class="font-body-sm text-body-sm text-text-slate mt-0.5">
+              Row 5 (<span class="font-medium text-text-dark">Gulab Jamun</span>) has missing Roman Urdu aliases. OrderPilot AI agent will auto-generate native Pakistani customer phonetics upon sync, or you may proceed with the import as-is.
+            </p>
+</div>
+<button class="px-2.5 py-1 rounded-lg bg-surface-card hover:bg-canvas-bg text-text-dark font-label-md text-label-md shadow-sm shrink-0 transition-colors" type="button">
+            Auto-Fix AI
+          </button>
+</div>
+<!-- Table Controls & Filter -->
+<div class="flex items-center justify-between gap-4">
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-dark">Data Validation Grid</span>
+<span class="font-label-sm text-label-sm text-text-muted">Reviewing items before committing to POS</span>
+</div>
+<div class="flex items-center gap-2">
+<div class="flex items-center gap-1.5 bg-canvas-bg px-2.5 py-1 rounded-lg">
+<span class="material-symbols-outlined text-[16px] text-text-placeholder">filter_list</span>
+<select class="bg-transparent text-text-dark font-label-sm text-label-sm outline-none cursor-pointer">
+<option>Show all (12)</option>
+<option>Only valid (11)</option>
+<option>Only warnings/errors (1)</option>
+</select>
+</div>
+</div>
+</div>
+<!-- Data Preview Table (Strict shadow/bg separation, no border mandate) -->
+<div class="bg-surface-card rounded-xl overflow-hidden shadow-sm">
+<div class="overflow-x-auto">
+<table class="w-full text-left font-body-sm text-body-sm">
+<thead class="bg-canvas-bg text-text-muted font-label-md text-label-md uppercase tracking-wider">
+<tr>
+<th class="py-2.5 px-3 w-12 text-center">Row</th>
+<th class="py-2.5 px-3">Dish / Item Name</th>
+<th class="py-2.5 px-3">Category</th>
+<th class="py-2.5 px-3">Price (PKR)</th>
+<th class="py-2.5 px-3">Status</th>
+<th class="py-2.5 px-3">Sync Diagnostic / AI Note</th>
+<th class="py-2.5 px-3 text-right">Action</th>
+</tr>
+</thead>
+<tbody class="divide-none">
+<!-- Row 1 -->
+<tr class="hover:bg-canvas-bg/70 transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">1</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Chicken Karahi</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Karahi &amp; Handi</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 1,350</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import • Aliases verified</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="bg-canvas-bg/30 hover:bg-canvas-bg transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">2</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Zinger Burger</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Burgers</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 750</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import • Auto-tagged spicy</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-canvas-bg/70 transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">3</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Chicken Biryani (Single)</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Biryani</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 950</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+<!-- Row 4 -->
+<tr class="bg-canvas-bg/30 hover:bg-canvas-bg transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">4</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Seekh Kebab (4 Pcs)</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">BBQ &amp; Grills</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 750</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import • Add-ons linked</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+<!-- Row 5: Warning / Flagged Row -->
+<tr class="bg-error-container/25 hover:bg-error-container/35 transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-status-danger font-bold">5</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-danger shrink-0"></span>
+<span class="text-status-danger font-semibold">Gulab Jamun (2 Pcs)</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Desserts</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 300</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-danger/15 text-status-danger font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">warning</span>
+<span>Missing Aliases</span>
+</span>
+</td>
+<td class="py-2 px-3 text-status-danger text-xs font-medium">Missing Roman Urdu aliases (Meetha/Mithai). Non-blocking.</td>
+<td class="py-2 px-3 text-right">
+<button class="px-2 py-1 rounded bg-surface-card hover:bg-canvas-bg text-status-danger font-label-sm text-label-sm shadow-sm transition-colors" type="button">Quick Fix</button>
+</td>
+</tr>
+<!-- Row 6 -->
+<tr class="hover:bg-canvas-bg/70 transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">6</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Mint Lemonade</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Beverages</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 220</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+<!-- Row 7 -->
+<tr class="bg-canvas-bg/30 hover:bg-canvas-bg transition-colors">
+<td class="py-2 px-3 text-center font-mono-data text-mono-data text-text-muted">7</td>
+<td class="py-2 px-3 font-body-md-medium text-body-md-medium text-text-dark">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success shrink-0"></span>
+<span>Crispy Loaded Fries</span>
+</div>
+</td>
+<td class="py-2 px-3 text-text-slate">Burgers</td>
+<td class="py-2 px-3 font-mono-data text-mono-data text-text-dark font-medium">PKR 450</td>
+<td class="py-2 px-3">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[12px]">check_circle</span>
+<span>Valid</span>
+</span>
+</td>
+<td class="py-2 px-3 text-text-muted">Ready to import • Sauce variants attached</td>
+<td class="py-2 px-3 text-right">
+<button class="text-text-muted hover:text-text-dark p-1 rounded transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="px-4 py-2.5 bg-canvas-bg flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-text-muted">Showing 7 of 12 rows (5 rows collapsed)</span>
+<button class="text-primary hover:text-primary-container font-label-md text-label-md flex items-center gap-1" type="button">
+<span>View Remaining 5 Rows</span>
+<span class="material-symbols-outlined text-[16px]">expand_more</span>
+</button>
+</div>
+</div>
+<!-- Flow Visualizer / Architectural Quick-Look Cards -->
+<div class="p-3 rounded-xl bg-canvas-bg">
+<div class="flex items-center justify-between mb-2">
+<span class="font-label-sm text-label-sm text-text-muted uppercase font-bold tracking-wider">CSV Import Workflow Sequence</span>
+<span class="font-label-sm text-label-sm text-status-success font-semibold">Active Mode: Step 3 (Reviewing)</span>
+</div>
+<div class="grid grid-cols-4 gap-2 text-xs">
+<div class="p-2 rounded-lg bg-surface-card shadow-sm flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-status-success text-on-primary flex items-center justify-center text-[10px] font-bold shrink-0">1</span>
+<div class="min-w-0">
+<p class="font-medium text-text-dark truncate">Download</p>
+<p class="text-[11px] text-text-muted truncate">Sample CSV format</p>
+</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-card shadow-sm flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-status-success text-on-primary flex items-center justify-center text-[10px] font-bold shrink-0">2</span>
+<div class="min-w-0">
+<p class="font-medium text-text-dark truncate">Upload</p>
+<p class="text-[11px] text-text-muted truncate">Drag or browse</p>
+</div>
+</div>
+<div class="p-2 rounded-lg bg-primary-fixed/30 shadow-sm flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center text-[10px] font-bold shrink-0">3</span>
+<div class="min-w-0">
+<p class="font-medium text-text-dark truncate">Preview &amp; Fix</p>
+<p class="text-[11px] text-text-slate truncate">11 of 12 ready</p>
+</div>
+</div>
+<div class="p-2 rounded-lg bg-surface-card/60 shadow-sm flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-canvas-bg text-text-muted flex items-center justify-center text-[10px] font-bold shrink-0">4</span>
+<div class="min-w-0">
+<p class="font-medium text-text-muted truncate">Complete</p>
+<p class="text-[11px] text-text-muted truncate">Live on WhatsApp</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Modal Footer -->
+<div class="px-gutter-lg py-3.5 bg-surface-card flex items-center justify-between shadow-sm">
+<div class="flex items-center gap-2">
+<button class="px-4 py-2 rounded-xl bg-canvas-bg hover:bg-surface-container text-text-dark font-body-md-medium text-body-md-medium transition-colors flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined text-[18px]">arrow_back</span>
+<span>Back to Upload</span>
+</button>
+<button class="px-3 py-2 rounded-xl text-text-muted hover:text-text-dark font-body-md text-body-md transition-colors" type="button">
+            Cancel
+          </button>
+</div>
+<div class="flex items-center gap-3">
+<div class="hidden sm:flex flex-col text-right">
+<span class="font-label-sm text-label-sm text-text-muted">Ready for ingestion</span>
+<span class="font-label-md text-label-md text-status-success">11 valid dishes verified</span>
+</div>
+<button class="px-5 py-2.5 rounded-xl bg-status-success hover:bg-primary-container text-on-primary font-body-md-medium text-body-md-medium shadow-md transition-all flex items-center gap-2 group" id="proceed-import-btn" type="button">
+<span>Proceed to Import (11 items)</span>
+<span class="material-symbols-outlined text-[18px] group-hover:translate-x-0.5 transition-transform">arrow_forward</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<script>
+    // Micro-interactions for CSV Import Dialog
+    document.addEventListener('DOMContentLoaded', () => {
+      const proceedBtn = document.getElementById('proceed-import-btn');
+      if (proceedBtn) {
+        proceedBtn.addEventListener('click', () => {
+          proceedBtn.innerHTML = `
+            <span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
+            <span>Ingesting into Menu...</span>
+          `;
+          proceedBtn.classList.add('opacity-90', 'pointer-events-none');
+          
+          setTimeout(() => {
+            alert('Import Complete! 11 items have been added to Burger House Hyd menu.');
+            proceedBtn.innerHTML = `
+              <span class="material-symbols-outlined text-[18px]">check</span>
+              <span>11 Items Imported</span>
+            `;
+            proceedBtn.classList.remove('bg-status-success');
+            proceedBtn.classList.add('bg-primary');
+          }, 1000);
+        });
+      }
+    });
+
+    function showStepPreview(step) {
+      // Visual feedback on interactive step clicking
+      const contentArea = document.getElementById('step-content-area');
+      if (!contentArea) return;
+      
+      if (step === 'step1') {
+        alert('Step 1: In this step you download the OrderPilot CSV template with pre-populated Pakistani restaurant columns (Item, Roman Urdu, Category, Add-ons).');
+      } else if (step === 'step2') {
+        alert('Step 2: In this step you drag-and-drop or select your updated menu .csv file.');
+      }
+    }
+  </script>
+</div></main></div></body></html>

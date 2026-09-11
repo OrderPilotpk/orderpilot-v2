@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full relative">
+<!-- Underlying Menu Management Page Context (Dimmed & Blurred Backdrop) -->
+<div class="w-full pointer-events-none select-none filter blur-[3px] opacity-40 p-gutter-lg space-y-gutter-lg">
+<!-- Header Controls -->
+<div class="flex items-center justify-between">
+<div>
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Menu Management</h1>
+<p class="font-body-sm text-body-sm text-text-muted mt-0.5">Create, manage, and synchronize your restaurant menu catalog across WhatsApp and web storefront.</p>
+</div>
+<div class="flex items-center gap-3">
+<button class="px-3.5 py-2 rounded-xl bg-surface-card text-text-slate font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px] text-text-muted">upload_file</span>
+<span>Import CSV</span>
+</button>
+<button class="px-4 py-2 rounded-xl bg-primary text-on-primary font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Add Item</span>
+</button>
+</div>
+</div>
+<!-- Filter Bar -->
+<div class="p-4 rounded-xl bg-surface-card shadow-sm flex items-center justify-between gap-4">
+<div class="flex items-center gap-3 flex-1 max-w-md bg-canvas-bg px-3 py-2 rounded-xl">
+<span class="material-symbols-outlined text-text-muted text-[18px]">search</span>
+<span class="text-text-placeholder font-body-sm text-body-sm">Search menu items, ingredients...</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="px-3 py-1.5 rounded-lg bg-canvas-bg font-body-sm text-body-sm text-text-slate">All Categories</span>
+<span class="px-3 py-1.5 rounded-lg bg-canvas-bg font-body-sm text-body-sm text-text-slate">All Statuses</span>
+</div>
+</div>
+<!-- Mocked Menu Table Rows -->
+<div class="rounded-xl bg-surface-card shadow-sm overflow-hidden p-2">
+<div class="grid grid-cols-6 gap-4 px-4 py-3 bg-canvas-bg rounded-lg text-label-md font-label-md text-text-muted uppercase">
+<span class="col-span-2">Item</span>
+<span>Category</span>
+<span>Price (PKR)</span>
+<span>Availability</span>
+<span class="text-right">Action</span>
+</div>
+<div class="divide-y divide-border-subtle/40">
+<div class="grid grid-cols-6 gap-4 px-4 py-3.5 items-center">
+<div class="col-span-2 flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-surface-variant flex items-center justify-center text-text-muted">
+<span class="material-symbols-outlined">restaurant</span>
+</div>
+<div>
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Special Zinger Burger</p>
+<p class="font-label-sm text-label-sm text-text-muted">Crispy fried thigh fillet with secret ranch</p>
+</div>
+</div>
+<span class="font-body-sm text-body-sm text-text-slate">Burgers</span>
+<span class="font-mono-data text-mono-data text-text-dark font-medium">PKR 690</span>
+<span><span class="px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">Available</span></span>
+<span class="text-right text-text-muted font-body-sm text-body-sm">Edit</span>
+</div>
+<div class="grid grid-cols-6 gap-4 px-4 py-3.5 items-center">
+<div class="col-span-2 flex items-center gap-3">
+<div class="w-10 h-10 rounded-lg bg-surface-variant flex items-center justify-center text-text-muted">
+<span class="material-symbols-outlined">soup_kitchen</span>
+</div>
+<div>
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Chicken Karahi Full</p>
+<p class="font-label-sm text-label-sm text-text-muted">Traditional Shinwari style mild gravy</p>
+</div>
+</div>
+<span class="font-body-sm text-body-sm text-text-slate">Karahi &amp; Handi</span>
+<span class="font-mono-data text-mono-data text-text-dark font-medium">PKR 1,850</span>
+<span><span class="px-2 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold">Available</span></span>
+<span class="text-right text-text-muted font-body-sm text-body-sm">Edit</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Focused Modal Overlay Layer -->
+<div class="absolute inset-0 min-h-screen bg-text-dark/45 backdrop-blur-[4px] z-50 flex items-start justify-center p-4 sm:p-6 md:p-8 overflow-y-auto">
+<!-- Modal Card Dialog -->
+<div class="relative w-full max-w-2xl bg-surface-card rounded-xl shadow-2xl overflow-hidden flex flex-col my-auto transition-all animate-in fade-in zoom-in-95 duration-200">
+<!-- Modal Header -->
+<div class="px-6 py-5 bg-surface-card flex items-start justify-between">
+<div class="space-y-1">
+<div class="flex items-center gap-2">
+<span class="w-2.5 h-2.5 rounded-full bg-primary animate-pulse"></span>
+<h2 class="font-headline-md text-headline-md text-text-dark tracking-tight">Add Menu Item</h2>
+<span class="ml-2 px-2 py-0.5 rounded-md bg-secondary-container/60 text-text-slate font-label-sm text-label-sm">Hyderabad Branch</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted max-w-lg leading-relaxed">
+            Add a new dish to your catalog. Instant sync keeps your WhatsApp AI ordering bot updated in real-time.
+          </p>
+</div>
+<button aria-label="Close dialog" class="w-8 h-8 rounded-lg bg-canvas-bg text-text-muted hover:text-text-dark flex items-center justify-center transition-colors" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<!-- Scrollable Form Body -->
+<form class="flex-1 px-6 py-4 space-y-5 overflow-y-auto max-h-[757px]" id="menuItemForm">
+<!-- Field 1: Name -->
+<div class="space-y-1.5">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark" for="item-name">
+              Dish / Item Name <span class="text-status-danger">*</span>
+</label>
+<span class="font-label-sm text-label-sm text-text-muted">Primary name shown in bot menu</span>
+</div>
+<div class="relative">
+<input class="w-full px-3.5 py-2.5 rounded-lg bg-surface-container-lowest text-text-dark font-body-md text-body-md shadow-sm outline-none placeholder:text-text-placeholder focus:bg-surface-card transition-all" id="item-name" placeholder="e.g. Chicken Biryani / Hyderabadi Pulao" type="text" value="Chicken Biryani"/>
+<span class="material-symbols-outlined absolute right-3 top-2.5 text-text-muted text-[20px] pointer-events-none">dinner_dining</span>
+</div>
+</div>
+<!-- 2-Column Grid: Category & Price -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+<!-- Field 2: Category -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark" for="item-category">
+              Category <span class="text-status-danger">*</span>
+</label>
+<div class="relative">
+<select class="w-full px-3.5 py-2.5 pr-9 rounded-lg bg-surface-container-lowest text-text-dark font-body-md text-body-md shadow-sm outline-none appearance-none cursor-pointer focus:bg-surface-card transition-all" id="item-category">
+<option value="burgers">Burgers &amp; Sandwiches</option>
+<option value="karahi">Karahi &amp; Handi</option>
+<option selected="" value="biryani">Biryani &amp; Rice</option>
+<option value="bbq">BBQ &amp; Grills</option>
+<option value="beverages">Beverages &amp; Shakes</option>
+<option value="desserts">Desserts &amp; Sweets</option>
+</select>
+<span class="material-symbols-outlined absolute right-3 top-2.5 text-text-muted text-[20px] pointer-events-none">expand_more</span>
+</div>
+</div>
+<!-- Field 3: Price (PKR) -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark" for="item-price">
+              Price (PKR) <span class="text-status-danger">*</span>
+</label>
+<div class="relative flex items-center">
+<span class="absolute left-3.5 font-label-md text-label-md font-semibold text-text-muted pointer-events-none">
+                PKR
+              </span>
+<input class="w-full pl-14 pr-3.5 py-2.5 rounded-lg bg-surface-container-lowest text-text-dark font-mono-data text-mono-data font-semibold shadow-sm outline-none focus:bg-surface-card transition-all" id="item-price" min="0" placeholder="0" step="10" type="number" value="950"/>
+<span class="absolute right-3 font-label-sm text-label-sm text-status-success font-medium bg-status-success/10 px-1.5 py-0.5 rounded">
+                Standard
+              </span>
+</div>
+</div>
+</div>
+<!-- Field 4: Description -->
+<div class="space-y-1.5">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark" for="item-desc">
+              Description <span class="text-status-danger">*</span>
+</label>
+<span class="font-mono-data text-label-sm text-text-muted" id="charCounter">78 / 300</span>
+</div>
+<textarea class="w-full px-3.5 py-2.5 rounded-lg bg-surface-container-lowest text-text-dark font-body-md text-body-md shadow-sm outline-none resize-none placeholder:text-text-placeholder focus:bg-surface-card transition-all leading-relaxed" id="item-desc" maxlength="300" placeholder="Aromatic basmati rice cooked with tender chicken, rich traditional herbs, and authentic Sindhi spices." rows="3">Aromatic basmati rice cooked with tender chicken, rich traditional herbs, and authentic Sindhi spices.</textarea>
+</div>
+<!-- Field 5: Dish Image & Dropzone -->
+<div class="space-y-1.5">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">
+              Dish Image <span class="text-status-danger">*</span>
+</label>
+<span class="font-label-sm text-label-sm text-text-muted">JPG, PNG up to 2MB (1:1 ratio recommended)</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+<!-- Current Image Preview -->
+<div class="sm:col-span-5 relative group rounded-xl overflow-hidden shadow-sm bg-surface-container-low h-36">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Top-down overhead studio photograph of piping hot fragrant Hyderabadi chicken biryani served in a traditional clay handi bowl, garnished with crisp golden fried onions, fresh mint leaves, and a lemon wedge against a clean rustic dark emerald slate kitchen surface with natural diffused daylight." src="https://lh3.googleusercontent.com/aida-public/AB6AXuB9hIuLK4-EPRM6p6oMhoMcPoyaR-7AvpxmNFUVyhT2X85gNkl_mEKUZyMaMDhzUPp2l55hVNEuXIBmrSNNlPNLa5LhlxPXxJYL2nJ06EELBi-kLIlqMbO7EorQdSO4w6HT42UlTqMB2829nmicTxAT8fLflinSFF_lqHYKyOIBK1qHU9W0s6NwervPwqoexFMUWRV_umK0IfIZUF1uIyLIYxFgGo3wEySqGT0PF1eADriSkddGmbL7"/>
+<div class="absolute inset-0 bg-gradient-to-t from-text-dark/70 via-transparent to-transparent opacity-80 group-hover:opacity-90 transition-opacity flex items-end p-2.5 justify-between">
+<span class="font-label-sm text-label-sm text-on-primary font-medium truncate max-w-[120px]">biryani_dish.jpg</span>
+<button class="w-6 h-6 rounded-full bg-status-danger text-on-error flex items-center justify-center hover:opacity-90 shadow" title="Remove photo" type="button">
+<span class="material-symbols-outlined text-[14px]">close</span>
+</button>
+</div>
+</div>
+<!-- Upload Dropzone Target -->
+<div class="sm:col-span-7 rounded-xl bg-canvas-bg/80 hover:bg-canvas-bg p-4 flex flex-col items-center justify-center text-center cursor-pointer transition-colors shadow-sm group">
+<div class="w-10 h-10 rounded-full bg-primary-fixed/40 flex items-center justify-center text-primary group-hover:scale-110 transition-transform mb-2">
+<span class="material-symbols-outlined text-[20px]">cloud_upload</span>
+</div>
+<p class="font-body-md-medium text-body-md-medium text-text-dark">
+<span class="text-primary hover:underline">Click to upload</span> or drag and drop
+              </p>
+<p class="font-label-sm text-label-sm text-text-muted mt-0.5">High-resolution catalog photo</p>
+</div>
+</div>
+</div>
+<!-- Field 6: Availability Toggle -->
+<div class="space-y-2 pt-1">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">
+            Availability Status <span class="text-status-danger">*</span>
+</label>
+<div class="grid grid-cols-2 gap-3">
+<label class="relative flex items-center gap-3 p-3 rounded-lg cursor-pointer bg-status-success/10 transition-all">
+<input checked="" class="accent-status-success w-4 h-4 cursor-pointer" name="availability" type="radio" value="available"/>
+<div class="flex flex-col">
+<span class="font-body-md-medium text-body-md-medium text-text-dark flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+                  Available
+                </span>
+<span class="font-label-sm text-label-sm text-text-muted">Accept orders on WhatsApp</span>
+</div>
+</label>
+<label class="relative flex items-center gap-3 p-3 rounded-lg cursor-pointer bg-canvas-bg hover:bg-surface-container-low transition-all">
+<input class="accent-status-danger w-4 h-4 cursor-pointer" name="availability" type="radio" value="unavailable"/>
+<div class="flex flex-col">
+<span class="font-body-md-medium text-body-md-medium text-text-dark flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-status-danger"></span>
+                  Unavailable
+                </span>
+<span class="font-label-sm text-label-sm text-text-muted">Mark sold out temporarily</span>
+</div>
+</label>
+</div>
+</div>
+<!-- Collapsible AI Details Accordion Section -->
+<div class="rounded-xl bg-surface-container-low/70 overflow-hidden transition-all">
+<button class="w-full p-3.5 flex items-center justify-between text-left hover:bg-surface-container-low transition-colors" id="aiAccordionToggle" type="button">
+<div class="flex items-center gap-2.5">
+<div class="w-7 h-7 rounded-lg bg-tertiary/10 text-tertiary flex items-center justify-center">
+<span class="material-symbols-outlined text-[18px]">neurology</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-dark">AI Details &amp; Modifiers</span>
+<span class="px-2 py-0.2 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">Optional</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Helps the WhatsApp AI assistant understand Roman Urdu aliases, spice levels &amp; add-ons</p>
+</div>
+</div>
+<span class="material-symbols-outlined text-text-muted transition-transform duration-200" id="aiAccordionChevron">expand_less</span>
+</button>
+<!-- Collapsible Content -->
+<div class="px-4 pb-4 pt-1 space-y-4" id="aiAccordionBody">
+<!-- Aliases & Roman Urdu tags -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-text-slate">Customer Synonyms / Roman Urdu Aliases</label>
+<div class="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-surface-card shadow-sm">
+<span class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-canvas-bg text-text-slate font-label-md text-label-md">
+                  biryani
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer hover:text-status-danger">close</span>
+</span>
+<span class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-canvas-bg text-text-slate font-label-md text-label-md">
+                  chicken rice
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer hover:text-status-danger">close</span>
+</span>
+<span class="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-canvas-bg text-text-slate font-label-md text-label-md">
+                  dum biryani
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer hover:text-status-danger">close</span>
+</span>
+<input class="font-body-sm text-body-sm bg-transparent outline-none text-text-dark placeholder:text-text-placeholder min-w-[160px] flex-1 px-1" placeholder="Type alias and press Enter..." type="text"/>
+</div>
+</div>
+<!-- Spice Level & Portion -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-text-slate">Default Spice Level</label>
+<select class="w-full px-3 py-2 rounded-lg bg-surface-card text-text-dark font-body-sm text-body-sm shadow-sm outline-none">
+<option>Mild</option>
+<option selected="">Medium (Standard Pakistani)</option>
+<option>Spicy (Teekha)</option>
+<option>Extra Spicy</option>
+</select>
+</div>
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-text-slate">Serving Size &amp; Prep Time</label>
+<div class="grid grid-cols-2 gap-2">
+<select class="w-full px-2 py-2 rounded-lg bg-surface-card text-text-dark font-body-sm text-body-sm shadow-sm outline-none">
+<option selected="">1 Person</option>
+<option>1-2 Persons</option>
+<option>3-4 Persons</option>
+</select>
+<select class="w-full px-2 py-2 rounded-lg bg-surface-card text-text-dark font-body-sm text-body-sm shadow-sm outline-none">
+<option>10-15 min</option>
+<option selected="">20-30 min</option>
+<option>35-45 min</option>
+</select>
+</div>
+</div>
+</div>
+<!-- Suggested Add-ons -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-text-slate">Recommended Add-ons for Bot Upselling</label>
+<div class="flex flex-wrap gap-2">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary-container/50 text-text-dark font-label-sm text-label-sm">
+                  Zeera Raita (+PKR 80)
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer">close</span>
+</span>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary-container/50 text-text-dark font-label-sm text-label-sm">
+                  Fresh Kachumber Salad (+PKR 60)
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer">close</span>
+</span>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary-container/50 text-text-dark font-label-sm text-label-sm">
+                  Cold Soft Drink 345ml (+PKR 120)
+                  <span class="material-symbols-outlined text-[14px] cursor-pointer">close</span>
+</span>
+<button class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-surface-card text-primary font-label-sm text-label-sm shadow-sm hover:bg-canvas-bg" type="button">
+<span class="material-symbols-outlined text-[14px]">add</span> Add Upsell Item
+                </button>
+</div>
+</div>
+</div>
+</div>
+</form>
+<!-- Sticky Modal Footer -->
+<div class="px-6 py-4 bg-surface-card shadow-lg flex items-center justify-between">
+<div class="flex items-center gap-2 text-text-muted">
+<span class="material-symbols-outlined text-[18px] text-status-success">sync</span>
+<span class="font-label-sm text-label-sm">Changes broadcast in ~1s</span>
+</div>
+<div class="flex items-center gap-3">
+<button class="px-4 py-2.5 rounded-xl bg-canvas-bg hover:bg-surface-container-low text-text-slate font-body-md-medium text-body-md-medium transition-colors" type="button">
+            Cancel
+          </button>
+<button class="px-6 py-2.5 rounded-xl bg-status-success hover:bg-primary text-on-primary font-body-md-medium text-body-md-medium flex items-center gap-2 shadow-sm active:scale-95 transition-all" id="saveBtn" type="button">
+<span class="material-symbols-outlined text-[18px]">check_circle</span>
+<span>Save Item</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+<script>
+  (function() {
+    // Dynamic character counter
+    const descInput = document.getElementById('item-desc');
+    const charCounter = document.getElementById('charCounter');
+    if (descInput && charCounter) {
+      descInput.addEventListener('input', (e) => {
+        const len = e.target.value.length;
+        charCounter.textContent = `${len} / 300`;
+      });
+    }
+
+    // AI Details accordion toggle
+    const toggleBtn = document.getElementById('aiAccordionToggle');
+    const bodyEl = document.getElementById('aiAccordionBody');
+    const chevron = document.getElementById('aiAccordionChevron');
+    
+    if (toggleBtn && bodyEl && chevron) {
+      toggleBtn.addEventListener('click', () => {
+        const isHidden = bodyEl.classList.contains('hidden');
+        if (isHidden) {
+          bodyEl.classList.remove('hidden');
+          chevron.textContent = 'expand_less';
+        } else {
+          bodyEl.classList.add('hidden');
+          chevron.textContent = 'expand_more';
+        }
+      });
+    }
+
+    // Interactive button feedback
+    const saveBtn = document.getElementById('saveBtn');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const originalContent = saveBtn.innerHTML;
+        saveBtn.disabled = true;
+        saveBtn.innerHTML = `
+          <svg class="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+          </svg>
+          <span>Saving to WhatsApp Catalog...</span>
+        `;
+        setTimeout(() => {
+          saveBtn.innerHTML = `
+            <span class="material-symbols-outlined text-[18px]">done_all</span>
+            <span>Saved & Synced!</span>
+          `;
+          setTimeout(() => {
+            saveBtn.innerHTML = originalContent;
+            saveBtn.disabled = false;
+          }, 1800);
+        }, 900);
+      });
+    }
+  })();
+</script></main></div></body></html>

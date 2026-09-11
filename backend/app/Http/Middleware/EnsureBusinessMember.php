@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Models\BusinessMember;
+use App\Support\ApiResponse;
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureBusinessMember
+{
+    /**
+     * Handle an incoming request.
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        $business = CurrentBusinessResolver::get();
+
+        if (!$business) {
+            return ApiResponse::error(
+                'TENANT_NOT_FOUND',
+                'No valid workspace context found for this request. Please specify X-Business-Id.',
+                400
+            );
+        }
+
+        $user = $request->user();
+
+        if (!$user) {
+            return ApiResponse::error('UNAUTHENTICATED', 'Authentication required.', 401);
+        }
+
+        $member = BusinessMember::where('business_id', $business->id)
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->first();
+
+        if (!$member) {
+            return ApiResponse::error(
+                'FORBIDDEN_WORKSPACE',
+                'You do not have access to this workspace.',
+                403
+            );
+        }
+
+        $request->attributes->set('business_member', $member);
+
+        return $next($request);
+    }
+}

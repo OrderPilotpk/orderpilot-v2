@@ -1,0 +1,198 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Create Your Account - OrderPilot</title>
+<!-- Tailwind CSS v3 with Forms & Container Plugins -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<!-- Tailwind Configuration -->
+<script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              navy: '#081D2A',
+              navyHover: '#0d2d42',
+              green: '#16A34A',
+              greenHover: '#15803d',
+              lightBg: '#F8FAF9'
+            }
+          },
+          borderRadius: {
+            'card': '16px',
+            'input': '9px'
+          },
+          boxShadow: {
+            'card-soft': '0 10px 25px -3px rgba(8, 29, 42, 0.05), 0 4px 6px -2px rgba(8, 29, 42, 0.02)'
+          }
+        }
+      }
+    }
+  </script>
+<!-- Custom Typography & UI Enhancements -->
+<style data-purpose="custom-typography">
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-brand-lightBg text-slate-800 min-h-screen flex flex-col justify-center items-center py-10 px-4 sm:px-6">
+<!-- BEGIN: MainContent -->
+<main class="w-full max-w-[490px] flex flex-col items-center">
+<!-- BEGIN: SignupCard -->
+<section class="w-full bg-white rounded-card shadow-card-soft border border-slate-100 border-t-4 border-t-brand-green p-6 sm:p-8 transition-all">
+<!-- Brand Logo Header -->
+<header class="flex flex-col items-center mb-6 text-center">
+<img alt="OrderPilot.pk Logo" class="h-14 w-auto object-contain mb-4" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCBvBZEk4nNjIO9iBNg1iDjPiGHKvDIvZ41lmOV6bsU6MlyYgV3SSgYNxHhW_px29Zn_S2yO5VzerQWpVGuQoh8N53jLQHoVhodEwFNFGvRFGsdUImgPmghDAeK3Znjxw7jmFN1bp4M3CR9fYsSktpTK77dpwCDrWXERwYOs6C8VIWxfred45Ztd9zGflzcf1uH2tGtvtdy-S6AktP7bTX0MjMifeAceyhrzBbo1vVdYBOdiriJLqaVu-nSDRD-e759eA">
+<h1 class="text-2xl font-bold tracking-tight text-brand-navy">
+          Create your account
+        </h1>
+<p class="text-sm text-slate-500 mt-1 font-normal">
+          Start your 14-day free trial
+        </p>
+</header>
+<!-- Signup Form -->
+<form class="space-y-4" data-purpose="registration-form" onsubmit="event.preventDefault();">
+<!-- Full Name Field -->
+<div>
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5" for="full-name">
+            Full Name
+          </label>
+<input class="w-full rounded-input border-slate-200 text-sm py-2.5 px-3.5 text-slate-800 placeholder-slate-400 focus:border-brand-green focus:ring-1 focus:ring-brand-green outline-none transition" id="full-name" name="fullName" placeholder="Ali Raza" required="" type="text">
+</div>
+<!-- Business Email Field -->
+<div>
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5" for="email">
+            Business Email
+          </label>
+<input class="w-full rounded-input border-slate-200 text-sm py-2.5 px-3.5 text-slate-800 placeholder-slate-400 focus:border-brand-green focus:ring-1 focus:ring-brand-green outline-none transition" id="email" name="email" placeholder="ali.raza@urbanbites.pk" required="" type="email">
+</div>
+<!-- Phone Number Field with Pakistan Flag & Prefix -->
+<div>
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5" for="phone">
+            WhatsApp Phone Number
+          </label>
+<div class="relative flex rounded-input border border-slate-200 overflow-hidden focus-within:border-brand-green focus-within:ring-1 focus-within:ring-brand-green">
+<!-- Pakistani Prefix Display -->
+<div class="inline-flex items-center gap-1.5 px-3 bg-slate-50 border-r border-slate-200 text-slate-600 select-none">
+<!-- Pakistan Flag SVG Icon -->
+<svg aria-label="Pakistan Flag" class="w-4 h-3 rounded-[2px]" viewBox="0 0 640 480">
+<rect fill="#01411c" height="480" width="640"></rect>
+<rect fill="#ffffff" height="480" width="160"></rect>
+<circle cx="430" cy="240" fill="#ffffff" r="120"></circle>
+<circle cx="455" cy="225" fill="#01411c" r="110"></circle>
+<polygon fill="#ffffff" points="415,175 425,195 447,192 432,207 439,228 420,217 404,231 408,210 391,197 413,197"></polygon>
+</svg>
+<span class="text-xs font-medium">+92</span>
+</div>
+<input class="w-full border-0 text-sm py-2.5 px-3.5 text-slate-800 placeholder-slate-400 focus:ring-0 outline-none" id="phone" name="phone" placeholder="312 3456789" required="" type="tel">
+</div>
+</div>
+<!-- Password Field -->
+<div>
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5" for="password">
+            Password
+          </label>
+<div class="relative">
+<input class="w-full rounded-input border-slate-200 text-sm py-2.5 px-3.5 pr-10 text-slate-800 placeholder-slate-400 focus:border-brand-green focus:ring-1 focus:ring-brand-green outline-none transition" id="password" name="password" placeholder="••••••••••••" required="" type="password">
+<!-- Password Visibility Toggle Button -->
+<button aria-label="Toggle password visibility" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 focus:outline-none" onclick="toggleVisibility('password', 'eye-icon-1')" type="button">
+<svg class="w-4 h-4" fill="none" id="eye-icon-1" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+<path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</button>
+</div>
+<p class="text-[11px] text-slate-400 mt-1.5 font-normal">
+            Password must be at least 8 characters
+          </p>
+</div>
+<!-- Confirm Password Field -->
+<div>
+<label class="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5" for="confirm-password">
+            Confirm Password
+          </label>
+<div class="relative">
+<input class="w-full rounded-input border-slate-200 text-sm py-2.5 px-3.5 pr-10 text-slate-800 placeholder-slate-400 focus:border-brand-green focus:ring-1 focus:ring-brand-green outline-none transition" id="confirm-password" name="confirmPassword" placeholder="••••••••••••" required="" type="password">
+<!-- Confirm Password Visibility Toggle Button -->
+<button aria-label="Toggle confirm password visibility" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 focus:outline-none" onclick="toggleVisibility('confirm-password', 'eye-icon-2')" type="button">
+<svg class="w-4 h-4" fill="none" id="eye-icon-2" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+<path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</button>
+</div>
+</div>
+<!-- Primary CTA Button -->
+<div class="pt-2">
+<button class="w-full bg-brand-navy hover:bg-brand-navyHover text-white font-medium py-3 px-4 rounded-input transition duration-150 shadow-sm flex justify-center items-center text-sm" type="submit">
+            Sign Up
+          </button>
+</div>
+</form>
+<!-- Horizontal Divider -->
+<div class="relative my-6 text-center" data-purpose="divider">
+<div class="absolute inset-0 flex items-center">
+<div class="w-full border-t border-slate-200"></div>
+</div>
+<span class="relative px-3 bg-white text-xs font-medium text-slate-400 uppercase tracking-wider">
+          or continue with
+        </span>
+</div>
+<!-- Social Login / Google SSO Button -->
+<div>
+<button class="w-full flex items-center justify-center gap-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium py-2.5 px-4 rounded-input transition duration-150 text-sm shadow-sm" type="button">
+<!-- Google 'G' Official Icon -->
+<svg class="w-4 h-4" viewBox="0 0 24 24">
+<path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"></path>
+<path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"></path>
+<path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" fill="#FBBC05"></path>
+<path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" fill="#EA4335"></path>
+</svg>
+<span>Continue with Google</span>
+</button>
+</div>
+<!-- Footer Auth Navigation -->
+<footer class="text-center mt-6">
+<p class="text-sm text-slate-500">
+          Already have an account? 
+          <a class="font-semibold text-brand-green hover:underline ml-1" href="#">
+            Log in
+          </a>
+</p>
+</footer>
+</section>
+<!-- END: SignupCard -->
+<!-- Trust Note & Highlights -->
+<aside class="mt-6 text-center max-w-sm px-4">
+<p class="text-xs text-slate-400 font-normal leading-relaxed">
+        Empowering businesses across Pakistan • Free 14-day trial • No credit card required
+      </p>
+</aside>
+</main>
+<!-- END: MainContent -->
+<!-- Password Visibility Toggle Handler -->
+<script data-purpose="toggle-password-visibility">
+    function toggleVisibility(inputId, iconId) {
+      const input = document.getElementById(inputId);
+      const icon = document.getElementById(iconId);
+      
+      if (!input || !icon) return;
+
+      if (input.type === 'password') {
+        input.type = 'text';
+        // Swapped to Eye Off icon
+        icon.innerHTML = `
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18" />
+        `;
+      } else {
+        input.type = 'password';
+        // Eye Open icon
+        icon.innerHTML = `
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+        `;
+      }
+    }
+  </script>
+</body></html>

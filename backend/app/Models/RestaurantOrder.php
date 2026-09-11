@@ -1,0 +1,65 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class RestaurantOrder extends Model
+{
+    use HasFactory, HasUuids;
+
+    protected $fillable = [
+        'business_id',
+        'order_number',
+        'customer_id',
+        'conversation_id',
+        'status',
+        'fulfillment_type',
+        'delivery_address',
+        'area',
+        'subtotal',
+        'delivery_fee',
+        'discount',
+        'total',
+        'payment_method',
+        'payment_status',
+        'source',
+        'idempotency_key',
+        'notes',
+        'placed_at',
+        'completed_at',
+    ];
+
+    protected $casts = [
+        'subtotal' => 'float',
+        'delivery_fee' => 'float',
+        'discount' => 'float',
+        'total' => 'float',
+        'placed_at' => 'datetime',
+        'completed_at' => 'datetime',
+    ];
+
+    public function business(): BelongsTo
+    {
+        return $this->belongsTo(Business::class);
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function conversation(): BelongsTo
+    {
+        return $this->belongsTo(Conversation::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(RestaurantOrderItem::class);
+    }
+}

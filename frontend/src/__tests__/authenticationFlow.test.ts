@@ -1,0 +1,116 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { authApi } from '../api/auth.api';
+import { apiClient } from '../api/http';
+
+describe('Real Authentication Flow', () => {
+  let store: Record<string, string> = {};
+
+  beforeEach(() => {
+    store = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, value: string) => {
+        store[key] = value;
+      },
+      removeItem: (key: string) => {
+        delete store[key];
+      },
+      clear: () => {
+        store = {};
+      },
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('login stores token and business id in localStorage', async () => {
+    const mockResponse = {
+      data: {
+        user: {
+          id: 'user_123',
+          name: 'Tariq Mehmood',
+          email: 'owner@karachispice.com',
+        },
+        business: {
+          id: 'biz_456',
+          name: 'The Karachi Spice Grill',
+          type: 'restaurant',
+          currency: 'PKR',
+          timezone: 'Asia/Karachi',
+        },
+        token: 'sanctum_mock_token_abc',
+      },
+    };
+
+    // Mock global fetch
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => mockResponse,
+    } as any);
+
+    const result = await authApi.login('owner@karachispice.com', 'Password123!');
+
+    expect(result.token).toBe('sanctum_mock_token_abc');
+    expect(result.user.name).toBe('Tariq Mehmood');
+    expect(result.business?.id).toBe('biz_456');
+
+    expect(localStorage.getItem('orderpilot_token')).toBe('sanctum_mock_token_abc');
+    expect(localStorage.getItem('orderpilot_business_id')).toBe('biz_456');
+    expect(authApi.isAuthenticated()).toBe(true);
+  });
+
+  it('logout removes token and business id from localStorage', async () => {
+    localStorage.setItem('orderpilot_token', 'token_to_remove');
+    localStorage.setItem('orderpilot_business_id', 'biz_to_remove');
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { message: 'Logged out' } }),
+    } as any);
+
+    await authApi.logout();
+
+    expect(localStorage.getItem('orderpilot_token')).toBeNull();
+    expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
+    expect(authApi.isAuthenticated()).toBe(false);
+  });
+
+  it('apiClient includes Authorization and X-Business-Id headers when authenticated', async () => {
+    localStorage.setItem('orderpilot_token', 'test_bearer_token');
+    localStorage.setItem('orderpilot_business_id', 'biz_test_789');
+
+    let capturedHeaders: Record<string, string> = {};
+
+    global.fetch = vi.fn().mockImplementation((_url: string, options: any) => {
+      capturedHeaders = options.headers;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ data: { success: true } }),
+      });
+    });
+
+    await apiClient('/test-endpoint');
+
+    expect(capturedHeaders['Authorization']).toBe('Bearer test_bearer_token');
+    expect(capturedHeaders['X-Business-Id']).toBe('biz_test_789');
+    expect(capturedHeaders['Accept']).toBe('application/json');
+  });
+
+  it('apiClient omits Authorization header when unauthenticated', async () => {
+    localStorage.clear();
+
+    let capturedHeaders: Record<string, string> = {};
+
+    global.fetch = vi.fn().mockImplementation((_url: string, options: any) => {
+      capturedHeaders = options.headers;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ data: { success: true } }),
+      });
+    });
+
+    await apiClient('/test-endpoint');
+
+    expect(capturedHeaders['Authorization']).toBeUndefined();
+    expect(capturedHeaders['X-Business-Id']).toBeUndefined();
+  });
+});

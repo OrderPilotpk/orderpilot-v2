@@ -1,0 +1,55 @@
+{
+  "name": "OrderPilot Tool - Create Order",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "trigger-create-order",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.tool_base_url }}/api/internal/v1/ai/tools/orders",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.tool_token }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"delivery_address\": {{ JSON.stringify($json.delivery_address || '') }},\n  \"area\": {{ JSON.stringify($json.area || '') }},\n  \"notes\": {{ JSON.stringify($json.notes || '') }}\n}",
+        "options": {}
+      },
+      "id": "http-create-order",
+      "name": "Create Order HTTP Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Create Order HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

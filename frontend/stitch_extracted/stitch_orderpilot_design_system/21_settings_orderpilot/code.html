@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "outline": "#6e7b6c",
+          "status-success": "#16A34A",
+          "error-container": "#ffdad6",
+          "surface-container-lowest": "#ffffff",
+          "primary-container": "#00873a",
+          "text-placeholder": "#98A2B3",
+          "inverse-surface": "#273143",
+          "on-primary-fixed": "#002109",
+          "primary": "#006b2c",
+          "text-muted": "#667085",
+          "secondary": "#4d6170",
+          "surface": "#f9f9ff",
+          "on-tertiary-fixed-variant": "#003ea8",
+          "secondary-fixed-dim": "#b5c9db",
+          "text-dark": "#081D2A",
+          "status-info": "#2563EB",
+          "inverse-on-surface": "#ecf0ff",
+          "primary-fixed": "#7ffc97",
+          "on-error-container": "#93000a",
+          "surface-tint": "#006e2d",
+          "surface-container-low": "#f0f3ff",
+          "on-background": "#111c2d",
+          "on-primary-container": "#f7fff2",
+          "secondary-container": "#cee2f4",
+          "tertiary": "#0051d5",
+          "tertiary-fixed": "#dbe1ff",
+          "border-subtle": "#E5E7EB",
+          "error": "#ba1a1a",
+          "surface-card": "#FFFFFF",
+          "surface-container-high": "#dfe8ff",
+          "surface-bright": "#f9f9ff",
+          "inverse-primary": "#62df7d",
+          "on-tertiary-container": "#fefcff",
+          "background": "#f9f9ff",
+          "status-danger": "#EF4444",
+          "on-error": "#ffffff",
+          "on-secondary": "#ffffff",
+          "surface-dim": "#d0daf2",
+          "on-secondary-fixed": "#081d2a",
+          "on-secondary-container": "#526574",
+          "tertiary-container": "#316bf3",
+          "primary-fixed-dim": "#62df7d",
+          "surface-variant": "#d9e3fb",
+          "on-surface": "#111c2d",
+          "on-primary": "#ffffff",
+          "on-secondary-fixed-variant": "#364957",
+          "canvas-bg": "#F8FAF9",
+          "outline-variant": "#bdcaba",
+          "on-tertiary-fixed": "#00174b",
+          "surface-container-highest": "#d9e3fb",
+          "secondary-fixed": "#d1e5f7",
+          "surface-container": "#e8eeff",
+          "on-surface-variant": "#3e4a3d",
+          "on-primary-fixed-variant": "#005320",
+          "status-warning": "#F59E0B",
+          "text-slate": "#1E293B",
+          "tertiary-fixed-dim": "#b4c5ff",
+          "on-tertiary": "#ffffff"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.125rem",
+          "lg": "0.25rem",
+          "xl": "0.5rem",
+          "full": "0.75rem"
+        },
+        "spacing": {
+          "sidebar-width": "250px",
+          "gutter-sm": "0.5rem",
+          "panel-inbox-right": "340px",
+          "gutter-xl": "2rem",
+          "gutter-md": "1rem",
+          "gutter-lg": "1.5rem",
+          "topbar-height": "64px",
+          "page-pad-desktop": "1.5rem",
+          "panel-inbox-left": "320px",
+          "page-pad-mobile": "1rem",
+          "gutter-xs": "0.25rem"
+        },
+        "fontFamily": {
+          "display-lg-mobile": ["Inter"],
+          "display-lg": ["Inter"],
+          "headline-sm": ["Inter"],
+          "label-md": ["Inter"],
+          "body-md-medium": ["Inter"],
+          "body-sm": ["Inter"],
+          "mono-data": ["Inter"],
+          "headline-lg": ["Inter"],
+          "body-lg": ["Inter"],
+          "headline-md": ["Inter"],
+          "label-sm": ["Inter"],
+          "body-md": ["Inter"]
+        },
+        "fontSize": {
+          "display-lg-mobile": ["26px", {"lineHeight": "34px", "letterSpacing": "-0.015em", "fontWeight": "700"}],
+          "display-lg": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "headline-sm": ["16px", {"lineHeight": "24px", "letterSpacing": "0em", "fontWeight": "600"}],
+          "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "600"}],
+          "body-md-medium": ["14px", {"lineHeight": "20px", "fontWeight": "500"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "mono-data": ["13px", {"lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500"}],
+          "headline-lg": ["24px", {"lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.01em", "fontWeight": "500"}],
+          "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}]
+        }
+      }
+    }
+  };</script></head><body class="bg-canvas-bg font-body-md text-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 bottom-0 w-64 bg-surface-card border-r border-border-subtle z-50 flex flex-col justify-between select-none"><div class="flex flex-col flex-1 min-h-0"><div class="h-16 px-gutter-md flex items-center border-b border-border-subtle gap-gutter-sm shrink-0"><img alt="logo(1).png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/AEtjO1XKj_Jqh9MTM6t3Rl75V2gjPHtf8loakZRVDkJDAoRgflBDl7TLYozK4RAggtn4AhDwBS3cw1wW_Bousu-Fcgstc-imALw75s0KCfPdWSauaY5CsR1tvyeLIz47x3Fns5zeS7SIrnE1ctO06xT6qVEPA5NPqYgW4KwZwpMnPMo4_MmrQ3Vw4KcOHrMaIFbCxAFU85bIPGuxI_M46lQfzeC0g0s02OLYJZ8NTnOTBAuUnit2hnpnIQroSTlrBfL5RdDEP-fxdqMu"/><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-text-dark tracking-tight leading-none">OrderPilot</span><span class="font-label-sm text-label-sm text-text-muted mt-0.5">Operations Core</span></div></div><div class="p-gutter-sm shrink-0"><button class="w-full flex items-center justify-between p-gutter-sm rounded-xl bg-canvas-bg border border-border-subtle hover:border-outline-variant transition-colors text-left" type="button"><div class="flex items-center gap-gutter-sm min-w-0"><div class="w-8 h-8 rounded-xl bg-primary-fixed flex items-center justify-center text-on-primary-fixed shrink-0"><span class="material-symbols-outlined text-[18px]">storefront</span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Burger House Hyd</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Restaurant Mode</p></div></div><span class="material-symbols-outlined text-text-muted text-[18px]">unfold_more</span></button></div><div class="flex-1 overflow-y-auto px-gutter-sm py-gutter-xs space-y-gutter-md"><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a aria-current="page" class="flex items-center justify-between px-gutter-sm py-2 transition-colors group bg-primary-container text-on-primary-container font-semibold rounded-xl" data-path="overview" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">dashboard</span><span class="font-body-md-medium text-body-md-medium">Overview</span></div></a></nav><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Operations</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="orders" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">shopping_bag</span><span class="font-body-md-medium text-body-md-medium">Orders</span></div><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-status-warning/15 text-status-warning font-semibold">3 pending</span></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="menu" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">restaurant_menu</span><span class="font-body-md-medium text-body-md-medium">Menu</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Customers</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="customers" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">group</span><span class="font-body-md-medium text-body-md-medium">Customers</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="whatsapp" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">chat</span><span class="font-body-md-medium text-body-md-medium">WhatsApp</span></div><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-semibold">12</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">Growth</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="broadcast" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">campaign</span><span class="font-body-md-medium text-body-md-medium">Broadcast</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="analytics" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">monitoring</span><span class="font-body-md-medium text-body-md-medium">Analytics</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">AI</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="knowledge" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">neurology</span><span class="font-body-md-medium text-body-md-medium">Knowledge</span></div></a></nav></div><div class="space-y-1"><p class="px-gutter-sm font-label-sm text-label-sm text-text-muted tracking-wider uppercase font-semibold">System</p><nav class="space-y-0.5" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="settings" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">settings</span><span class="font-body-md-medium text-body-md-medium">Settings</span></div></a><a class="flex items-center justify-between px-gutter-sm py-2 rounded-xl text-text-slate hover:bg-canvas-bg hover:text-text-dark transition-colors group" data-path="ai-preferences" href="#"><div class="flex items-center gap-3"><span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-text-dark">tune</span><span class="font-body-md-medium text-body-md-medium">AI Preferences</span></div></a></nav></div></div></div><div class="p-gutter-sm border-t border-border-subtle shrink-0 bg-surface-card"><div class="flex items-center justify-between p-gutter-xs"><div class="flex items-center gap-gutter-sm min-w-0"><div class="relative"><div class="w-9 h-9 rounded-full bg-primary flex items-center justify-center text-on-primary font-body-md-medium"><span class="material-symbols-outlined text-[20px]">person</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-surface-card"></span></div><div class="min-w-0"><p class="font-body-md-medium text-body-md-medium text-text-dark truncate leading-tight">Ali Raza</p><p class="font-label-sm text-label-sm text-text-muted truncate leading-tight">Owner • Online</p></div></div><button class="text-text-muted hover:text-text-dark p-1 rounded hover:bg-canvas-bg transition-colors" title="Account Options" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-card/90 backdrop-blur-md border-b border-border-subtle z-40 px-gutter-lg flex items-center justify-between"><div class="flex items-center gap-3 flex-1 max-w-lg"><div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-canvas-bg border border-border-subtle focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 transition-all"><span class="material-symbols-outlined text-text-placeholder text-[18px]">search</span><input class="w-full bg-transparent border-none outline-none font-body-sm text-body-sm text-text-dark placeholder:text-text-placeholder" placeholder="Search orders, customers, items... (⌘K)" type="text"/></div></div><div class="flex items-center gap-gutter-md"><div class="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border-subtle bg-canvas-bg font-body-sm text-body-sm text-text-slate"><span class="material-symbols-outlined text-text-muted text-[18px]">calendar_today</span><span>May 12, 2025</span></div><div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-success/10 border border-status-success/20 text-status-success font-label-md text-label-md"><span class="w-2 h-2 rounded-full bg-status-success"></span><span>WhatsApp Connected</span></div><button class="relative p-2 text-text-muted hover:text-text-dark hover:bg-canvas-bg rounded-xl transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-1.5 right-1.5 w-2 h-2 bg-error rounded-full"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="relative pt-16 bg-canvas-bg min-h-screen"><div class="flex flex-col w-full">
+<!-- Interactive Navigation Logic (Vanilla Script) -->
+<script>
+    function switchSettingsTab(tabId) {
+      const tabs = ['business-profile', 'whatsapp-connection', 'ai-preferences', 'account-billing'];
+      tabs.forEach(t => {
+        const content = document.getElementById('tab-content-' + t);
+        const button = document.getElementById('tab-btn-' + t);
+        if (t === tabId) {
+          if (content) content.classList.remove('hidden');
+          if (button) {
+            button.classList.add('bg-surface-card', 'text-text-dark', 'shadow-sm', 'font-body-md-medium');
+            button.classList.remove('text-text-muted', 'hover:text-text-dark');
+          }
+        } else {
+          if (content) content.classList.add('hidden');
+          if (button) {
+            button.classList.remove('bg-surface-card', 'text-text-dark', 'shadow-sm', 'font-body-md-medium');
+            button.classList.add('text-text-muted', 'hover:text-text-dark');
+          }
+        }
+      });
+    }
+
+    function toggleSwitch(elementId) {
+      const thumb = document.getElementById(elementId + '-thumb');
+      const track = document.getElementById(elementId + '-track');
+      const isChecked = track.getAttribute('data-checked') === 'true';
+      
+      if (isChecked) {
+        track.setAttribute('data-checked', 'false');
+        track.classList.remove('bg-status-success');
+        track.classList.add('bg-outline-variant');
+        thumb.classList.remove('translate-x-5');
+        thumb.classList.add('translate-x-0.5');
+      } else {
+        track.setAttribute('data-checked', 'true');
+        track.classList.add('bg-status-success');
+        track.classList.remove('bg-outline-variant');
+        thumb.classList.add('translate-x-5');
+        thumb.classList.remove('translate-x-0.5');
+      }
+    }
+
+    function selectRadioCard(groupName, cardId) {
+      const groupElements = document.querySelectorAll(`[data-radio-group="${groupName}"]`);
+      groupElements.forEach(card => {
+        card.classList.remove('bg-primary/5', 'shadow-sm');
+        card.classList.add('bg-canvas-bg');
+        const icon = card.querySelector('.radio-icon');
+        if (icon) {
+          icon.textContent = 'radio_button_unchecked';
+          icon.classList.remove('text-status-success');
+          icon.classList.add('text-outline-variant');
+        }
+      });
+      const selected = document.getElementById(cardId);
+      if (selected) {
+        selected.classList.remove('bg-canvas-bg');
+        selected.classList.add('bg-primary/5', 'shadow-sm');
+        const icon = selected.querySelector('.radio-icon');
+        if (icon) {
+          icon.textContent = 'check_circle';
+          icon.classList.add('text-status-success');
+          icon.classList.remove('text-outline-variant');
+        }
+      }
+    }
+
+    function showSaveFeedback() {
+      const toast = document.getElementById('save-toast');
+      if (toast) {
+        toast.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-2');
+        toast.classList.add('opacity-100', 'translate-y-0');
+        setTimeout(() => {
+          toast.classList.add('opacity-0', 'pointer-events-none', 'translate-y-2');
+          toast.classList.remove('opacity-100', 'translate-y-0');
+        }, 3200);
+      }
+    }
+  </script>
+<!-- Notification Toast -->
+<div class="fixed bottom-6 right-8 z-50 flex items-center gap-3 px-5 py-3.5 bg-text-dark text-surface-card rounded-xl shadow-xl transition-all duration-300 transform opacity-0 pointer-events-none translate-y-2" id="save-toast">
+<span class="material-symbols-outlined text-status-success text-[22px]">check_circle</span>
+<div>
+<p class="font-body-md-medium text-body-md-medium text-surface-card leading-tight">Settings Saved Successfully</p>
+<p class="font-label-sm text-label-sm text-outline-variant">WhatsApp bot prompt and profile synchronized.</p>
+</div>
+</div>
+<div class="px-gutter-lg py-gutter-md max-w-7xl mx-auto w-full space-y-6">
+<!-- Top Breadcrumb & Actions Bar -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+<div class="space-y-1">
+<div class="flex items-center gap-2 font-label-md text-label-md text-text-muted">
+<span>System</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+<span class="text-text-dark font-body-md-medium">Settings</span>
+</div>
+<h1 class="font-headline-lg text-headline-lg text-text-dark tracking-tight">Settings</h1>
+<p class="font-body-sm text-body-sm text-text-muted">
+          Manage your restaurant profile, official WhatsApp connection, AI conversation guardrails, and business preferences.
+        </p>
+</div>
+<div class="flex items-center gap-3 shrink-0">
+<button class="px-4 py-2 rounded-xl bg-surface-card text-text-slate hover:bg-canvas-bg shadow-sm font-body-md-medium text-body-md-medium transition-colors" type="button">
+          Discard Changes
+        </button>
+<button class="flex items-center gap-2 px-5 py-2 rounded-xl bg-status-success text-on-primary hover:bg-primary transition-all shadow-sm font-body-md-medium text-body-md-medium active:scale-95" onclick="showSaveFeedback()" type="button">
+<span class="material-symbols-outlined text-[18px]">save</span>
+<span>Save Changes</span>
+</button>
+</div>
+</div>
+<!-- Segmented Tab Navigation -->
+<div class="flex items-center p-1.5 bg-surface-container-low rounded-xl gap-1 overflow-x-auto select-none shadow-sm">
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg bg-surface-card text-text-dark shadow-sm font-body-md-medium text-body-md-medium transition-all shrink-0" id="tab-btn-business-profile" onclick="switchSettingsTab('business-profile')" type="button">
+<span class="material-symbols-outlined text-[18px] text-primary">storefront</span>
+<span>Business Profile</span>
+</button>
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg text-text-muted hover:text-text-dark transition-all font-body-md text-body-md shrink-0" id="tab-btn-whatsapp-connection" onclick="switchSettingsTab('whatsapp-connection')" type="button">
+<span class="material-symbols-outlined text-[18px] text-status-success">chat</span>
+<span>WhatsApp Connection</span>
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+</button>
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg text-text-muted hover:text-text-dark transition-all font-body-md text-body-md shrink-0" id="tab-btn-ai-preferences" onclick="switchSettingsTab('ai-preferences')" type="button">
+<span class="material-symbols-outlined text-[18px] text-tertiary">neurology</span>
+<span>AI Preferences &amp; Guardrails</span>
+</button>
+<button class="flex items-center gap-2 px-4 py-2 rounded-lg text-text-muted hover:text-text-dark transition-all font-body-md text-body-md shrink-0" id="tab-btn-account-billing" onclick="switchSettingsTab('account-billing')" type="button">
+<span class="material-symbols-outlined text-[18px] text-secondary">credit_card</span>
+<span>Account &amp; Billing</span>
+</button>
+</div>
+<!-- TAB 1: Business Profile (Section 77) -->
+<div class="space-y-6" id="tab-content-business-profile">
+<div class="bg-surface-card rounded-xl shadow-sm p-6 space-y-6">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 bg-gradient-to-r from-transparent via-primary/5 to-transparent">
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-dark">Business Profile</h2>
+<p class="font-body-sm text-body-sm text-text-muted">Core information used by OrderPilot AI when answering customer inquiries and generating printed or digital receipts.</p>
+</div>
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold">
+<span class="material-symbols-outlined text-[16px]">verified</span> Restaurant Mode Active
+          </span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+<!-- Business Name -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Business Name</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2">restaurant</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="Burger House Hyderabad"/>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Appears at the header of all digital WhatsApp bills &amp; kitchen orders.</p>
+</div>
+<!-- Business Email -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Business Email</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2">mail</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="email" value="contact@burgerhousehyd.pk"/>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Direct contact for monthly summaries &amp; invoice exports.</p>
+</div>
+<!-- Business Phone -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Primary Contact Number</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="font-mono-data text-mono-data text-text-muted mr-2 font-semibold">+92</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="tel" value="312 3456789"/>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Voice line for manager on-duty escalation.</p>
+</div>
+<!-- Official WhatsApp Number (Verified) -->
+<div class="space-y-1.5">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Official WhatsApp Number</label>
+<span class="flex items-center gap-1 font-label-sm text-label-sm text-status-success font-semibold">
+<span class="material-symbols-outlined text-[14px]">check_circle</span> Verified Meta Account
+              </span>
+</div>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-surface-container-low shadow-sm select-none">
+<span class="font-mono-data text-mono-data text-text-muted mr-2 font-semibold">+92</span>
+<input class="w-full bg-transparent outline-none font-mono-data text-mono-data text-text-dark cursor-not-allowed" disabled="" type="text" value="312 3456789"/>
+<span class="material-symbols-outlined text-text-muted text-[18px]">lock</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Connected to Meta Cloud API. Changes require re-verification.</p>
+</div>
+<!-- City & Region -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">City &amp; Territory</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2">location_city</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="Hyderabad, Sindh"/>
+</div>
+</div>
+<!-- Currency & Timezone -->
+<div class="grid grid-cols-2 gap-3">
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Currency</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-surface-container-low shadow-sm">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">PKR (₨)</span>
+<span class="material-symbols-outlined text-text-muted text-[16px] ml-auto">lock</span>
+</div>
+</div>
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Timezone</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-surface-container-low shadow-sm">
+<span class="font-body-sm text-body-sm text-text-dark truncate">GMT+5 Asia/KHI</span>
+<span class="material-symbols-outlined text-text-muted text-[16px] ml-auto">lock</span>
+</div>
+</div>
+</div>
+<!-- Complete Physical Address -->
+<div class="space-y-1.5 md:col-span-2">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Full Outlet Address</label>
+<div class="flex items-start px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2 mt-0.5">pin_drop</span>
+<textarea class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark resize-none" rows="2">Shop # 4 &amp; 5, Block C, Latifabad Unit 7, Autobahn Road, Hyderabad</textarea>
+</div>
+</div>
+<!-- Operating Hours & Delivery Radius -->
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Operating Hours (Daily)</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2">schedule</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="12:00 PM – 02:00 AM Daily (Mon–Sun)"/>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">AI informs customers if orders are placed after-hours.</p>
+</div>
+<!-- Minimum Order & Delivery Surcharge -->
+<div class="grid grid-cols-2 gap-3">
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Min Order (PKR)</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="text-text-muted font-body-md-medium mr-1.5">₨</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="500"/>
+</div>
+</div>
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Delivery Fee</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="text-text-muted font-body-md-medium mr-1.5">₨</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="120"/>
+</div>
+</div>
+</div>
+<!-- Delivery Areas -->
+<div class="space-y-1.5 md:col-span-2">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Designated Hyderabad Delivery Sectors</label>
+<span class="font-label-sm text-label-sm text-primary font-semibold">Free Delivery above PKR 1,500</span>
+</div>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="material-symbols-outlined text-text-muted text-[20px] mr-2">local_shipping</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="text" value="Latifabad Units 1–12, Qasimabad, Saddar, Autobahn Road"/>
+</div>
+<div class="flex flex-wrap gap-2 pt-1">
+<span class="px-2.5 py-1 rounded-full bg-surface-container-low font-label-sm text-label-sm text-text-slate">Latifabad (Units 1-12)</span>
+<span class="px-2.5 py-1 rounded-full bg-surface-container-low font-label-sm text-label-sm text-text-slate">Qasimabad</span>
+<span class="px-2.5 py-1 rounded-full bg-surface-container-low font-label-sm text-label-sm text-text-slate">Saddar Hyd</span>
+<span class="px-2.5 py-1 rounded-full bg-surface-container-low font-label-sm text-label-sm text-text-slate">Autobahn Commercial</span>
+</div>
+</div>
+<!-- Short Business Bio / Bot Identity Description -->
+<div class="space-y-1.5 md:col-span-2">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Business Profile Description (Used by AI)</label>
+<div class="p-3.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<textarea class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark resize-none" rows="2">Authentic gourmet smash burgers, loaded crispy chicken zingers, hand-cut fries, and traditional karahi platters in Hyderabad.</textarea>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">This concise description anchors the conversational tone and culinary identity during customer interactions.</p>
+</div>
+</div>
+</div>
+</div>
+<!-- TAB 2: WhatsApp Connection (Section 78) -->
+<div class="hidden space-y-6" id="tab-content-whatsapp-connection">
+<div class="bg-surface-card rounded-xl shadow-sm p-6 space-y-6">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3.5">
+<div class="w-12 h-12 rounded-xl bg-status-success/15 flex items-center justify-center text-status-success shrink-0">
+<span class="material-symbols-outlined text-[28px]">chat</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-text-dark">WhatsApp Business Connection</h2>
+<span class="px-2.5 py-0.5 rounded-full bg-status-success/15 text-status-success font-label-sm text-label-sm font-semibold flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse"></span> Connected &amp; Live
+                </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-muted">Cloud API integration powered by official Meta Partner framework.</p>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<button class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-canvas-bg hover:bg-surface-container-low text-text-dark font-body-sm text-body-sm transition-colors shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px] text-status-success">speed</span>
+<span>Test Ping: <strong>14ms</strong></span>
+</button>
+<button class="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container text-on-primary-container hover:bg-primary transition-all font-body-sm text-body-sm shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">sync</span>
+<span>Sync WhatsApp Catalog</span>
+</button>
+</div>
+</div>
+<!-- Connection Summary Bento Cards -->
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+<div class="p-4 rounded-xl bg-canvas-bg space-y-1">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Registered Phone</span>
+<p class="font-mono-data text-mono-data text-text-dark font-semibold">+92 312 3456789</p>
+<p class="font-label-sm text-label-sm text-status-success flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">verified</span> WhatsApp Verified
+            </p>
+</div>
+<div class="p-4 rounded-xl bg-canvas-bg space-y-1">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Display Name</span>
+<p class="font-body-md-medium text-body-md-medium text-text-dark truncate">Burger House Hyderabad</p>
+<p class="font-label-sm text-label-sm text-text-muted">Official Green Check Badge</p>
+</div>
+<div class="p-4 rounded-xl bg-canvas-bg space-y-1">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Meta Quality Rating</span>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-status-success"></span>
+<p class="font-body-md-medium text-body-md-medium text-status-success font-semibold">High Tier (Green)</p>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Zero spam flags reported</p>
+</div>
+<div class="p-4 rounded-xl bg-canvas-bg space-y-1">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Cloud Webhook</span>
+<p class="font-body-md-medium text-body-md-medium text-status-success font-semibold">99.98% Uptime</p>
+<p class="font-label-sm text-label-sm text-text-muted">Account ID: WABA-99214-PK</p>
+</div>
+</div>
+<!-- Safe Operational Automation Toggles -->
+<div class="space-y-4 pt-2">
+<h3 class="font-body-md-medium text-body-md-medium text-text-dark">Automated Messaging Controls</h3>
+<div class="flex items-center justify-between p-4 rounded-xl bg-canvas-bg">
+<div class="space-y-0.5 max-w-xl">
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Instant WhatsApp Receipt Generation</p>
+<p class="font-body-sm text-body-sm text-text-muted">Send automated formatted bill breakdown with order itemization, Latifabad delivery address, and rider tracking link right after order confirmation.</p>
+</div>
+<button class="relative inline-flex items-center h-6 w-11 rounded-full cursor-pointer transition-colors" data-checked="true" id="receipt-toggle-track" onclick="toggleSwitch('receipt-toggle')" style="background-color: #16A34A;" type="button">
+<span class="inline-block w-5 h-5 transform translate-x-5 bg-surface-card rounded-full transition-transform" id="receipt-toggle-thumb"></span>
+</button>
+</div>
+<div class="flex items-center justify-between p-4 rounded-xl bg-canvas-bg">
+<div class="space-y-0.5 max-w-xl">
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Read Receipts &amp; Realtime Typing State</p>
+<p class="font-body-sm text-body-sm text-text-muted">Displays simulated typing indicator on customer's WhatsApp chat while OrderPilot AI prepares response (improves conversion by 28%).</p>
+</div>
+<button class="relative inline-flex items-center h-6 w-11 rounded-full cursor-pointer transition-colors" data-checked="true" id="typing-toggle-track" onclick="toggleSwitch('typing-toggle')" style="background-color: #16A34A;" type="button">
+<span class="inline-block w-5 h-5 transform translate-x-5 bg-surface-card rounded-full transition-transform" id="typing-toggle-thumb"></span>
+</button>
+</div>
+<div class="flex items-center justify-between p-4 rounded-xl bg-canvas-bg">
+<div class="space-y-0.5 max-w-xl">
+<p class="font-body-md-medium text-body-md-medium text-text-dark">After-Hours Auto Responder</p>
+<p class="font-body-sm text-body-sm text-text-muted">Automatically answers diners who message between 02:00 AM and 12:00 PM with the next opening time and pre-order option.</p>
+</div>
+<button class="relative inline-flex items-center h-6 w-11 rounded-full cursor-pointer transition-colors" data-checked="true" id="afterhours-toggle-track" onclick="toggleSwitch('afterhours-toggle')" style="background-color: #16A34A;" type="button">
+<span class="inline-block w-5 h-5 transform translate-x-5 bg-surface-card rounded-full transition-transform" id="afterhours-toggle-thumb"></span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- TAB 3: AI Preferences & Guardrails (Section 79 & Panel 5 Reference) -->
+<div class="hidden space-y-6" id="tab-content-ai-preferences">
+<!-- Primary Tone & Behavior Selection -->
+<div class="bg-surface-card rounded-xl shadow-sm p-6 space-y-6">
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-dark">AI Conversation Preferences</h2>
+<p class="font-body-sm text-body-sm text-text-muted">Customize how OrderPilot AI talks to your diners and handles order flow on WhatsApp.</p>
+</div>
+<!-- Reply Style -->
+<div class="space-y-3">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Reply Style &amp; Persona</label>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+<!-- Professional -->
+<div class="p-4 rounded-xl bg-canvas-bg cursor-pointer hover:bg-surface-container-low transition-all space-y-1.5 select-none" data-radio-group="reply-style" id="reply-style-pro" onclick="selectRadioCard('reply-style', 'reply-style-pro')">
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Professional</span>
+<span class="material-symbols-outlined text-[20px] text-outline-variant radio-icon">radio_button_unchecked</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Polite, business-like, precise, and straight to the point.</p>
+</div>
+<!-- Friendly (Selected) -->
+<div class="p-4 rounded-xl bg-primary/5 shadow-sm cursor-pointer transition-all space-y-1.5 select-none" data-radio-group="reply-style" id="reply-style-friendly" onclick="selectRadioCard('reply-style', 'reply-style-friendly')">
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark font-semibold">Friendly</span>
+<span class="material-symbols-outlined text-[20px] text-status-success radio-icon">check_circle</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-dark">Warm, hospitable, welcoming, and approachable for fast food diners.</p>
+</div>
+<!-- Casual -->
+<div class="p-4 rounded-xl bg-canvas-bg cursor-pointer hover:bg-surface-container-low transition-all space-y-1.5 select-none" data-radio-group="reply-style" id="reply-style-casual" onclick="selectRadioCard('reply-style', 'reply-style-casual')">
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Casual</span>
+<span class="material-symbols-outlined text-[20px] text-outline-variant radio-icon">radio_button_unchecked</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Relaxed, modern conversational tone with subtle emojis.</p>
+</div>
+<!-- Enthusiastic -->
+<div class="p-4 rounded-xl bg-canvas-bg cursor-pointer hover:bg-surface-container-low transition-all space-y-1.5 select-none" data-radio-group="reply-style" id="reply-style-enthusiastic" onclick="selectRadioCard('reply-style', 'reply-style-enthusiastic')">
+<div class="flex items-center justify-between">
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Enthusiastic</span>
+<span class="material-symbols-outlined text-[20px] text-outline-variant radio-icon">radio_button_unchecked</span>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Energetic, food-loving, and prompt with appetizing recommendations.</p>
+</div>
+</div>
+</div>
+<!-- Response Length -->
+<div class="space-y-3 pt-2">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Response Length</label>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+<!-- Short (Selected) -->
+<div class="p-4 rounded-xl bg-primary/5 shadow-sm cursor-pointer transition-all flex items-start gap-3 select-none" data-radio-group="resp-len" id="resp-length-short" onclick="selectRadioCard('resp-len', 'resp-length-short')">
+<span class="material-symbols-outlined text-[20px] text-status-success radio-icon mt-0.5">check_circle</span>
+<div class="space-y-0.5">
+<p class="font-body-md-medium text-body-md-medium text-text-dark font-semibold">Short &amp; Direct (Recommended for Fast Food)</p>
+<p class="font-label-sm text-label-sm text-text-muted">Brief messages, quick item totals, and prompt confirmation links to minimize checkout friction.</p>
+</div>
+</div>
+<!-- Balanced -->
+<div class="p-4 rounded-xl bg-canvas-bg hover:bg-surface-container-low cursor-pointer transition-all flex items-start gap-3 select-none" data-radio-group="resp-len" id="resp-length-balanced" onclick="selectRadioCard('resp-len', 'resp-length-balanced')">
+<span class="material-symbols-outlined text-[20px] text-outline-variant radio-icon mt-0.5">radio_button_unchecked</span>
+<div class="space-y-0.5">
+<p class="font-body-md-medium text-body-md-medium text-text-dark">Balanced &amp; Descriptive</p>
+<p class="font-label-sm text-label-sm text-text-muted">Natural sentence flow with full ingredient details and upsell suggestions for sides/drinks.</p>
+</div>
+</div>
+</div>
+</div>
+<!-- Supported Languages -->
+<div class="space-y-3 pt-2">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Supported WhatsApp Languages</label>
+<p class="font-label-sm text-label-sm text-text-muted">OrderPilot AI detects the customer's language on each incoming message and responds dynamically.</p>
+<div class="flex flex-wrap gap-3">
+<label class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary/5 cursor-pointer select-none">
+<input checked="" class="w-4 h-4 rounded text-status-success focus:ring-primary accent-primary" type="checkbox"/>
+<span class="font-body-md-medium text-body-md-medium text-text-dark">English</span>
+</label>
+<label class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary/5 cursor-pointer select-none">
+<input checked="" class="w-4 h-4 rounded text-status-success focus:ring-primary accent-primary" type="checkbox"/>
+<span class="font-body-md-medium text-body-md-medium text-text-dark">Urdu (اردو)</span>
+</label>
+<label class="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-primary/5 cursor-pointer select-none">
+<input checked="" class="w-4 h-4 rounded text-status-success focus:ring-primary accent-primary" type="checkbox"/>
+<div class="flex items-center gap-1.5">
+<span class="font-body-md-medium text-body-md-medium text-text-dark font-semibold">Roman Urdu</span>
+<span class="font-label-sm text-label-sm text-text-muted">(e.g. "2 Zinger Latifabad Unit 7 deliver kar dein")</span>
+</div>
+</label>
+</div>
+</div>
+<!-- Autonomous AI Handling Controls -->
+<div class="space-y-4 pt-4 border-t-0">
+<h3 class="font-headline-sm text-headline-sm text-text-dark">Autonomous Automation &amp; Human Handoff</h3>
+<div class="flex items-center justify-between p-4 rounded-xl bg-canvas-bg">
+<div class="space-y-0.5 max-w-xl">
+<p class="font-body-md-medium text-body-md-medium text-text-dark font-semibold">AI Autonomous Handling for Orders &amp; Menu FAQs</p>
+<p class="font-body-sm text-body-sm text-text-muted">Allows OrderPilot AI to automatically capture item variations, calculate delivery fees for Latifabad/Qasimabad, and confirm orders directly into your kitchen queue.</p>
+</div>
+<button class="relative inline-flex items-center h-6 w-11 rounded-full cursor-pointer transition-colors" data-checked="true" id="ai-orders-toggle-track" onclick="toggleSwitch('ai-orders-toggle')" style="background-color: #16A34A;" type="button">
+<span class="inline-block w-5 h-5 transform translate-x-5 bg-surface-card rounded-full transition-transform" id="ai-orders-toggle-thumb"></span>
+</button>
+</div>
+<div class="flex items-center justify-between p-4 rounded-xl bg-canvas-bg">
+<div class="space-y-0.5 max-w-xl">
+<p class="font-body-md-medium text-body-md-medium text-text-dark font-semibold">Allow Instant Human Handoff</p>
+<p class="font-body-sm text-body-sm text-text-muted">Alerts manager Ali Raza immediately if a diner complains, requests custom bulk catering packages, or explicitly types "human / banda / call".</p>
+</div>
+<button class="relative inline-flex items-center h-6 w-11 rounded-full cursor-pointer transition-colors" data-checked="true" id="handoff-toggle-track" onclick="toggleSwitch('handoff-toggle')" style="background-color: #16A34A;" type="button">
+<span class="inline-block w-5 h-5 transform translate-x-5 bg-surface-card rounded-full transition-transform" id="handoff-toggle-thumb"></span>
+</button>
+</div>
+<!-- Notification Phone & Message Input -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
+<div class="space-y-1.5">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Manager Alert WhatsApp Number</label>
+<div class="flex items-center px-3.5 py-2.5 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<span class="font-mono-data text-mono-data text-text-muted mr-2 font-semibold">+92</span>
+<input class="w-full bg-transparent outline-none font-body-md text-body-md text-text-dark" type="tel" value="312 3456789"/>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">Manager Ali Raza receives SMS/WhatsApp ping on urgent customer takeovers.</p>
+</div>
+<div class="space-y-1.5">
+<div class="flex items-center justify-between">
+<label class="font-body-md-medium text-body-md-medium text-text-dark">Handoff Acknowledgment Message</label>
+<span class="font-label-sm text-label-sm text-text-muted font-mono-data">108 / 160</span>
+</div>
+<div class="p-3 rounded-xl bg-canvas-bg focus-within:bg-surface-card focus-within:ring-2 focus-within:ring-primary/20 transition-all shadow-sm">
+<textarea class="w-full bg-transparent outline-none font-body-sm text-body-sm text-text-dark resize-none" rows="3">Aapka message hamare manager Ali Raza ko forward kar diya gaya hai. Hum aglay 2-3 minute mein aapse rabta kartay hain! Shukriya.</textarea>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- TAB 4: Account & Billing (Placeholder Section) -->
+<div class="hidden space-y-6" id="tab-content-account-billing">
+<div class="bg-surface-card rounded-xl shadow-sm p-6 space-y-6">
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-dark">Account &amp; Subscription</h2>
+<p class="font-body-sm text-body-sm text-text-muted">Manage your OrderPilot subscription, restaurant seats, and payment receipts.</p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+<div class="p-5 rounded-xl bg-canvas-bg space-y-2">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Active Plan</span>
+<p class="font-headline-sm text-headline-sm text-text-dark">Pro Restaurant Suite</p>
+<p class="font-body-sm text-body-sm text-status-success font-semibold">₨ 12,000 / month</p>
+<p class="font-label-sm text-label-sm text-text-muted">Renews June 01, 2025</p>
+</div>
+<div class="p-5 rounded-xl bg-canvas-bg space-y-2">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Conversation Usage</span>
+<p class="font-headline-sm text-headline-sm text-text-dark">4,812 / 10,000</p>
+<div class="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
+<div class="bg-status-success h-full rounded-full" style="width: 48%;"></div>
+</div>
+<p class="font-label-sm text-label-sm text-text-muted">5,188 WhatsApp chats remaining</p>
+</div>
+<div class="p-5 rounded-xl bg-canvas-bg space-y-2">
+<span class="font-label-sm text-label-sm text-text-muted uppercase tracking-wider">Account Owner</span>
+<p class="font-headline-sm text-headline-sm text-text-dark">Ali Raza</p>
+<p class="font-body-sm text-body-sm text-text-muted">ali.raza@burgerhousehyd.pk</p>
+<span class="inline-block font-label-sm text-label-sm px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-semibold">Super Admin</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></main></div></body></html>

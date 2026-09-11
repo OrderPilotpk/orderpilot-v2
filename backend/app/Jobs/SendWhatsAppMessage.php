@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Models\Business;
+use App\Models\Message;
+use App\Models\WhatsAppConnection;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
+
+class SendWhatsAppMessage implements ShouldQueue
+{
+    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public function __construct(
+        public string $businessId,
+        public string $toPhone,
+        public string $content,
+        public array $options = []
+    ) {}
+
+    public function handle(WhatsAppGateway $gateway): void
+    {
+        $connection = WhatsAppConnection::where('business_id', $this->businessId)->first();
+
+        $clientMessageId = $this->options['client_message_id'] ?? null;
+        $messageModel = null;
+
+        if ($clientMessageId) {
+            $messageModel = Message::where('business_id', $this->businessId)
+                ->where('client_message_id', $clientMessageId)
+                ->first();
+        }
+
+        if (!$connection || $connection->status !== 'connected') {
+            Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
+            if ($messageModel) {
+                $messageModel->update(['status' => 'failed']);
+            }
+            return;
+        }
+
+        $target = $this->options['to_jid'] ?? $this->toPhone;
+        $result = $gateway->sendMessage($connection, $target, $this->content, $this->options);
+
+        if ($messageModel) {
+            if (!empty($result['success'])) {
+                $messageModel->update([
+                    'status' => 'sent',
+                    'whatsapp_message_id' => $result['messageId'] ?? $messageModel->whatsapp_message_id,
+                ]);
+            } else {
+                $messageModel->update(['status' => 'failed']);
+            }
+        }
+    }
+}

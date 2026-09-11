@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class RestaurantOrderItem extends Model
+{
+    use HasFactory, HasUuids;
+
+    protected $fillable = [
+        'restaurant_order_id',
+        'menu_item_id',
+        'item_name_snapshot',
+        'unit_price',
+        'quantity',
+        'variant_name_snapshot',
+        'variant_price_adjustment',
+        'add_ons_snapshot',
+        'special_instructions',
+        'line_total',
+    ];
+
+    protected $casts = [
+        'unit_price' => 'float',
+        'quantity' => 'integer',
+        'variant_price_adjustment' => 'float',
+        'add_ons_snapshot' => 'array',
+        'line_total' => 'float',
+    ];
+
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(RestaurantOrder::class, 'restaurant_order_id');
+    }
+
+    public function menuItem(): BelongsTo
+    {
+        return $this->belongsTo(MenuItem::class);
+    }
+}
