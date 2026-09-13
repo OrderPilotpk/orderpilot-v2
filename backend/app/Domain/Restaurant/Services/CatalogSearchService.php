@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Models\MenuFlyer;
 use App\Models\MenuItem;
 
 class CatalogSearchService
@@ -60,9 +61,9 @@ class CatalogSearchService
     }
 
     /**
-     * Compact catalog browse grouped by categories.
+     * Compact catalog browse grouped by categories with Menu Flyer image fallback to text menu.
      *
-     * @return array{total_items: int, categories: array<int, array{name: string, items: array<int, array{id: string, name: string, price: float, is_available: bool}>}>}
+     * @return array<string, mixed>
      */
     public function browse(string $businessId, ?string $category = null): array
     {
@@ -86,14 +87,55 @@ class CatalogSearchService
                     'id' => (string) $item->id,
                     'name' => (string) $item->name,
                     'price' => (float) $item->price,
+                    'description' => (string) ($item->description ?? ''),
                     'is_available' => (bool) $item->is_available,
                 ])->values()->all(),
             ];
         }
 
+        // Fetch uploaded menu flyers for business
+        $flyers = MenuFlyer::where('business_id', $businessId)
+            ->where('status', 'ready')
+            ->latest()
+            ->get();
+
+        $hasFlyers = $flyers->count() > 0;
+
+        $flyerImages = $flyers->map(fn ($f) => [
+            'id' => (string) $f->id,
+            'name' => (string) $f->original_name,
+            'url' => (string) $f->file_url,
+            'mime_type' => (string) $f->mime_type,
+            'extension' => (string) $f->extension,
+            'file_size' => (int) $f->file_size,
+        ])->values()->all();
+
+        // Generate clean formatted text menu as fallback or reference
+        $textMenuLines = ["📜 *Menu Catalog*\n"];
+        foreach ($grouped as $cat) {
+            $textMenuLines[] = "*" . $cat['name'] . "*";
+            foreach ($cat['items'] as $it) {
+                $priceStr = "PKR " . number_format($it['price'], 0);
+                $line = "• " . $it['name'] . " - " . $priceStr;
+                if (!empty($it['description'])) {
+                    $line .= "\n  _" . $it['description'] . "_";
+                }
+                $textMenuLines[] = $line;
+            }
+            $textMenuLines[] = "";
+        }
+        $formattedTextMenu = trim(implode("\n", $textMenuLines));
+
         return [
+            'has_flyer_images' => $hasFlyers,
+            'flyer_count' => $flyers->count(),
+            'flyer_images' => $flyerImages,
+            'text_menu' => $formattedTextMenu,
             'total_items' => $items->count(),
             'categories' => $grouped,
+            'instruction' => $hasFlyers
+                ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
+                : "No menu flyers uploaded. Share the text_menu directly with the customer.",
         ];
     }
 }

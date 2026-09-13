@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useClinic } from '../../hooks/useClinic';
 import {
@@ -23,6 +24,7 @@ import {
 import { ClinicAppointmentStatus } from '../../types';
 
 export function ClinicAppointmentDetailDrawer() {
+  const navigate = useNavigate();
   const { appointmentDetailOpen, selectedAppointmentId, closeAppointmentDetail } = useUIStore();
   const { appointments, updateAppointmentStatus, rescheduleAppointment } = useClinic();
 
@@ -97,15 +99,16 @@ export function ClinicAppointmentDetailDrawer() {
                 <User className="w-3.5 h-3.5 text-brand-primary" />
                 Patient Profile
               </span>
-              <a
-                href={`https://wa.me/${appointment.customerPhone.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                onClick={() => {
+                  closeAppointmentDetail();
+                  navigate(`/inbox?phone=${appointment.customerPhone}`);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold hover:bg-status-success/20 transition-colors"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>WhatsApp Patient</span>
-              </a>
+              </button>
             </div>
 
             <div>

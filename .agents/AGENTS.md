@@ -1,0 +1,68 @@
+# OrderPilot v2 - Agent Rules & MemPalace Anti-Loop Protocol
+
+> [!IMPORTANT]
+> This repository uses a **MemPalace-inspired Anti-Loop Memory System & Shared Brain**. All AI coding agents operating on this codebase MUST strictly follow the protocols defined below to prevent infinite repair loops, repetitive bug fixes, and architectural drift.
+
+---
+
+<!-- mempalace-shared-brain:start (canonical source: mempalace repo integrations/shared/coordination-protocol.md — edit there, re-render with `mempalace rules --agent win-antigravity`) -->
+
+## 🧠 MemPalace Shared Brain & Antigravity Integration
+
+You share a MemPalace hub with other agents. Your agent identity is **win-antigravity** — use it as `from_agent`/`created_by` in every MemPalace call.
+
+### Memory (Recall + Writing):
+- Before answering about past work, decisions, people, or projects, search the palace (`mempalace search` / `mempalace_search`). Quote results verbatim — never paraphrase stored content. If the palace has nothing, say so; don't guess.
+- File durable outcomes (decisions, conclusions, learned facts) with `mempalace_add_drawer` or `MEMORY/DEBUG_LOG.md`. When a fact changes: invalidate the old fact, then add the new one. Don't file secrets or tokens.
+
+<!-- mempalace-shared-brain:end -->
+
+---
+
+## 🛑 ANTI-LOOP PROTOCOL (MANDATORY)
+
+### Rule 1: Pre-Flight Memory Check
+Before attempting any non-trivial bug fix, refactoring, or architectural change:
+1. Read `MEMORY/DEBUG_LOG.md` to check if a similar error or failed attempt was previously logged.
+2. Read `MEMORY/INDEX.md` to verify system boundaries, entity tags, and non-negotiable rules.
+3. Read `MEMORY/DECISIONS.md` to ensure proposed changes do not violate active temporal design decisions.
+
+### Rule 2: Prohibition of Duplicate Fix Attempts
+- NEVER re-apply a code patch, diff, or configuration change that was previously tried and marked as **[FAILED]** in `MEMORY/DEBUG_LOG.md`.
+- If an edit fails, analyze the raw log/traceback to form a NEW, distinct hypothesis before editing any files.
+
+### Rule 3: 2-Attempt Failure Threshold
+- If **2 consecutive edit attempts** fail to resolve a bug or build error:
+  1. **STOP IMMEDIATELY**. Do not try a 3rd blind edit.
+  2. Perform a silent log extraction and inspect full, un-truncated error output.
+  3. Log the verbatim error and the two failed attempts into `MEMORY/DEBUG_LOG.md`.
+  4. Summarize the exact findings to the user and present a clear root-cause breakdown before proceeding.
+
+### Rule 4: Post-Fix Memory Logging
+Whenever a bug or edge-case is encountered and resolved:
+- Log the incident in `MEMORY/DEBUG_LOG.md` following the verbatim drawer structure:
+  - Timestamp & Component (`@w-backend`, `@w-frontend`, `@w-baileys`, `@w-n8n`, `@w-db`)
+  - Verbatim error traceback / symptom description
+  - Attempted fixes (marked **[FAILED]** or **[SUCCESS]**)
+  - Root cause & anti-pattern to avoid in future work.
+
+---
+
+## 🏛️ NON-NEGOTIABLE ARCHITECTURAL INVARIANTS
+
+As defined in `00_README.md` & `02_ORDERPILOT_TRD.md`:
+
+1. **Laravel Backend is Source of Truth**: Backend handles business logic, total calculation, state, and database interactions.
+2. **n8n AI Restrictions**: n8n does NOT own business state and does NOT receive raw database credentials for chatbot tools.
+3. **Baileys Gateway Isolation**: Baileys transport contains NO business logic and NO AI logic. It can be swapped for MetaCloudGateway without breaking backend code.
+4. **Message Serialization**: Same-conversation WhatsApp messages MUST be serialized; different conversations can execute in parallel.
+5. **Human Takeover**: Switching a conversation to human takeover IMMEDIATELY disables AI auto-replies for that conversation.
+
+---
+
+## 📁 MEMORY DIRECTORY POINTERS
+
+- **Symbolic Index & Entities**: [MEMORY/INDEX.md](file:///e:/WhatsappAgent/MEMORY/INDEX.md)
+- **Verbatim Error & Failed Attempt Drawer**: [MEMORY/DEBUG_LOG.md](file:///e:/WhatsappAgent/MEMORY/DEBUG_LOG.md)
+- **Architectural Decision Record**: [MEMORY/DECISIONS.md](file:///e:/WhatsappAgent/MEMORY/DECISIONS.md)
+- **CLI Memory Helper**: `python MEMORY/mempalace_helper.py`

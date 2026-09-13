@@ -4,32 +4,12 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\KnowledgeFaq;
-use App\Models\KnowledgeSource;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class KnowledgeController extends Controller
 {
-    public function sources(): JsonResponse
-    {
-        $sources = KnowledgeSource::withCount(['faqs', 'chunks'])->get();
-
-        return ApiResponse::success($sources);
-    }
-
-    public function storeSource(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'type' => 'required|string|in:faq,document,business_info,instructions,website',
-            'config' => 'nullable|array',
-        ]);
-
-        $source = KnowledgeSource::create($validated);
-
-        return ApiResponse::success($source, [], 201);
-    }
 
     public function faqs(): JsonResponse
     {
@@ -44,8 +24,11 @@ class KnowledgeController extends Controller
             'source_id' => 'nullable|uuid|exists:knowledge_sources,id',
             'question' => 'required|string',
             'answer' => 'required|string',
+            'category' => 'nullable|string|max:100',
             'is_active' => 'nullable|boolean',
         ]);
+
+        $validated['category'] = $validated['category'] ?? 'General';
 
         $faq = KnowledgeFaq::create($validated);
 

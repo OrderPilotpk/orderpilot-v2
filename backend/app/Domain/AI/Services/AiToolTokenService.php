@@ -10,6 +10,7 @@ class AiToolTokenService
 {
     private const DEFAULT_ALLOWED_TOOLS = [
         'search_catalog',
+        'browse_catalog',
         'get_business_info',
         'search_knowledge',
         'get_cart',

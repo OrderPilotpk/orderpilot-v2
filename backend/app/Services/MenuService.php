@@ -17,7 +17,29 @@ class MenuService
 
     public function getCategoryList(): Collection
     {
-        return MenuCategory::orderBy('sort_order')->get();
+        return MenuCategory::withCount('items')->orderBy('sort_order')->get();
+    }
+
+    public function createCategory(array $data): MenuCategory
+    {
+        $business = \App\Models\Business::first();
+        $businessId = $data['business_id'] ?? $business?->id;
+
+        return MenuCategory::create([
+            'business_id' => $businessId,
+            'name' => $data['name'],
+            'description' => $data['description'] ?? null,
+            'sort_order' => $data['sort_order'] ?? 0,
+            'is_active' => $data['is_active'] ?? true,
+        ]);
+    }
+
+    public function getItems(): Collection
+    {
+        return MenuItem::with(['category', 'variants', 'addOns'])
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
     }
 
     public function getMenuItem(string $id): MenuItem
@@ -27,7 +49,11 @@ class MenuService
 
     public function createMenuItem(array $data): MenuItem
     {
+        $category = MenuCategory::find($data['category_id']);
+        $businessId = $category?->business_id ?? $data['business_id'] ?? \App\Models\Business::first()?->id;
+
         $item = MenuItem::create([
+            'business_id' => $businessId,
             'category_id' => $data['category_id'],
             'name' => $data['name'],
             'description' => $data['description'] ?? null,

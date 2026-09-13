@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
 import { SearchInput } from '../../components/shared/SearchInput';
@@ -17,6 +18,7 @@ import { useWorkspaceStore } from '../../store/workspace.store';
 import { getVerticalConfig } from '../../verticals/registry';
 
 export function CustomersPage() {
+  const navigate = useNavigate();
   const { customers } = useCustomers();
   const { openCustomerDetail } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
@@ -161,16 +163,16 @@ export function CustomersPage() {
 
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <a
-                        href={`https://wa.me/${cust.phone.replace(/\D/g, '')}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="p-1.5 rounded-lg text-brand-muted hover:text-status-success hover:bg-brand-bg"
-                        title="Open WhatsApp"
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/inbox?customer=${cust.id}`);
+                        }}
+                        className="p-1.5 rounded-lg text-brand-muted hover:text-status-success hover:bg-brand-bg transition-colors"
+                        title="Open Chat in System Inbox"
                       >
                         <MessageSquare className="w-4 h-4" />
-                      </a>
+                      </button>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();

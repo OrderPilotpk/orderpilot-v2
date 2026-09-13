@@ -17,6 +17,7 @@ class KnowledgeFaq extends Model
         'source_id',
         'question',
         'answer',
+        'category',
         'is_active',
     ];
 

@@ -1,11 +1,14 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\Internal\WhatsAppEventWebhookController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
+use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
+use App\Http\Controllers\Api\V1\RestaurantOrderController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
 use Illuminate\Support\Facades\Route;
@@ -29,6 +32,7 @@ Route::prefix('v1')->group(function () {
 
         // User profile & logout
         Route::get('auth/me', [AuthController::class, 'me']);
+        Route::patch('auth/me', [AuthController::class, 'updateProfile']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
 
         // Tenant-Scoped Workspace Routes
@@ -69,20 +73,39 @@ Route::prefix('v1')->group(function () {
             // Restaurant Menu (requires 'menu' capability)
             Route::middleware('capability:menu')->prefix('restaurant')->group(function () {
                 Route::get('menu', [RestaurantMenuController::class, 'index']);
+                Route::get('menu/items', [RestaurantMenuController::class, 'items']);
                 Route::get('menu/categories', [RestaurantMenuController::class, 'categories']);
+                Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
                 Route::post('menu', [RestaurantMenuController::class, 'store']);
                 Route::get('menu/{id}', [RestaurantMenuController::class, 'show']);
                 Route::patch('menu/{id}', [RestaurantMenuController::class, 'update']);
                 Route::delete('menu/{id}', [RestaurantMenuController::class, 'destroy']);
+
+                // Menu Flyers / Documents Upload
+                Route::get('menu-flyers', [MenuFlyerController::class, 'index']);
+                Route::post('menu-flyers', [MenuFlyerController::class, 'store']);
+                Route::delete('menu-flyers/{id}', [MenuFlyerController::class, 'destroy']);
+            });
+
+            // Restaurant Orders (requires 'orders' capability)
+            Route::middleware('capability:orders')->prefix('restaurant')->group(function () {
+                Route::get('orders', [RestaurantOrderController::class, 'index']);
+                Route::post('orders', [RestaurantOrderController::class, 'store']);
+                Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
             });
 
             // Knowledge Foundation (requires 'knowledge' capability)
             Route::middleware('capability:knowledge')->prefix('knowledge')->group(function () {
-                Route::get('sources', [KnowledgeController::class, 'sources']);
-                Route::post('sources', [KnowledgeController::class, 'storeSource']);
                 Route::get('faqs', [KnowledgeController::class, 'faqs']);
                 Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
                 Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
+            });
+
+            // Operational Analytics (requires 'analytics' capability)
+            Route::middleware('capability:analytics')->group(function () {
+                Route::get('analytics/overview', [AnalyticsController::class, 'overview']);
+                Route::get('restaurant/analytics', [AnalyticsController::class, 'overview']);
             });
 
         });
@@ -107,6 +130,7 @@ Route::prefix('internal/v1')->group(function () {
 
         Route::prefix('ai/tools')->group(function () {
             Route::post('catalog/search', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'searchCatalog']);
+            Route::post('menu/get', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getMenu']);
             Route::get('catalog/items/{id}', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getCatalogItem']);
             Route::get('business/info', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getBusinessInfo']);
             Route::post('knowledge/search', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'searchKnowledge']);

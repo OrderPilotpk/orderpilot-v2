@@ -93,12 +93,15 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
         $target = $options['to_jid'] ?? $toPhone;
 
         try {
-            $response = Http::timeout(10)
+            $response = Http::timeout(12)
                 ->withHeaders(['X-Gateway-Secret' => $this->secret])
                 ->post("{$this->baseUrl}/internal/sessions/{$sessionId}/messages", [
                     'toPhone' => $target,
                     'targetJid' => $target,
                     'content' => $content,
+                    'mediaUrl' => $options['media_url'] ?? null,
+                    'mediaType' => $options['media_type'] ?? null,
+                    'caption' => $options['caption'] ?? null,
                     'clientMessageId' => $options['client_message_id'] ?? null,
                 ]);
 

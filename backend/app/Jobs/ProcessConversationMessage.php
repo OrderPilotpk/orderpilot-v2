@@ -70,11 +70,65 @@ class ProcessConversationMessage implements ShouldQueue
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success']) || empty($result['reply'])) {
-                Log::warning("AI response failed or empty for conversation {$conversation->id}", [
-                    'error' => $result['error'] ?? 'unknown',
-                ]);
+                $errorMsg = $result['error'] ?? 'unknown_error';
+                $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
+                                str_contains(strtolower($errorMsg), 'quota') ||
+                                str_contains(strtolower($errorMsg), 'resource_exhausted') ||
+                                str_contains(strtolower($errorMsg), 'rate limit');
+
+                if ($isQuotaError) {
+                    Log::critical("CRITICAL: GEMINI API QUOTA EXCEEDED [Business ID: {$conversation->business_id}] [Conversation ID: {$conversation->id}]: {$errorMsg}");
+                } else {
+                    Log::error("AI response failed for conversation {$conversation->id}: {$errorMsg}");
+                }
+
                 $conversation->update(['ai_status' => 'needs_attention']);
-                event(new \App\Events\ConversationUpdated($conversation));
+                event(new ConversationUpdated($conversation));
+
+                // Dispatch informative fallback notification to WhatsApp so customer & store owner know what happened
+                $fallbackReply = $isQuotaError
+                    ? "⚠️ Maazrat, AI system ki daily API quota/limit temporary full ho gayi hai. Aapka message receive ho gaya hai aur hamara staff jald aapse rabta karega! 🙏"
+                    : "Maazrat, thora technical issue aaya hai. Hamara staff member abhi aapse rabta karega. Please thora wait kijiye. 🙏";
+
+                $fallbackClientMsgId = (string) Str::uuid();
+                $fallbackMessage = Message::create([
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => $fallbackClientMsgId,
+                    'direction' => 'outbound',
+                    'sender_type' => 'ai',
+                    'content' => $fallbackReply,
+                    'status' => 'queued',
+                    'metadata' => [
+                        'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
+                        'raw_error' => $errorMsg,
+                    ],
+                ]);
+
+                $conversation->update([
+                    'last_message_preview' => Str::limit($fallbackReply, 120),
+                    'last_message_at' => now(),
+                ]);
+
+                event(new MessageCreated($fallbackMessage));
+
+                $target = $conversation->canonical_reply_jid
+                    ?: $conversation->remote_jid
+                    ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+                    ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+
+                if ($target) {
+                    SendWhatsAppMessage::dispatch(
+                        $conversation->business_id,
+                        (string)$target,
+                        $fallbackReply,
+                        [
+                            'client_message_id' => $fallbackClientMsgId,
+                            'to_jid' => (string)$target,
+                        ]
+                    );
+                }
+
                 return;
             }
 
@@ -84,7 +138,30 @@ class ProcessConversationMessage implements ShouldQueue
                 event(new ConversationUpdated($conversation));
             }
 
-            // 6. Save Outbound AI Message
+            // 6. Inspect tool traces for menu flyer media
+            $flyerImages = [];
+            if (!empty($result['tool_traces'])) {
+                foreach ($result['tool_traces'] as $trace) {
+                    if (($trace['tool'] ?? '') === 'Browse_Catalog') {
+                        $resData = $trace['result'] ?? [];
+                        if (!empty($resData['has_flyer_images']) && !empty($resData['flyer_images'])) {
+                            $flyerImages = $resData['flyer_images'];
+                        }
+                    }
+                }
+            }
+
+            // Clean reply text if flyer images are present to strip raw URLs
+            $replyText = $result['reply'];
+            if (!empty($flyerImages)) {
+                $replyText = preg_replace('/https?:\/\/[^\s]+/', '', $replyText);
+                $replyText = trim(preg_replace('/\n\s*\n/', "\n", $replyText));
+                if (empty($replyText)) {
+                    $replyText = "Yeh raha hamara menu! 📜";
+                }
+            }
+
+            // Save Outbound AI Text Message
             $clientMessageId = (string) Str::uuid();
             $aiMessage = Message::create([
                 'business_id' => $conversation->business_id,
@@ -92,7 +169,7 @@ class ProcessConversationMessage implements ShouldQueue
                 'client_message_id' => $clientMessageId,
                 'direction' => 'outbound',
                 'sender_type' => 'ai',
-                'content' => $result['reply'],
+                'content' => $replyText,
                 'status' => 'queued',
                 'metadata' => [
                     'request_id' => $result['request_id'] ?? null,
@@ -104,7 +181,7 @@ class ProcessConversationMessage implements ShouldQueue
 
             // 7. Update Conversation Preview
             $conversation->update([
-                'last_message_preview' => Str::limit($result['reply'], 120),
+                'last_message_preview' => Str::limit($replyText, 120),
                 'last_message_at' => now(),
             ]);
 
@@ -119,15 +196,52 @@ class ProcessConversationMessage implements ShouldQueue
                 ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
 
             if ($target) {
+                // Send text message
                 SendWhatsAppMessage::dispatch(
                     $conversation->business_id,
                     (string)$target,
-                    $result['reply'],
+                    $replyText,
                     [
                         'client_message_id' => $clientMessageId,
                         'to_jid' => (string)$target,
                     ]
                 );
+
+                // Send flyer image media messages directly via WhatsApp
+                foreach ($flyerImages as $flyer) {
+                    $mediaUrl = $flyer['url'] ?? null;
+                    if (!$mediaUrl) continue;
+
+                    $mediaClientMsgId = (string) Str::uuid();
+                    $mediaMsg = Message::create([
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'client_message_id' => $mediaClientMsgId,
+                        'direction' => 'outbound',
+                        'sender_type' => 'ai',
+                        'message_type' => 'image',
+                        'content' => $mediaUrl,
+                        'status' => 'queued',
+                        'metadata' => [
+                            'media_url' => $mediaUrl,
+                            'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
+                        ],
+                    ]);
+
+                    event(new MessageCreated($mediaMsg));
+
+                    SendWhatsAppMessage::dispatch(
+                        $conversation->business_id,
+                        (string)$target,
+                        '',
+                        [
+                            'client_message_id' => $mediaClientMsgId,
+                            'to_jid' => (string)$target,
+                            'media_url' => $mediaUrl,
+                            'media_type' => $flyer['mime_type'] ?? 'image/jpeg',
+                        ]
+                    );
+                }
             }
         });
     }

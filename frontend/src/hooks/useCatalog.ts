@@ -51,11 +51,19 @@ export function useCatalog() {
     },
   });
 
+  const createCategoryMutation = useMutation({
+    mutationFn: (category: { name: string; description?: string }) => catalogApi.createCategory(category),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+    },
+  });
+
   return {
     items: menuQuery.data ?? [],
     categories: categoriesQuery.data ?? [],
     isLoading: menuQuery.isLoading || categoriesQuery.isLoading,
     toggleAvailability: toggleAvailabilityMutation.mutate,
+    createCategory: createCategoryMutation.mutateAsync,
     createItem: createItemMutation.mutateAsync,
     updateItem: updateItemMutation.mutateAsync,
     deleteItem: deleteItemMutation.mutateAsync,

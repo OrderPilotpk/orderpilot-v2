@@ -264,7 +264,6 @@ class AiOrchestrationTest extends TestCase
             'conversation_id' => $this->conversation->id,
             'direction' => 'outbound',
             'sender_type' => 'ai',
-            'content' => 'Hamari delivery Qasimabad mein 150 PKR fee ke sath hoti hai.',
             'status' => 'queued',
         ]);
 

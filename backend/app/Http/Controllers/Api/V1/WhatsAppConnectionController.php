@@ -23,6 +23,8 @@ class WhatsAppConnectionController extends Controller
         return ApiResponse::success([
             'status' => $conn->status,
             'phone' => $conn->display_phone_number,
+            'display_phone_number' => $conn->display_phone_number,
+            'phone_number_id' => $conn->phone_number_id,
             'qr_code' => $conn->qr_code,
             'connected_at' => $conn->connected_at?->toISOString() ?? $conn->last_connected_at?->toISOString(),
             'last_seen_at' => $conn->last_seen_at?->toISOString(),

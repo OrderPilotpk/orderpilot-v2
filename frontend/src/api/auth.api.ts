@@ -96,6 +96,14 @@ export const authApi = {
     }
   },
 
+  updateProfile: async (data: { name?: string; email?: string; current_password?: string; new_password?: string }) => {
+    const res = await apiClient<any>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    return res.data;
+  },
+
   getToken: () => localStorage.getItem('orderpilot_token'),
   getBusinessId: () => localStorage.getItem('orderpilot_business_id'),
   isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_token')),

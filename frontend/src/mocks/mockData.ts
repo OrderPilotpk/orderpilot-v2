@@ -6,7 +6,6 @@ import {
   Conversation,
   BroadcastCampaign,
   FAQItem,
-  KnowledgeFile,
   BusinessSettings,
   SalonStaff,
   SalonService,
@@ -704,27 +703,6 @@ export const mockFAQs: FAQItem[] = [
     answer: 'Cash on Delivery (COD), JazzCash, Easypaisa, aur direct Bank Transfer sab accept kiye jate hain.',
     isActive: true,
     aiUsageCount: 312,
-  },
-];
-
-export const mockKnowledgeFiles: KnowledgeFile[] = [
-  {
-    id: 'kf_1',
-    filename: 'Burger_House_Official_Menu_2025.pdf',
-    fileSize: 1420000,
-    fileType: 'PDF Document',
-    uploadedAt: 'May 10, 2025',
-    status: 'ready',
-    tokenCount: 4200,
-  },
-  {
-    id: 'kf_2',
-    filename: 'Delivery_Zones_and_Charges_Hyd.docx',
-    fileSize: 340000,
-    fileType: 'Word Document',
-    uploadedAt: 'May 12, 2025',
-    status: 'ready',
-    tokenCount: 1250,
   },
 ];
 

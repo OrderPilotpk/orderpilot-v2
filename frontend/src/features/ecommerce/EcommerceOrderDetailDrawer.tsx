@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useEcommerce } from '../../hooks/useEcommerce';
 import {
@@ -25,6 +27,7 @@ import { EcommerceOrderStatus } from '../../types';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
 export function EcommerceOrderDetailDrawer() {
+  const navigate = useNavigate();
   const { orderDetailOpen, selectedOrderId, closeOrderDetail } = useUIStore();
   const { orders, updateOrderStatus, updateOrderPaymentStatus } = useEcommerce();
   const { currentWorkspace } = useWorkspaceStore();
@@ -101,15 +104,16 @@ export function EcommerceOrderDetailDrawer() {
                 <User className="w-3.5 h-3.5 text-brand-primary" />
                 Customer Details
               </span>
-              <a
-                href={`https://wa.me/${order.customerPhone.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                onClick={() => {
+                  closeOrderDetail();
+                  navigate(`/inbox?phone=${order.customerPhone}`);
+                }}
                 className="text-xs font-semibold text-status-success-text hover:underline flex items-center gap-1"
               >
                 <MessageSquare className="w-3 h-3" />
                 Chat on WhatsApp
-              </a>
+              </button>
             </div>
             <div>
               <p className="text-sm font-bold text-brand-navy">

@@ -25,7 +25,7 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.display_phone_number || d.phone_number_id,
+      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
       qrCode: d.qr_code,
       connectedAt: d.connected_at,
       disconnectedAt: d.disconnected_at,
@@ -41,7 +41,7 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.phone,
+      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
       qrCode: d.qr_code,
     };
   },
@@ -61,7 +61,7 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.phone,
+      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
       qrCode: d.qr_code,
     };
   },

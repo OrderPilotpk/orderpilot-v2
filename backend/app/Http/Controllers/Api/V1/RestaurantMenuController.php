@@ -29,6 +29,26 @@ class RestaurantMenuController extends Controller
         return ApiResponse::success($categories);
     }
 
+    public function storeCategory(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'description' => 'nullable|string',
+            'sort_order' => 'nullable|integer',
+        ]);
+
+        $category = $this->menuService->createCategory($validated);
+
+        return ApiResponse::success($category, [], 201);
+    }
+
+    public function items(): JsonResponse
+    {
+        $items = $this->menuService->getItems();
+
+        return ApiResponse::success($items);
+    }
+
     public function show(string $id): JsonResponse
     {
         $item = $this->menuService->getMenuItem($id);

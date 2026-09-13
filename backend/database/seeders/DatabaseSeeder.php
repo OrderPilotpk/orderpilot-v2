@@ -68,15 +68,14 @@ class DatabaseSeeder extends Seeder
             ]);
         }
 
-        // 5. WhatsApp Connection (connected mock)
+        // 5. WhatsApp Connection (disconnected default)
         WhatsAppConnection::create([
             'id' => (string) Str::uuid(),
             'business_id' => $business->id,
-            'phone_number_id' => '923001234567',
-            'display_phone_number' => '+92 300 1234567',
-            'status' => 'connected',
+            'phone_number_id' => null,
+            'display_phone_number' => null,
+            'status' => 'disconnected',
             'transport' => 'baileys',
-            'last_connected_at' => now(),
         ]);
 
         // 6. Menu Categories

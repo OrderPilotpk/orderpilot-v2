@@ -8,6 +8,7 @@ export function useOrders() {
   const ordersQuery = useQuery({
     queryKey: ['orders'],
     queryFn: ordersApi.getOrders,
+    refetchInterval: 3000,
   });
 
   const updateStatusMutation = useMutation({

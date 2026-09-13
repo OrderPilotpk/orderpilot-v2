@@ -1,53 +1,78 @@
-import { FAQItem, KnowledgeFile } from '../types';
-import { mockFAQs, mockKnowledgeFiles } from '../mocks/mockData';
+import { FAQItem } from '../types';
+import { mockFAQs } from '../mocks/mockData';
+import { apiClient } from './http';
+
+interface ApiResponse<T> {
+  data: T;
+  message?: string;
+}
 
 let faqsStore = [...mockFAQs];
-let filesStore = [...mockKnowledgeFiles];
 
 export const knowledgeApi = {
   getFAQs: async (): Promise<FAQItem[]> => {
-    await new Promise((r) => setTimeout(r, 60));
-    return [...faqsStore];
+    try {
+      const res = await apiClient<ApiResponse<any[]>>('/knowledge/faqs');
+      if (Array.isArray(res.data) && res.data.length > 0) {
+        faqsStore = res.data.map((f: any) => ({
+          id: f.id,
+          category: f.category || 'General',
+          question: f.question,
+          answer: f.answer,
+          isActive: f.is_active ?? true,
+          aiUsageCount: f.ai_usage_count ?? 0,
+        }));
+        return faqsStore;
+      }
+      return [...faqsStore];
+    } catch {
+      await new Promise((r) => setTimeout(r, 60));
+      return [...faqsStore];
+    }
   },
 
   createFAQ: async (faq: Omit<FAQItem, 'id' | 'aiUsageCount'>): Promise<FAQItem> => {
-    await new Promise((r) => setTimeout(r, 60));
-    const created: FAQItem = {
-      ...faq,
-      id: `faq_${Date.now()}`,
-      aiUsageCount: 0,
-    };
-    faqsStore = [created, ...faqsStore];
-    return created;
+    try {
+      const res = await apiClient<ApiResponse<any>>('/knowledge/faqs', {
+        method: 'POST',
+        body: JSON.stringify({
+          question: faq.question,
+          answer: faq.answer,
+          category: faq.category,
+          is_active: faq.isActive,
+        }),
+      });
+      const created: FAQItem = {
+        id: res.data.id,
+        category: res.data.category || faq.category || 'General',
+        question: res.data.question,
+        answer: res.data.answer,
+        isActive: res.data.is_active ?? true,
+        aiUsageCount: 0,
+      };
+      faqsStore = [created, ...faqsStore];
+      return created;
+    } catch {
+      await new Promise((r) => setTimeout(r, 60));
+      const created: FAQItem = {
+        ...faq,
+        id: `faq_${Date.now()}`,
+        aiUsageCount: 0,
+      };
+      faqsStore = [created, ...faqsStore];
+      return created;
+    }
   },
 
   deleteFAQ: async (id: string): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 50));
-    faqsStore = faqsStore.filter((f) => f.id !== id);
-  },
-
-  getFiles: async (): Promise<KnowledgeFile[]> => {
-    await new Promise((r) => setTimeout(r, 60));
-    return [...filesStore];
-  },
-
-  uploadFile: async (file: { filename: string; fileSize: number; fileType: string }): Promise<KnowledgeFile> => {
-    await new Promise((r) => setTimeout(r, 120));
-    const created: KnowledgeFile = {
-      id: `kf_${Date.now()}`,
-      filename: file.filename,
-      fileSize: file.fileSize,
-      fileType: file.fileType,
-      uploadedAt: 'Today',
-      status: 'ready',
-      tokenCount: Math.floor(file.fileSize / 300),
-    };
-    filesStore = [created, ...filesStore];
-    return created;
-  },
-
-  deleteFile: async (id: string): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 50));
-    filesStore = filesStore.filter((f) => f.id !== id);
+    try {
+      await apiClient<ApiResponse<any>>(`/knowledge/faqs/${id}`, {
+        method: 'DELETE',
+      });
+      faqsStore = faqsStore.filter((f) => f.id !== id);
+    } catch {
+      await new Promise((r) => setTimeout(r, 50));
+      faqsStore = faqsStore.filter((f) => f.id !== id);
+    }
   },
 };

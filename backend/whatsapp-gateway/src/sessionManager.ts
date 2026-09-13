@@ -2,6 +2,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   WASocket,
+  Browsers,
   proto,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
@@ -44,6 +45,7 @@ export class SessionManager {
   private sessionsDir: string;
   private dispatcher: WebhookDispatcher;
   private statusTracker = new MessageStatusTracker();
+  private sessionQueues = new Map<string, Promise<void>>();
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
     this.sessionsDir = sessionsDir;
@@ -89,7 +91,7 @@ export class SessionManager {
       auth: state,
       printQRInTerminal: false,
       logger: pinoLoggerShim,
-      browser: ['OrderPilot', 'Chrome', '1.0.0'],
+      browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
     });
 
@@ -298,7 +300,10 @@ export class SessionManager {
     if (s?.socket) {
       try {
         await s.socket.logout();
-      } catch {}
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      } catch (err: any) {
+        logger.warn({ sessionId, err: err?.message }, 'Logout attempt failed or already disconnected');
+      }
       try {
         s.socket.end(new Error('Manual logout'));
       } catch {}
@@ -308,36 +313,103 @@ export class SessionManager {
     return true;
   }
 
-  async sendMessage(sessionId: string, target: string, content: string, clientMessageId?: string): Promise<{ success: boolean; messageId: string; targetJid: string }> {
+  async sendMessage(
+    sessionId: string,
+    target: string,
+    content: string,
+    clientMessageId?: string,
+    mediaOptions?: { mediaUrl?: string; mediaType?: string; caption?: string }
+  ): Promise<{ success: boolean; messageId: string; targetJid: string }> {
     const s = this.sessions.get(sessionId);
     if (!s || s.status !== 'connected') {
       throw new Error('WhatsApp session is not connected');
     }
 
     const jid = normalizeOutboundTarget(target);
+    const assignedMessageId = `out_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    logger.info({ sessionId, target, jid, content }, 'Sending outbound WhatsApp message');
+    logger.info({ sessionId, target, jid, content, mediaOptions }, 'Queueing outbound WhatsApp message');
 
-    const result = await s.socket.sendMessage(jid, { text: content });
-    const messageId = result?.key?.id || `sent_${Date.now()}`;
+    // Perform socket transmission asynchronously in serialized background queue per session
+    const previousQueue = this.sessionQueues.get(sessionId) || Promise.resolve();
+    const nextQueue = previousQueue.then(async () => {
+      try {
+        let result;
+        if (mediaOptions?.mediaUrl) {
+          const mediaSource = this.resolveMediaSource(mediaOptions.mediaUrl);
+          const isPdf = mediaOptions.mediaType === 'document' || mediaOptions.mediaUrl.toLowerCase().endsWith('.pdf');
 
-    // Track outbound message in memory and disk
-    this.statusTracker.trackOutboundMessage(sessionId, messageId, 'sent');
-    this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+          if (isPdf) {
+            result = await s.socket.sendMessage(jid, {
+              document: mediaSource,
+              mimetype: 'application/pdf',
+              caption: mediaOptions.caption || content || undefined,
+              fileName: 'Menu_Flyer.pdf',
+            });
+          } else {
+            result = await s.socket.sendMessage(jid, {
+              image: mediaSource,
+              caption: mediaOptions.caption || content || undefined,
+            });
+          }
+        } else {
+          result = await s.socket.sendMessage(jid, { text: content });
+        }
 
-    await this.dispatcher.dispatch('message.sent', sessionId, {
-      whatsapp_message_id: messageId,
-      client_message_id: clientMessageId,
-      to_phone: target,
-      target_jid: jid,
-      status: 'sent',
+        const realMessageId = result?.key?.id || assignedMessageId;
+        this.statusTracker.trackOutboundMessage(sessionId, realMessageId, 'sent');
+        this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+
+        await this.dispatcher.dispatch('message.sent', sessionId, {
+          whatsapp_message_id: realMessageId,
+          client_message_id: clientMessageId,
+          to_phone: target,
+          target_jid: jid,
+          status: 'sent',
+        });
+      } catch (err: any) {
+        logger.error({ sessionId, jid, err: err?.message }, 'Failed to transmit outbound message via socket');
+        await this.dispatcher.dispatch('message.status', sessionId, {
+          whatsapp_message_id: assignedMessageId,
+          client_message_id: clientMessageId,
+          status: 'failed',
+          error: err?.message,
+        });
+      }
+      // Pacing delay (300ms) between sequential outbound socket transmissions
+      await new Promise((r) => setTimeout(r, 300));
     });
+    this.sessionQueues.set(sessionId, nextQueue.catch(() => {}));
 
     return {
       success: true,
-      messageId,
+      messageId: assignedMessageId,
       targetJid: jid,
     };
+  }
+
+  private resolveMediaSource(mediaUrl: string): { url: string } | Buffer {
+    try {
+      if (mediaUrl.includes('/storage/')) {
+        const relativePath = mediaUrl.substring(mediaUrl.indexOf('/storage/') + 9);
+        const candidatePaths = [
+          path.resolve(__dirname, '../../storage/app/public', relativePath),
+          path.resolve(__dirname, '../../../storage/app/public', relativePath),
+          path.resolve(process.cwd(), '../storage/app/public', relativePath),
+          path.resolve(process.cwd(), 'storage/app/public', relativePath),
+        ];
+
+        for (const localPath of candidatePaths) {
+          if (fs.existsSync(localPath)) {
+            logger.info({ mediaUrl, localPath }, 'Resolved media file directly from local disk buffer');
+            return fs.readFileSync(localPath);
+          }
+        }
+      }
+    } catch (err: any) {
+      logger.warn({ mediaUrl, err: err?.message }, 'Failed to resolve local disk buffer, falling back to HTTP URL');
+    }
+    return { url: mediaUrl };
   }
 
   private destroySessionFolder(sessionId: string): void {

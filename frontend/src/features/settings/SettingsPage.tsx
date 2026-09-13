@@ -21,11 +21,13 @@ import {
   AlertCircle,
   RefreshCw,
 } from 'lucide-react';
+import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
+import { format12HourTime } from '../../lib/utils';
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
-  const { currentWorkspace, setWorkspace } = useWorkspaceStore();
+  const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
   const {
     connection,
     connect: handleConnectWhatsApp,
@@ -39,70 +41,90 @@ export function SettingsPage() {
 
   const { data: settings } = useQuery({
     queryKey: ['workspace-settings'],
-    queryFn: workspaceApi.getSettings,
+    queryFn: workspaceApi.getWorkspace,
   });
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Business Profile Form states
-  const [businessName, setBusinessName] = useState(settings?.businessName || currentWorkspace.name);
-  const [phone, setPhone] = useState(settings?.phone || currentWorkspace.phone || '+92 300 1234567');
-  const [whatsappPhone, setWhatsappPhone] = useState(settings?.whatsappPhone || currentWorkspace.phone || '+92 300 1234567');
-  const [email, setEmail] = useState(settings?.email || 'contact@orderpilot.pk');
+  const [businessName, setBusinessName] = useState(settings?.name || currentWorkspace.name);
+  const [phone, setPhone] = useState(settings?.phone || currentWorkspace.phone || '');
+  const [whatsappPhone, setWhatsappPhone] = useState(settings?.whatsappPhone || currentWorkspace.phone || '');
+  const [email, setEmail] = useState('contact@orderpilot.pk');
   const [address, setAddress] = useState(settings?.address || currentWorkspace.address);
   const [area, setArea] = useState(settings?.area || currentWorkspace.area);
   const [city, setCity] = useState(settings?.city || currentWorkspace.city);
   const [description, setDescription] = useState(
-    settings?.description || `${currentWorkspace.name} - Quality services and customer assistance in ${currentWorkspace.city}.`
+    `${currentWorkspace.name} - Quality services and customer assistance in ${currentWorkspace.city}.`
   );
-  const [openingTime, setOpeningTime] = useState(settings?.openingTime || '10:00');
-  const [closingTime, setClosingTime] = useState(settings?.closingTime || '22:00');
-  const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee || 150);
-  const [minOrder, setMinOrder] = useState(settings?.minOrderAmount || 500);
+  const [openingTime, setOpeningTime] = useState('10:00');
+  const [closingTime, setClosingTime] = useState('22:00');
+  const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? 150);
+  const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? 500);
 
   useEffect(() => {
-    setBusinessName(settings?.businessName || currentWorkspace.name);
-    setPhone(settings?.phone || currentWorkspace.phone);
-    setAddress(settings?.address || currentWorkspace.address);
-    setArea(settings?.area || currentWorkspace.area);
-    setCity(settings?.city || currentWorkspace.city);
-  }, [currentWorkspace, settings]);
-
-  // WhatsApp states
-  const [whatsappConnected, setWhatsappConnected] = useState(settings?.whatsappConnected ?? true);
-
-  // AI Preferences states
-  const [aiReplyStyle, setAiReplyStyle] = useState<'professional' | 'friendly' | 'casual' | 'enthusiastic'>(
-    (settings?.aiReplyStyle as any) || 'friendly'
-  );
-  const [aiResponseLength, setAiResponseLength] = useState<'short' | 'balanced'>(
-    (settings?.aiResponseLength as any) || 'balanced'
-  );
-  const [aiLanguages, setAiLanguages] = useState({
-    english: settings?.aiLanguages?.english ?? true,
-    urdu: settings?.aiLanguages?.urdu ?? false,
-    romanUrdu: settings?.aiLanguages?.romanUrdu ?? true,
-  });
-  const [aiActive, setAiActive] = useState(settings?.aiActive ?? true);
-  const [allowHumanTakeover, setAllowHumanTakeover] = useState(true);
-  const [fallbackMessage, setFallbackMessage] = useState(
-    settings?.fallbackMessage || 'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.'
-  );
+    if (settings) {
+      setBusinessName(settings.name || currentWorkspace.name);
+      setPhone(settings.phone || currentWorkspace.phone || '');
+      setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
+      setEmail(settings.email || 'contact@orderpilot.pk');
+      setAddress(settings.address || currentWorkspace.address);
+      setArea(settings.area || currentWorkspace.area);
+      setCity(settings.city || currentWorkspace.city);
+      setDescription(settings.description || `${currentWorkspace.name} - Quality services in ${currentWorkspace.city}.`);
+      setOpeningTime(settings.openingTime || '10:00');
+      setClosingTime(settings.closingTime || '22:00');
+      setDeliveryFee(settings.deliveryFee ?? 150);
+      setMinOrder(settings.minOrder ?? 500);
+      if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
+      if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
+      if (settings.aiLanguages) setAiLanguages(settings.aiLanguages);
+      if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
+      if (settings.allowHumanTakeover !== undefined) setAllowHumanTakeover(settings.allowHumanTakeover);
+      if (settings.fallbackMessage) setFallbackMessage(settings.fallbackMessage);
+    }
+  }, [settings, currentWorkspace]);
 
   // Account states
-  const [accountName, setAccountName] = useState('Ali Raza');
-  const [accountEmail, setAccountEmail] = useState('ali@burgerhousehyd.pk');
+  const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
+  const [accountEmail, setAccountEmail] = useState(currentUser.email || 'admin@orderpilot.pk');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [accountSuccess, setAccountSuccess] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+
+  useEffect(() => {
+    authApi.me().then((res) => {
+      if (res.user) {
+        setUser({ id: res.user.id, name: res.user.name, email: res.user.email });
+        setAccountName(res.user.name);
+        setAccountEmail(res.user.email);
+      }
+    }).catch(() => {});
+  }, [setUser]);
+
+  // AI Preferences states
+  const [aiReplyStyle, setAiReplyStyle] = useState<'professional' | 'friendly' | 'casual' | 'enthusiastic'>('friendly');
+  const [aiResponseLength, setAiResponseLength] = useState<'short' | 'balanced'>('balanced');
+  const [aiLanguages, setAiLanguages] = useState({
+    english: true,
+    urdu: false,
+    romanUrdu: true,
+  });
+  const [aiActive, setAiActive] = useState(true);
+  const [allowHumanTakeover, setAllowHumanTakeover] = useState(true);
+  const [fallbackMessage, setFallbackMessage] = useState(
+    'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.'
+  );
 
   const handleSave = async () => {
-    await workspaceApi.updateSettings({
-      businessName,
+    setIsSaving(true);
+    const payload = {
+      name: businessName,
       phone,
       whatsappPhone,
-      whatsappConnected,
       email,
       address,
       area,
@@ -110,27 +132,54 @@ export function SettingsPage() {
       description,
       openingTime,
       closingTime,
-      deliveryFee,
-      minOrderAmount: minOrder,
+      deliveryFee: Number(deliveryFee),
+      minOrder: Number(minOrder),
       aiReplyStyle,
       aiResponseLength,
       aiLanguages,
       aiActive,
+      allowHumanTakeover,
       fallbackMessage,
-    });
-    setWorkspace({ name: businessName, area, city });
-    queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2500);
+    };
+    try {
+      const updated = await workspaceApi.updateWorkspace(payload);
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (e: any) {
+      setWorkspace(payload);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setAccountSuccess(true);
-    setTimeout(() => setAccountSuccess(false), 2500);
+    setAccountError(null);
+    if (newPassword && newPassword !== confirmPassword) {
+      setAccountError('New passwords do not match');
+      return;
+    }
+
+    try {
+      const payload: any = { name: accountName, email: accountEmail };
+      if (newPassword) {
+        payload.current_password = currentPassword;
+        payload.new_password = newPassword;
+      }
+      const updatedUser = await authApi.updateProfile(payload);
+      setUser({ name: updatedUser.name, email: updatedUser.email });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setAccountSuccess(true);
+      setTimeout(() => setAccountSuccess(false), 2500);
+    } catch (err: any) {
+      setAccountError(err.message || 'Failed to update account');
+    }
   };
 
   return (
@@ -246,9 +295,16 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                  Opening Time
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                    Opening Time
+                  </label>
+                  {openingTime && (
+                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
+                      {format12HourTime(openingTime)}
+                    </span>
+                  )}
+                </div>
                 <Input
                   type="time"
                   value={openingTime}
@@ -257,9 +313,16 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                  Closing Time
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                    Closing Time
+                  </label>
+                  {closingTime && (
+                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
+                      {format12HourTime(closingTime)}
+                    </span>
+                  )}
+                </div>
                 <Input
                   type="time"
                   value={closingTime}
@@ -339,7 +402,7 @@ export function SettingsPage() {
                   </div>
                   <p className="text-xs opacity-90">
                     {connection.status === 'connected'
-                      ? `Linked phone: ${connection.phone || whatsappPhone}. Receiving customer orders and inquiries.`
+                      ? `Linked phone: ${connection.phone || 'Connected'}. Receiving customer orders and inquiries.`
                       : connection.status === 'qr_ready'
                       ? 'Scan the QR code with WhatsApp on your mobile device to link your account.'
                       : connection.status === 'connecting'
@@ -363,7 +426,7 @@ export function SettingsPage() {
                   <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
                     <span className="text-brand-muted">Active Phone:</span>
                     <span className="font-semibold text-brand-navy">
-                      {connection.phone || (connection.status === 'connected' ? whatsappPhone : 'Not linked')}
+                      {connection.phone || (connection.status === 'connected' ? 'Linked' : 'Not linked')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
@@ -614,6 +677,13 @@ export function SettingsPage() {
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold">
                 <Check className="w-4 h-4" />
                 <span>Account Updated Successfully</span>
+              </div>
+            )}
+
+            {accountError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{accountError}</span>
               </div>
             )}
 

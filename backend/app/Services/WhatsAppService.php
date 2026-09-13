@@ -97,6 +97,8 @@ class WhatsAppService
 
         $connection->update([
             'status' => 'disconnected',
+            'display_phone_number' => null,
+            'phone_number_id' => null,
             'qr_code' => null,
             'disconnected_at' => now(),
         ]);

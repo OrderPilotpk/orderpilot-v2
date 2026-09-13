@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
+import { CategoryFormModal } from './CategoryFormModal';
 import {
   Dialog,
   DialogContent,
@@ -26,10 +27,11 @@ interface MenuItemFormProps {
 
 export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps) {
   const { categories, createItem, updateItem } = useCatalog();
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
 
   // Primary form fields
   const [name, setName] = useState('');
-  const [categoryId, setCategoryId] = useState('cat_burgers');
+  const [categoryId, setCategoryId] = useState('');
   const [price, setPrice] = useState<number | ''>(850);
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -46,9 +48,11 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
   const [addOns, setAddOns] = useState<{ id: string; name: string; price: number }[]>([]);
 
   useEffect(() => {
+    const firstRealCategory = categories.find((c) => c.id !== 'cat_all')?.id || categories[0]?.id || '';
+
     if (initialItem) {
       setName(initialItem.name);
-      setCategoryId(initialItem.categoryId);
+      setCategoryId(initialItem.categoryId || firstRealCategory);
       setPrice(initialItem.price);
       setDescription(initialItem.description);
       setImageUrl(initialItem.imageUrl || '');
@@ -66,7 +70,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       }
     } else {
       setName('');
-      setCategoryId('cat_burgers');
+      setCategoryId(firstRealCategory);
       setPrice(850);
       setDescription('');
       setImageUrl('');
@@ -80,7 +84,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setVariants([]);
       setAddOns([]);
     }
-  }, [initialItem, isOpen]);
+  }, [initialItem, isOpen, categories]);
 
   const handleAddVariant = () => {
     setVariants([...variants, { id: `var_${Date.now()}`, name: '', price: 0 }]);
@@ -156,9 +160,18 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                Category *
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  Category *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setCategoryModalOpen(true)}
+                  className="text-[11px] text-brand-primary hover:underline font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  + Create New Category
+                </button>
+              </div>
               <select
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
@@ -462,6 +475,12 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
           </div>
         </form>
       </DialogContent>
+
+      <CategoryFormModal
+        isOpen={categoryModalOpen}
+        onClose={() => setCategoryModalOpen(false)}
+        onSuccess={(newCat) => setCategoryId(newCat.id)}
+      />
     </Dialog>
   );
 }

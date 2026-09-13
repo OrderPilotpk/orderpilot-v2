@@ -14,6 +14,14 @@ export interface User {
   avatarUrl?: string;
 }
 
+export interface DeliveryZone {
+  id: string;
+  name: string;
+  keywords: string[];
+  fee: number;
+  min_order: number;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -30,6 +38,19 @@ export interface Workspace {
   prepTimeMinutes?: number;
   deliveryFee?: number;
   minOrder?: number;
+  email?: string;
+  description?: string;
+  openingTime?: string;
+  closingTime?: string;
+  paymentMethods?: string[];
+  aiInstructions?: string;
+  deliveryZones?: DeliveryZone[];
+  aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
+  aiResponseLength?: 'short' | 'balanced';
+  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean };
+  aiActive?: boolean;
+  allowHumanTakeover?: boolean;
+  fallbackMessage?: string;
 }
 
 export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';
@@ -100,6 +121,19 @@ export interface MenuCategory {
   name: string;
   itemCount: number;
   sortOrder: number;
+}
+
+export interface MenuFlyer {
+  id: string;
+  businessId: string;
+  originalName: string;
+  filePath: string;
+  fileUrl: string;
+  fileSize: number;
+  mimeType: string;
+  extension: string;
+  status: 'ready' | 'processing' | 'failed';
+  createdAt: string;
 }
 
 export interface Customer {

@@ -10,11 +10,6 @@ export function useKnowledge() {
     queryFn: knowledgeApi.getFAQs,
   });
 
-  const filesQuery = useQuery({
-    queryKey: ['knowledge-files'],
-    queryFn: knowledgeApi.getFiles,
-  });
-
   const createFAQMutation = useMutation({
     mutationFn: (faq: Omit<FAQItem, 'id' | 'aiUsageCount'>) => knowledgeApi.createFAQ(faq),
     onSuccess: () => {
@@ -29,28 +24,10 @@ export function useKnowledge() {
     },
   });
 
-  const uploadFileMutation = useMutation({
-    mutationFn: (file: { filename: string; fileSize: number; fileType: string }) =>
-      knowledgeApi.uploadFile(file),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['knowledge-files'] });
-    },
-  });
-
-  const deleteFileMutation = useMutation({
-    mutationFn: (id: string) => knowledgeApi.deleteFile(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['knowledge-files'] });
-    },
-  });
-
   return {
     faqs: faqsQuery.data ?? [],
-    files: filesQuery.data ?? [],
-    isLoading: faqsQuery.isLoading || filesQuery.isLoading,
+    isLoading: faqsQuery.isLoading,
     createFAQ: createFAQMutation.mutateAsync,
     deleteFAQ: deleteFAQMutation.mutateAsync,
-    uploadFile: uploadFileMutation.mutateAsync,
-    deleteFile: deleteFileMutation.mutateAsync,
   };
 }

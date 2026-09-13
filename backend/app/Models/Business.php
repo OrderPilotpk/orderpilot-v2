@@ -38,6 +38,9 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
+        if (isset($this->metadata['ai_active'])) {
+            return (bool) $this->metadata['ai_active'];
+        }
         return (bool) ($this->ai_enabled ?? $this->metadata['ai_enabled'] ?? true);
     }
 

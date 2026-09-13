@@ -55,8 +55,8 @@ export function RestaurantAnalytics() {
         <KPIStatCard
           title="Daily Revenue"
           value={formatPKR(data.revenueToday)}
-          change={`+${data.revenueChangePct}%`}
-          changeType="positive"
+          change={`${data.revenueChangePct >= 0 ? '+' : ''}${data.revenueChangePct}%`}
+          changeType={data.revenueChangePct >= 0 ? 'positive' : 'negative'}
           subtitle="vs yesterday"
           icon={Banknote}
           iconColor="text-brand-primary"
@@ -64,18 +64,18 @@ export function RestaurantAnalytics() {
         <KPIStatCard
           title="Total Orders Today"
           value={`${data.ordersToday} Orders`}
-          change="6 active"
+          change={`${data.activeOrders} active`}
           changeType="neutral"
-          subtitle="23 delivered"
+          subtitle={`${data.deliveredToday ?? 0} delivered`}
           icon={ShoppingBag}
           iconColor="text-blue-600"
         />
         <KPIStatCard
           title="Average Order Value"
           value={formatPKR(avgOrderValue)}
-          change="+8%"
-          changeType="positive"
-          subtitle="AOV in Hyderabad"
+          change={`${data.revenueChangePct >= 0 ? '+' : ''}${data.revenueChangePct}%`}
+          changeType={data.revenueChangePct >= 0 ? 'positive' : 'negative'}
+          subtitle="AOV today"
           icon={TrendingUp}
           iconColor="text-amber-500"
         />
@@ -84,7 +84,7 @@ export function RestaurantAnalytics() {
           value={`${data.aiHandledPercentage}%`}
           change={`${data.humanTakeoverPercentage}% Takeover`}
           changeType="positive"
-          subtitle="42 WhatsApp sessions"
+          subtitle={`${data.totalConversations ?? 0} WhatsApp sessions`}
           icon={Sparkles}
           iconColor="text-purple-600"
         />
@@ -97,7 +97,7 @@ export function RestaurantAnalytics() {
           <CardHeader className="pb-2">
             <CardTitle>Orders & Revenue Trend Today</CardTitle>
             <p className="text-xs text-brand-muted">
-              Hourly order flow from 1:00 PM to 11:00 PM
+              Hourly order and revenue breakdown today
             </p>
           </CardHeader>
           <CardContent className="pt-4">

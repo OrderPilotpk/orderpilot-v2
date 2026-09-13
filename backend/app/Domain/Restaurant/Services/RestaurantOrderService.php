@@ -50,9 +50,19 @@ class RestaurantOrderService
                 throw new \InvalidArgumentException("No active cart found for this conversation.");
             }
 
-            // 3. Recalculate totals from fresh DB data
-            $this->cartService->recalculateTotals($cart);
-            $cart->loadMissing(['items.menuItem', 'customer', 'business']);
+            // 3. Save customer address if supplied and recalculate totals with delivery location
+            $cart->loadMissing(['customer', 'business']);
+            $deliveryAddress = $params['delivery_address'] ?? $params['area'] ?? $cart->customer?->area ?? $cart->customer?->address;
+            
+            if (!empty($params['delivery_address']) && $cart->customer) {
+                $cart->customer->update(['address' => $params['delivery_address']]);
+            }
+            if (!empty($params['area']) && $cart->customer) {
+                $cart->customer->update(['area' => $params['area']]);
+            }
+
+            $this->cartService->recalculateTotals($cart, $deliveryAddress);
+            $cart->loadMissing(['items.menuItem']);
 
             if ($cart->items->isEmpty()) {
                 throw new \InvalidArgumentException("Cannot create an order with an empty cart.");

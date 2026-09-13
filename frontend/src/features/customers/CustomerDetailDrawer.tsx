@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useOrders } from '../../hooks/useOrders';
@@ -27,6 +28,7 @@ import { getVerticalConfig } from '../../verticals/registry';
 import { getCustomerContextAdapter } from '../../verticals/adapters/customerContextAdapter';
 
 export function CustomerDetailDrawer() {
+  const navigate = useNavigate();
   const { customerDetailOpen, selectedCustomerId, closeCustomerDetail, openOrderDetail } = useUIStore();
   const { customers, updateNotes } = useCustomers();
   const { orders } = useOrders();
@@ -76,15 +78,16 @@ export function CustomerDetailDrawer() {
                 <p className="text-xs text-brand-muted">{customer.phone}</p>
               </div>
             </div>
-            <a
-              href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              onClick={() => {
+                closeCustomerDetail();
+                navigate(`/inbox?customer=${customer.id}`);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold hover:bg-status-success/20 transition-colors"
             >
               <MessageSquare className="w-3.5 h-3.5" />
               Chat
-            </a>
+            </button>
           </div>
         </div>
 

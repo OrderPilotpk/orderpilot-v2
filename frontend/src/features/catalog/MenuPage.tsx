@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
 import { CSVImportDialog } from './CSVImportDialog';
+import { MenuFlyerUploader } from './MenuFlyerUploader';
+import { CategoryFormModal } from './CategoryFormModal';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
@@ -14,7 +16,7 @@ import {
   TableCell,
 } from '../../components/ui/table';
 import { formatPKR } from '../../lib/utils';
-import { Plus, Upload, Edit, Trash2, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { Plus, Upload, Edit, Trash2, Sparkles, Image as ImageIcon, FileText, FolderPlus } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
 
@@ -22,13 +24,19 @@ export function MenuPage() {
   const { items, categories, toggleAvailability, deleteItem } = useCatalog();
   const [selectedCategory, setSelectedCategory] = useState<string>('cat_all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showFlyerSection, setShowFlyerSection] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
 
   const filteredItems = items.filter((item) => {
-    if (selectedCategory !== 'cat_all' && item.categoryId !== selectedCategory) {
+    if (
+      selectedCategory !== 'cat_all' &&
+      item.categoryId !== selectedCategory &&
+      item.categoryName?.toLowerCase() !== categories.find((c) => c.id === selectedCategory)?.name?.toLowerCase()
+    ) {
       return false;
     }
     if (!searchQuery) return true;
@@ -64,16 +72,41 @@ export function MenuPage() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2">
+            <FolderPlus className="w-4 h-4 text-brand-primary" />
+            <span>Add Category</span>
+          </Button>
+
           <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2">
             <Upload className="w-4 h-4" />
             <span>Import CSV</span>
           </Button>
+
+          <Button
+            variant="outline"
+            onClick={() => setShowFlyerSection(!showFlyerSection)}
+            className={cn(
+              'gap-2 transition-all',
+              showFlyerSection
+                ? 'bg-brand-navy text-white border-brand-navy hover:bg-brand-navy/90 hover:text-white'
+                : 'border-brand-border text-brand-navy hover:bg-brand-bg'
+            )}
+          >
+            <FileText className="w-4 h-4" />
+            <span>Upload Flyer</span>
+          </Button>
+
           <Button onClick={handleNew} className="gap-1.5 font-bold">
             <Plus className="w-4 h-4" />
             <span>Add Menu Item</span>
           </Button>
         </div>
       </div>
+
+      {/* Menu Flyer Image & Document Uploader - Conditionally visible */}
+      {showFlyerSection && (
+        <MenuFlyerUploader onClose={() => setShowFlyerSection(false)} />
+      )}
 
       {/* Category Pills & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -233,6 +266,9 @@ export function MenuPage() {
 
       {/* CSV Import Wizard */}
       <CSVImportDialog isOpen={csvOpen} onClose={() => setCsvOpen(false)} />
+
+      {/* Category Creation Modal */}
+      <CategoryFormModal isOpen={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} />
     </div>
   );
 }

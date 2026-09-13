@@ -21,31 +21,30 @@ class RestaurantCartService
         $cart = Cart::where('business_id', $businessId)
             ->where('conversation_id', $conversationId)
             ->where('status', 'active')
-            ->with(['items.variant', 'items.menuItem', 'business'])
             ->first();
 
         if ($cart) {
-            return $cart;
+            return $this->recalculateTotals($cart);
         }
 
         $conversation = Conversation::where('business_id', $businessId)
+            ->with('customer')
             ->findOrFail($conversationId);
 
-        $business = Business::findOrFail($businessId);
-        $deliveryFee = (float) ($business->metadata['delivery_fee'] ?? 0.00);
-
-        return Cart::create([
+        $cart = Cart::create([
             'business_id' => $businessId,
             'conversation_id' => $conversationId,
             'customer_id' => $conversation->customer_id,
             'cart_type' => 'restaurant',
             'status' => 'active',
             'subtotal' => 0.00,
-            'delivery_fee' => $deliveryFee,
+            'delivery_fee' => 0.00,
             'discount' => 0.00,
-            'total' => $deliveryFee,
+            'total' => 0.00,
             'version' => 1,
         ]);
+
+        return $this->recalculateTotals($cart);
     }
 
     /**
@@ -197,18 +196,20 @@ class RestaurantCartService
 
     /**
      * Authoritatively recalculate subtotal, delivery fee, and grand total.
+    /**
+     * Recalculate cart totals, checking area-based delivery zones for exact fee calculation.
      */
-    public function recalculateTotals(Cart $cart): Cart
+    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null): Cart
     {
-        $cart->load('items', 'business');
+        $cart->load(['items', 'business', 'customer', 'conversation.customer']);
 
         $subtotal = round((float) $cart->items->sum('line_total'), 2);
-        $deliveryFee = 0.00;
+        
+        $areaString = $specifiedArea 
+            ?: ($cart->customer?->area ?: $cart->customer?->address) 
+            ?: ($cart->conversation?->customer?->area ?: $cart->conversation?->customer?->address);
 
-        if ($subtotal > 0 && $cart->business) {
-            $deliveryFee = (float) ($cart->business->metadata['delivery_fee'] ?? 0.00);
-        }
-
+        $deliveryFee = $cart->business ? $this->resolveDeliveryFee($cart->business, $areaString) : 0.00;
         $total = max(0.00, round($subtotal + $deliveryFee - (float) $cart->discount, 2));
 
         $cart->update([
@@ -222,11 +223,44 @@ class RestaurantCartService
     }
 
     /**
+     * Resolve exact delivery fee by matching customer area against delivery zones.
+     */
+    public function resolveDeliveryFee(Business $business, ?string $areaString = null): float
+    {
+        $metadata = $business->metadata ?? [];
+        $defaultFee = isset($metadata['delivery_fee']) ? (float) $metadata['delivery_fee'] : 0.00;
+        $zones = $metadata['delivery_zones'] ?? [];
+
+        if (empty($areaString)) {
+            return $defaultFee;
+        }
+
+        $lowerArea = mb_strtolower(trim($areaString));
+        foreach ($zones as $zone) {
+            $zoneName = mb_strtolower($zone['name'] ?? '');
+            $cleanZoneName = trim(preg_replace('/\([^\)]*\)/', '', $zoneName));
+            $keywords = array_map('mb_strtolower', $zone['keywords'] ?? []);
+
+            if (!empty($cleanZoneName) && (str_contains($lowerArea, $cleanZoneName) || str_contains($cleanZoneName, $lowerArea))) {
+                return (float) ($zone['fee'] ?? $defaultFee);
+            }
+
+            foreach ($keywords as $kw) {
+                if (!empty($kw) && (str_contains($lowerArea, $kw) || str_contains($kw, $lowerArea))) {
+                    return (float) ($zone['fee'] ?? $defaultFee);
+                }
+            }
+        }
+
+        return $defaultFee;
+    }
+
+    /**
      * Format cart into clean, authoritative structure for AI & frontend.
      */
     public function formatForAi(Cart $cart): array
     {
-        $cart->loadMissing(['items.menuItem', 'items.variant', 'business']);
+        $cart->loadMissing(['items.menuItem', 'items.variant', 'business', 'customer']);
 
         $items = $cart->items->map(function (CartItem $item) {
             $addOnNames = array_map(function ($a) {
@@ -246,6 +280,32 @@ class RestaurantCartService
             ];
         })->values()->all();
 
+        $areaString = $cart->customer?->area ?: $cart->customer?->address;
+        $hasArea = !empty($areaString);
+
+        $recentOrderData = null;
+        if (count($items) === 0 && !empty($cart->conversation_id)) {
+            $recentOrder = \App\Models\RestaurantOrder::where('business_id', $cart->business_id)
+                ->where('conversation_id', $cart->conversation_id)
+                ->where('created_at', '>=', now()->subMinutes(60))
+                ->latest('created_at')
+                ->with('items')
+                ->first();
+
+            if ($recentOrder) {
+                $orderItems = $recentOrder->items->map(fn($i) => "{$i->quantity}x {$i->item_name_snapshot}")->implode(', ');
+                $recentOrderData = [
+                    'order_number' => $recentOrder->order_number,
+                    'status' => $recentOrder->status,
+                    'subtotal' => (float) $recentOrder->subtotal,
+                    'delivery_fee' => (float) $recentOrder->delivery_fee,
+                    'total' => (float) $recentOrder->total,
+                    'items_summary' => $orderItems,
+                    'note' => "Active cart is empty because Order {$recentOrder->order_number} was placed recently for Rs " . number_format($recentOrder->total, 0) . " containing ({$orderItems}). If customer asks about their order or previous bill, reference this order.",
+                ];
+            }
+        }
+
         return [
             'cart_id' => $cart->id,
             'status' => $cart->status,
@@ -254,9 +314,15 @@ class RestaurantCartService
             'items' => $items,
             'subtotal' => (float) $cart->subtotal,
             'delivery_fee' => (float) $cart->delivery_fee,
+            'is_delivery_fee_calculated' => $hasArea,
+            'customer_delivery_area' => $areaString ?: 'NOT_PROVIDED',
+            'delivery_instruction' => $hasArea
+                ? "Delivery fee resolved for area '{$areaString}' (Rs " . number_format($cart->delivery_fee, 0) . ")."
+                : "Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs " . number_format($cart->subtotal, 0) . ") and ask customer for their delivery area/address.",
             'discount' => (float) $cart->discount,
             'total' => (float) $cart->total,
             'version' => (int) $cart->version,
+            'recent_order' => $recentOrderData,
         ];
     }
 }

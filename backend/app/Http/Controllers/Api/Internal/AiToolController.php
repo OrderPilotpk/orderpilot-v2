@@ -80,6 +80,21 @@ class AiToolController extends Controller
     }
 
     /**
+     * Browse menu & get menu flyers or text fallback.
+     * POST /api/internal/v1/ai/tools/menu/get
+     */
+    public function getMenu(Request $request): JsonResponse
+    {
+        $claims = $this->authenticateToolToken($request, 'browse_catalog');
+        $businessId = $claims['business_id'];
+
+        $category = $request->input('category');
+        $result = $this->catalogService->browse($businessId, $category);
+
+        return response()->json($result);
+    }
+
+    /**
      * Get specific catalog item by ID.
      * GET /api/internal/v1/ai/tools/catalog/items/{id}
      */
@@ -141,8 +156,10 @@ class AiToolController extends Controller
             'phone' => $business->phone,
             'currency' => $business->currency,
             'timezone' => $business->timezone,
-            'delivery_fee' => $metadata['delivery_fee'] ?? 150,
-            'min_order_amount' => $metadata['min_order_amount'] ?? 500,
+            'base_delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0),
+            'delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0),
+            'min_order_amount' => (float) ($metadata['min_order_amount'] ?? 500),
+            'delivery_zones' => $metadata['delivery_zones'] ?? [],
             'address' => $metadata['address'] ?? null,
             'operating_hours' => $business->hours->map(fn ($h) => [
                 'day' => is_numeric($h->day_of_week) ? ($daysMap[(int) $h->day_of_week] ?? $h->day_of_week) : $h->day_of_week,

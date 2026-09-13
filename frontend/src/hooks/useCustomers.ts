@@ -7,6 +7,7 @@ export function useCustomers() {
   const customersQuery = useQuery({
     queryKey: ['customers'],
     queryFn: customersApi.getCustomers,
+    refetchInterval: 3000,
   });
 
   const updateNotesMutation = useMutation({

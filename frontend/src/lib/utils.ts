@@ -44,3 +44,27 @@ export function timeAgo(timestamp: string | Date): string {
   if (diffInDays === 1) return 'Yesterday';
   return `${diffInDays} days ago`;
 }
+
+/**
+ * Format 24-hour time string (e.g. "12:00" or "03:00" or "15:00") into 12-hour format with AM/PM (e.g. "12:00 PM", "3:00 AM", "3:00 PM")
+ */
+export function format12HourTime(timeStr?: string): string {
+  if (!timeStr) return '';
+  const trimmed = timeStr.trim();
+  if (!trimmed) return '';
+  if (/am|pm/i.test(trimmed)) return trimmed;
+
+  const parts = trimmed.split(':');
+  if (parts.length >= 2) {
+    let h = parseInt(parts[0], 10);
+    const m = parts[1].slice(0, 2);
+    if (!isNaN(h)) {
+      const period = h >= 12 ? 'PM' : 'AM';
+      h = h % 12;
+      if (h === 0) h = 12;
+      const minStr = m.padStart(2, '0');
+      return `${h}:${minStr} ${period}`;
+    }
+  }
+  return trimmed;
+}

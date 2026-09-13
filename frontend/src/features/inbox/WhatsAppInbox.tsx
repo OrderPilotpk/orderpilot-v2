@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useInbox } from '../../hooks/useInbox';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
@@ -29,6 +30,7 @@ import { getVerticalConfig } from '../../verticals/registry';
 import { getCustomerContextAdapter } from '../../verticals/adapters/customerContextAdapter';
 
 export function WhatsAppInbox() {
+  const [searchParams] = useSearchParams();
   const { conversations, sendMessage, toggleTakeover, markAsRead } = useInbox();
   const { customers } = useCustomers();
   const { openOrderDetail, openBookingDetail, openAppointmentDetail, openInquiryDetail } = useUIStore();
@@ -36,10 +38,53 @@ export function WhatsAppInbox() {
   const config = getVerticalConfig(currentWorkspace.vertical);
   const customerAdapter = getCustomerContextAdapter(currentWorkspace.vertical);
 
-  const [activeConvId, setActiveConvId] = useState<string>(conversations[0]?.id || 'conv_1');
+  const [activeConvId, setActiveConvId] = useState<string>(conversations[0]?.id || '');
   const [showMobileChat, setShowMobileChat] = useState(false);
   const [inputText, setInputText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const targetCustomerId = searchParams.get('customer');
+  const targetConvId = searchParams.get('conversation');
+  const targetPhone = searchParams.get('phone');
+
+  useEffect(() => {
+    if (conversations.length > 0) {
+      if (targetConvId) {
+        const match = conversations.find((c) => c.id === targetConvId);
+        if (match) {
+          setActiveConvId(match.id);
+          setShowMobileChat(true);
+          return;
+        }
+      }
+      if (targetCustomerId) {
+        const match = conversations.find((c) => c.customerId === targetCustomerId);
+        if (match) {
+          setActiveConvId(match.id);
+          setShowMobileChat(true);
+          return;
+        }
+      }
+      if (targetPhone) {
+        const cleanPhone = targetPhone.replace(/\D/g, '');
+        if (cleanPhone) {
+          const match = conversations.find((c) => {
+            const cPhone = (c.customerPhone || '').replace(/\D/g, '');
+            return cPhone.includes(cleanPhone) || cleanPhone.includes(cPhone);
+          });
+          if (match) {
+            setActiveConvId(match.id);
+            setShowMobileChat(true);
+            return;
+          }
+        }
+      }
+
+      if (!activeConvId || !conversations.some((c) => c.id === activeConvId)) {
+        setActiveConvId(conversations[0].id);
+      }
+    }
+  }, [conversations, targetCustomerId, targetConvId, targetPhone]);
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
   const activeCustomer = customers.find((c) => c.id === activeConv?.customerId);
@@ -283,9 +328,21 @@ export function WhatsAppInbox() {
                         </span>
                       )}
 
-                      <p className="whitespace-pre-line leading-relaxed">
-                        {msg.content}
-                      </p>
+                      {/* Message Content */}
+                      {msg.content && (msg.content.startsWith('http') && (/\.(jpeg|jpg|gif|png|webp)($|\?)/i.test(msg.content) || msg.content.includes('/storage/menu-flyers/'))) ? (
+                        <div className="my-1 rounded-xl overflow-hidden border border-brand-border/80 max-w-xs shadow-sm bg-slate-50">
+                          <img
+                            src={msg.content}
+                            alt="Menu Flyer"
+                            className="w-full h-auto max-h-64 object-contain rounded-xl hover:scale-[1.02] transition-transform cursor-pointer"
+                            onClick={() => window.open(msg.content, '_blank')}
+                          />
+                        </div>
+                      ) : (
+                        <p className="whitespace-pre-line leading-relaxed">
+                          {msg.content}
+                        </p>
+                      )}
 
                       <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-brand-muted">
                         <span>{msg.timestamp}</span>

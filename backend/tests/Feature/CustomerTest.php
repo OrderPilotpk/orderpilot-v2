@@ -78,4 +78,27 @@ class CustomerTest extends TestCase
             'phone' => '+923009988776',
         ]);
     }
+
+    public function test_can_update_customer_notes(): void
+    {
+        $customer = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Ali Raza',
+            'phone' => '+923001122334',
+        ]);
+
+        $response = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->patchJson("/api/v1/customers/{$customer->id}", [
+                'notes' => 'Loves extra mayo and mild spice.',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.notes', 'Loves extra mayo and mild spice.');
+
+        $this->assertDatabaseHas('customers', [
+            'id' => $customer->id,
+            'notes' => 'Loves extra mayo and mild spice.',
+        ]);
+    }
 }

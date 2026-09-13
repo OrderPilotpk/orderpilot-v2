@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useSalon } from '../../hooks/useSalon';
 import {
@@ -22,6 +24,7 @@ import {
 import { SalonBookingStatus } from '../../types';
 
 export function BookingDetailDrawer() {
+  const navigate = useNavigate();
   const { bookingDetailOpen, selectedBookingId, closeBookingDetail } = useUIStore();
   const { bookings, updateBookingStatus } = useSalon();
 
@@ -83,15 +86,16 @@ export function BookingDetailDrawer() {
                 <User className="w-3.5 h-3.5 text-brand-primary" />
                 Client Profile
               </span>
-              <a
-                href={`https://wa.me/${booking.customerPhone.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                onClick={() => {
+                  closeBookingDetail();
+                  navigate(`/inbox?phone=${booking.customerPhone}`);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold hover:bg-status-success/20 transition-colors"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>WhatsApp Client</span>
-              </a>
+              </button>
             </div>
 
             <div>

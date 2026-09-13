@@ -103,15 +103,15 @@ app.delete('/internal/sessions/:sessionId', async (req: Request, res: Response) 
 // Send Outbound Message
 app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Response) => {
   const { sessionId } = req.params;
-  const { toPhone, targetJid, to, content, clientMessageId } = req.body;
+  const { toPhone, targetJid, to, content, mediaUrl, mediaType, caption, clientMessageId } = req.body;
   const target = targetJid || to || toPhone;
 
-  if (!target || !content) {
-    return res.status(400).json({ error: 'target recipient and content are required' });
+  if (!target || (!content && !mediaUrl)) {
+    return res.status(400).json({ error: 'target recipient and content or mediaUrl are required' });
   }
 
   try {
-    const result = await sessionManager.sendMessage(sessionId, target, content, clientMessageId);
+    const result = await sessionManager.sendMessage(sessionId, target, content, clientMessageId, { mediaUrl, mediaType, caption });
     res.json({ data: result });
   } catch (err: any) {
     logger.error({ sessionId, target, err: err?.message }, 'Outbound message sending failed');

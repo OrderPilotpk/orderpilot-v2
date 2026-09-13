@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
 import {
@@ -18,6 +19,7 @@ import {
 import { OrderStatus } from '../../types';
 
 export function OrderDetailDrawer() {
+  const navigate = useNavigate();
   const { orderDetailOpen, selectedOrderId, closeOrderDetail } = useUIStore();
   const { orders, updateStatus } = useOrders();
 
@@ -72,15 +74,16 @@ export function OrderDetailDrawer() {
                   {order.customerPhone}
                 </p>
               </div>
-              <a
-                href={`https://wa.me/${order.customerPhone.replace(/\D/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                onClick={() => {
+                  closeOrderDetail();
+                  navigate(`/inbox?customer=${order.customerId}&phone=${order.customerPhone}`);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold hover:bg-status-success/20 transition-colors"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 WhatsApp
-              </a>
+              </button>
             </div>
 
             <div className="flex items-start gap-2 pt-2 border-t border-brand-border/60 text-xs text-brand-slate">

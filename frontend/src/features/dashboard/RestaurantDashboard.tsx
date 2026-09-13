@@ -1,6 +1,8 @@
 import { useNavigate } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
+import { useAnalytics } from '../../hooks/useAnalytics';
+import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { KPIStatCard } from '../../components/shared/KPIStatCard';
 import { StatusBadge } from '../../components/shared/StatusBadge';
@@ -24,47 +26,24 @@ export function RestaurantDashboard() {
   const navigate = useNavigate();
   const { currentWorkspace, currentUser } = useWorkspaceStore();
   const { orders } = useOrders();
+  const { data: analytics } = useAnalytics();
+  const { conversations } = useInbox();
   const { openOrderDetail, setQuickOrderModalOpen } = useUIStore();
 
   const recentOrders = orders.slice(0, 5);
-  const activeOrders = orders.filter(
-    (o) => o.status !== 'completed' && o.status !== 'cancelled'
-  ).length;
 
-  const mockLiveAiFeed = [
-    {
-      id: 'f1',
-      icon: Bot,
-      iconBg: 'bg-status-success-bg text-status-success',
-      title: 'AI took order #ORD-9021',
-      desc: 'Bilawal Memon ordered 2x Smash Beef & Loaded Fries (PKR 2,840) to Qasimabad.',
-      time: '6 mins ago',
-    },
-    {
-      id: 'f2',
-      icon: Sparkles,
-      iconBg: 'bg-brand-primary-light text-brand-primary',
-      title: 'AI resolved spicy inquiry',
-      desc: 'Hamza Shaikh asked about buffalo wings spice level. AI provided cooling ranch details.',
-      time: '32 mins ago',
-    },
-    {
-      id: 'f3',
-      icon: UserCheck,
-      iconBg: 'bg-status-warning-bg text-status-warning-text',
-      title: 'Human operator takeover',
-      desc: 'Ali Raza took over chat with Ayesha Khan for Easypaisa payment verification.',
-      time: '45 mins ago',
-    },
-    {
-      id: 'f4',
-      icon: Bot,
-      iconBg: 'bg-status-success-bg text-status-success',
-      title: 'AI took order #ORD-9018',
-      desc: 'Zainab Baloch ordered 3x Double Cheese Zinger to Citizen Colony.',
-      time: '1 hour ago',
-    },
-  ];
+  const liveAiFeed = conversations.slice(0, 4).map((c) => ({
+    id: c.id,
+    icon: c.isTakeoverActive ? UserCheck : (c.isAiHandled ? Bot : Sparkles),
+    iconBg: c.isTakeoverActive 
+      ? 'bg-status-warning-bg text-status-warning-text' 
+      : 'bg-status-success-bg text-status-success',
+    title: c.isTakeoverActive 
+      ? `Human takeover with ${c.customerName}` 
+      : `AI handled conversation with ${c.customerName}`,
+    desc: c.lastMessage || 'Active WhatsApp conversation',
+    time: c.lastMessageTime || 'Recently',
+  }));
 
   return (
     <div className="space-y-6">
@@ -111,37 +90,37 @@ export function RestaurantDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KPIStatCard
           title="Today's Revenue"
-          value={formatPKR(54320)}
-          change="+11.2%"
-          changeType="positive"
+          value={formatPKR(analytics?.revenueToday ?? 0)}
+          change={`${(analytics?.revenueChangePct ?? 0) >= 0 ? '+' : ''}${analytics?.revenueChangePct ?? 0}%`}
+          changeType={(analytics?.revenueChangePct ?? 0) >= 0 ? 'positive' : 'negative'}
           subtitle="vs yesterday"
           icon={Banknote}
           iconColor="text-brand-primary"
         />
         <KPIStatCard
           title="Active Orders"
-          value={`${activeOrders} Live`}
-          change="3 in kitchen"
+          value={`${analytics?.activeOrders ?? 0} Live`}
+          change={`${analytics?.ordersToday ?? 0} total today`}
           changeType="neutral"
-          subtitle="1 ready for pickup"
+          subtitle={`${analytics?.deliveredToday ?? 0} delivered`}
           icon={ShoppingBag}
           iconColor="text-blue-600"
         />
         <KPIStatCard
           title="Avg Fulfillment"
-          value="18 mins"
-          change="-2 mins"
+          value={`${analytics?.avgFulfillmentMinutes ?? 15} mins`}
+          change="Real-time"
           changeType="positive"
-          subtitle="from order to ready"
+          subtitle="from order placement"
           icon={Clock}
           iconColor="text-amber-500"
         />
         <KPIStatCard
           title="AI Handled %"
-          value="86%"
-          change="42 chats"
+          value={`${analytics?.aiHandledPercentage ?? 100}%`}
+          change={`${analytics?.totalConversations ?? 0} chats`}
           changeType="positive"
-          subtitle="14% operator takeover"
+          subtitle={`${analytics?.humanTakeoverPercentage ?? 0}% operator takeover`}
           icon={Sparkles}
           iconColor="text-purple-600"
         />
@@ -172,38 +151,44 @@ export function RestaurantDashboard() {
 
             <CardContent className="p-0 flex-1">
               <div className="divide-y divide-brand-border/80">
-                {recentOrders.map((order) => (
-                  <div
-                    key={order.id}
-                    onClick={() => openOrderDetail(order.id)}
-                    className="p-4 hover:bg-brand-bg/50 transition-colors cursor-pointer flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-brand-navy">
-                          {order.orderNumber}
-                        </span>
-                        <StatusBadge status={order.status} />
-                      </div>
-                      <p className="font-medium text-brand-slate mt-1">
-                        {order.customerName} •{' '}
-                        <span className="text-brand-muted">{order.area}</span>
-                      </p>
-                      <p className="text-[11px] text-brand-muted line-clamp-1 mt-0.5">
-                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                      </p>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="font-bold text-sm text-brand-navy block">
-                        {formatPKR(order.total)}
-                      </span>
-                      <span className="text-[11px] text-brand-muted">
-                        {timeAgo(order.createdAt)}
-                      </span>
-                    </div>
+                {recentOrders.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-brand-muted">
+                    No recent orders placed today.
                   </div>
-                ))}
+                ) : (
+                  recentOrders.map((order) => (
+                    <div
+                      key={order.id}
+                      onClick={() => openOrderDetail(order.id)}
+                      className="p-4 hover:bg-brand-bg/50 transition-colors cursor-pointer flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-brand-navy">
+                            {order.orderNumber}
+                          </span>
+                          <StatusBadge status={order.status} />
+                        </div>
+                        <p className="font-medium text-brand-slate mt-1">
+                          {order.customerName} •{' '}
+                          <span className="text-brand-muted">{order.area}</span>
+                        </p>
+                        <p className="text-[11px] text-brand-muted line-clamp-1 mt-0.5">
+                          {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="font-bold text-sm text-brand-navy block">
+                          {formatPKR(order.total)}
+                        </span>
+                        <span className="text-[11px] text-brand-muted">
+                          {timeAgo(order.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </CardContent>
           </Card>
@@ -234,29 +219,35 @@ export function RestaurantDashboard() {
             </CardHeader>
 
             <CardContent className="space-y-4">
-              {mockLiveAiFeed.map((event) => {
-                const Icon = event.icon;
-                return (
-                  <div key={event.id} className="flex items-start gap-3 text-xs">
-                    <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${event.iconBg}`}>
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-brand-navy">
-                          {event.title}
-                        </span>
-                        <span className="text-[10px] text-brand-muted">
-                          {event.time}
-                        </span>
+              {liveAiFeed.length === 0 ? (
+                <div className="p-6 text-center text-xs text-brand-muted">
+                  No active WhatsApp conversations yet.
+                </div>
+              ) : (
+                liveAiFeed.map((event) => {
+                  const Icon = event.icon;
+                  return (
+                    <div key={event.id} className="flex items-start gap-3 text-xs">
+                      <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${event.iconBg}`}>
+                        <Icon className="w-4 h-4" />
                       </div>
-                      <p className="text-brand-muted mt-0.5 leading-relaxed">
-                        {event.desc}
-                      </p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-brand-navy truncate">
+                            {event.title}
+                          </span>
+                          <span className="text-[10px] text-brand-muted shrink-0 ml-1">
+                            {event.time}
+                          </span>
+                        </div>
+                        <p className="text-brand-muted mt-0.5 leading-relaxed truncate">
+                          {event.desc}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
 
               <div className="pt-2 border-t border-brand-border">
                 <Button
@@ -275,3 +266,4 @@ export function RestaurantDashboard() {
     </div>
   );
 }
+
