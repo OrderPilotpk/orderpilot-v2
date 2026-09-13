@@ -4,6 +4,7 @@ import { OrdersTable } from './OrdersTable';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
+import { useDateFilterStore } from '../../store/dateFilter.store';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import {
@@ -21,9 +22,16 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { orders } = useOrders();
+  const { isDateInFilter } = useDateFilterStore();
 
-  const activeOrdersCount = orders.filter(
+  const filteredByDate = orders.filter((o) => isDateInFilter(o.createdAt));
+
+  const activeOrdersCount = filteredByDate.filter(
     (o) => o.status !== 'completed' && o.status !== 'cancelled'
+  ).length;
+
+  const completedCount = filteredByDate.filter(
+    (o) => o.status === 'completed'
   ).length;
 
   return (
@@ -123,7 +131,7 @@ export function OrdersPage() {
               Active Orders: <span className="text-brand-primary">{activeOrdersCount}</span>
             </span>
             <span>•</span>
-            <span>Completed Today: 8</span>
+            <span>Completed: <span className="font-semibold text-brand-navy">{completedCount}</span></span>
           </div>
         )}
       </div>

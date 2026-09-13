@@ -14,6 +14,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { Order, OrderStatus } from '../../types';
 import { useOrders } from '../../hooks/useOrders';
 import { useUIStore } from '../../store/ui.store';
+import { useDateFilterStore } from '../../store/dateFilter.store';
 import { formatPKR, timeAgo } from '../../lib/utils';
 import { Clock, MapPin, MessageSquare } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -61,6 +62,7 @@ const KANBAN_COLUMNS: ColumnConfig[] = [
 export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
   const { orders, updateStatus } = useOrders();
   const { openOrderDetail } = useUIStore();
+  const { isDateInFilter } = useDateFilterStore();
   const [activeOrder, setActiveOrder] = useState<Order | null>(null);
 
   const sensors = useSensors(
@@ -73,6 +75,7 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
 
   const filteredOrders = orders.filter((o) => {
     if (o.status === 'cancelled') return false; // Cancelled orders shown in Table filter
+    if (!isDateInFilter(o.createdAt)) return false; // Filter by Date Range Filter
     if (!searchQuery) return true;
     const query = searchQuery.toLowerCase();
     return (

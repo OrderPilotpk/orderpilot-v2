@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useOrders } from '../../hooks/useOrders';
 import { useUIStore } from '../../store/ui.store';
+import { useDateFilterStore } from '../../store/dateFilter.store';
 import {
   Table,
   TableHeader,
@@ -22,8 +23,12 @@ interface OrdersTableProps {
 export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTableProps) {
   const { orders } = useOrders();
   const { openOrderDetail } = useUIStore();
+  const { isDateInFilter } = useDateFilterStore();
 
   const filteredOrders = orders.filter((o) => {
+    if (!isDateInFilter(o.createdAt)) {
+      return false;
+    }
     if (statusFilter !== 'all' && o.status !== statusFilter) {
       return false;
     }
