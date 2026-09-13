@@ -1,13 +1,20 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 import { signupSchema, SignupFormData } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
+import { authApi } from '../../api/auth.api';
+import { useWorkspaceStore } from '../../store/workspace.store';
 
 export function SignupPage() {
   const navigate = useNavigate();
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const { setUser, setWorkspace } = useWorkspaceStore();
 
   const {
     register,
@@ -16,16 +23,41 @@ export function SignupPage() {
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
     defaultValues: {
-      name: 'Ali Raza',
-      email: 'ali@burgerhousehyd.pk',
-      phone: '300 1234567',
-      password: 'password123',
+      name: '',
+      email: '',
+      phone: '',
+      password: '',
       agreeTerms: true,
     },
   });
 
-  const onSubmit = (_data: SignupFormData) => {
-    navigate('/onboarding');
+  const onSubmit = async (data: SignupFormData) => {
+    setApiError(null);
+    try {
+      const formattedPhone = data.phone ? `+92${data.phone.replace(/[^0-9]/g, '')}` : undefined;
+      const result = await authApi.signup({
+        name: data.name.trim(),
+        email: data.email.trim(),
+        password: data.password,
+        phone: formattedPhone,
+        business_name: `${data.name.trim()}'s Business`,
+        business_type: 'restaurant',
+      });
+
+      setUser(result.user);
+      if (result.business) {
+        setWorkspace({
+          id: result.business.id,
+          name: result.business.name,
+          vertical: result.business.type,
+          currency: result.business.currency,
+        });
+      }
+
+      navigate('/onboarding');
+    } catch (err: any) {
+      setApiError(err.message || 'Registration failed. Email may already be in use.');
+    }
   };
 
   return (
@@ -43,12 +75,19 @@ export function SignupPage() {
               />
             </Link>
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-brand-navy mb-1">
-              Start your OrderPilot trial
+              Start your OrderPilot account
             </h1>
             <p className="text-sm text-brand-muted">
               Automate orders & WhatsApp communications in minutes
             </p>
           </header>
+
+          {apiError && (
+            <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{apiError}</span>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
             <div className="space-y-1 text-left">
@@ -106,12 +145,23 @@ export function SignupPage() {
               <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="password">
                 Create Password
               </label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="At least 8 characters"
-                {...register('password')}
-              />
+              <div className="relative flex items-center">
+                <Input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="At least 8 characters"
+                  className="pr-10"
+                  {...register('password')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 text-brand-muted hover:text-brand-navy transition-colors"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {errors.password && (
                 <p className="text-xs text-status-danger">{errors.password.message}</p>
               )}
@@ -137,9 +187,10 @@ export function SignupPage() {
                 type="submit"
                 variant="navy"
                 disabled={isSubmitting}
-                className="w-full h-11 text-sm font-semibold"
+                className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
               >
-                Continue to Onboarding
+                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{isSubmitting ? 'Creating account...' : 'Continue to Onboarding'}</span>
               </Button>
             </div>
           </form>

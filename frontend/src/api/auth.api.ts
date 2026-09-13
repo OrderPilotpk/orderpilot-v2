@@ -41,6 +41,41 @@ interface MeApiResponse {
 }
 
 export const authApi = {
+  signup: async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    phone?: string;
+    business_name?: string;
+    business_type?: string;
+  }) => {
+    const res = await apiClient<LoginApiResponse>('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    const { token, user, business } = res.data;
+
+    if (token) {
+      localStorage.setItem('orderpilot_token', token);
+    }
+    if (business?.id) {
+      localStorage.setItem('orderpilot_business_id', business.id);
+    }
+
+    return {
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: 'owner' as const,
+        avatarUrl: user.avatar_url || '',
+      },
+      business,
+    };
+  },
+
   login: async (email: string, password: string) => {
     const res = await apiClient<LoginApiResponse>('/auth/login', {
       method: 'POST',
@@ -67,6 +102,25 @@ export const authApi = {
       },
       business,
     };
+  },
+
+  forgotPassword: async (email: string) => {
+    const res = await apiClient<{ data: { success: boolean; message: string; reset_code?: string | null } }>(
+      '/auth/forgot-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    );
+    return res.data;
+  },
+
+  resetPassword: async (payload: { email: string; token: string; password: string }) => {
+    const res = await apiClient<{ data: { message: string } }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
   },
 
   me: async () => {
@@ -108,3 +162,4 @@ export const authApi = {
   getBusinessId: () => localStorage.getItem('orderpilot_business_id'),
   isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_token')),
 };
+

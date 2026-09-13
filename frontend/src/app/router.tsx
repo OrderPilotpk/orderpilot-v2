@@ -197,6 +197,8 @@ function DynamicAnalytics() {
 }
 
 // Capability Guard: Rejects navigation if active vertical lacks required capability
+import { authApi } from '../api/auth.api';
+
 export function CapabilityGuard({
   requiredCapability,
   children,
@@ -212,19 +214,38 @@ export function CapabilityGuard({
   return children;
 }
 
+export function PublicOnlyGuard({ children }: { children: React.ReactElement }) {
+  if (authApi.isAuthenticated()) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return children;
+}
+
 export const router = createBrowserRouter([
   // Auth routes
   {
     path: '/login',
-    element: <LoginPage />,
+    element: (
+      <PublicOnlyGuard>
+        <LoginPage />
+      </PublicOnlyGuard>
+    ),
   },
   {
     path: '/signup',
-    element: <SignupPage />,
+    element: (
+      <PublicOnlyGuard>
+        <SignupPage />
+      </PublicOnlyGuard>
+    ),
   },
   {
     path: '/forgot-password',
-    element: <ForgotPasswordPage />,
+    element: (
+      <PublicOnlyGuard>
+        <ForgotPasswordPage />
+      </PublicOnlyGuard>
+    ),
   },
   {
     path: '/onboarding',

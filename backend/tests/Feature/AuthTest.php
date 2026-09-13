@@ -93,4 +93,44 @@ class AuthTest extends TestCase
 
         $logoutResponse->assertStatus(200);
     }
+
+    public function test_user_can_request_forgot_password_and_reset_password(): void
+    {
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Tariq Mehmood',
+            'email' => 'tariq@example.com',
+            'password' => 'OldPassword123!',
+            'business_name' => 'Tariq Clinic',
+            'business_type' => 'clinic',
+        ]);
+
+        $forgotRes = $this->postJson('/api/v1/auth/forgot-password', [
+            'email' => 'tariq@example.com',
+        ]);
+
+        $forgotRes->assertStatus(200);
+        $resetCode = $forgotRes->json('data.reset_code');
+        $this->assertNotEmpty($resetCode);
+
+        $resetRes = $this->postJson('/api/v1/auth/reset-password', [
+            'email' => 'tariq@example.com',
+            'token' => $resetCode,
+            'password' => 'NewSecurePassword123!',
+        ]);
+
+        $resetRes->assertStatus(200);
+
+        // Verify login with old password fails
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'tariq@example.com',
+            'password' => 'OldPassword123!',
+        ])->assertStatus(401);
+
+        // Verify login with new password succeeds
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'tariq@example.com',
+            'password' => 'NewSecurePassword123!',
+        ])->assertStatus(200);
+    }
 }
+

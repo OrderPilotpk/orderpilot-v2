@@ -81,4 +81,73 @@ class AuthService
             'token' => $token,
         ];
     }
+
+    public function forgotPassword(string $email): array
+    {
+        $user = User::where('email', $email)->first();
+
+        if (!$user) {
+            // Return neutral response to prevent user enumeration
+            return [
+                'success' => true,
+                'message' => 'If your email is registered, you will receive password reset instructions.',
+                'reset_code' => null,
+            ];
+        }
+
+        // Generate 6-digit reset code for easy manual entry & testing
+        $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $email],
+            [
+                'token' => Hash::make($resetCode),
+                'created_at' => now(),
+            ]
+        );
+
+        return [
+            'success' => true,
+            'message' => 'If your email is registered, you will receive password reset instructions.',
+            'reset_code' => $resetCode, // Included for development/testing
+        ];
+    }
+
+    public function resetPassword(string $email, string $token, string $newPassword): bool
+    {
+        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+
+        if (!$record) {
+            return false;
+        }
+
+        // Token expiry after 60 minutes
+        if (now()->diffInMinutes($record->created_at) > 60) {
+            DB::table('password_reset_tokens')->where('email', $email)->delete();
+            return false;
+        }
+
+        // Verify token match (either direct or hashed match)
+        $isValidToken = $token === $record->token || Hash::check($token, $record->token);
+
+        if (!$isValidToken) {
+            return false;
+        }
+
+        $user = User::where('email', $email)->first();
+        if (!$user) {
+            return false;
+        }
+
+        // Update password and revoke all existing tokens
+        $user->password = Hash::make($newPassword);
+        $user->save();
+        $user->tokens()->delete();
+
+        // Delete reset token
+        DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+        return true;
+    }
 }
+

@@ -148,4 +148,41 @@ class AuthController extends Controller
 
         return ApiResponse::success(['message' => 'Successfully logged out.']);
     }
+
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email',
+        ]);
+
+        $result = $this->authService->forgotPassword($validated['email']);
+
+        return ApiResponse::success($result);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email',
+            'token' => 'required|string',
+            'password' => 'required|string|min:8',
+        ]);
+
+        $success = $this->authService->resetPassword(
+            $validated['email'],
+            $validated['token'],
+            $validated['password']
+        );
+
+        if (!$success) {
+            return ApiResponse::error(
+                'INVALID_RESET_TOKEN',
+                'Invalid or expired password reset code.',
+                422
+            );
+        }
+
+        return ApiResponse::success(['message' => 'Password reset successfully. You can now log in with your new password.']);
+    }
 }
+
