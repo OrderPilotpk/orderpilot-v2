@@ -110,8 +110,49 @@ class CatalogSearchService
             'file_size' => (int) $f->file_size,
         ])->values()->all();
 
+        // Fetch active deals & combos grouped by group_name
+        $deals = \App\Models\MenuDeal::where('business_id', $businessId)
+            ->where('is_available', true)
+            ->with(['items.menuItem'])
+            ->get();
+
+        $groupedDeals = [];
+        foreach ($deals->groupBy(fn ($d) => $d->group_name ?: 'Special Deals') as $groupName => $groupDeals) {
+            $groupedDeals[] = [
+                'group_name' => (string) $groupName,
+                'deals' => $groupDeals->map(function (\App\Models\MenuDeal $deal) {
+                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x " . ($i->menuItem?->name ?? 'Item'))->implode(', ');
+                    $savings = ($deal->original_price && $deal->original_price > $deal->price) ? round($deal->original_price - $deal->price, 2) : 0;
+                    return [
+                        'id' => (string) $deal->id,
+                        'name' => (string) $deal->name,
+                        'price' => (float) $deal->price,
+                        'original_price' => $deal->original_price ? (float) $deal->original_price : null,
+                        'savings' => (float) $savings,
+                        'description' => (string) ($deal->description ?: $itemSummary),
+                        'items_included' => $itemSummary,
+                        'aliases' => $deal->ai_aliases ?? [],
+                    ];
+                })->values()->all(),
+            ];
+        }
+
         // Generate clean formatted text menu as fallback or reference
         $textMenuLines = ["📜 *Menu Catalog*\n"];
+
+        if (!empty($groupedDeals)) {
+            $textMenuLines[] = "🔥 *SPECIAL DEALS & COMBO OFFERS*";
+            foreach ($groupedDeals as $g) {
+                $textMenuLines[] = "--- *" . $g['group_name'] . "* ---";
+                foreach ($g['deals'] as $d) {
+                    $savingsText = $d['savings'] > 0 ? " (Save PKR " . number_format($d['savings'], 0) . "!)" : "";
+                    $textMenuLines[] = "• *" . $d['name'] . "* - PKR " . number_format($d['price'], 0) . $savingsText;
+                    $textMenuLines[] = "  Includes: _" . $d['items_included'] . "_";
+                }
+                $textMenuLines[] = "";
+            }
+        }
+
         foreach ($grouped as $cat) {
             $textMenuLines[] = "*" . $cat['name'] . "*";
             foreach ($cat['items'] as $it) {
@@ -132,7 +173,9 @@ class CatalogSearchService
             'flyer_images' => $flyerImages,
             'text_menu' => $formattedTextMenu,
             'total_items' => $items->count(),
+            'total_deals' => $deals->count(),
             'categories' => $grouped,
+            'deal_groups' => $groupedDeals,
             'instruction' => $hasFlyers
                 ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
                 : "No menu flyers uploaded. Share the text_menu directly with the customer.",

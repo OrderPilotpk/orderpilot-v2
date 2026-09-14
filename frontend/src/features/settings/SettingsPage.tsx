@@ -20,10 +20,13 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { format12HourTime } from '../../lib/utils';
+import { soundAlertService } from '../../services/soundAlert.service';
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
@@ -62,6 +65,14 @@ export function SettingsPage() {
   const [closingTime, setClosingTime] = useState('22:00');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? 150);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? 500);
+
+  // Audio Alerts state
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => soundAlertService.isEnabled());
+
+  const handleToggleSoundAlerts = (enabled: boolean) => {
+    setSoundAlertsEnabled(enabled);
+    soundAlertService.setEnabled(enabled);
+  };
 
   useEffect(() => {
     if (settings) {
@@ -165,7 +176,7 @@ export function SettingsPage() {
     }
 
     try {
-      const payload: any = { name: accountName, email: accountEmail };
+      const payload: any = { name: accountName };
       if (newPassword) {
         payload.current_password = currentPassword;
         payload.new_password = newPassword;
@@ -254,8 +265,13 @@ export function SettingsPage() {
                 <Input
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  disabled
+                  readOnly
+                  className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
                 />
+                <span className="text-[11px] text-brand-muted block">
+                  Account email cannot be modified after registration.
+                </span>
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
@@ -351,6 +367,49 @@ export function SettingsPage() {
                   onChange={(e) => setMinOrder(Number(e.target.value))}
                 />
               </div>
+            </div>
+
+            {/* Real-Time Audio Voice Alerts */}
+            <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/50 space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-semibold text-xs text-brand-navy">
+                    {soundAlertsEnabled ? (
+                      <Volume2 className="w-4 h-4 text-brand-primary shrink-0" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-brand-muted shrink-0" />
+                    )}
+                    <span>Real-Time Order & Customer Voice Audio Alerts</span>
+                  </div>
+                  <p className="text-[11px] text-brand-muted">
+                    Play spoken voice alerts when new WhatsApp orders arrive ("New order received!") or when a customer requires human assistance ("Customer needs attention!").
+                  </p>
+                </div>
+                <Switch
+                  checked={soundAlertsEnabled}
+                  onCheckedChange={handleToggleSoundAlerts}
+                />
+              </div>
+
+              {soundAlertsEnabled && (
+                <div className="pt-2.5 border-t border-brand-border/60 flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-brand-slate mr-1">Preview Voice Sounds:</span>
+                  <button
+                    type="button"
+                    onClick={() => soundAlertService.triggerNewOrderAlert()}
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-brand-primary-light/30 text-brand-navy flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <span>🔊 Test "New Order" Sound</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => soundAlertService.triggerCustomerAttentionAlert()}
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-amber-50 text-brand-navy flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <span>📢 Test "Attention" Sound</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-brand-border flex justify-end">
@@ -706,8 +765,13 @@ export function SettingsPage() {
                   <Input
                     type="email"
                     value={accountEmail}
-                    onChange={(e) => setAccountEmail(e.target.value)}
+                    disabled
+                    readOnly
+                    className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
                   />
+                  <span className="text-[11px] text-brand-muted block">
+                    Account email cannot be modified after registration.
+                  </span>
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">

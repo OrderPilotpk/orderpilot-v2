@@ -41,6 +41,15 @@ export function useCatalog() {
     mutationFn: (id: string) => catalogApi.deleteMenuItem(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+    },
+  });
+
+  const bulkDeleteItemsMutation = useMutation({
+    mutationFn: (ids: string[]) => catalogApi.bulkDeleteMenuItems(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
     },
   });
 
@@ -48,6 +57,7 @@ export function useCatalog() {
     mutationFn: (items: Omit<MenuItem, 'id'>[]) => catalogApi.bulkImportItems(items),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
     },
   });
 
@@ -55,6 +65,32 @@ export function useCatalog() {
     mutationFn: (category: { name: string; description?: string }) => catalogApi.createCategory(category),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+    },
+  });
+
+  const updateCategoryMutation = useMutation({
+    mutationFn: ({ id, updates }: { id: string; updates: { name?: string; description?: string } }) =>
+      catalogApi.updateCategory(id, updates),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (id: string) => catalogApi.deleteCategory(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+    },
+  });
+
+  const bulkDeleteCategoriesMutation = useMutation({
+    mutationFn: (ids: string[]) => catalogApi.bulkDeleteCategories(ids),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['menu-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['menu-items'] });
     },
   });
 
@@ -64,9 +100,19 @@ export function useCatalog() {
     isLoading: menuQuery.isLoading || categoriesQuery.isLoading,
     toggleAvailability: toggleAvailabilityMutation.mutate,
     createCategory: createCategoryMutation.mutateAsync,
+    updateCategory: updateCategoryMutation.mutateAsync,
+    deleteCategory: deleteCategoryMutation.mutateAsync,
+    deleteCategoryAsync: deleteCategoryMutation.mutateAsync,
+    bulkDeleteCategories: bulkDeleteCategoriesMutation.mutateAsync,
     createItem: createItemMutation.mutateAsync,
     updateItem: updateItemMutation.mutateAsync,
-    deleteItem: deleteItemMutation.mutateAsync,
+    deleteItem: deleteItemMutation.mutate,
+    deleteItemAsync: deleteItemMutation.mutateAsync,
+    bulkDeleteItems: bulkDeleteItemsMutation.mutateAsync,
     bulkImport: bulkImportMutation.mutateAsync,
+    isDeletingItem: deleteItemMutation.isPending,
+    isDeletingCategory: deleteCategoryMutation.isPending,
+    isBulkDeletingItems: bulkDeleteItemsMutation.isPending,
+    isBulkDeletingCategories: bulkDeleteCategoriesMutation.isPending,
   };
 }

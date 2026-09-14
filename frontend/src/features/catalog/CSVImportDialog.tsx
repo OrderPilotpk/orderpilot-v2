@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useRef, ChangeEvent } from 'react';
+import * as XLSX from 'xlsx';
 import { useCatalog } from '../../hooks/useCatalog';
 import {
   Dialog,
@@ -8,23 +9,34 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { formatPKR } from '../../lib/utils';
-import { Download, UploadCloud, CheckCircle2, FileText, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Download, UploadCloud, CheckCircle2, FileText, ArrowRight, ArrowLeft, AlertCircle } from 'lucide-react';
 
 interface CSVImportDialogProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const sampleCSVRows = [
-  { name: 'Jalapeno Popper Burger', category: 'Burgers', price: 780, description: 'Cream cheese stuffed jalapenos with beef patty', aliases: 'popper, jalapeno burger' },
-  { name: 'Garlic Mayo Fries', category: 'Sides & Fries', price: 350, description: 'Crisp fries with thick garlic mayo swirl', aliases: 'garlic chips, mayo fries' },
-  { name: 'Oreo Milkshake 400ml', category: 'Beverages', price: 380, description: 'Thick blended vanilla ice cream and crushed Oreos', aliases: 'oreo shake' },
-];
+interface ParsedCSVRow {
+  name: string;
+  category: string;
+  price: number;
+  description: string;
+  aliases: string;
+  ingredients: string;
+  spiceLevel: string;
+  dietaryType: string;
+  servingSize: string;
+  prepTimeMinutes: number;
+}
 
 export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   const { bulkImport } = useCatalog();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [fileName, setFileName] = useState('Burger_House_Hyd_Menu.csv');
+  const [fileName, setFileName] = useState<string>('');
+  const [parsedRows, setParsedRows] = useState<ParsedCSVRow[]>([]);
+  const [parseError, setParseError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
 
   // Generate downloadable sample CSV template
@@ -45,35 +57,196 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
     document.body.removeChild(link);
   };
 
+  const parseFileContent = (data: ArrayBuffer): ParsedCSVRow[] => {
+    const workbook = XLSX.read(data, { type: 'array' });
+    if (!workbook.SheetNames || workbook.SheetNames.length === 0) return [];
+
+    const rows: ParsedCSVRow[] = [];
+
+    for (const sheetName of workbook.SheetNames) {
+      const worksheet = workbook.Sheets[sheetName];
+      if (!worksheet) continue;
+
+      const isGenericSheet = /^sheet\s*\d+$/i.test(sheetName.trim()) || /^menu$/i.test(sheetName.trim());
+      const tabCategoryName = isGenericSheet ? '' : sheetName.trim();
+
+      const rawJson: Record<string, any>[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+      let sheetRowsCount = 0;
+
+      if (rawJson.length > 0) {
+        for (const rawRow of rawJson) {
+          const normalized: Record<string, string> = {};
+          for (const key of Object.keys(rawRow)) {
+            const cleanKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+            normalized[cleanKey] = String(rawRow[key] ?? '').trim();
+          }
+
+          const findVal = (...keywords: string[]) => {
+            const matchingKey = Object.keys(normalized).find((k) =>
+              keywords.some((kw) => k.includes(kw))
+            );
+            return matchingKey ? normalized[matchingKey] : '';
+          };
+
+          const name = findVal('name', 'title', 'item', 'dish');
+          if (!name) continue;
+
+          const rawPrice = findVal('price', 'cost', 'rate', 'pkr', 'amount');
+          const price = parseFloat(rawPrice.replace(/[^0-9.]/g, '')) || 0;
+
+          const explicitCat = findVal('category', 'cat', 'group', 'section');
+          const category = (explicitCat || tabCategoryName || 'General').trim();
+
+          const description = findVal('description', 'desc', 'detail');
+          const aliases = findVal('alias', 'aliases', 'keyword');
+          const ingredients = findVal('ingredient', 'ingredients');
+          const spiceLevel = findVal('spice') || 'mild';
+          const dietaryType = findVal('dietary', 'diet') || 'halal';
+          const servingSize = findVal('serving', 'size', 'portion') || '1 Person';
+          const prepTimeRaw = findVal('prep', 'time');
+          const prepTimeMinutes = parseInt(prepTimeRaw) || 15;
+
+          rows.push({
+            name,
+            category,
+            price,
+            description,
+            aliases,
+            ingredients,
+            spiceLevel,
+            dietaryType,
+            servingSize,
+            prepTimeMinutes,
+          });
+          sheetRowsCount++;
+        }
+      }
+
+      // Fallback Strategy 2 for this sheet if named headers matched 0 rows
+      if (sheetRowsCount === 0) {
+        const matrix: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+        if (matrix.length > 1) {
+          const headerRow = matrix[0].map((h) => String(h).toLowerCase().replace(/[^a-z0-9]/g, ''));
+          const findIndex = (...keys: string[]) => headerRow.findIndex((h) => keys.some((k) => h.includes(k)));
+
+          const nameIdx = findIndex('name', 'title', 'item', 'dish') !== -1 ? findIndex('name', 'title', 'item', 'dish') : 0;
+          const catIdx = findIndex('category', 'cat', 'group');
+          const priceIdx = findIndex('price', 'cost', 'rate', 'pkr') !== -1 ? findIndex('price', 'cost', 'rate', 'pkr') : 2;
+          const descIdx = findIndex('description', 'desc', 'detail');
+          const aliasIdx = findIndex('alias', 'aliases', 'keyword');
+
+          for (let i = 1; i < matrix.length; i++) {
+            const col = matrix[i];
+            if (!col || col.length === 0) continue;
+            const name = String(col[nameIdx] || '').trim();
+            if (!name) continue;
+
+            const rawPrice = String(col[priceIdx] || '0').replace(/[^0-9.]/g, '');
+            const price = parseFloat(rawPrice) || 0;
+            const explicitCat = catIdx !== -1 && catIdx < col.length ? String(col[catIdx]).trim() : '';
+            const category = (explicitCat || tabCategoryName || 'General').trim();
+            const description = descIdx !== -1 && descIdx < col.length ? String(col[descIdx]).trim() : '';
+            const aliases = aliasIdx !== -1 && aliasIdx < col.length ? String(col[aliasIdx]).trim() : '';
+
+            rows.push({
+              name,
+              category,
+              price,
+              description,
+              aliases,
+              ingredients: '',
+              spiceLevel: 'mild',
+              dietaryType: 'halal',
+              servingSize: '1 Person',
+              prepTimeMinutes: 15,
+            });
+          }
+        }
+      }
+    }
+
+    return rows;
+  };
+
+  const processFile = (file: File) => {
+    setFileName(file.name);
+    setParseError(null);
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const buffer = e.target?.result as ArrayBuffer;
+        const rows = parseFileContent(buffer);
+        if (rows.length === 0) {
+          setParseError('No valid menu items found in the file. Please check column headers (Name, Category, Price).');
+          setParsedRows([]);
+        } else {
+          setParsedRows(rows);
+          setParseError(null);
+        }
+      } catch (err: any) {
+        setParseError('Failed to parse spreadsheet file. Please ensure it is a valid CSV or Excel (.xlsx) file.');
+        setParsedRows([]);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const handleFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      processFile(files[0]);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      processFile(e.dataTransfer.files[0]);
+    }
+  };
+
   const handleStartImport = async () => {
+    if (parsedRows.length === 0) return;
     setIsImporting(true);
-    await bulkImport(
-      sampleCSVRows.map((r) => ({
-        name: r.name,
-        categoryId: 'cat_burgers',
-        categoryName: r.category,
-        price: r.price,
-        description: r.description,
-        isAvailable: true,
-        imageUrl: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400&auto=format&fit=crop&q=80',
-        aiDetails: {
-          aliases: r.aliases.split(',').map((s) => s.trim()),
-          ingredients: ['Fresh Ingredients', 'House Spices'],
-          spiceLevel: 'medium',
-          dietaryType: 'halal',
-          servingSize: '1 Person',
-          prepTimeMinutes: 15,
-          variants: [],
-          addOns: [],
-        },
-      }))
-    );
-    setIsImporting(false);
-    setStep(4);
+    try {
+      await bulkImport(
+        parsedRows.map((r) => ({
+          name: r.name,
+          categoryId: '', // catalogApi will resolve/create category by categoryName
+          categoryName: r.category || 'General',
+          price: r.price,
+          description: r.description,
+          isAvailable: true,
+          aiDetails: {
+            aliases: r.aliases ? r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [r.name],
+            ingredients: r.ingredients ? r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : ['Fresh Ingredients'],
+            spiceLevel: (['none', 'mild', 'medium', 'hot'].includes(r.spiceLevel) ? r.spiceLevel : 'mild') as any,
+            dietaryType: (['halal', 'vegetarian', 'non_vegetarian', 'vegan', 'other'].includes(r.dietaryType) ? r.dietaryType : 'halal') as any,
+            servingSize: r.servingSize || '1 Person',
+            prepTimeMinutes: r.prepTimeMinutes || 15,
+            variants: [],
+            addOns: [],
+          },
+        }))
+      );
+      setStep(4);
+    } catch (err: any) {
+      setParseError(err?.message || 'Failed to import items. Please try again.');
+    } finally {
+      setIsImporting(false);
+    }
   };
 
   const handleClose = () => {
     setStep(1);
+    setFileName('');
+    setParsedRows([]);
+    setParseError(null);
     onClose();
   };
 
@@ -81,14 +254,23 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>Import Menu via CSV</DialogTitle>
+          <DialogTitle>Import Menu via CSV / Excel</DialogTitle>
           <p className="text-xs text-brand-muted">
             Step {step} of 4: {step === 1 && 'Download Template'}
-            {step === 2 && 'Upload CSV'}
+            {step === 2 && 'Upload File'}
             {step === 3 && 'Preview & Validate'}
             {step === 4 && 'Import Complete'}
           </p>
         </DialogHeader>
+
+        {/* Hidden File Input */}
+        <input
+          type="file"
+          ref={fileInputRef}
+          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          onChange={handleFileSelect}
+          className="hidden"
+        />
 
         {/* STEP 1: Download Template */}
         {step === 1 && (
@@ -133,36 +315,54 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
         {/* STEP 2: Upload CSV */}
         {step === 2 && (
           <div className="space-y-4 py-2">
-            <div className="p-8 border-2 border-dashed border-brand-border rounded-xl text-center bg-brand-bg/40 hover:bg-brand-bg/80 transition-colors cursor-pointer">
+            <div
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}
+              className="p-8 border-2 border-dashed border-brand-border rounded-xl text-center bg-brand-bg/40 hover:bg-brand-bg/80 transition-colors cursor-pointer"
+            >
               <UploadCloud className="w-10 h-10 text-brand-primary mx-auto mb-3" />
               <h4 className="text-sm font-semibold text-brand-navy">
-                Drag and drop your filled CSV file here
+                Click to browse or drag and drop your CSV or Excel file here
               </h4>
               <p className="text-xs text-brand-muted mt-1">
-                Standard .csv file format accepted
+                Standard .csv, .xlsx, or .xls spreadsheet format accepted
               </p>
               <div className="mt-4">
-                <Button size="sm" variant="outline" type="button">
+                <Button size="sm" variant="outline" type="button" onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}>
                   Browse Files
                 </Button>
               </div>
             </div>
 
-            <div className="p-3 rounded-lg border border-brand-border bg-white flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-brand-primary" />
-                <span className="font-semibold text-brand-navy">{fileName}</span>
-                <span className="text-brand-muted">(3 items ready)</span>
+            {parseError && (
+              <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{parseError}</span>
               </div>
-              <span className="text-status-success-text font-bold">Valid Format</span>
-            </div>
+            )}
+
+            {fileName && parsedRows.length > 0 && (
+              <div className="p-3 rounded-lg border border-brand-border bg-white flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-brand-primary" />
+                  <span className="font-semibold text-brand-navy">{fileName}</span>
+                  <span className="text-brand-muted">({parsedRows.length} items ready)</span>
+                </div>
+                <span className="text-status-success-text font-bold">Valid Format</span>
+              </div>
+            )}
 
             <div className="flex justify-between pt-2">
               <Button variant="outline" onClick={() => setStep(1)} className="gap-1.5">
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </Button>
-              <Button onClick={() => setStep(3)} className="gap-2">
+              <Button
+                onClick={() => setStep(3)}
+                disabled={parsedRows.length === 0}
+                className="gap-2"
+              >
                 <span>Preview & Validate</span>
                 <ArrowRight className="w-4 h-4" />
               </Button>
@@ -175,26 +375,26 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between">
               <p className="text-xs text-brand-muted">
-                Validation passed: 3 items parsed successfully.
+                Validation passed: {parsedRows.length} items parsed successfully.
               </p>
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
                 All Rows Valid
               </span>
             </div>
 
-            <div className="border border-brand-border rounded-xl overflow-hidden text-xs bg-white">
-              <div className="grid grid-cols-3 bg-brand-bg p-2.5 font-bold text-brand-navy border-b border-brand-border">
+            <div className="border border-brand-border rounded-xl overflow-hidden text-xs bg-white max-h-60 overflow-y-auto">
+              <div className="grid grid-cols-3 bg-brand-bg p-2.5 font-bold text-brand-navy border-b border-brand-border sticky top-0">
                 <span>Item Name</span>
                 <span>Category</span>
                 <span className="text-right">Price (PKR)</span>
               </div>
-              {sampleCSVRows.map((r, i) => (
+              {parsedRows.map((r, i) => (
                 <div
                   key={i}
                   className="grid grid-cols-3 p-2.5 border-b border-brand-border/40 last:border-0 items-center"
                 >
-                  <span className="font-semibold text-brand-navy">{r.name}</span>
-                  <span className="text-brand-muted">{r.category}</span>
+                  <span className="font-semibold text-brand-navy truncate">{r.name}</span>
+                  <span className="text-brand-muted truncate">{r.category}</span>
                   <span className="text-right font-bold text-brand-primary">
                     {formatPKR(r.price)}
                   </span>
@@ -208,7 +408,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               </Button>
               <Button
                 onClick={handleStartImport}
-                disabled={isImporting}
+                disabled={isImporting || parsedRows.length === 0}
                 className="font-bold gap-2"
               >
                 <span>{isImporting ? 'Importing...' : 'Confirm & Complete Import'}</span>
@@ -228,7 +428,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 Import Complete!
               </h3>
               <p className="text-xs text-brand-muted max-w-sm mx-auto mt-1">
-                3 new menu items have been added to your catalog and indexed for WhatsApp AI ordering.
+                {parsedRows.length} new menu items have been added to your catalog and indexed for WhatsApp AI ordering.
               </p>
             </div>
             <Button onClick={handleClose} className="w-full max-w-xs mx-auto">

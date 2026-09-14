@@ -94,13 +94,13 @@ export function Topbar() {
           {/* Order Notifications Popover */}
           <NotificationPopover />
 
-          {/* User Mini Avatar */}
-          <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center text-white text-xs font-bold shrink-0">
+          {/* User Mini Avatar - Commented out as requested */}
+          {/* <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center text-white text-xs font-bold shrink-0">
             {currentUser.name
               .split(' ')
               .map((n) => n[0])
               .join('')}
-          </div>
+          </div> */}
         </div>
       </header>
 

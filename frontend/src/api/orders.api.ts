@@ -7,8 +7,8 @@ interface ApiResponse<T> {
   message?: string;
 }
 
-// In-memory fallback orders store
-let ordersStore = [...mockOrders];
+// In-memory orders store
+let ordersStore: Order[] = [];
 
 export const ordersApi = {
   getOrders: async (): Promise<Order[]> => {
@@ -18,10 +18,10 @@ export const ordersApi = {
         ordersStore = res.data;
         return res.data;
       }
-      return [...ordersStore];
+      return [];
     } catch {
       await new Promise((r) => setTimeout(r, 60));
-      return [...ordersStore];
+      return [];
     }
   },
 

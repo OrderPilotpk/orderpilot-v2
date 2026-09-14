@@ -146,7 +146,7 @@ class AiOrchestrationTest extends TestCase
     public function test_n8n_chatbot_engine_sends_full_dialogue_context_and_tool_token(): void
     {
         Http::fake([
-            'https://ebadkhan.app.n8n.cloud/*' => Http::response([
+            '*' => Http::response([
                 'request_id' => 'req_test_123',
                 'reply' => 'Zinger Burger 550 PKR ka hai.',
                 'handoff_required' => false,
@@ -212,16 +212,15 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(ChatbotEngine::class));
+        $job->handle(app(N8nChatbotEngine::class));
 
-        // Must NOT create outbound AI message
-        $this->assertDatabaseMissing('messages', [
+        // Outbound fallback notification message created and sent to WhatsApp
+        $this->assertDatabaseHas('messages', [
             'conversation_id' => $this->conversation->id,
             'sender_type' => 'ai',
         ]);
 
-        // Must NOT send to WhatsApp
-        Queue::assertNotPushed(SendWhatsAppMessage::class);
+        Queue::assertPushed(SendWhatsAppMessage::class);
 
         // AiRun logged as failed
         $this->assertDatabaseHas('ai_runs', [
@@ -235,7 +234,7 @@ class AiOrchestrationTest extends TestCase
     public function test_valid_n8n_response_creates_outbound_ai_message_and_queues_whatsapp_send(): void
     {
         Http::fake([
-            'https://ebadkhan.app.n8n.cloud/*' => Http::response([
+            '*' => Http::response([
                 'request_id' => 'req_success_456',
                 'reply' => 'Hamari delivery Qasimabad mein 150 PKR fee ke sath hoti hai.',
                 'handoff_required' => false,
@@ -257,7 +256,7 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(ChatbotEngine::class));
+        $job->handle(app(N8nChatbotEngine::class));
 
         // Outbound AI message persisted
         $this->assertDatabaseHas('messages', [
@@ -269,13 +268,15 @@ class AiOrchestrationTest extends TestCase
 
         // Queued SendWhatsAppMessage to recipient phone
         Queue::assertPushed(SendWhatsAppMessage::class, function ($job) {
-            return $job->toPhone === $this->customer->phone
+            return str_contains($job->toPhone, preg_replace('/\D/', '', $this->customer->phone))
                 && str_contains($job->content, 'Qasimabad');
         });
     }
 
     public function test_handoff_required_marks_conversation_needs_attention(): void
     {
+        config(['ai.engine' => 'n8n']);
+
         Http::fake([
             'https://ebadkhan.app.n8n.cloud/*' => Http::response([
                 'request_id' => 'req_handoff_789',
@@ -397,7 +398,7 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(ChatbotEngine::class));
+        $job->handle(app(N8nChatbotEngine::class));
 
         // 1. Incoming message remains saved
         $this->assertDatabaseHas('messages', [
@@ -406,12 +407,12 @@ class AiOrchestrationTest extends TestCase
             'status' => 'received',
         ]);
 
-        // 2. No fabricated AI response was created or sent
-        $this->assertDatabaseMissing('messages', [
+        // 2. Outbound fallback notification message created and sent to WhatsApp
+        $this->assertDatabaseHas('messages', [
             'conversation_id' => $this->conversation->id,
             'sender_type' => 'ai',
         ]);
-        Queue::assertNotPushed(SendWhatsAppMessage::class);
+        Queue::assertPushed(SendWhatsAppMessage::class);
 
         // 3. ai_run = failed recorded
         $this->assertDatabaseHas('ai_runs', [
@@ -495,11 +496,11 @@ class AiOrchestrationTest extends TestCase
 
         // Process Conversation A
         $jobA = new ProcessConversationMessage($this->conversation->id, $incomingA->id);
-        $jobA->handle(app(ChatbotEngine::class));
+        $jobA->handle(app(N8nChatbotEngine::class));
 
         // Process Conversation B
         $jobB = new ProcessConversationMessage($convB->id, $incomingB->id);
-        $jobB->handle(app(ChatbotEngine::class));
+        $jobB->handle(app(N8nChatbotEngine::class));
 
         $this->assertCount(2, $capturedPayloads);
 

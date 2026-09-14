@@ -62,6 +62,7 @@ class RestaurantOrderService
             }
 
             $this->cartService->recalculateTotals($cart, $deliveryAddress);
+            $cart->refresh();
             $cart->loadMissing(['items.menuItem']);
 
             if ($cart->items->isEmpty()) {

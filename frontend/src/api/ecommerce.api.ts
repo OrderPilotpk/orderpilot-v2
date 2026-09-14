@@ -6,8 +6,8 @@ import {
   mockEcommerceCategories,
 } from '../mocks/mockData';
 
-let productsStore: Product[] = [...mockProducts];
-let ordersStore: EcommerceOrder[] = [...mockEcommerceOrders];
+let productsStore: Product[] = [];
+let ordersStore: EcommerceOrder[] = [];
 
 export const ecommerceApi = {
   // ==========================================

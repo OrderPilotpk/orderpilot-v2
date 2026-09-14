@@ -1,7 +1,7 @@
 import { BroadcastCampaign } from '../types';
 import { mockCampaigns } from '../mocks/mockData';
 
-let campaignsStore = [...mockCampaigns];
+let campaignsStore: BroadcastCampaign[] = [];
 
 export const broadcastsApi = {
   getCampaigns: async (): Promise<BroadcastCampaign[]> => {

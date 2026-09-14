@@ -77,7 +77,22 @@ Route::prefix('v1')->group(function () {
                 Route::get('menu', [RestaurantMenuController::class, 'index']);
                 Route::get('menu/items', [RestaurantMenuController::class, 'items']);
                 Route::get('menu/categories', [RestaurantMenuController::class, 'categories']);
+
+                // Deals & Combos Management (Must precede wildcard menu/{id} routes)
+                Route::get('menu/deals', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'index']);
+                Route::post('menu/deals', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'store']);
+                Route::post('menu/deals/bulk-delete', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'bulkDestroy']);
+                Route::post('menu/deals/groups/rename', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'renameGroup']);
+                Route::post('menu/deals/groups/delete', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'deleteGroup']);
+                Route::patch('menu/deals/{id}', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'update']);
+                Route::delete('menu/deals/{id}', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'destroy']);
+                Route::patch('menu/deals/{id}/availability', [\App\Http\Controllers\Api\v1\RestaurantDealController::class, 'toggleAvailability']);
+
+                Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
+                Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
                 Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
+                Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
+                Route::delete('menu/categories/{id}', [RestaurantMenuController::class, 'destroyCategory']);
                 Route::post('menu', [RestaurantMenuController::class, 'store']);
                 Route::get('menu/{id}', [RestaurantMenuController::class, 'show']);
                 Route::patch('menu/{id}', [RestaurantMenuController::class, 'update']);

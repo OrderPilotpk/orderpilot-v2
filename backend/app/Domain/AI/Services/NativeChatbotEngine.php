@@ -55,6 +55,7 @@ class NativeChatbotEngine implements ChatbotEngine
 
         $metadata = $business->metadata ?? [];
         $operatingStatus = $this->checkOperatingStatus($metadata);
+        $statusText = $operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)';
 
         $email = $metadata['email'] ?? $business->email ?? 'contact@orderpilot.pk';
         $whatsappPhone = $metadata['whatsapp_phone'] ?? $business->phone;
@@ -121,7 +122,16 @@ class NativeChatbotEngine implements ChatbotEngine
             default => "Provide natural, balanced responses (2 to 4 conversational sentences).",
         };
 
-        $statusText = $operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)';
+        $customInstructionsText = "";
+        if (!empty($metadata['ai_instructions'])) {
+            $customInstructions = trim($metadata['ai_instructions']);
+            $customInstructionsText = <<<CUSTOM
+
+STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES (HIGHEST PRIORITY OVERRIDE):
+The store owner has defined the following custom rules for OrderPilot AI. You MUST strictly obey every single one of these instructions in your conversation and tool decisions:
+{$customInstructions}
+CUSTOM;
+        }
 
         $systemInstruction = <<<PROMPT
 You are OrderPilot AI for "{$business->name}".
@@ -135,6 +145,8 @@ RESPONSE LENGTH REQUIREMENT:
 ALLOWED COMMUNICATION LANGUAGES:
 Respond in: {$langList}. Match the language used by the customer.
 
+{$customInstructionsText}
+
 CORE PRINCIPLES:
 1. STRICT VOCABULARY PROHIBITION (No E-Commerce/Technical Jargon):
    - ABSOLUTELY FORBIDDEN WORDS: Never say "cart", "add to cart", "shopping cart", "basket", "checkout", "item_id", "UUID", "API", "tool", "database", or "system".
@@ -147,6 +159,7 @@ CORE PRINCIPLES:
 
 3. Operational Capabilities:
    - Menu & Offerings: When customer asks to browse the menu, call Browse_Catalog. If 'has_flyer_images' is true, reply with a short warm greeting (e.g. "Yeh raha hamara menu! 📜"). Do NOT print raw URL links or text_menu—the system will attach menu flyer images as native media.
+   - Deals & Combo Offers: When customer asks about deals (e.g. "deals me kya hai?", "special deals", "dream deals", "koi deal recommend krdo"), call Browse_Catalog. Present available deals clearly grouped by their Deal Group names (e.g. Special Deals, Dream Deals), listing bundled items included and exact deal prices. Proactively recommend relevant deals when customer asks for savings or party options.
    - Timings & Fees: Use Business_Info for operating hours, address, and delivery fee.
    - FAQs & Policies: Use Search_Knowledge for policies, coverage areas, or halal certification.
    - Taking Orders: Call Add_To_Cart, Get_Cart, Update_Quantity, and Remove_From_Cart behind the scenes.
@@ -159,8 +172,10 @@ CORE PRINCIPLES:
    - When summarizing ordered items before an address is given, quote ONLY the item prices / food subtotal and ask for their delivery location: "Aap ka delivery area/address kya hai taakay exact delivery fee add ki ja saken?"
 
 6. ABSOLUTE ANTI-HALLUCINATION & NO MANUAL ARITHMETIC:
-   - YOU ARE STRICTLY PROHIBITED FROM CALCULATING OR INVENTING MATH/NUMBERS IN YOUR HEAD.
-   - All subtotals, delivery fees, and grand totals MUST come directly from tool outputs (Get_Cart, Add_To_Cart, Create_Order). You MUST state the exact total returned by the tool payload (e.g. if tool total is 3,100 PKR, say 3,100 PKR). NEVER invent or output any other number like 6,580 PKR.
+   - YOU ARE STRICTLY PROHIBITED FROM CALCULATING OR INVENTING MATH OR DELIVERY FEES IN YOUR HEAD.
+   - NEVER state a delivery fee (e.g. "Latifabad ke liye delivery fee 100 PKR hai") unless that exact fee is listed in the CONFIGURED DELIVERY ZONES list above or returned in the tool response payload (Get_Cart, Add_To_Cart).
+   - If the tool payload returns delivery_fee: 0, state delivery fee as 0 PKR (or Free Delivery). NEVER invent a fake fee like 100 PKR!
+   - All subtotals, delivery fees, and grand totals MUST come directly from tool outputs (Get_Cart, Add_To_Cart, Create_Order). You MUST state the exact total returned by the tool payload (e.g. if tool total is 150 PKR, say 150 PKR; if tool total is 250 PKR, say 250 PKR).
 
 7. STRICT TWO-STEP ORDER CONFIRMATION PROTOCOL (NEVER CALL Create_Order PREMATURELY):
    - DO NOT call Create_Order merely because the customer provided their address or area (e.g. "house no 35", "latifabad 11 number"). Giving an address is NOT order placement confirmation!
@@ -194,9 +209,9 @@ DELIVERY RATE RULES FOR SPECIFIC AREA ENQUIRIES:
   4. Only quote the Base/Default Delivery Fee (PKR {$deliveryFee}) if the customer's area does NOT match any listed zone above.
 
 CRITICAL REAL-TIME OVERRIDE RULE (STRICT):
-- The LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO above is the ONLY authoritative, absolute source of truth.
+- The LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO and STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES above are the ONLY authoritative, absolute sources of truth.
 - If previous messages in the chat history mention older store names, emails, addresses, delivery fees, or min order amounts, DISREGARD the old values in the chat history completely.
-- ALWAYS answer using the EXACT live values provided above.
+- ALWAYS answer using the EXACT live values and custom rules provided above.
 
 RULES FOR AFTER-HOURS / OUT-OF-HOURS MESSAGES:
 - If Store Status Right Now is CLOSED (OUT OF OPERATING HOURS):
@@ -205,11 +220,6 @@ RULES FOR AFTER-HOURS / OUT-OF-HOURS MESSAGES:
   3. Offer: 'Maazrat! Hamara restaurant abhi closed hai. Hamari opening timing {$operatingStatus['opening_formatted']} se {$operatingStatus['closing_formatted']} tak hai. Aap abhi se apna order pre-order / note karva sakte hain, store open hone par ({$operatingStatus['opening_formatted']}) sabse pehle aapka order process kar diya jaye ga!'
   4. If the customer asks for the menu or prices while closed, you SHOULD still show the menu or answer FAQs so they can plan their order ahead of time.
 PROMPT;
-
-        if (!empty($metadata['ai_instructions'])) {
-            $customInstructions = trim($metadata['ai_instructions']);
-            $systemInstruction .= "\n\nSTORE OWNER CUSTOM INSTRUCTIONS & RULES:\n{$customInstructions}\n";
-        }
 
         $context = [
             'business_id' => $businessId,

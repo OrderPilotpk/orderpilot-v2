@@ -93,6 +93,19 @@ export interface Order {
   source: 'whatsapp' | 'manual';
 }
 
+export interface AddOnVariation {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export interface MenuItemAddOn {
+  id: string;
+  name: string;
+  price: number;
+  variations?: AddOnVariation[];
+}
+
 export interface MenuItemAIDetails {
   aliases: string[];
   ingredients: string[];
@@ -101,7 +114,7 @@ export interface MenuItemAIDetails {
   servingSize: string;
   prepTimeMinutes: number;
   variants: { id: string; name: string; price: number }[];
-  addOns: { id: string; name: string; price: number }[];
+  addOns: MenuItemAddOn[];
 }
 
 export interface MenuItem {
@@ -154,11 +167,12 @@ export interface Customer {
 export interface ChatMessage {
   id: string;
   conversationId: string;
-  sender: 'customer' | 'ai' | 'operator';
+  sender: 'customer' | 'ai' | 'operator' | 'system';
   senderName?: string;
   content: string;
   timestamp: string;
   status: 'sent' | 'delivered' | 'read';
+  isSystemAlert?: boolean;
 }
 
 export interface Conversation {
@@ -172,6 +186,7 @@ export interface Conversation {
   lastMessageTime: string;
   isAiHandled: boolean;
   isTakeoverActive: boolean;
+  aiStatus?: 'normal' | 'needs_attention';
   tags: string[];
   recentOrderNumber?: string;
   messages: ChatMessage[];
@@ -228,6 +243,31 @@ export interface BusinessSettings {
   aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean };
   aiActive: boolean;
   fallbackMessage: string;
+}
+
+export interface MenuDealItem {
+  id?: string;
+  menu_item_id: string;
+  name?: string;
+  quantity: number;
+  price?: number;
+  special_instructions?: string;
+}
+
+export interface MenuDeal {
+  id: string;
+  business_id?: string;
+  group_name: string;
+  name: string;
+  description?: string;
+  price: number;
+  original_price?: number;
+  savings?: number;
+  is_available: boolean;
+  ai_aliases?: string[];
+  items_count?: number;
+  items: MenuDealItem[];
+  created_at?: string;
 }
 
 // ==========================================

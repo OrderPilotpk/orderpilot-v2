@@ -96,6 +96,8 @@ class AuthTest extends TestCase
 
     public function test_user_can_request_forgot_password_and_reset_password(): void
     {
+        \Illuminate\Support\Facades\Mail::fake();
+
         $this->postJson('/api/v1/auth/signup', [
             'name' => 'Tariq Mehmood',
             'email' => 'tariq@example.com',
@@ -109,7 +111,13 @@ class AuthTest extends TestCase
         ]);
 
         $forgotRes->assertStatus(200);
-        $resetCode = $forgotRes->json('data.reset_code');
+
+        $resetCode = null;
+        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\ResetPasswordMail::class, function ($mail) use (&$resetCode) {
+            $resetCode = $mail->resetCode;
+            return $mail->hasTo('tariq@example.com');
+        });
+
         $this->assertNotEmpty($resetCode);
 
         $resetRes = $this->postJson('/api/v1/auth/reset-password', [

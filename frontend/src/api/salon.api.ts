@@ -1,9 +1,9 @@
 import { SalonBooking, SalonService, SalonStaff, SalonBookingStatus } from '../types';
 import { mockSalonBookings, mockSalonServices, mockSalonStaff } from '../mocks/mockData';
 
-let bookingsStore = [...mockSalonBookings];
-let servicesStore = [...mockSalonServices];
-let staffStore = [...mockSalonStaff];
+let bookingsStore: SalonBooking[] = [];
+let servicesStore: SalonService[] = [];
+let staffStore: SalonStaff[] = [];
 
 export const salonApi = {
   // Bookings

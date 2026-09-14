@@ -582,9 +582,13 @@ export function KnowledgePage() {
               <Input
                 type="email"
                 value={editEmail}
-                onChange={(e) => setEditEmail(e.target.value)}
-                placeholder="support@orderpilot.pk"
+                disabled
+                readOnly
+                className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
               />
+              <span className="text-[11px] text-brand-muted block">
+                Account email is fixed and cannot be changed.
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

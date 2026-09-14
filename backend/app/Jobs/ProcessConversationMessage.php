@@ -69,7 +69,7 @@ class ProcessConversationMessage implements ShouldQueue
             // 4. Call Chatbot Engine (n8n + Gemini)
             $result = $engine->respond($conversation, $message);
 
-            if (empty($result['success']) || empty($result['reply'])) {
+            if (empty($result['success'])) {
                 $errorMsg = $result['error'] ?? 'unknown_error';
                 $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
                                 str_contains(strtolower($errorMsg), 'quota') ||
@@ -83,6 +83,25 @@ class ProcessConversationMessage implements ShouldQueue
                 }
 
                 $conversation->update(['ai_status' => 'needs_attention']);
+                
+                // Create System Alert Message in Inbox for Business Owner
+                $alertText = "⚠️ SYSTEM ALERT: AI error encountered (" . Str::limit($errorMsg, 100) . "). Action required by store owner!";
+                $systemAlertMsg = Message::create([
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => (string) Str::uuid(),
+                    'direction' => 'outbound',
+                    'sender_type' => 'system',
+                    'content' => $alertText,
+                    'status' => 'sent',
+                    'metadata' => [
+                        'sender_name' => 'System Alert',
+                        'is_system_alert' => true,
+                        'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
+                        'raw_error' => $errorMsg,
+                    ],
+                ]);
+                event(new MessageCreated($systemAlertMsg));
                 event(new ConversationUpdated($conversation));
 
                 // Dispatch informative fallback notification to WhatsApp so customer & store owner know what happened
@@ -135,6 +154,20 @@ class ProcessConversationMessage implements ShouldQueue
             // 5. Handle Human Takeover / Attention
             if (!empty($result['handoff_required'])) {
                 $conversation->update(['ai_status' => 'needs_attention']);
+                $systemAlertMsg = Message::create([
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => (string) Str::uuid(),
+                    'direction' => 'outbound',
+                    'sender_type' => 'system',
+                    'content' => "⚠️ SYSTEM ALERT: AI requested human takeover for this chat.",
+                    'status' => 'sent',
+                    'metadata' => [
+                        'sender_name' => 'System Alert',
+                        'is_system_alert' => true,
+                    ],
+                ]);
+                event(new MessageCreated($systemAlertMsg));
                 event(new ConversationUpdated($conversation));
             }
 
@@ -151,14 +184,29 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
+            // Suppress duplicate flyer images if flyer was already sent in this conversation
+            // and customer is not explicitly requesting the menu flyer (e.g. "menu share krdo", "menu dikhao")
+            if (!empty($flyerImages)) {
+                $isExplicitMenuRequest = (bool) preg_match('/(menu|flyer|card|catalog|catalogue|rate list|price list|bhejo|share)/i', (string) $message->content);
+                $alreadySentFlyer = Message::where('conversation_id', $conversation->id)
+                    ->where('direction', 'outbound')
+                    ->where('message_type', 'image')
+                    ->exists();
+
+                if ($alreadySentFlyer && !$isExplicitMenuRequest) {
+                    Log::info("Suppressing duplicate menu flyer re-sending for conversation {$conversation->id} on item query.");
+                    $flyerImages = [];
+                }
+            }
+
             // Clean reply text if flyer images are present to strip raw URLs
-            $replyText = $result['reply'];
+            $replyText = (string) ($result['reply'] ?? '');
             if (!empty($flyerImages)) {
                 $replyText = preg_replace('/https?:\/\/[^\s]+/', '', $replyText);
                 $replyText = trim(preg_replace('/\n\s*\n/', "\n", $replyText));
-                if (empty($replyText)) {
-                    $replyText = "Yeh raha hamara menu! 📜";
-                }
+            }
+            if (trim($replyText) === '') {
+                $replyText = !empty($flyerImages) ? "Yeh raha hamara menu! 📜" : "Ji bilkul! Aap ki khidmat mein hazir hain.";
             }
 
             // Save Outbound AI Text Message

@@ -20,7 +20,7 @@ export function QuickOrderModal() {
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [area, setArea] = useState('Latifabad Unit 7');
+  const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
   const [selectedItems, setSelectedItems] = useState<{ id: string; quantity: number }[]>([]);
   const [notes, setNotes] = useState('');
@@ -112,13 +112,13 @@ export function QuickOrderModal() {
                 Phone Number
               </label>
               <div className="relative flex items-center">
-                <span className="absolute left-2.5 text-xs font-bold text-brand-muted">
+                <span className="absolute left-2.5 text-xs font-bold text-brand-muted pointer-events-none">
                   +92
                 </span>
                 <Input
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="pl-10 text-xs"
+                  className="pl-11 text-xs"
                   placeholder="300 1234567"
                   required
                 />

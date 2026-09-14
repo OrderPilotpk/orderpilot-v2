@@ -78,7 +78,9 @@ class AgentRuntime
                     $mRes = $lastSuccessfulMutation['result'];
 
                     $finalReply = match ($mTool) {
-                        'Create_Order' => "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!",
+                        'Create_Order' => !empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
+                            ? "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!"
+                            : "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!",
                         'Add_To_Cart' => ($mRes['added_item']['name'] ?? 'Item') . " aapke cart mein add ho gaya hai! Total: " . ($mRes['total'] ?? '') . " PKR. Order confirm karne ke liye apna delivery address bata dein.",
                         'Update_Quantity' => "Aapka cart update ho gaya hai. Total: " . ($mRes['total'] ?? '') . " PKR.",
                         'Remove_From_Cart' => ($mRes['removed_item']['name'] ?? 'Item') . " aapke cart se hata diya gaya hai.",

@@ -15,7 +15,7 @@ export const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
           ref={ref}
           type="text"
           className={cn(
-            'w-full h-10 pl-9 pr-12 rounded-xl border border-brand-border bg-white text-sm text-brand-slate placeholder:text-brand-placeholder focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15 focus:outline-none transition-all shadow-subtle',
+            'w-full h-10 pl-10 pr-12 rounded-xl border border-brand-border bg-white text-sm text-brand-slate placeholder:text-brand-placeholder focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15 focus:outline-none transition-all shadow-subtle',
             className
           )}
           {...props}

@@ -20,7 +20,7 @@ class GeminiLlmClient
         ?int $timeout = null
     ) {
         $this->apiKey = $apiKey ?: (string) (Config::get('ai.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
-        $this->model = $model ?: (string) Config::get('ai.gemini.model', 'gemini-2.0-flash');
+        $this->model = $model ?: (string) Config::get('ai.gemini.model', 'gemini-3.6-flash');
         $this->temperature = $temperature !== null ? $temperature : (float) Config::get('ai.gemini.temperature', 0.2);
         $this->timeout = $timeout ?: (int) Config::get('ai.gemini.timeout', 30);
     }
@@ -49,7 +49,9 @@ class GeminiLlmClient
             throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
         }
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$this->model}:generateContent?key={$this->apiKey}";
+        $candidateModels = array_values(array_unique([$this->model, 'gemini-3.6-flash', 'gemini-2.5-flash']));
+        $candidateIndex = 0;
+        $activeModel = $candidateModels[$candidateIndex];
 
         $payload = [
             'contents' => $contents,
@@ -79,6 +81,7 @@ class GeminiLlmClient
 
         do {
             $attempt++;
+            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$activeModel}:generateContent?key={$this->apiKey}";
 
             // Check simulation hook for testing resilience
             if (self::$simulateStatusOnce !== null) {
@@ -107,6 +110,14 @@ class GeminiLlmClient
 
                 if ($response->successful()) {
                     break;
+                }
+
+                // If 429 quota limit or 404 model deprecated, try falling back to next candidate model if available
+                if (($httpStatus === 429 || $httpStatus === 404) && $candidateIndex < count($candidateModels) - 1) {
+                    $candidateIndex++;
+                    $activeModel = $candidateModels[$candidateIndex];
+                    Log::warning("Gemini API returned status {$httpStatus} for previous model. Switching to candidate model: {$activeModel}");
+                    continue;
                 }
 
                 if (in_array($httpStatus, $retryStatuses, true) && $attempt < $maxRetries) {

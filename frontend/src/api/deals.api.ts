@@ -1,0 +1,69 @@
+import { apiClient } from './http';
+import { MenuDeal } from '../types';
+
+interface ApiResponse<T> {
+  data: T;
+  message?: string;
+}
+
+export const dealsApi = {
+  getDeals: async (): Promise<MenuDeal[]> => {
+    try {
+      const res = await apiClient<any>('/restaurant/menu/deals');
+      const data = res?.data ?? res;
+      return Array.isArray(data) ? data : [];
+    } catch {
+      return [];
+    }
+  },
+
+  createDeal: async (data: Partial<MenuDeal>): Promise<MenuDeal> => {
+    const res = await apiClient<any>('/restaurant/menu/deals', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return res?.data ?? res;
+  },
+
+  updateDeal: async (id: string, data: Partial<MenuDeal>): Promise<MenuDeal> => {
+    const res = await apiClient<any>(`/restaurant/menu/deals/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    return res?.data ?? res;
+  },
+
+  deleteDeal: async (id: string): Promise<void> => {
+    await apiClient(`/restaurant/menu/deals/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  bulkDeleteDeals: async (ids: string[]): Promise<void> => {
+    await apiClient('/restaurant/menu/deals/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+  },
+
+  toggleAvailability: async (id: string): Promise<MenuDeal> => {
+    const res = await apiClient<any>(`/restaurant/menu/deals/${id}/availability`, {
+      method: 'PATCH',
+    });
+    return res?.data ?? res;
+  },
+
+  renameGroup: async (oldGroup: string, newGroup: string): Promise<void> => {
+    await apiClient('/restaurant/menu/deals/groups/rename', {
+      method: 'POST',
+      body: JSON.stringify({ old_group: oldGroup, new_group: newGroup }),
+    });
+  },
+
+  deleteGroup: async (groupName: string, deleteDeals = false): Promise<void> => {
+    await apiClient('/restaurant/menu/deals/groups/delete', {
+      method: 'POST',
+      body: JSON.stringify({ group_name: groupName, delete_deals: deleteDeals }),
+    });
+  },
+};

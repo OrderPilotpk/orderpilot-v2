@@ -24,8 +24,8 @@ export function LoginPage() {
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: 'owner@karachispice.com',
-      password: 'Password123!',
+      email: '',
+      password: '',
       rememberMe: true,
     },
   });

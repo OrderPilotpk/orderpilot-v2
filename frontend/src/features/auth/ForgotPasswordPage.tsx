@@ -15,7 +15,6 @@ export function ForgotPasswordPage() {
   const [step, setStep] = useState<1 | 2 | 3>(1); // 1: Email Request, 2: Code & New Password, 3: Success
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [devResetCodeHint, setDevResetCodeHint] = useState<string | null>(null);
 
   // Step 1: Request Password Reset Code
   const handleRequestCode = async (e: React.FormEvent) => {
@@ -23,10 +22,7 @@ export function ForgotPasswordPage() {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const res = await authApi.forgotPassword(email.trim());
-      if (res.reset_code) {
-        setDevResetCodeHint(res.reset_code);
-      }
+      await authApi.forgotPassword(email.trim());
       setStep(2);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to send reset link. Please check your email.');
@@ -140,12 +136,6 @@ export function ForgotPasswordPage() {
           {/* STEP 2: Code & New Password */}
           {step === 2 && (
             <form onSubmit={handleResetPassword} className="space-y-4">
-              {devResetCodeHint && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Reset Code: <strong className="font-mono text-sm tracking-wider">{devResetCodeHint}</strong></span>
-                </div>
-              )}
 
               <div className="space-y-1.5 text-left">
                 <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="resetCode">

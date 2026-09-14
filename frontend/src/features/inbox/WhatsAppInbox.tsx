@@ -23,6 +23,7 @@ import {
   Scissors,
   CalendarDays,
   CreditCard,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -198,7 +199,13 @@ export function WhatsAppInbox() {
                     {conv.lastMessage}
                   </p>
 
-                  <div className="flex items-center gap-1.5 mt-1.5">
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {conv.aiStatus === 'needs_attention' && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 flex items-center gap-1 animate-pulse">
+                        <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                        Needs Attention
+                      </span>
+                    )}
                     <span
                       className={cn(
                         'text-[10px] font-semibold px-1.5 py-0.2 rounded',
@@ -247,8 +254,13 @@ export function WhatsAppInbox() {
                     .join('')}
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm text-brand-navy truncate">
-                    {activeConv.customerName}
+                  <h3 className="font-bold text-sm text-brand-navy truncate flex items-center gap-2">
+                    <span>{activeConv.customerName}</span>
+                    {activeConv.aiStatus === 'needs_attention' && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-200 shrink-0">
+                        Attention Required
+                      </span>
+                    )}
                   </h3>
                   <p className="text-[11px] text-brand-muted truncate">
                     {activeConv.customerPhone} • {activeConv.area}
@@ -278,32 +290,62 @@ export function WhatsAppInbox() {
               </div>
             </div>
 
-            {/* Pinned AI / Operator Status Ribbon */}
-            <div
-              className={cn(
-                'px-4 py-2 text-xs font-medium flex items-center justify-between border-b transition-colors',
-                activeConv.isTakeoverActive
-                  ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              )}
-            >
-              <div className="flex items-center gap-2">
-                {activeConv.isTakeoverActive ? (
-                  <UserCheck className="w-4 h-4 text-amber-600 shrink-0" />
-                ) : (
-                  <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                )}
+            {/* Pinned AI / Operator / Alert Status Ribbon */}
+            {activeConv.aiStatus === 'needs_attention' ? (
+              <div className="px-4 py-2.5 text-xs font-bold bg-red-50 border-b border-red-200 text-red-800 flex items-center gap-2 shrink-0 animate-pulse">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
                 <span>
-                  {activeConv.isTakeoverActive
-                    ? 'Operator Mode: AI autonomous replies paused. Staff member is managing responses.'
-                    : 'AI Mode: OrderPilot AI is actively taking orders and answering questions.'}
+                  SYSTEM ALERT: Technical issue or AI exception occurred in this chat. Action required by store owner! Please take over and respond.
                 </span>
               </div>
-            </div>
+            ) : (
+              <div
+                className={cn(
+                  'px-4 py-2 text-xs font-medium flex items-center justify-between border-b transition-colors',
+                  activeConv.isTakeoverActive
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  {activeConv.isTakeoverActive ? (
+                    <UserCheck className="w-4 h-4 text-amber-600 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                  )}
+                  <span>
+                    {activeConv.isTakeoverActive
+                      ? 'Operator Mode: AI autonomous replies paused. Staff member is managing responses.'
+                      : 'AI Mode: OrderPilot AI is actively taking orders and answering questions.'}
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Messages Stream */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {activeConv.messages.map((msg) => {
+                if (msg.sender === 'system' || msg.isSystemAlert) {
+                  return (
+                    <div key={msg.id} className="flex justify-center my-2">
+                      <div className="max-w-md w-full rounded-xl bg-amber-50 border border-amber-300 p-3 shadow-sm text-xs text-amber-900 flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0">
+                          <span className="font-bold block text-amber-900 mb-0.5">
+                            {msg.senderName || 'System Alert'}
+                          </span>
+                          <p className="whitespace-pre-line leading-relaxed text-amber-800">
+                            {msg.content}
+                          </p>
+                          <span className="text-[10px] text-amber-600 block mt-1 text-right">
+                            {msg.timestamp}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
                 const isOutbound = msg.sender !== 'customer';
                 return (
                   <div

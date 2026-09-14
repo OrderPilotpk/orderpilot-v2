@@ -131,7 +131,7 @@ export function SignupPage() {
                 <Input
                   id="phone"
                   type="tel"
-                  className="pl-13"
+                  className="pl-14"
                   placeholder="300 1234567"
                   {...register('phone')}
                 />

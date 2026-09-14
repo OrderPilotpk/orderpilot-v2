@@ -2,7 +2,7 @@ import { Conversation, ChatMessage } from '../types';
 import { mockConversations } from '../mocks/mockData';
 import { apiClient } from './http';
 
-let conversationsStore = [...mockConversations];
+let conversationsStore: Conversation[] = [];
 
 interface ApiResponse<T> {
   data: T;
@@ -13,14 +13,14 @@ export const conversationsApi = {
   getConversations: async (): Promise<Conversation[]> => {
     try {
       const res = await apiClient<ApiResponse<Conversation[]>>('/conversations');
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         conversationsStore = res.data;
         return res.data;
       }
-      return [...conversationsStore];
+      return [];
     } catch {
       await new Promise((r) => setTimeout(r, 40));
-      return [...conversationsStore];
+      return [];
     }
   },
 

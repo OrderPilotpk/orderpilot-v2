@@ -7,13 +7,13 @@ interface ApiResponse<T> {
   message?: string;
 }
 
-let faqsStore = [...mockFAQs];
+let faqsStore: FAQItem[] = [];
 
 export const knowledgeApi = {
   getFAQs: async (): Promise<FAQItem[]> => {
     try {
       const res = await apiClient<ApiResponse<any[]>>('/knowledge/faqs');
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         faqsStore = res.data.map((f: any) => ({
           id: f.id,
           category: f.category || 'General',
@@ -24,10 +24,10 @@ export const knowledgeApi = {
         }));
         return faqsStore;
       }
-      return [...faqsStore];
+      return [];
     } catch {
       await new Promise((r) => setTimeout(r, 60));
-      return [...faqsStore];
+      return [];
     }
   },
 

@@ -22,16 +22,62 @@ class MenuService
 
     public function createCategory(array $data): MenuCategory
     {
-        $business = \App\Models\Business::first();
-        $businessId = $data['business_id'] ?? $business?->id;
+        $businessId = $data['business_id']
+            ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+            ?? auth()->user()?->businesses()->first()?->id
+            ?? auth()->user()?->business_id
+            ?? \App\Models\Business::first()?->id;
+
+        $name = trim($data['name']);
+        $exists = MenuCategory::where('business_id', $businessId)
+            ->whereRaw('LOWER(name) = ?', [strtolower($name)])
+            ->exists();
+
+        if ($exists) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'name' => ['A category with this name already exists.'],
+            ]);
+        }
 
         return MenuCategory::create([
             'business_id' => $businessId,
-            'name' => $data['name'],
+            'name' => $name,
             'description' => $data['description'] ?? null,
             'sort_order' => $data['sort_order'] ?? 0,
             'is_active' => $data['is_active'] ?? true,
         ]);
+    }
+
+    public function updateCategory(MenuCategory $category, array $data): MenuCategory
+    {
+        if (isset($data['name']) && trim($data['name']) !== '') {
+            $name = trim($data['name']);
+            $exists = MenuCategory::where('business_id', $category->business_id)
+                ->where('id', '!=', $category->id)
+                ->whereRaw('LOWER(name) = ?', [strtolower($name)])
+                ->exists();
+
+            if ($exists) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'name' => ['A category with this name already exists.'],
+                ]);
+            }
+            $data['name'] = $name;
+        }
+
+        $category->update(array_filter([
+            'name' => $data['name'] ?? null,
+            'description' => $data['description'] ?? null,
+            'sort_order' => $data['sort_order'] ?? null,
+            'is_active' => $data['is_active'] ?? null,
+        ], fn ($val) => $val !== null));
+
+        return $category->fresh();
+    }
+
+    public function deleteCategory(MenuCategory $category): bool
+    {
+        return (bool) $category->delete();
     }
 
     public function getItems(): Collection
@@ -50,7 +96,12 @@ class MenuService
     public function createMenuItem(array $data): MenuItem
     {
         $category = MenuCategory::find($data['category_id']);
-        $businessId = $category?->business_id ?? $data['business_id'] ?? \App\Models\Business::first()?->id;
+        $businessId = $category?->business_id
+            ?? $data['business_id']
+            ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+            ?? auth()->user()?->businesses()->first()?->id
+            ?? auth()->user()?->business_id
+            ?? \App\Models\Business::first()?->id;
 
         $item = MenuItem::create([
             'business_id' => $businessId,
@@ -104,5 +155,15 @@ class MenuService
     public function deleteMenuItem(MenuItem $item): bool
     {
         return (bool) $item->delete();
+    }
+
+    public function bulkDeleteCategories(array $ids): int
+    {
+        return MenuCategory::whereIn('id', $ids)->delete();
+    }
+
+    public function bulkDeleteMenuItems(array $ids): int
+    {
+        return MenuItem::whereIn('id', $ids)->delete();
     }
 }

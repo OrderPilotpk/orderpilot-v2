@@ -24,6 +24,17 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-14] Entry ID: ERR-011 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: `GET /api/v1/restaurant/menu/deals` returned `404 NOT_FOUND` ("The requested resource was not found") and deals showed nowhere in the UI right panel.
+- **Root Cause**:
+  1. Route collision in `routes/api.php`: `Route::get('menu/{id}')` was registered ABOVE `Route::get('menu/deals')`, causing Laravel router to match `menu/deals` as a MenuItem lookup with `$id = 'deals'`, returning 404.
+  2. `RestaurantDealController` endpoints returned raw JSON objects/arrays directly (e.g. `$deal` or `$deals`), while `frontend/src/api/deals.api.ts` accessed `res.data`.
+- **Resolution [SUCCESS]**:
+  1. Reordered `routes/api.php` so static `menu/deals` routes precede wildcard `menu/{id}` routes.
+  2. Aligned `RestaurantDealController` to use `ApiResponse::success(...)` envelope.
+  3. Updated `frontend/src/api/deals.api.ts` to unwrap `res?.data ?? res` across all deal API methods (`getDeals`, `createDeal`, `updateDeal`, `toggleAvailability`).
+- **Anti-Pattern / Rule Learned**: In Laravel route groups, always place static route definitions (e.g. `menu/deals`, `menu/categories`) BEFORE wildcard parameter routes (`menu/{id}`) to prevent route collisions.
+
 ### [2026-09-12] Entry ID: INIT-001 | Component: @w-system
 - **Symptom / Verbatim Error**: N/A (System Initialization)
 - **Root Cause**: Initial setup of MemPalace Anti-Loop Memory System.
@@ -239,12 +250,192 @@
   3. Verified TypeScript compilation with 0 errors (`npx tsc --noEmit`).
 - **Anti-Pattern / Rule Learned**: Ensure home overview dashboards bind directly to backend analytics hooks and live conversation streams.
 
+### [2026-09-13] Entry ID: FEAT-014 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: Newly onboarded restaurants displayed pre-seeded mock menu items, categories, and chat conversations when API returned empty arrays (`[]`).
+- **Root Cause**: `frontend/src/api` modules (`catalog.api.ts`, `conversations.api.ts`, `orders.api.ts`, `knowledge.api.ts`) checked `if (Array.isArray(res.data) && res.data.length > 0)` and fell back to mock data arrays (`mockMenuItems`, `mockConversations`, `mockOrders`, `mockFAQs`) when backend returned an empty dataset `[]`.
+- **Resolution [SUCCESS]**:
+  1. Updated `catalog.api.ts` stores to initialize as empty arrays `[]` and return `[]` directly when backend returns 0 menu items or 0 categories.
+  2. Updated `conversations.api.ts` store to initialize as `[]` and return `[]` cleanly when backend returns 0 conversations.
+  3. Updated `orders.api.ts`, `knowledge.api.ts`, `broadcasts.api.ts`, `ecommerce.api.ts`, and `salon.api.ts` stores to initialize as empty arrays `[]`.
+  4. Verified backend `AuthService.php` `signup` creates fresh business entities with 0 menu items and 0 conversations in database.
+  5. Ran `npx tsc --noEmit` (0 errors) and `npm test -- --run` (78/78 tests passing).
+- **Anti-Pattern / Rule Learned**: Do not require `res.data.length > 0` before accepting API response arrays; empty arrays `[]` from the backend must be returned as empty datasets to avoid injecting fake demo data into newly onboarded businesses.
+
+### [2026-09-13] Entry ID: FEAT-015 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: The Add Category modal only had an input form to create a category, without any section to view, edit, or delete existing categories.
+- **Root Cause**: Category creation modal was a simple single-column dialog (`max-w-md`) and backend/frontend APIs lacked category update and deletion methods.
+- **Resolution [SUCCESS]**:
+  1. Added `updateCategory` and `deleteCategory` methods in `MenuService.php`, `RestaurantMenuController.php`, `routes/api.php`, `catalog.api.ts`, and `useCatalog.ts`.
+  2. Transformed `CategoryFormModal.tsx` into a 2-column layout (`max-w-4xl`) with an Add/Edit form on the left and a scrollable Created Categories panel on the right.
+  3. Added inline search filter, item count badges, Pencil Edit button (loads into left form), and Trash Delete button (with loading spinner feedback).
+  4. Created and verified `CategoryManagementTest.php` (6 assertions passing). Passed `npx tsc --noEmit` and `npm test -- --run` (78/78 tests).
+- **Anti-Pattern / Rule Learned**: Provide integrated management sections inside creation modals so users can view, edit, and delete existing entities without leaving the context dialog.
+
+### [2026-09-13] Entry ID: ERR-005 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Created category did not appear anywhere on the menu page or in the category management modal after submitting the category form.
+- **Root Cause**: `MenuService.php` `createCategory()` used `$business = Business::first();` instead of resolving the logged-in user's active session business ID (`CurrentBusinessResolver::id()`). When user Business B created a category, it was persisted under Business A. Subsequent `GET /restaurant/menu/categories` requests scoped to Business B returned 0 categories, causing newly created categories to disappear.
+- **Resolution [SUCCESS]**:
+  1. Updated `MenuService.php` `createCategory()` and `createMenuItem()` to resolve `CurrentBusinessResolver::id() ?? auth()->user()?->businesses()->first()?->id ?? ...`.
+  2. Updated `catalog.api.ts` `getCategories()` and `createCategory()` to handle default tab `cat_all` and store state synchronization.
+  3. Added `test_created_category_is_associated_with_correct_user_business_and_retrieved_in_category_list()` in `CategoryManagementTest.php` (PASS, 8 total assertions passing).
+  4. Verified zero compilation errors (`npx tsc --noEmit`) and all frontend tests passing (`npm test -- --run` 78/78 tests).
+- **Anti-Pattern / Rule Learned**: Always resolve the active tenant business ID via `CurrentBusinessResolver::id()` or user business relationship instead of falling back to `Business::first()`.
+
+### [2026-09-13] Entry ID: FEAT-016 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Duplicate category names (case-insensitive) could be created or updated within the same restaurant business.
+- **Root Cause**: Category creation and update endpoints lacked tenant-scoped case-insensitive unique validation rules.
+- **Resolution [SUCCESS]**:
+  1. Added `Rule::unique('menu_categories', 'name')->where('business_id', $businessId)` and case-insensitive `whereRaw('LOWER(name) = ?')` checks in `RestaurantMenuController.php` and `MenuService.php`.
+  2. Implemented client-side case-insensitive duplicate check in `CategoryFormModal.tsx` displaying an inline red validation error message (`"A category with this name already exists."`).
+  3. Added `test_duplicate_category_names_are_rejected_with_validation_error()` in `CategoryManagementTest.php` (PASS, 3 tests, 16 assertions passing).
+  4. Verified zero compilation errors (`npx tsc --noEmit`) and all frontend tests passing (`npm test -- --run` 78/78 tests).
+- **Anti-Pattern / Rule Learned**: Enforce case-insensitive tenant-scoped unique validation rules on category names at both backend controller/service levels and frontend UI forms.
+
+### [2026-09-13] Entry ID: FEAT-020 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Account email could be edited from `/settings`, and Custom AI System Instructions set in Knowledge Foundation were appended at the prompt tail without explicit top-priority directive.
+- **Root Cause**: `AuthController.php` `updateProfile()` allowed email reassignment, `SettingsPage.tsx` rendered editable email inputs, and `NativeChatbotEngine.php` appended `ai_instructions` at the prompt end.
+- **Resolution [SUCCESS]**:
+  1. Disabled Email Address input fields in `SettingsPage.tsx` (Store Info & Account Profile tabs) and `KnowledgePage.tsx` with `readOnly`, `disabled`, and `bg-brand-bg text-brand-slate cursor-not-allowed` styles.
+  2. Removed email modification logic from `AuthController.php` `updateProfile()` to lock the user's registered account email.
+  3. Elevated `$metadata['ai_instructions']` in `NativeChatbotEngine.php` to a dedicated `STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES (HIGHEST PRIORITY OVERRIDE)` block placed near the top of the LLM prompt.
+  4. Verified zero compilation errors (`npx tsc --noEmit`), 100% Vitest tests passing (78/78 tests), and 100% backend feature tests passing (13/13 tests, 77 assertions).
+- **Anti-Pattern / Rule Learned**: Lock account emails at both UI input and API controller levels after registration, and structure custom LLM prompt rules at the top with explicit highest-priority override directives.
+
+### [2026-09-13] Entry ID: ERR-006 | Component: @w-backend
+- **Symptom / Verbatim Error**:
+  ```
+  local.ERROR: Undefined variable $statusText {"exception":"[object] (ErrorException(code: 0): Undefined variable $statusText at E:/WhatsappAgent/backend/app/Domain/AI/Services/NativeChatbotEngine.php:196)
+  ```
+- **Root Cause**: When adding `$customInstructionsText` to `NativeChatbotEngine.php`, `$statusText = $operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)';` was omitted before evaluating the system instruction heredoc.
+- **Resolution [SUCCESS]**:
+  1. Defined `$statusText = $operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)';` right after `$operatingStatus = $this->checkOperatingStatus($metadata);` in `NativeChatbotEngine.php`.
+  2. Verified `NativeChatbotEngine` instantiation and execution using CLI test script (`NativeChatbotEngine successfully instantiated!`).
+- **Anti-Pattern / Rule Learned**: Always ensure all variables referenced inside heredoc LLM prompts are declared beforehand to prevent runtime `ErrorException: Undefined variable` crashes during message processing.
+
+### [2026-09-13] Entry ID: ERR-007 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: `This model models/gemini-2.0-flash is no longer available... (code 404)` caused AI responses to fail and send the fallback technical issue message.
+- **Root Cause**:
+  1. Google Gemini v1beta endpoint deprecated `gemini-2.0-flash` and `gemini-3.1-flash-lite`, returning HTTP status 404.
+  2. Google API currently requires active supported models `gemini-2.5-flash` or `gemini-3.6-flash`.
+- **Resolution [SUCCESS]**:
+  1. Tested available models against live Google API; identified `gemini-2.5-flash` returning HTTP status 200.
+  2. Updated `GEMINI_MODEL=gemini-2.5-flash` in `backend/.env`, `config/ai.php`, and `GeminiLlmClient.php`.
+  3. Cleared Laravel configuration cache (`php artisan config:clear`).
+  4. Executed live `NativeChatbotEngine` test (`Result success: TRUE`, `Reply: Zinger Burger 650 PKR ka hai, Ji! 😊`).
+- **Anti-Pattern / Rule Learned**: Use Google's active supported Gemini model identifier (`gemini-2.5-flash`) on `v1beta` endpoints to prevent HTTP 404 fallback responses.
+
+### [2026-09-13] Entry ID: ERR-008 | Component: @w-backend
+- **Symptom / Verbatim Error**: Free tier daily quota limit (20 requests/day per model) on `gemini-2.5-flash` caused HTTP 429 status `RESOURCE_EXHAUSTED`, and `ProcessConversationMessage.php` treated empty initial text replies as AI failures.
+- **Root Cause**:
+  1. Google Gemini free API key exceeded daily request quota on model `gemini-2.5-flash`.
+  2. `ProcessConversationMessage.php` checked `if (empty($result['success']) || empty($result['reply']))`, which wrongly triggered technical issue fallback whenever Gemini output media flyer tool traces without text prose.
+- **Resolution [SUCCESS]**:
+  1. Updated `GEMINI_MODEL=gemini-3.6-flash` as primary model and added automatic model fallback array `['gemini-3.6-flash', 'gemini-2.5-flash']` in `GeminiLlmClient.php` on status 429/404.
+  2. Updated `ProcessConversationMessage.php` to check `if (empty($result['success']))` and auto-default empty reply text to `"Yeh raha hamara menu! 📜"` when flyer media is present.
+  3. Cleared Laravel configuration cache (`php artisan config:clear`). Verified live end-to-end execution (`VERIFICATION SUCCESSFUL!`, Status: `sent`).
+- **Anti-Pattern / Rule Learned**: Always implement automatic candidate model fallback on HTTP 429 quota limits, and do not evaluate `empty($result['reply'])` as an AI system failure when tool execution succeeds.
+
+### [2026-09-13] Entry ID: ERR-009 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: Menu CSV import dialog in `CSVImportDialog.tsx` did not accept real CSV uploads, lacked `<input type="file">` file reading, and used hardcoded dummy sample rows.
+- **Root Cause**:
+  1. `CSVImportDialog.tsx` contained static dummy JSX without an `<input type="file">` reference or `FileReader` text parsing logic.
+  2. `catalog.api.ts` `createMenuItem` did not automatically resolve or create categories by `categoryName` when UUIDs were absent.
+- **Resolution [SUCCESS]**:
+  1. Added hidden `<input type="file" ref={fileInputRef} accept=".csv,text/csv">`, drag-and-drop file listeners, and robust CSV parser function (`parseCSVContent`) in `CSVImportDialog.tsx`.
+  2. Enhanced `createMenuItem` in `catalog.api.ts` to automatically create/resolve category by `categoryName` if `categoryId` is missing or non-UUID.
+  3. Updated `CSVImportDialog.tsx` to render real parsed rows in the Step 3 Preview table and pass parsed CSV items to `bulkImport()`.
+  4. Verified `npx tsc --noEmit` (0 errors) and Vitest test suite (78/78 tests passed).
+- **Anti-Pattern / Rule Learned**: Always wire up real `FileReader` file inputs and dynamic category resolution when implementing CSV bulk import dialogs.
+
+### [2026-09-13] Entry ID: ERR-010 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: Menu import of 50 items displayed only 19 corrupted rows containing binary gibberish symbols (`Þ6-{...`) in the catalog table.
+- **Root Cause**: User uploaded a Microsoft Excel (`.xlsx`) binary file into `CSVImportDialog.tsx`. `FileReader.readAsText()` decoded ZIP archive binary bytes into Unicode replacement characters, and splitting on `\n` yielded 19 binary chunks instead of 50 spreadsheet rows.
+- **Resolution [SUCCESS]**:
+  1. Installed `xlsx` library (SheetJS) in `frontend`.
+  2. Updated `CSVImportDialog.tsx` to read files using `readAsArrayBuffer()` and parse using `XLSX.read(data, { type: 'array' })`.
+  3. Added dynamic header matching + raw 2D matrix fallback in `parseFileContent()` to seamlessly support `.xlsx`, `.xls`, and `.csv` files.
+  4. Updated file input accept attribute to `.csv,.xlsx,.xls` and UI text to "Import Menu via CSV / Excel".
+  5. Cleaned up corrupted binary items from SQLite `menu_items` database table using artisan tinker script.
+  6. Verified Vitest test suite (78/78 tests passed) and zero TypeScript errors.
+- **Anti-Pattern / Rule Learned**: When building CSV import UI, use binary-aware sheet parsers (`xlsx`) and `readAsArrayBuffer()` so that users uploading Excel `.xlsx` workbooks get all items parsed cleanly without binary symbol corruption.
+
+### [2026-09-13] Entry ID: FEAT-003 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: Re-uploading or importing spreadsheets with repeated category names (or multi-tab Excel workbooks) created duplicate categories or failed to reuse existing categories.
+- **Root Cause**:
+  1. `bulkImportItems` created items sequentially without pre-fetching existing categories or deduplicating category names up front.
+  2. `CSVImportDialog.tsx` only read `SheetNames[0]` instead of scanning all tabs in multi-sheet Excel files.
+- **Resolution [SUCCESS]**:
+  1. Updated `CSVImportDialog.tsx` to iterate over all `workbook.SheetNames`, using non-generic tab names as category fallback when row `Category` columns are omitted.
+  2. Updated `createCategory` in `catalog.api.ts` to check `categoriesStore` and re-fetch from server on 422 duplicate error, returning existing category.
+  3. Updated `bulkImportItems` in `catalog.api.ts` to extract unique category names, resolve/create each category ONCE, attach single resolved `category_id` to all items in that category, and invalidate `['menu-categories']` cache in `useCatalog.ts`.
+- **Anti-Pattern / Rule Learned**: Always perform category deduplication and pre-fetch server categories before executing bulk item imports to prevent duplicate category records.
+
+### [2026-09-13] Entry ID: FEAT-004 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: Deleting items had no visual progress/loading feedback on screen, and there was no feature to bulk-delete items or categories.
+- **Root Cause**:
+  1. `MenuPage.tsx` directly called un-awaited delete actions without setting row-level loading spinner state or displaying toast messages.
+  2. The system lacked multi-select checkboxes, floating batch action bars, and backend endpoints for bulk deletion.
+- **Resolution [SUCCESS]**:
+  1. Added `bulkDeleteCategories` and `bulkDeleteMenuItems` to `MenuService.php`, `RestaurantMenuController.php`, and `routes/api.php`.
+  2. Updated `catalog.api.ts` and `useCatalog.ts` to expose `deleteItemAsync`, `deleteCategoryAsync`, `bulkDeleteItems`, and `bulkDeleteCategories` with loading states.
+  3. Enhanced `MenuPage.tsx` with item checkboxes, "Select All", floating bulk action bar (`Delete Selected (X)`), inline `Loader2` spinners, dimmed row state (`opacity-40 pointer-events-none`), confirmation prompts, and popup toasts.
+  4. Enhanced `CategoryFormModal.tsx` with category checkboxes, "Select All", `Delete (X)` bulk category deletion, and `Loader2` spinners.
+  5. Verified Vitest test suite (78/78 tests passed) and zero build errors.
+- **Anti-Pattern / Rule Learned**: Always provide row-level loading spinners, confirmation prompts, and toast feedback for destructive deletion actions.
+
+### [2026-09-13] Entry ID: FEAT-005 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Browser default `window.confirm()` dark popup (`localhost:5173 says...`) appeared when deleting menu items or categories.
+- **Root Cause**: Code invoked native browser `window.confirm()` method instead of an integrated, custom Radix UI dialog modal.
+- **Resolution [SUCCESS]**:
+  1. Created `ConfirmModal.tsx` (`src/components/ui/confirm-modal.tsx`) using Radix UI `Dialog`, featuring modern typography, soft rose alert badge icon, custom title/description, and custom Action buttons (`Cancel`, `Delete Item`) with inline `Loader2` spinners.
+  2. Replaced all `window.confirm()` calls in `MenuPage.tsx` and `CategoryFormModal.tsx` with `<ConfirmModal />`.
+  3. Verified zero TypeScript errors and successful production build (`npm run build`).
+- **Anti-Pattern / Rule Learned**: Replace native browser alert/confirm popups with custom Radix UI modals for consistent design aesthetics.
+
+### [2026-09-13] Entry ID: ERR-011 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: Menu flyer images sent repeatedly on every message turn (e.g. asking about drinks), and order confirmation message outputted 150 PKR total while pre-confirmation text hallucinated 250 PKR.
+- **Root Cause**:
+  1. `ProcessConversationMessage.php` dispatched flyer images on every turn whenever `Browse_Catalog` was called.
+  2. Store business metadata lacked delivery zones (`delivery_fee` = 0 PKR), but LLM hallucinated a 100 PKR delivery fee in pre-confirmation text. `Get_Cart` did not accept address parameters and `$cart` model attributes were un-refreshed before `Create_Order` stored the real database total (150 PKR).
+- **Resolution [SUCCESS]**:
+  1. Added duplicate flyer suppression in `ProcessConversationMessage.php` so flyers are sent only once unless explicitly requested by user.
+  2. Added `delivery_address` parameter to `GetCartTool.php` to calculate exact area-based delivery fees on cart inspection.
+  3. Added `$cart->refresh()` in `RestaurantOrderService.php` and updated `AgentRuntime.php` fallback format to output Subtotal + Delivery Fee + Total.
+  4. Added strict anti-hallucination rules in `NativeChatbotEngine.php` system prompt prohibiting invented delivery fees.
+  5. Verified 100% backend test suite (89/89 tests passing, 387 assertions).
 
 
+### [2026-09-14] Entry ID: FEAT-021 | Component: @w-frontend / @w-backend / @w-ai
+- **Symptom / Verbatim Error**: N/A (Feature Request: Deals & Combo Offers feature on `/menu` and WhatsApp AI integration).
+- **Root Cause**: `/menu` page lacked deals management functionality and AI chatbot tools lacked structured deal group awareness.
+- **Resolution [SUCCESS]**:
+  1. Created migration `2026_09_14_110000_create_menu_deals_table.php` (`menu_deals` and `menu_deal_items` tables) and ran `php artisan migrate --force`.
+  2. Created models `MenuDeal` and `MenuDealItem` using `App\Domain\MultiTenancy\Traits\HasUuid`.
+  3. Created `MenuDealService` for tenant-isolated CRUD, quantity/savings calculations, and `RestaurantDealController` API endpoints.
+  4. Updated `CatalogSearchService` to return active deals grouped by `group_name`, and updated `NativeChatbotEngine` system prompt to recognize customer deal queries, present deals grouped by category, and recommend combo offers.
+  5. Created `frontend/src/api/deals.api.ts` (using `apiClient` function signature), `useDeals.ts` hook, and `DealsManagementSection.tsx` (Option B 2-column layout).
+  6. Updated `MenuPage.tsx` with top header action `[🔥 Manage Deals]` button and pure CSS sliding transition (`transition-transform duration-300 ease-in-out`).
+  7. Verified 100% backend test suite (89/89 tests passing, 387 assertions) and 100% frontend TypeScript compilation (`npx tsc --noEmit` 0 errors).
+- **Anti-Pattern / Rule Learned**: When creating models that use HasUuid trait, ensure the import namespace is `App\Domain\MultiTenancy\Traits\HasUuid` and HTTP API clients match the exact function signature of the project's HTTP wrapper.
+### [2026-09-14] Entry ID: ERR-012 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Newly created deal groups inside the `/menu` "Manage Deal Groups & Categories" modal did not appear in the group list and vanished after page refresh.
+- **Root Cause**:
+  1. `onGroupAdded` in `DealsManagementSection.tsx` called `setManageGroupsModalOpen(false)`, abruptly closing the modal before the user could see the new group in the list inside the modal.
+  2. `customGroups` state was stored only in transient React memory state (`useState<string[]>([])`). When page refreshed or component remounted without deals created in that group, `customGroups` reset to `[]`, causing custom deal groups to disappear.
+- **Resolution [SUCCESS]**:
+  1. Updated `customGroups` in `DealsManagementSection.tsx` to read from and persist to `localStorage` (`orderpilot_custom_deal_groups`).
+  2. Removed `setManageGroupsModalOpen(false)` from `onGroupAdded` so the modal remains open when adding a group, showing the newly created group instantly in the group list.
+  3. Updated `onRenameGroup` and `onDeleteGroup` handlers in `DealsManagementSection.tsx` to sync local storage custom groups upon renaming or deleting.
+  4. Verified 100% Vitest test suite (78/78 tests passing), 100% backend test suite (89/89 tests passing), and clean TypeScript compilation (`npx tsc --noEmit` 0 errors).
+- **Anti-Pattern / Rule Learned**: Do not auto-close management dialogs when items are added; keep management modals open and persist user-created categories/groups in persistent storage or backend so they never disappear.
 
-
-
-
-
-
-
+### [2026-09-14] Entry ID: FEAT-022 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Real-time audio voice alerts when new orders arrive or customer requires human attention).
+- **Root Cause**: Frontend lacked real-time audio sound synthesis and hook listeners for incoming WhatsApp order arrivals and customer human takeover requests.
+- **Resolution [SUCCESS]**:
+  1. Created `frontend/src/services/soundAlert.service.ts` supporting custom MP3 audio files (`/sounds/new_order.mp3` and `/sounds/customer_attention.mp3`) with automatic fallback to native Web Speech Synthesis (`window.speechSynthesis.speak`).
+  2. Created `frontend/src/hooks/useSoundAlerts.ts` listening to real-time order feeds (`useOrders`) and human takeover conversations (`useInbox`).
+  3. Mounted `useSoundAlerts()` hook globally in `AppShell.tsx`.
+  4. Added interactive audio alert toggle card in `SettingsPage.tsx` inside **Settings > Business Profile** tab with live voice preview buttons (`[🔊 Test "New Order" Sound]` and `[📢 Test "Attention" Sound]`).
+  5. Verified 100% Vitest test suite (78/78 tests passing) and 100% TypeScript compilation (`npx tsc --noEmit` 0 errors).
+- **Anti-Pattern / Rule Learned**: Store sound alert preferences in persistent storage (`localStorage`) and provide Web Speech Synthesis fallback so audio alerts work out-of-the-box even without external audio files.

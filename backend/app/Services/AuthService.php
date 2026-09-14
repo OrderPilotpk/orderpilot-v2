@@ -2,12 +2,15 @@
 
 namespace App\Services;
 
+use App\Mail\ResetPasswordMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class AuthService
@@ -91,11 +94,10 @@ class AuthService
             return [
                 'success' => true,
                 'message' => 'If your email is registered, you will receive password reset instructions.',
-                'reset_code' => null,
             ];
         }
 
-        // Generate 6-digit reset code for easy manual entry & testing
+        // Generate 6-digit reset code
         $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
 
         DB::table('password_reset_tokens')->updateOrInsert(
@@ -106,10 +108,16 @@ class AuthService
             ]
         );
 
+        // Send reset code via production email
+        try {
+            Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name));
+        } catch (\Throwable $e) {
+            Log::error("Failed to send password reset email to {$email}: " . $e->getMessage());
+        }
+
         return [
             'success' => true,
             'message' => 'If your email is registered, you will receive password reset instructions.',
-            'reset_code' => $resetCode, // Included for development/testing
         ];
     }
 

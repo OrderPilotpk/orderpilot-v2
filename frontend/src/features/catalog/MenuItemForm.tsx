@@ -32,7 +32,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
   // Primary form fields
   const [name, setName] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [price, setPrice] = useState<number | ''>(850);
+  const [price, setPrice] = useState<number | ''>('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
@@ -42,8 +42,8 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
   const [ingredients, setIngredients] = useState('');
   const [spiceLevel, setSpiceLevel] = useState<'none' | 'mild' | 'medium' | 'hot'>('mild');
   const [dietaryType, setDietaryType] = useState<'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other'>('halal');
-  const [servingSize, setServingSize] = useState('1 Person');
-  const [prepTimeMinutes, setPrepTimeMinutes] = useState(15);
+  const [servingSize, setServingSize] = useState('');
+  const [prepTimeMinutes, setPrepTimeMinutes] = useState<number | ''>(15);
   const [variants, setVariants] = useState<{ id: string; name: string; price: number }[]>([]);
   const [addOns, setAddOns] = useState<{ id: string; name: string; price: number }[]>([]);
 
@@ -71,7 +71,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     } else {
       setName('');
       setCategoryId(firstRealCategory);
-      setPrice(850);
+      setPrice('');
       setDescription('');
       setImageUrl('');
       setIsAvailable(true);
@@ -79,7 +79,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setIngredients('');
       setSpiceLevel('mild');
       setDietaryType('halal');
-      setServingSize('1 Person');
+      setServingSize('');
       setPrepTimeMinutes(15);
       setVariants([]);
       setAddOns([]);
@@ -197,7 +197,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                   type="number"
                   value={price}
                   onChange={(e) => setPrice(e.target.value ? Number(e.target.value) : '')}
-                  className="pl-13 font-semibold"
+                  className="pl-12 font-semibold"
                   placeholder="850"
                   required
                 />
@@ -380,8 +380,8 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                           }}
                           className="text-xs h-9"
                         />
-                        <div className="relative w-32 shrink-0">
-                          <span className="absolute left-2.5 top-2 text-[11px] font-bold text-brand-muted">
+                        <div className="relative w-32 shrink-0 flex items-center">
+                          <span className="absolute left-2.5 text-[11px] font-bold text-brand-muted pointer-events-none">
                             PKR
                           </span>
                           <Input
@@ -434,8 +434,8 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                           }}
                           className="text-xs h-9"
                         />
-                        <div className="relative w-32 shrink-0">
-                          <span className="absolute left-2.5 top-2 text-[11px] font-bold text-brand-muted">
+                        <div className="relative w-32 shrink-0 flex items-center">
+                          <span className="absolute left-2.5 text-[11px] font-bold text-brand-muted pointer-events-none">
                             PKR
                           </span>
                           <Input

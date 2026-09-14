@@ -10,7 +10,6 @@ import {
   Brain,
   Settings,
   Store,
-  ChevronDown,
   X,
   CalendarDays,
   Scissors,
@@ -22,9 +21,7 @@ import { useNavigate } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useUIStore } from '../../store/ui.store';
 import { getVerticalConfig } from '../../verticals/registry';
-import { BusinessVertical } from '../../types';
 import { cn } from '../../lib/utils';
-import { useState } from 'react';
 import { authApi } from '../../api/auth.api';
 
 const iconMap: Record<string, any> = {
@@ -45,25 +42,15 @@ const iconMap: Record<string, any> = {
 
 export function Sidebar() {
   const navigate = useNavigate();
-  const { currentWorkspace, currentUser, setVertical, clearAuth } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, clearAuth } = useWorkspaceStore();
   const { sidebarOpen, setSidebarOpen } = useUIStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
-  const [showVerticalMenu, setShowVerticalMenu] = useState(false);
 
   const handleLogout = async () => {
     await authApi.logout();
     clearAuth();
     navigate('/login', { replace: true });
   };
-
-  const availableVerticals: { id: BusinessVertical; label: string }[] = [
-    { id: 'restaurant', label: 'Restaurant' },
-    { id: 'salon', label: 'Barber / Salon' },
-    { id: 'ecommerce', label: 'Ecommerce' },
-    { id: 'clinic', label: 'Clinic' },
-    { id: 'agency', label: 'Agency' },
-    { id: 'other', label: 'Other' },
-  ];
 
   return (
     <>
@@ -107,15 +94,9 @@ export function Sidebar() {
             </button>
           </div>
 
-          {/* Prototype Business Switcher (Development / Demonstration Control) */}
-          <div className="p-3 shrink-0 relative" data-prototype-control="workspace-switcher">
-            <button
-              onClick={() => setShowVerticalMenu(!showVerticalMenu)}
-              className="w-full flex items-center justify-between p-2.5 rounded-xl bg-brand-bg border border-brand-border hover:border-brand-border-dark transition-colors text-left focus:outline-none focus:ring-2 focus:ring-brand-primary"
-              type="button"
-              aria-label="Switch prototype business mode (Development Demo Control)"
-              aria-expanded={showVerticalMenu}
-            >
+          {/* Active Business Header Badge */}
+          <div className="p-3 shrink-0">
+            <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-brand-bg border border-brand-border">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-lg bg-brand-primary-light flex items-center justify-center text-brand-primary shrink-0">
                   <Store className="w-4 h-4" />
@@ -124,42 +105,12 @@ export function Sidebar() {
                   <p className="text-xs font-semibold text-brand-navy truncate leading-tight">
                     {currentWorkspace.name}
                   </p>
-                  <p className="text-[11px] text-brand-muted truncate leading-tight mt-0.5">
+                  <p className="text-[11px] font-medium text-brand-primary truncate leading-tight mt-0.5">
                     {config.badge}
                   </p>
                 </div>
               </div>
-              <ChevronDown className="w-4 h-4 text-brand-muted shrink-0" />
-            </button>
-
-            {/* Prototype Vertical Switcher Dropdown */}
-            {showVerticalMenu && (
-              <div className="absolute top-full left-3 right-3 mt-1.5 p-1 bg-white border border-brand-border rounded-xl shadow-dropdown z-50">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-brand-muted">
-                  Switch Prototype Mode
-                </div>
-                {availableVerticals.map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => {
-                      setVertical(v.id);
-                      setShowVerticalMenu(false);
-                    }}
-                    className={cn(
-                      'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition-colors',
-                      currentWorkspace.vertical === v.id
-                        ? 'bg-brand-primary-light text-brand-primary font-semibold'
-                        : 'text-brand-slate hover:bg-brand-bg'
-                    )}
-                  >
-                    <span>{v.label}</span>
-                    {currentWorkspace.vertical === v.id && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-brand-primary" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
+            </div>
           </div>
 
           {/* Navigation Links */}

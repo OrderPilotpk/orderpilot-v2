@@ -47,8 +47,9 @@ class ConversationService
             ],
         ]);
 
-        // Update conversation summary
+        // Update conversation summary & clear attention flag if staff operator responds
         $conversation->update([
+            'ai_status' => 'normal',
             'last_message_preview' => Str::limit($content, 120),
             'last_message_at' => now(),
         ]);
@@ -74,6 +75,7 @@ class ConversationService
     {
         $conversation->update([
             'handling_mode' => $takeover ? 'human' : 'ai',
+            'ai_status' => 'normal',
         ]);
 
         event(new ConversationUpdated($conversation));
@@ -97,14 +99,19 @@ class ConversationService
         $customer = $conv->customer;
 
         $messages = $conv->messages->map(function (Message $m) {
+            $sender = $m->direction === 'inbound'
+                ? 'customer'
+                : ($m->sender_type === 'system' ? 'system' : ($m->sender_type === 'operator' ? 'operator' : 'ai'));
+
             return [
                 'id' => $m->id,
                 'conversationId' => $m->conversation_id,
-                'sender' => $m->direction === 'inbound' ? 'customer' : ($m->sender_type === 'operator' ? 'operator' : 'ai'),
+                'sender' => $sender,
                 'senderName' => $m->metadata['sender_name'] ?? ($m->direction === 'inbound' ? ($m->metadata['push_name'] ?? 'Customer') : 'OrderPilot'),
                 'content' => $m->content,
                 'timestamp' => $m->created_at->format('h:i A'),
                 'status' => in_array($m->status, ['sent', 'delivered', 'read']) ? $m->status : 'sent',
+                'isSystemAlert' => $m->sender_type === 'system' || !empty($m->metadata['is_system_alert']),
             ];
         });
 

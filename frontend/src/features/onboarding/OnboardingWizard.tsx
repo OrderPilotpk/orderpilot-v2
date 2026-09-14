@@ -85,13 +85,13 @@ export function OnboardingWizard() {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [selectedType, setSelectedType] = useState<BusinessVertical>('restaurant');
-  const [businessName, setBusinessName] = useState('Burger House Hyd');
+  const [businessName, setBusinessName] = useState('');
   const [city, setCity] = useState('Hyderabad');
-  const [area, setArea] = useState('Latifabad Unit 7');
-  const [phone, setPhone] = useState('300 1234567');
+  const [area, setArea] = useState('');
+  const [phone, setPhone] = useState('');
 
   // Restaurant Specifics
-  const [cuisine, setCuisine] = useState('Burgers & Fast Food');
+  const [cuisine, setCuisine] = useState('');
   const [prepTime, setPrepTime] = useState(20);
   const [delivery, setDelivery] = useState(true);
   const [takeaway, setTakeaway] = useState(true);
@@ -287,7 +287,7 @@ export function OnboardingWizard() {
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="pl-13"
+                    className="pl-14"
                     placeholder="300 1234567"
                     required
                   />

@@ -114,7 +114,6 @@ class AuthController extends Controller
 
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
-            'email' => ['sometimes', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'phone' => 'nullable|string|max:30',
             'current_password' => 'required_with:new_password|string',
             'new_password' => 'nullable|string|min:8',
@@ -128,7 +127,6 @@ class AuthController extends Controller
         }
 
         if (isset($validated['name'])) $user->name = $validated['name'];
-        if (isset($validated['email'])) $user->email = $validated['email'];
         if (array_key_exists('phone', $validated)) $user->phone = $validated['phone'];
 
         $user->save();

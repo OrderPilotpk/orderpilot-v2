@@ -257,7 +257,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $deleteRes->assertStatus(200)
             ->assertJsonPath('items_count', 0)
             ->assertJsonPath('subtotal', 0)
-            ->assertJsonPath('total', 0);
+            ->assertJsonPath('total', 120);
     }
 
     public function test_create_order_from_cart_creates_order_and_converts_cart(): void

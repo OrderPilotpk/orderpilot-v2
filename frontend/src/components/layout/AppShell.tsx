@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
+import { useSoundAlerts } from '../../hooks/useSoundAlerts';
 
 // Lazy-loaded global operational drawers
 const OrderDetailDrawer = lazy(() =>
@@ -31,6 +32,8 @@ const InquiryDetailDrawer = lazy(() =>
 );
 
 export function AppShell() {
+  useSoundAlerts();
+
   return (
     <div className="min-h-screen bg-brand-bg text-brand-slate flex">
       {/* Dynamic Unified Sidebar */}

@@ -7,8 +7,8 @@ interface ApiResponse<T> {
   message?: string;
 }
 
-let menuItemsStore = [...mockMenuItems];
-let categoriesStore = [...mockCategories];
+let menuItemsStore: MenuItem[] = [];
+let categoriesStore: MenuCategory[] = [];
 
 function formatMenuItem(i: any): MenuItem {
   return {
@@ -54,49 +54,75 @@ export const catalogApi = {
   getMenuItems: async (): Promise<MenuItem[]> => {
     try {
       const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/items');
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         menuItemsStore = res.data.map(formatMenuItem);
         return menuItemsStore;
       }
-      return [...menuItemsStore];
+      return [];
     } catch {
       await new Promise((r) => setTimeout(r, 40));
-      return [...menuItemsStore];
+      return [];
     }
   },
 
   getCategories: async (): Promise<MenuCategory[]> => {
     try {
       const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/categories');
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         const formatted = res.data.map(formatCategory);
+        if (formatted.length === 0) {
+          categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
+          return categoriesStore;
+        }
         categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: formatted.reduce((acc, curr) => acc + curr.itemCount, 0), sortOrder: 0 }, ...formatted];
         return categoriesStore;
       }
-      return [...categoriesStore];
+      return [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
     } catch {
       await new Promise((r) => setTimeout(r, 40));
-      return [...categoriesStore];
+      return [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
     }
   },
 
   createCategory: async (category: { name: string; description?: string }): Promise<MenuCategory> => {
+    const trimmedName = category.name.trim();
+    // 1. Check local categoriesStore first (case-insensitive)
+    const existingInMemory = categoriesStore.find(
+      (c) => c.id !== 'cat_all' && c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (existingInMemory) {
+      return existingInMemory;
+    }
+
     try {
       const res = await apiClient<ApiResponse<any>>('/restaurant/menu/categories', {
         method: 'POST',
         body: JSON.stringify({
-          name: category.name,
+          name: trimmedName,
           description: category.description,
         }),
       });
       const created = formatCategory(res.data);
-      categoriesStore = [...categoriesStore, created];
+      const exists = categoriesStore.some((c) => c.id === created.id);
+      if (!exists) {
+        categoriesStore = [...categoriesStore, created];
+      }
       return created;
-    } catch {
+    } catch (err: any) {
+      // 2. If API failed (e.g. category name already exists in DB), re-fetch categories from server
+      await catalogApi.getCategories();
+      const existingInDb = categoriesStore.find(
+        (c) => c.id !== 'cat_all' && c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (existingInDb) {
+        return existingInDb;
+      }
+
+      if (err?.message && !err.message.includes('already exists')) throw err;
       await new Promise((r) => setTimeout(r, 60));
       const created: MenuCategory = {
         id: `cat_${Date.now()}`,
-        name: category.name,
+        name: trimmedName,
         itemCount: 0,
         sortOrder: categoriesStore.length,
       };
@@ -105,13 +131,76 @@ export const catalogApi = {
     }
   },
 
+  updateCategory: async (id: string, updates: { name?: string; description?: string }): Promise<MenuCategory> => {
+    try {
+      const res = await apiClient<ApiResponse<any>>(`/restaurant/menu/categories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(updates),
+      });
+      const updated = formatCategory(res.data);
+      const index = categoriesStore.findIndex((c) => c.id === id);
+      if (index !== -1) categoriesStore[index] = { ...categoriesStore[index], ...updated };
+      return updated;
+    } catch (err: any) {
+      if (err?.message) throw err;
+      await new Promise((r) => setTimeout(r, 60));
+      const index = categoriesStore.findIndex((c) => c.id === id);
+      if (index === -1) throw new Error('Category not found');
+      categoriesStore[index] = { ...categoriesStore[index], ...updates };
+      return categoriesStore[index];
+    }
+  },
+
+  deleteCategory: async (id: string): Promise<void> => {
+    try {
+      await apiClient<ApiResponse<any>>(`/restaurant/menu/categories/${id}`, {
+        method: 'DELETE',
+      });
+      categoriesStore = categoriesStore.filter((c) => c.id !== id);
+    } catch {
+      await new Promise((r) => setTimeout(r, 50));
+      categoriesStore = categoriesStore.filter((c) => c.id !== id);
+    }
+  },
+
+  bulkDeleteCategories: async (ids: string[]): Promise<void> => {
+    if (!ids || ids.length === 0) return;
+    try {
+      await apiClient<ApiResponse<any>>('/restaurant/menu/categories/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+      categoriesStore = categoriesStore.filter((c) => !ids.includes(c.id));
+    } catch {
+      for (const id of ids) {
+        try {
+          await catalogApi.deleteCategory(id);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  },
+
   createMenuItem: async (item: Omit<MenuItem, 'id'>): Promise<MenuItem> => {
     try {
       let catId = item.categoryId;
-      if (!catId || catId === 'cat_all') {
-        const firstRealCat = categoriesStore.find((c) => c.id !== 'cat_all');
-        if (firstRealCat) {
-          catId = firstRealCat.id;
+      const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(catId || '');
+      
+      if (!catId || catId === 'cat_all' || !isUuid) {
+        const catName = item.categoryName || 'General';
+        let existingCat = categoriesStore.find(
+          (c) => c.id !== 'cat_all' && c.name.toLowerCase() === catName.toLowerCase()
+        );
+        if (!existingCat) {
+          try {
+            existingCat = await catalogApi.createCategory({ name: catName });
+          } catch {
+            existingCat = categoriesStore.find((c) => c.id !== 'cat_all');
+          }
+        }
+        if (existingCat) {
+          catId = existingCat.id;
         }
       }
 
@@ -207,12 +296,77 @@ export const catalogApi = {
     }
   },
 
+  bulkDeleteMenuItems: async (ids: string[]): Promise<void> => {
+    if (!ids || ids.length === 0) return;
+    try {
+      await apiClient<ApiResponse<any>>('/restaurant/menu/items/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+      menuItemsStore = menuItemsStore.filter((i) => !ids.includes(i.id));
+    } catch {
+      for (const id of ids) {
+        try {
+          await catalogApi.deleteMenuItem(id);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  },
+
   bulkImportItems: async (items: Omit<MenuItem, 'id'>[]): Promise<MenuItem[]> => {
+    // 1. Fetch current categories from database
+    await catalogApi.getCategories();
+
+    // 2. Build local map for unique category names
+    const categoryMap = new Map<string, string>();
+    for (const cat of categoriesStore) {
+      if (cat.id !== 'cat_all') {
+        categoryMap.set(cat.name.trim().toLowerCase(), cat.id);
+      }
+    }
+
+    // 3. Resolve / create each unique category ONCE
+    const uniqueCatNames = Array.from(
+      new Set(items.map((i) => (i.categoryName || 'General').trim()).filter(Boolean))
+    );
+
+    for (const catName of uniqueCatNames) {
+      const key = catName.toLowerCase();
+      if (!categoryMap.has(key)) {
+        try {
+          const createdCat = await catalogApi.createCategory({ name: catName });
+          categoryMap.set(key, createdCat.id);
+        } catch {
+          await catalogApi.getCategories();
+          const match = categoriesStore.find(
+            (c) => c.id !== 'cat_all' && c.name.trim().toLowerCase() === key
+          );
+          if (match) {
+            categoryMap.set(key, match.id);
+          }
+        }
+      }
+    }
+
+    // 4. Import all items with resolved category ID
     const createdList: MenuItem[] = [];
     for (const item of items) {
-      const created = await catalogApi.createMenuItem(item);
+      const catName = (item.categoryName || 'General').trim();
+      const resolvedCatId = categoryMap.get(catName.toLowerCase()) || item.categoryId || '';
+
+      const created = await catalogApi.createMenuItem({
+        ...item,
+        categoryName: catName,
+        categoryId: resolvedCatId,
+      });
       createdList.push(created);
     }
+
+    // 5. Final sync of categories store
+    await catalogApi.getCategories();
+
     return createdList;
   },
 };

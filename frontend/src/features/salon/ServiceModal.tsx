@@ -22,8 +22,8 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Haircuts');
-  const [price, setPrice] = useState(500);
-  const [durationMinutes, setDurationMinutes] = useState(30);
+  const [price, setPrice] = useState<number | ''>('');
+  const [durationMinutes, setDurationMinutes] = useState<number | ''>('');
   const [description, setDescription] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
@@ -40,8 +40,8 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
     } else {
       setName('');
       setCategory('Haircuts');
-      setPrice(500);
-      setDurationMinutes(30);
+      setPrice('');
+      setDurationMinutes('');
       setDescription('');
       setIsActive(true);
       setSelectedStaffIds(staff.map((s) => s.id));
@@ -58,7 +58,9 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || price <= 0) return;
+    const numPrice = Number(price) || 0;
+    const numDuration = Number(durationMinutes) || 30;
+    if (!name.trim() || numPrice <= 0) return;
 
     if (serviceToEdit) {
       await updateService({
@@ -66,8 +68,8 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
         updates: {
           name,
           category,
-          price,
-          durationMinutes,
+          price: numPrice,
+          durationMinutes: numDuration,
           description,
           isActive,
           staffIds: selectedStaffIds,
@@ -77,8 +79,8 @@ export function ServiceModal({ isOpen, onClose, serviceToEdit }: ServiceModalPro
       await createService({
         name,
         category,
-        price,
-        durationMinutes,
+        price: numPrice,
+        durationMinutes: numDuration,
         description,
         isActive,
         staffIds: selectedStaffIds,
