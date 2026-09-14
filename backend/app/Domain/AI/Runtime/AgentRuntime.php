@@ -46,11 +46,27 @@ class AgentRuntime
             }
         }
 
+        $userParts = [];
+        if (!empty($context['audio_base64'])) {
+            $rawMime = (string) ($context['audio_mime_type'] ?? 'audio/ogg');
+            $cleanMime = str_contains($rawMime, ';') ? trim(explode(';', $rawMime)[0]) : $rawMime;
+            if (empty($cleanMime) || str_contains($cleanMime, 'opus')) {
+                $cleanMime = 'audio/ogg';
+            }
+            $userParts[] = [
+                'inlineData' => [
+                    'mimeType' => $cleanMime,
+                    'data' => (string) $context['audio_base64'],
+                ],
+            ];
+        }
+
+        $userText = !empty($incomingText) ? $incomingText : '🎤 [Customer sent a WhatsApp voice note. Listen to the audio and process their request/order.]';
+        $userParts[] = ['text' => $userText];
+
         $contents[] = [
             'role' => 'user',
-            'parts' => [
-                ['text' => $incomingText],
-            ],
+            'parts' => $userParts,
         ];
 
         $tools = $this->toolRegistry->getGeminiDeclarations();

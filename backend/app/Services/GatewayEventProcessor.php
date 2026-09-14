@@ -263,6 +263,42 @@ class GatewayEventProcessor
             ]);
         }
 
+        $metadata = [
+            'push_name' => $pushName,
+            'remote_jid' => $remoteJid,
+            'canonical_reply_jid' => $canonicalReplyJid,
+            'alternate_pn_jid' => $alternatePnJid,
+            'raw_timestamp' => $payload['timestamp'] ?? null,
+        ];
+
+        // Store Voice Note Audio Data
+        if (!empty($payload['audio']['base64'])) {
+            try {
+                $audioBytes = base64_decode($payload['audio']['base64']);
+                $voiceDir = storage_path('app/public/voice_notes');
+                if (!file_exists($voiceDir)) {
+                    mkdir($voiceDir, 0755, true);
+                }
+                $voiceFilePath = "{$voiceDir}/{$whatsappMessageId}.ogg";
+                file_put_contents($voiceFilePath, $audioBytes);
+
+                $metadata['voice_file_path'] = $voiceFilePath;
+                $metadata['audio_base64'] = $payload['audio']['base64'];
+                $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? 'audio/ogg';
+                $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
+            } catch (\Throwable $e) {
+                Log::warn('Failed to store voice note file', ['error' => $e->getMessage()]);
+            }
+        } elseif (!empty($payload['audio_base64'])) {
+            $metadata['audio_base64'] = $payload['audio_base64'];
+            $metadata['audio_mime_type'] = $payload['audio_mime_type'] ?? 'audio/ogg';
+        }
+
+        $displayContent = $content;
+        if (empty($displayContent) && $messageType === 'audio') {
+            $displayContent = '🎤 [Voice Note / Audio Message]';
+        }
+
         // 4. Create Inbound Message
         $message = Message::create([
             'business_id' => $businessId,
@@ -271,16 +307,10 @@ class GatewayEventProcessor
             'remote_jid' => $remoteJid,
             'direction' => 'inbound',
             'sender_type' => 'customer',
-            'content' => $content,
+            'content' => $displayContent,
             'message_type' => $messageType,
             'status' => 'received',
-            'metadata' => [
-                'push_name' => $pushName,
-                'remote_jid' => $remoteJid,
-                'canonical_reply_jid' => $canonicalReplyJid,
-                'alternate_pn_jid' => $alternatePnJid,
-                'raw_timestamp' => $payload['timestamp'] ?? null,
-            ],
+            'metadata' => $metadata,
         ]);
 
         // 5. Update Conversation summary

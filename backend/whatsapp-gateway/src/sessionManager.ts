@@ -4,6 +4,7 @@ import makeWASocket, {
   WASocket,
   Browsers,
   proto,
+  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import fs from 'fs';
@@ -185,23 +186,55 @@ export class SessionManager {
         }
 
         const messageId = msg.key.id;
+        const realMessage =
+          msg.message?.ephemeralMessage?.message ||
+          msg.message?.viewOnceMessage?.message ||
+          msg.message?.viewOnceMessageV2?.message ||
+          msg.message;
+
+        const audioMsg = realMessage?.audioMessage;
+
         const textContent =
-          msg.message?.conversation ||
-          msg.message?.extendedTextMessage?.text ||
-          msg.message?.imageMessage?.caption ||
+          realMessage?.conversation ||
+          realMessage?.extendedTextMessage?.text ||
+          realMessage?.imageMessage?.caption ||
           '';
 
-        const messageType = msg.message?.conversation || msg.message?.extendedTextMessage
+        const messageType = realMessage?.conversation || realMessage?.extendedTextMessage
           ? 'text'
-          : msg.message?.imageMessage
+          : realMessage?.imageMessage
           ? 'image'
-          : msg.message?.audioMessage
+          : audioMsg
           ? 'audio'
-          : msg.message?.documentMessage
+          : realMessage?.documentMessage
           ? 'document'
           : 'unknown';
 
         const pushName = msg.pushName || '';
+
+        let audioPayload: any = null;
+        if (audioMsg) {
+          try {
+            const buffer = (await downloadMediaMessage(
+              msg,
+              'buffer',
+              {},
+              {
+                logger: pinoLoggerShim,
+                reuploadRequest: socket.updateMediaMessage,
+              }
+            )) as Buffer;
+
+            audioPayload = {
+              base64: buffer.toString('base64'),
+              seconds: audioMsg.seconds || 0,
+              ptt: audioMsg.ptt || false,
+              mimeType: audioMsg.mimetype || 'audio/ogg; codecs=opus',
+            };
+          } catch (err: any) {
+            logger.warn({ err: err?.message, messageId }, 'Failed to download audio message buffer');
+          }
+        }
 
         logger.info({
           sessionId,
@@ -215,6 +248,8 @@ export class SessionManager {
           alternatePnJid: jidInfo.alternatePnJid,
           canonicalReplyJid: jidInfo.canonicalReplyJid,
           realPhone: jidInfo.realPhone,
+          messageType,
+          hasAudioPayload: !!audioPayload,
           textContent,
         }, 'Incoming WhatsApp message received');
 
@@ -230,6 +265,7 @@ export class SessionManager {
           push_name: pushName,
           message_type: messageType,
           content: textContent,
+          audio: audioPayload,
           timestamp: msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now(),
           raw: {
             key: msg.key,

@@ -221,6 +221,18 @@ RULES FOR AFTER-HOURS / OUT-OF-HOURS MESSAGES:
   4. If the customer asks for the menu or prices while closed, you SHOULD still show the menu or answer FAQs so they can plan their order ahead of time.
 PROMPT;
 
+        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
+        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
+        $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
+
+        if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath)) {
+            try {
+                $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
+            } catch (\Throwable $e) {
+                Log::warn('Failed to read voice file contents for AI runtime: ' . $e->getMessage());
+            }
+        }
+
         $context = [
             'business_id' => $businessId,
             'business_name' => (string) $business->name,
@@ -228,6 +240,8 @@ PROMPT;
             'conversation_id' => (string) $conversation->id,
             'customer_id' => (string) ($customer?->id ?? ''),
             'customer_name' => (string) ($customer?->name ?? ''),
+            'audio_base64' => $audioBase64,
+            'audio_mime_type' => $audioMimeType,
         ];
 
         $startTime = microtime(true);

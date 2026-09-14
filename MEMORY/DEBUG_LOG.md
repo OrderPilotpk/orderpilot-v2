@@ -439,3 +439,13 @@
   4. Added interactive audio alert toggle card in `SettingsPage.tsx` inside **Settings > Business Profile** tab with live voice preview buttons (`[🔊 Test "New Order" Sound]` and `[📢 Test "Attention" Sound]`).
   5. Verified 100% Vitest test suite (78/78 tests passing) and 100% TypeScript compilation (`npx tsc --noEmit` 0 errors).
 - **Anti-Pattern / Rule Learned**: Store sound alert preferences in persistent storage (`localStorage`) and provide Web Speech Synthesis fallback so audio alerts work out-of-the-box even without external audio files.
+
+### [2026-09-14] Entry ID: FEAT-023 | Component: @w-baileys / @w-backend / @w-ai
+- **Symptom / Verbatim Error**: N/A (Feature Request: Customer WhatsApp Voice Note / Voice Message Order Processing).
+- **Root Cause**: Gateway and backend only extracted text messages, ignoring incoming audio voice notes.
+- **Resolution [SUCCESS]**:
+  1. Updated `sessionManager.ts` in Node Baileys Gateway to download `audioMessage` Opus buffers using `downloadMediaMessage` and dispatch base64 audio in `message.received` webhooks.
+  2. Updated `GatewayEventProcessor.php` to save incoming audio files to `storage/app/public/voice_notes/` and record audio metadata (`audio_base64`, `voice_file_path`).
+  3. Updated `NativeChatbotEngine.php` and `AgentRuntime.php` to format native Gemini `inlineData` audio parts (`mimeType: 'audio/ogg'`). Gemini natively processes spoken Roman Urdu, Urdu, and English voice notes and executes waiter tools (`Browse_Catalog`, `Get_Cart`, `Create_Order`).
+  4. Created `VoiceNoteOrderTest.php` testing webhook ingestion and multimodal audio payload formatting. Verified 100% backend test suite passing (91/91 tests, 397 assertions) and 100% frontend test suite passing (78/78 tests).
+- **Anti-Pattern / Rule Learned**: When receiving multimodal WhatsApp media (voice notes/images), convert audio buffers into clean MIME inlineData parts for Gemini AI so the bot can directly hear customer voice notes without third-party transcription bottlenecks.

@@ -187,7 +187,8 @@ class ProcessConversationMessage implements ShouldQueue
             // Suppress duplicate flyer images if flyer was already sent in this conversation
             // and customer is not explicitly requesting the menu flyer (e.g. "menu share krdo", "menu dikhao")
             if (!empty($flyerImages)) {
-                $isExplicitMenuRequest = (bool) preg_match('/(menu|flyer|card|catalog|catalogue|rate list|price list|bhejo|share)/i', (string) $message->content);
+                $isAudioMessage = $message->message_type === 'audio' || str_starts_with((string) $message->content, '🎤');
+                $isExplicitMenuRequest = $isAudioMessage || (bool) preg_match('/(menu|flyer|card|catalog|catalogue|rate list|price list|bhejo|share)/i', (string) $message->content);
                 $alreadySentFlyer = Message::where('conversation_id', $conversation->id)
                     ->where('direction', 'outbound')
                     ->where('message_type', 'image')
