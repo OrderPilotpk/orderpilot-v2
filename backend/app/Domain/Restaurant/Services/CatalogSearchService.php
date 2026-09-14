@@ -24,9 +24,11 @@ class CatalogSearchService
             $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
             $itemsQuery->where(function ($q) use ($query, $words) {
                 $q->where('name', 'like', "%{$query}%")
-                  ->orWhere('description', 'like', "%{$query}%");
+                  ->orWhere('description', 'like', "%{$query}%")
+                  ->orWhere('aliases', 'like', "%{$query}%");
                 foreach ($words as $w) {
-                    $q->orWhere('name', 'like', "%{$w}%");
+                    $q->orWhere('name', 'like', "%{$w}%")
+                      ->orWhere('aliases', 'like', "%{$w}%");
                 }
             });
         }
@@ -45,6 +47,12 @@ class CatalogSearchService
                 'price' => (float) $item->price,
                 'category' => $item->category?->name ?? 'General',
                 'is_available' => (bool) $item->is_available,
+                'aliases' => $item->aliases ?? [],
+                'ingredients' => $item->ingredients ?? [],
+                'spice_level' => $item->spice_level ?? null,
+                'dietary_type' => $item->dietary_type ?? null,
+                'serving_size' => $item->serving_size ?? null,
+                'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
                 'variants' => $item->variants->map(fn ($v) => [
                     'id' => (string) $v->id,
                     'name' => (string) $v->name,
@@ -89,6 +97,10 @@ class CatalogSearchService
                     'price' => (float) $item->price,
                     'description' => (string) ($item->description ?? ''),
                     'is_available' => (bool) $item->is_available,
+                    'spice_level' => $item->spice_level ?? null,
+                    'dietary_type' => $item->dietary_type ?? null,
+                    'serving_size' => $item->serving_size ?? null,
+                    'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
                 ])->values()->all(),
             ];
         }

@@ -11,6 +11,26 @@ let menuItemsStore: MenuItem[] = [];
 let categoriesStore: MenuCategory[] = [];
 
 function formatMenuItem(i: any): MenuItem {
+  const rawVariants = i.variants || i.aiDetails?.variants || [];
+  const rawAddOns = i.add_ons || i.addOns || i.aiDetails?.addOns || [];
+
+  const parsedVariants = rawVariants.map((v: any) => ({
+    id: String(v.id || `var_${Math.random()}`),
+    name: v.name || '',
+    price: Number(v.price_override ?? v.price ?? i.price ?? 0),
+  }));
+
+  const parsedAddOns = rawAddOns.map((a: any) => ({
+    id: String(a.id || `add_${Math.random()}`),
+    name: a.name || '',
+    price: Number(a.price ?? 0),
+  }));
+
+  // Server image_url is authoritative: null or empty string means no image
+  const resolvedImageUrl = i.image_url !== undefined
+    ? (i.image_url && String(i.image_url).trim() ? String(i.image_url).trim() : undefined)
+    : (i.imageUrl && String(i.imageUrl).trim() ? String(i.imageUrl).trim() : undefined);
+
   return {
     id: i.id,
     name: i.name,
@@ -18,25 +38,23 @@ function formatMenuItem(i: any): MenuItem {
     categoryName: i.category?.name || i.categoryName || 'General',
     price: Number(i.price),
     description: i.description || '',
-    imageUrl: i.image_url || i.imageUrl,
+    imageUrl: resolvedImageUrl,
     isAvailable: Boolean(i.is_available ?? i.isAvailable ?? true),
-    aiDetails: i.aiDetails || {
-      aliases: i.metadata?.aliases || [i.name],
-      ingredients: i.metadata?.ingredients || [],
-      spiceLevel: i.metadata?.spice_level || 'none',
-      dietaryType: i.metadata?.dietary_type || 'halal',
-      servingSize: i.metadata?.serving_size || '1 person',
-      prepTimeMinutes: i.prep_time_minutes || 15,
-      variants: (i.variants || []).map((v: any) => ({
-        id: v.id,
-        name: v.name,
-        price: Number(v.price_override ?? v.price ?? i.price),
-      })),
-      addOns: (i.add_ons || i.addOns || []).map((a: any) => ({
-        id: a.id,
-        name: a.name,
-        price: Number(a.price),
-      })),
+    aliases: i.aliases || i.aiDetails?.aliases || [],
+    ingredients: i.ingredients || i.aiDetails?.ingredients || [],
+    spice_level: i.spice_level !== undefined ? i.spice_level : (i.aiDetails?.spiceLevel || null),
+    dietary_type: i.dietary_type !== undefined ? i.dietary_type : (i.aiDetails?.dietaryType || null),
+    serving_size: i.serving_size !== undefined ? i.serving_size : (i.aiDetails?.servingSize || null),
+    prep_time_minutes: i.prep_time_minutes !== undefined ? (i.prep_time_minutes !== null ? Number(i.prep_time_minutes) : null) : (i.aiDetails?.prepTimeMinutes ?? null),
+    aiDetails: {
+      aliases: i.aliases || i.aiDetails?.aliases || [],
+      ingredients: i.ingredients || i.aiDetails?.ingredients || [],
+      spiceLevel: i.spice_level || i.aiDetails?.spiceLevel || 'mild',
+      dietaryType: i.dietary_type || i.aiDetails?.dietaryType || 'halal',
+      servingSize: i.serving_size !== undefined && i.serving_size !== null ? i.serving_size : (i.aiDetails?.servingSize || ''),
+      prepTimeMinutes: i.prep_time_minutes !== undefined && i.prep_time_minutes !== null && i.prep_time_minutes !== '' ? Number(i.prep_time_minutes) : (i.aiDetails?.prepTimeMinutes ?? 15),
+      variants: parsedVariants,
+      addOns: parsedAddOns,
     },
   };
 }
@@ -211,10 +229,26 @@ export const catalogApi = {
           name: item.name,
           description: item.description,
           price: item.price,
-          image_url: item.imageUrl,
+          image_url: item.imageUrl && item.imageUrl.trim() ? item.imageUrl.trim() : null,
           is_available: item.isAvailable,
-          variants: item.aiDetails?.variants?.map((v) => ({ name: v.name, price_override: v.price })),
-          add_ons: item.aiDetails?.addOns?.map((a) => ({ name: a.name, price: a.price, is_available: true })),
+          aliases: item.aiDetails?.aliases || item.aliases || [],
+          ingredients: item.aiDetails?.ingredients || item.ingredients || [],
+          spice_level: item.aiDetails?.spiceLevel || item.spice_level || null,
+          dietary_type: item.aiDetails?.dietaryType || item.dietary_type || null,
+          serving_size: item.aiDetails?.servingSize || item.serving_size || null,
+          prep_time_minutes: item.aiDetails?.prepTimeMinutes !== undefined && item.aiDetails?.prepTimeMinutes !== null
+            ? Number(item.aiDetails.prepTimeMinutes)
+            : (item.prep_time_minutes !== undefined && item.prep_time_minutes !== null ? Number(item.prep_time_minutes) : null),
+          variants: (item.aiDetails?.variants || []).map((v, idx) => ({
+            name: v.name,
+            price_override: v.price,
+            sort_order: idx,
+          })),
+          add_ons: (item.aiDetails?.addOns || []).map((a) => ({
+            name: a.name,
+            price: a.price,
+            is_available: true,
+          })),
         }),
       });
       const created = formatMenuItem(res.data);
@@ -237,9 +271,53 @@ export const catalogApi = {
       if (updates.name !== undefined) payload.name = updates.name;
       if (updates.description !== undefined) payload.description = updates.description;
       if (updates.price !== undefined) payload.price = updates.price;
-      if (updates.imageUrl !== undefined) payload.image_url = updates.imageUrl;
+      if (updates.imageUrl !== undefined) {
+        payload.image_url = updates.imageUrl && updates.imageUrl.trim() ? updates.imageUrl.trim() : null;
+      }
       if (updates.isAvailable !== undefined) payload.is_available = updates.isAvailable;
       if (updates.categoryId !== undefined && updates.categoryId !== 'cat_all') payload.category_id = updates.categoryId;
+
+      // Authoritative synchronization of AI details
+      if (updates.aiDetails !== undefined) {
+        if (updates.aiDetails.aliases !== undefined) payload.aliases = updates.aiDetails.aliases;
+        if (updates.aiDetails.ingredients !== undefined) payload.ingredients = updates.aiDetails.ingredients;
+        if (updates.aiDetails.spiceLevel !== undefined) payload.spice_level = updates.aiDetails.spiceLevel;
+        if (updates.aiDetails.dietaryType !== undefined) payload.dietary_type = updates.aiDetails.dietaryType;
+        if (updates.aiDetails.servingSize !== undefined) payload.serving_size = updates.aiDetails.servingSize || null;
+        if (updates.aiDetails.prepTimeMinutes !== undefined) {
+          payload.prep_time_minutes = updates.aiDetails.prepTimeMinutes !== null
+            ? Number(updates.aiDetails.prepTimeMinutes)
+            : null;
+        }
+      }
+      if (updates.aliases !== undefined) payload.aliases = updates.aliases;
+      if (updates.ingredients !== undefined) payload.ingredients = updates.ingredients;
+      if (updates.spice_level !== undefined) payload.spice_level = updates.spice_level;
+      if (updates.dietary_type !== undefined) payload.dietary_type = updates.dietary_type;
+      if (updates.serving_size !== undefined) payload.serving_size = updates.serving_size;
+      if (updates.prep_time_minutes !== undefined) {
+        payload.prep_time_minutes = updates.prep_time_minutes !== null ? Number(updates.prep_time_minutes) : null;
+      }
+
+      // Authoritative synchronization of variants
+      if (updates.aiDetails?.variants !== undefined) {
+        payload.variants = updates.aiDetails.variants.map((v, idx) => ({
+          id: v.id && !v.id.startsWith('var_') ? v.id : undefined,
+          name: v.name,
+          price_override: v.price,
+          sort_order: idx,
+        }));
+      }
+
+      // Authoritative synchronization of add-ons
+      if (updates.aiDetails?.addOns !== undefined) {
+        payload.add_ons = updates.aiDetails.addOns.map((a) => ({
+          id: a.id && !a.id.startsWith('add_') ? a.id : undefined,
+          name: a.name,
+          price: a.price,
+          is_available: true,
+        }));
+      }
 
       const res = await apiClient<ApiResponse<any>>(`/restaurant/menu/${id}`, {
         method: 'PATCH',

@@ -34,6 +34,17 @@ class AddToCartTool implements AiToolInterface
                     'type' => 'INTEGER',
                     'description' => 'Quantity of the item to add (minimum 1). Defaults to 1.',
                 ],
+                'variant_id' => [
+                    'type' => 'STRING',
+                    'description' => 'Optional variant ID (UUID) or variant name from Search_Catalog for items with size/variant options (e.g. "Small", "Large", "Single", "Double").',
+                ],
+                'add_on_ids' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'STRING',
+                    ],
+                    'description' => 'Optional list of add-on IDs (UUIDs) or add-on names from Search_Catalog for extra add-ons/toppings (e.g. extra cheese, raita, sauce).',
+                ],
                 'special_instructions' => [
                     'type' => 'STRING',
                     'description' => 'Optional customer notes or special preparation instructions.',
@@ -60,10 +71,11 @@ class AddToCartTool implements AiToolInterface
         $quantity = max((int) ($args['quantity'] ?? 1), 1);
         $instructions = isset($args['special_instructions']) ? trim((string) $args['special_instructions']) : null;
 
-        // Resolve MenuItem authoritatively
-        $menuItem = MenuItem::where('business_id', $businessId)->find($rawItemId);
+        // Resolve MenuItem authoritatively with variants and addOns
+        $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
         if (!$menuItem) {
             $menuItem = MenuItem::where('business_id', $businessId)
+                ->with(['variants', 'addOns'])
                 ->where(function ($q) use ($rawItemId) {
                     $q->where('name', 'like', "%{$rawItemId}%")
                       ->orWhere('description', 'like', "%{$rawItemId}%");
@@ -72,6 +84,19 @@ class AddToCartTool implements AiToolInterface
         }
 
         if (!$menuItem) {
+            $dealExists = \App\Models\MenuDeal::where('business_id', $businessId)
+                ->where(function ($q) use ($rawItemId) {
+                    $q->where('id', $rawItemId)
+                      ->orWhere('name', 'like', "%{$rawItemId}%");
+                })
+                ->first();
+
+            if ($dealExists) {
+                return [
+                    'error' => "'{$dealExists->name}' is a combo deal, not an individual menu item. Please use the Add_Deal_To_Cart tool with deal_id to add deals to the cart.",
+                ];
+            }
+
             return [
                 'error' => "Menu item '{$rawItemId}' does not exist on the menu. Please verify with Search_Catalog first.",
             ];
@@ -83,11 +108,93 @@ class AddToCartTool implements AiToolInterface
             ];
         }
 
+        // 1. Resolve Variant & Enforce Selection Requirement
+        $availableVariants = $menuItem->variants ?? collect();
+        $rawVariantId = !empty($args['variant_id']) ? trim((string) $args['variant_id']) : null;
+        $resolvedVariantId = null;
+        $resolvedVariantName = null;
+
+        // If item has more than one variant and no variant was specified, require clarification
+        if ($availableVariants->count() > 1 && empty($rawVariantId)) {
+            $variantOptions = $availableVariants->map(function ($v) use ($menuItem) {
+                $price = $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price;
+                return [
+                    'variant_id' => (string) $v->id,
+                    'name' => $v->name,
+                    'price' => $price,
+                ];
+            })->values()->all();
+
+            $variantNames = $availableVariants->pluck('name')->implode(', ');
+
+            return [
+                'clarification_required' => true,
+                'error' => 'VARIANT_SELECTION_REQUIRED',
+                'message' => "'{$menuItem->name}' has multiple sizes/variants ({$variantNames}). Please ask customer which variant they prefer before adding to cart.",
+                'menu_item_id' => (string) $menuItem->id,
+                'item_name' => (string) $menuItem->name,
+                'available_variants' => $variantOptions,
+            ];
+        }
+
+        if (!empty($rawVariantId)) {
+            $matchedVariant = $menuItem->variants->firstWhere('id', $rawVariantId)
+                ?? $menuItem->variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($rawVariantId));
+
+            if (!$matchedVariant) {
+                $availableVariantsList = $menuItem->variants->isEmpty()
+                    ? 'None'
+                    : $menuItem->variants->pluck('name')->implode(', ');
+                return [
+                    'error' => "Requested variant '{$rawVariantId}' is not valid for '{$menuItem->name}'. Available options: {$availableVariantsList}.",
+                ];
+            }
+
+            $resolvedVariantId = (string) $matchedVariant->id;
+            $resolvedVariantName = $matchedVariant->name;
+        }
+
+        // 2. Resolve Add-ons
+        $rawAddOnIds = !empty($args['add_on_ids']) && is_array($args['add_on_ids']) ? $args['add_on_ids'] : [];
+        $resolvedAddOnIds = [];
+        $resolvedAddOnNames = [];
+
+        if (!empty($rawAddOnIds)) {
+            foreach ($rawAddOnIds as $rawAddOnId) {
+                $rawAddOnId = trim((string) $rawAddOnId);
+                if (empty($rawAddOnId)) continue;
+
+                $matchedAddOn = $menuItem->addOns->firstWhere('id', $rawAddOnId)
+                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($rawAddOnId));
+
+                if (!$matchedAddOn) {
+                    $availableAddOns = $menuItem->addOns->isEmpty()
+                        ? 'None'
+                        : $menuItem->addOns->pluck('name')->implode(', ');
+                    return [
+                        'error' => "Requested add-on '{$rawAddOnId}' is not valid for '{$menuItem->name}'. Available add-ons: {$availableAddOns}.",
+                    ];
+                }
+
+                if (!$matchedAddOn->is_available) {
+                    return [
+                        'error' => "Add-on '{$matchedAddOn->name}' is currently unavailable.",
+                    ];
+                }
+
+                $resolvedAddOnIds[] = (string) $matchedAddOn->id;
+                $resolvedAddOnNames[] = $matchedAddOn->name;
+            }
+        }
+
         try {
             $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
-            $cart = $this->cartService->addItem($cart, (string) $menuItem->id, $quantity, null, [], $instructions);
+            $cart = $this->cartService->addItem($cart, (string) $menuItem->id, $quantity, $resolvedVariantId, $resolvedAddOnIds, $instructions);
             $formatted = $this->cartService->formatForAi($cart);
-            $newCartItem = $cart->items->firstWhere('menu_item_id', $menuItem->id);
+
+            $newCartItem = $cart->items->first(function ($ci) use ($menuItem, $resolvedVariantId) {
+                return $ci->menu_item_id === $menuItem->id && $ci->variant_id === $resolvedVariantId;
+            });
 
             return array_merge([
                 'success' => true,
@@ -95,8 +202,10 @@ class AddToCartTool implements AiToolInterface
                     'cart_item_id' => (string) ($newCartItem?->id ?? ''),
                     'menu_item_id' => (string) $menuItem->id,
                     'name' => (string) $menuItem->name,
+                    'variant' => $resolvedVariantName,
+                    'add_ons' => $resolvedAddOnNames,
                     'quantity' => $quantity,
-                    'unit_price' => (float) $menuItem->price,
+                    'unit_price' => (float) ($newCartItem?->unit_price ?? $menuItem->price),
                 ],
             ], $formatted);
         } catch (\Throwable $e) {

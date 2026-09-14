@@ -111,18 +111,43 @@ class RestaurantMenuController extends Controller
             'name' => 'required|string|max:255',
             'description' => 'nullable|string',
             'price' => 'required|numeric|min:0',
-            'image_url' => 'nullable|url',
+            'image_url' => 'nullable|string',
             'is_available' => 'nullable|boolean',
             'sort_order' => 'nullable|integer',
             'variants' => 'nullable|array',
+            'variants.*.id' => 'nullable|string',
             'variants.*.name' => 'required_with:variants|string',
             'variants.*.price_override' => 'nullable|numeric|min:0',
             'variants.*.sort_order' => 'nullable|integer',
             'add_ons' => 'nullable|array',
+            'add_ons.*.id' => 'nullable|string',
             'add_ons.*.name' => 'required_with:add_ons|string',
             'add_ons.*.price' => 'nullable|numeric|min:0',
             'add_ons.*.is_available' => 'nullable|boolean',
+            'aliases' => 'nullable|array',
+            'aliases.*' => 'string|max:255',
+            'ingredients' => 'nullable|array',
+            'ingredients.*' => 'string|max:255',
+            'spice_level' => 'nullable|string|max:50',
+            'dietary_type' => 'nullable|string|max:50',
+            'serving_size' => 'nullable|string|max:100',
+            'prep_time_minutes' => 'nullable|integer|min:0',
+            'aiDetails' => 'nullable|array',
         ]);
+
+        if ($request->has('image_url')) {
+            $validated['image_url'] = !empty(trim((string)$request->input('image_url'))) ? trim((string)$request->input('image_url')) : null;
+        }
+
+        if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
+            $ai = $request->input('aiDetails');
+            if (!array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) $validated['aliases'] = $ai['aliases'];
+            if (!array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) $validated['ingredients'] = $ai['ingredients'];
+            if (!array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) $validated['spice_level'] = $ai['spiceLevel'];
+            if (!array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) $validated['dietary_type'] = $ai['dietaryType'];
+            if (!array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) $validated['serving_size'] = $ai['servingSize'];
+            if (!array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
+        }
 
         $item = $this->menuService->createMenuItem($validated);
 
@@ -138,10 +163,43 @@ class RestaurantMenuController extends Controller
             'name' => 'sometimes|string|max:255',
             'description' => 'nullable|string',
             'price' => 'sometimes|numeric|min:0',
-            'image_url' => 'nullable|url',
+            'image_url' => 'nullable|string',
             'is_available' => 'sometimes|boolean',
             'sort_order' => 'sometimes|integer',
+            'variants' => 'nullable|array',
+            'variants.*.id' => 'nullable|string',
+            'variants.*.name' => 'required_with:variants|string',
+            'variants.*.price_override' => 'nullable|numeric|min:0',
+            'variants.*.sort_order' => 'nullable|integer',
+            'add_ons' => 'nullable|array',
+            'add_ons.*.id' => 'nullable|string',
+            'add_ons.*.name' => 'required_with:add_ons|string',
+            'add_ons.*.price' => 'nullable|numeric|min:0',
+            'add_ons.*.is_available' => 'nullable|boolean',
+            'aliases' => 'nullable|array',
+            'aliases.*' => 'string|max:255',
+            'ingredients' => 'nullable|array',
+            'ingredients.*' => 'string|max:255',
+            'spice_level' => 'nullable|string|max:50',
+            'dietary_type' => 'nullable|string|max:50',
+            'serving_size' => 'nullable|string|max:100',
+            'prep_time_minutes' => 'nullable|integer|min:0',
+            'aiDetails' => 'nullable|array',
         ]);
+
+        if ($request->has('image_url')) {
+            $validated['image_url'] = !empty(trim((string)$request->input('image_url'))) ? trim((string)$request->input('image_url')) : null;
+        }
+
+        if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
+            $ai = $request->input('aiDetails');
+            if (!array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) $validated['aliases'] = $ai['aliases'];
+            if (!array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) $validated['ingredients'] = $ai['ingredients'];
+            if (!array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) $validated['spice_level'] = $ai['spiceLevel'];
+            if (!array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) $validated['dietary_type'] = $ai['dietaryType'];
+            if (!array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) $validated['serving_size'] = $ai['servingSize'];
+            if (!array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
+        }
 
         $updated = $this->menuService->updateMenuItem($item, $validated);
 

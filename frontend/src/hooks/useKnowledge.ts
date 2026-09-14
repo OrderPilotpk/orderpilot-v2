@@ -17,6 +17,14 @@ export function useKnowledge() {
     },
   });
 
+  const updateFAQMutation = useMutation({
+    mutationFn: ({ id, faq }: { id: string; faq: Partial<Omit<FAQItem, 'id' | 'aiUsageCount'>> }) =>
+      knowledgeApi.updateFAQ(id, faq),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['knowledge-faqs'] });
+    },
+  });
+
   const deleteFAQMutation = useMutation({
     mutationFn: (id: string) => knowledgeApi.deleteFAQ(id),
     onSuccess: () => {
@@ -28,6 +36,8 @@ export function useKnowledge() {
     faqs: faqsQuery.data ?? [],
     isLoading: faqsQuery.isLoading,
     createFAQ: createFAQMutation.mutateAsync,
+    updateFAQ: (id: string, faq: Partial<Omit<FAQItem, 'id' | 'aiUsageCount'>>) =>
+      updateFAQMutation.mutateAsync({ id, faq }),
     deleteFAQ: deleteFAQMutation.mutateAsync,
   };
 }

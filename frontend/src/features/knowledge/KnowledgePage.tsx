@@ -30,11 +30,11 @@ import {
 
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { workspaceApi } from '../../api/workspace.api';
-import { DeliveryZone } from '../../types';
+import { DeliveryZone, FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
 
 export function KnowledgePage() {
-  const { faqs, createFAQ, deleteFAQ } = useKnowledge();
+  const { faqs, createFAQ, updateFAQ, deleteFAQ } = useKnowledge();
   const { currentWorkspace, setWorkspace } = useWorkspaceStore();
 
   // Load live workspace from backend
@@ -71,9 +71,11 @@ export function KnowledgePage() {
 
   // FAQ Modal
   const [faqModalOpen, setFaqModalOpen] = useState(false);
+  const [editingFaqId, setEditingFaqId] = useState<string | null>(null);
   const [newQuestion, setNewQuestion] = useState('');
   const [newAnswer, setNewAnswer] = useState('');
   const [newCategory, setNewCategory] = useState('Delivery');
+  const [newIsActive, setNewIsActive] = useState(true);
 
   // Website sync state
   const defaultUrl = `https://${currentWorkspace.slug || 'business'}.pk`;
@@ -208,15 +210,45 @@ export function KnowledgePage() {
     }
   };
 
-  const handleCreateFAQ = async (e: React.FormEvent) => {
+  const handleOpenAddFAQ = () => {
+    setEditingFaqId(null);
+    setNewQuestion('');
+    setNewAnswer('');
+    setNewCategory('Delivery');
+    setNewIsActive(true);
+    setFaqModalOpen(true);
+  };
+
+  const handleOpenEditFAQ = (faq: FAQItem) => {
+    setEditingFaqId(faq.id);
+    setNewQuestion(faq.question);
+    setNewAnswer(faq.answer);
+    setNewCategory(faq.category || 'Delivery');
+    setNewIsActive(faq.isActive ?? true);
+    setFaqModalOpen(true);
+  };
+
+  const handleSaveFAQ = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newQuestion.trim() || !newAnswer.trim()) return;
-    await createFAQ({
-      category: newCategory,
-      question: newQuestion,
-      answer: newAnswer,
-      isActive: true,
-    });
+
+    if (editingFaqId) {
+      await updateFAQ(editingFaqId, {
+        category: newCategory,
+        question: newQuestion,
+        answer: newAnswer,
+        isActive: newIsActive,
+      });
+    } else {
+      await createFAQ({
+        category: newCategory,
+        question: newQuestion,
+        answer: newAnswer,
+        isActive: newIsActive,
+      });
+    }
+
+    setEditingFaqId(null);
     setNewQuestion('');
     setNewAnswer('');
     setFaqModalOpen(false);
@@ -472,7 +504,7 @@ export function KnowledgePage() {
             <HelpCircle className="w-5 h-5 text-brand-primary" />
             <CardTitle>FAQs ({faqs.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={() => setFaqModalOpen(true)} className="gap-1.5 font-bold text-xs">
+          <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-bold text-xs">
             <Plus className="w-3.5 h-3.5" />
             <span>Add FAQ</span>
           </Button>
@@ -496,9 +528,22 @@ export function KnowledgePage() {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <span className="text-[11px] font-semibold text-status-success-text px-2 py-0.5 rounded-full bg-status-success-bg">
-                  Active
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                    faq.isActive
+                      ? 'text-status-success-text bg-status-success-bg'
+                      : 'text-brand-muted bg-brand-bg border border-brand-border'
+                  }`}
+                >
+                  {faq.isActive ? 'Active' : 'Inactive'}
                 </span>
+                <button
+                  onClick={() => handleOpenEditFAQ(faq)}
+                  className="p-1.5 text-brand-muted hover:text-brand-primary transition-colors"
+                  title="Edit FAQ"
+                >
+                  <Edit2 className="w-4 h-4" />
+                </button>
                 <button
                   onClick={() => deleteFAQ(faq.id)}
                   className="p-1.5 text-brand-muted hover:text-status-danger transition-colors"
@@ -796,14 +841,14 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Add Custom FAQ Modal */}
+      {/* Add / Edit Custom FAQ Modal */}
       <Dialog open={faqModalOpen} onOpenChange={setFaqModalOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add FAQ</DialogTitle>
+            <DialogTitle>{editingFaqId ? 'Edit FAQ' : 'Add FAQ'}</DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleCreateFAQ} className="space-y-4">
+          <form onSubmit={handleSaveFAQ} className="space-y-4">
             <div className="space-y-1">
               <label className="text-xs font-semibold uppercase text-brand-slate">
                 Topic Category
@@ -817,6 +862,7 @@ export function KnowledgePage() {
                 <option value="Timing">Opening & Closing Timing</option>
                 <option value="Payment">Payment Methods (COD/JazzCash)</option>
                 <option value="Food & Taste">Food Ingredients & Taste</option>
+                <option value="General">General</option>
               </select>
             </div>
 
@@ -846,12 +892,25 @@ export function KnowledgePage() {
               />
             </div>
 
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="checkbox"
+                id="faq-is-active"
+                checked={newIsActive}
+                onChange={(e) => setNewIsActive(e.target.checked)}
+                className="rounded border-brand-border text-brand-primary focus:ring-brand-primary cursor-pointer"
+              />
+              <label htmlFor="faq-is-active" className="text-xs text-brand-slate select-none cursor-pointer">
+                Active (OrderPilot AI will reference this FAQ)
+              </label>
+            </div>
+
             <div className="pt-2 flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setFaqModalOpen(false)}>
                 Cancel
               </Button>
               <Button type="submit" className="font-bold">
-                Save FAQ
+                {editingFaqId ? 'Update FAQ' : 'Save FAQ'}
               </Button>
             </div>
           </form>

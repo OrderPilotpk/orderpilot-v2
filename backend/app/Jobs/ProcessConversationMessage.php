@@ -66,7 +66,56 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            // 4. Call Chatbot Engine (n8n + Gemini)
+            // 4. Deterministic /reset interceptor
+            $trimmedContent = trim((string) $message->content);
+            if (strcasecmp($trimmedContent, '/reset') === 0 || $trimmedContent === '/reset') {
+                app(\App\Domain\Restaurant\Services\RestaurantCartService::class)->resetCart($conversation->business_id, $conversation->id);
+                $conversation->update([
+                    'ai_status' => 'idle',
+                    'last_message_preview' => 'Aap ka cart aur order reset kar diya gaya hai.',
+                    'last_message_at' => now(),
+                ]);
+
+                $replyText = "Aap ka cart aur order reset kar diya gaya hai. ✅ Naya order place karne ke liye items batayein!";
+                $clientMessageId = (string) Str::uuid();
+                $aiMessage = Message::create([
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => $clientMessageId,
+                    'direction' => 'outbound',
+                    'sender_type' => 'ai',
+                    'content' => $replyText,
+                    'status' => 'queued',
+                    'metadata' => [
+                        'intent' => 'reset_cart',
+                        'is_deterministic' => true,
+                    ],
+                ]);
+
+                event(new MessageCreated($aiMessage));
+                event(new ConversationUpdated($conversation));
+
+                $target = $conversation->canonical_reply_jid
+                    ?: $conversation->remote_jid
+                    ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+                    ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+
+                if ($target) {
+                    SendWhatsAppMessage::dispatch(
+                        $conversation->business_id,
+                        (string)$target,
+                        $replyText,
+                        [
+                            'client_message_id' => $clientMessageId,
+                            'to_jid' => (string)$target,
+                        ]
+                    );
+                }
+
+                return;
+            }
+
+            // 5. Call Chatbot Engine (Native Gemini)
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
@@ -104,10 +153,10 @@ class ProcessConversationMessage implements ShouldQueue
                 event(new MessageCreated($systemAlertMsg));
                 event(new ConversationUpdated($conversation));
 
-                // Dispatch informative fallback notification to WhatsApp so customer & store owner know what happened
+                // Dispatch honest, neutral fallback notification to WhatsApp (No false staff takeover claims)
                 $fallbackReply = $isQuotaError
-                    ? "⚠️ Maazrat, AI system ki daily API quota/limit temporary full ho gayi hai. Aapka message receive ho gaya hai aur hamara staff jald aapse rabta karega! 🙏"
-                    : "Maazrat, thora technical issue aaya hai. Hamara staff member abhi aapse rabta karega. Please thora wait kijiye. 🙏";
+                    ? "⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏"
+                    : "Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏";
 
                 $fallbackClientMsgId = (string) Str::uuid();
                 $fallbackMessage = Message::create([

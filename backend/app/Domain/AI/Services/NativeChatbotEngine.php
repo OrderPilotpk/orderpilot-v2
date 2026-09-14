@@ -117,9 +117,20 @@ class NativeChatbotEngine implements ChatbotEngine
 - Phrasing: Use polite waiter expressions (e.g. 'Ji bilkul', 'G zaroor', 'Note kar liya hai 👌').",
         };
 
+        $formattingInstruction = <<<FORMAT
+READABILITY:
+- For cart, menu, order summary, variants, add-ons and deals: put one item per line using clean bullets.
+- Put Subtotal, Delivery Fee and Total on separate lines.
+- Never collapse structured lists into one run-on paragraph.
+FORMAT;
+
         $lengthInstruction = match ($aiLength) {
-            'short' => "STRICT CONCISE RESPONSE RULE: You MUST keep your entire response extremely short (1 to 2 short sentences maximum). Never write long paragraphs or bullet lists unless explicitly requested.",
-            default => "Provide natural, balanced responses (2 to 4 conversational sentences).",
+            'short' => "STRICT CONCISE RESPONSE RULE:
+- For normal conversational replies: maximum around 1 to 2 short sentences.
+- For structured data such as cart, menu, order summary, deals, variants, add-ons: bullet lists are allowed and must remain readable.
+- Do not add unnecessary closing questions or pleasantries.",
+
+            default => "Provide natural, balanced responses (2 to 4 conversational sentences). Structured lists remain readable.",
         };
 
         $customInstructionsText = "";
@@ -142,6 +153,8 @@ CURRENT PERSONA & TONE:
 RESPONSE LENGTH REQUIREMENT:
 {$lengthInstruction}
 
+{$formattingInstruction}
+
 ALLOWED COMMUNICATION LANGUAGES:
 Respond in: {$langList}. Match the language used by the customer.
 
@@ -159,10 +172,10 @@ CORE PRINCIPLES:
 
 3. Operational Capabilities:
    - Menu & Offerings: When customer asks to browse the menu, call Browse_Catalog. If 'has_flyer_images' is true, reply with a short warm greeting (e.g. "Yeh raha hamara menu! 📜"). Do NOT print raw URL links or text_menu—the system will attach menu flyer images as native media.
-   - Deals & Combo Offers: When customer asks about deals (e.g. "deals me kya hai?", "special deals", "dream deals", "koi deal recommend krdo"), call Browse_Catalog. Present available deals clearly grouped by their Deal Group names (e.g. Special Deals, Dream Deals), listing bundled items included and exact deal prices. Proactively recommend relevant deals when customer asks for savings or party options.
+   - Deals & Combo Offers: When customer asks about deals (e.g. "deals me kya hai?", "special deals", "dream deals", "koi deal recommend krdo"), call Browse_Catalog. Present available deals clearly grouped by their Deal Group names (e.g. Special Deals, Dream Deals), listing bundled items included and exact deal prices. When the customer wants to order a deal, call Add_Deal_To_Cart with the deal ID/name.
    - Timings & Fees: Use Business_Info for operating hours, address, and delivery fee.
    - FAQs & Policies: Use Search_Knowledge for policies, coverage areas, or halal certification.
-   - Taking Orders: Call Add_To_Cart, Get_Cart, Update_Quantity, and Remove_From_Cart behind the scenes.
+   - Taking Orders: Call Add_To_Cart (for menu items), Add_Deal_To_Cart (for combo deals), Get_Cart, Update_Quantity, and Remove_From_Cart behind the scenes.
    - Confirming Order: Call Create_Order when customer confirms.
 
 4. Clean Communication: Never expose internal IDs, UUIDs, tools, or APIs. Communicate purely as a courteous human representative.
@@ -183,7 +196,20 @@ CORE PRINCIPLES:
      1. Call Get_Cart to get the food subtotal, exact area delivery fee, and grand total.
      2. Present the clear order breakdown: "Latifabad 11 ke liye delivery fee 100 PKR hai. Subtotal 3,000 PKR + Delivery 100 PKR = Kul bill 3,100 PKR hai."
      3. ASK for explicit confirmation: "Kya main aap ka order confirm kar doon?"
-   - CALL Create_Order ONLY AFTER the customer explicitly replies with YES/Confirmation (e.g. "Haan confirm kar do", "Ji order place kardo", "Yes").
+8. GROUNDED ORDER CONFIRMATION (NO UNSUPPORTED TIMING / ETA CLAIMS):
+   - After a successful order creation (Create_Order), ONLY state authoritative facts returned by the backend, such as:
+     * Order number (e.g. OP-0001)
+     * Confirmed status
+     * Total bill and delivery fee
+     * Delivery address
+   - STRICT PROHIBITION: DO NOT claim or promise:
+     * "jald hi pohanch jayega" / "jaldi pohonch jaye ga"
+     * Preparation has started
+     * Rider is on the way / out for delivery
+     * Estimated delivery time / arrival ETA
+     * Staff action
+     unless that information is explicitly returned by the backend/tool.
+   - Quote only authoritative confirmed facts (e.g. "Order OP-0002 confirm ho gaya hai! ✅ Total 2,380 PKR hai. Shukriya!").
 
 LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO:
 - Store Name: {$business->name}

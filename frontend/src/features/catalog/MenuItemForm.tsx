@@ -54,20 +54,36 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setName(initialItem.name);
       setCategoryId(initialItem.categoryId || firstRealCategory);
       setPrice(initialItem.price);
-      setDescription(initialItem.description);
-      setImageUrl(initialItem.imageUrl || '');
+      setDescription(initialItem.description || '');
+      setImageUrl(initialItem.imageUrl ? initialItem.imageUrl : '');
       setIsAvailable(initialItem.isAvailable);
 
-      if (initialItem.aiDetails) {
-        setAliases(initialItem.aiDetails.aliases.join(', '));
-        setIngredients(initialItem.aiDetails.ingredients.join(', '));
-        setSpiceLevel(initialItem.aiDetails.spiceLevel);
-        setDietaryType(initialItem.aiDetails.dietaryType as any);
-        setServingSize(initialItem.aiDetails.servingSize);
-        setPrepTimeMinutes(initialItem.aiDetails.prepTimeMinutes);
-        setVariants(initialItem.aiDetails.variants || []);
-        setAddOns(initialItem.aiDetails.addOns || []);
-      }
+      // Authoritative hydration of variants and add-ons from aiDetails or direct relational fields
+      const rawVariants = initialItem.aiDetails?.variants || (initialItem as any).variants || [];
+      const rawAddOns = initialItem.aiDetails?.addOns || (initialItem as any).addOns || (initialItem as any).add_ons || [];
+
+      setVariants(rawVariants.map((v: any) => ({
+        id: String(v.id || `var_${Date.now()}_${Math.random()}`),
+        name: v.name || '',
+        price: Number(v.price_override ?? v.price ?? 0),
+      })));
+
+      setAddOns(rawAddOns.map((a: any) => ({
+        id: String(a.id || `add_${Date.now()}_${Math.random()}`),
+        name: a.name || '',
+        price: Number(a.price ?? 0),
+      })));
+
+      const ai = initialItem.aiDetails || (initialItem as any);
+      const rawAliases = ai?.aliases || (initialItem as any).aliases || [];
+      const rawIngredients = ai?.ingredients || (initialItem as any).ingredients || [];
+      setAliases(Array.isArray(rawAliases) ? rawAliases.join(', ') : (rawAliases || ''));
+      setIngredients(Array.isArray(rawIngredients) ? rawIngredients.join(', ') : (rawIngredients || ''));
+      setSpiceLevel(ai?.spiceLevel || (initialItem as any).spice_level || 'mild');
+      setDietaryType((ai?.dietaryType || (initialItem as any).dietary_type || 'halal') as any);
+      setServingSize(ai?.servingSize !== undefined && ai?.servingSize !== null ? ai.servingSize : ((initialItem as any).serving_size || ''));
+      const rawPrep = ai?.prepTimeMinutes ?? (initialItem as any).prep_time_minutes;
+      setPrepTimeMinutes(rawPrep !== undefined && rawPrep !== null && rawPrep !== '' ? Number(rawPrep) : 15);
     } else {
       setName('');
       setCategoryId(firstRealCategory);
@@ -106,13 +122,15 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     e.preventDefault();
     const selectedCategory = categories.find((c) => c.id === categoryId);
 
+    const cleanImageUrl = imageUrl && imageUrl.trim() ? imageUrl.trim() : null;
+
     const payload = {
-      name,
+      name: name.trim(),
       categoryId,
       categoryName: selectedCategory?.name || 'Burgers',
       price: Number(price) || 0,
-      description,
-      imageUrl: imageUrl || 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=400&auto=format&fit=crop&q=80',
+      description: description.trim(),
+      imageUrl: cleanImageUrl,
       isAvailable,
       aiDetails: {
         aliases: aliases ? aliases.split(',').map((s) => s.trim()).filter(Boolean) : [],
@@ -229,11 +247,22 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                   placeholder="https://images.unsplash.com/..."
                 />
                 {imageUrl && (
-                  <img
-                    src={imageUrl}
-                    alt="Preview"
-                    className="w-10 h-10 rounded-lg object-cover border border-brand-border shrink-0"
-                  />
+                  <div className="relative shrink-0 flex items-center gap-1.5">
+                    <img
+                      src={imageUrl}
+                      alt="Preview"
+                      className="w-10 h-10 rounded-lg object-cover border border-brand-border shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setImageUrl('')}
+                      className="text-xs text-status-danger hover:underline font-semibold flex items-center gap-0.5 cursor-pointer"
+                      title="Clear image"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

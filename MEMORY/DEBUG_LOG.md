@@ -449,3 +449,36 @@
   3. Updated `NativeChatbotEngine.php` and `AgentRuntime.php` to format native Gemini `inlineData` audio parts (`mimeType: 'audio/ogg'`). Gemini natively processes spoken Roman Urdu, Urdu, and English voice notes and executes waiter tools (`Browse_Catalog`, `Get_Cart`, `Create_Order`).
   4. Created `VoiceNoteOrderTest.php` testing webhook ingestion and multimodal audio payload formatting. Verified 100% backend test suite passing (91/91 tests, 397 assertions) and 100% frontend test suite passing (78/78 tests).
 - **Anti-Pattern / Rule Learned**: When receiving multimodal WhatsApp media (voice notes/images), convert audio buffers into clean MIME inlineData parts for Gemini AI so the bot can directly hear customer voice notes without third-party transcription bottlenecks.
+
+### [2026-09-14] Entry ID: ERR-024 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**:
+  ```
+  Authentication confusion and pending migrations after switching branches
+  ```
+- **Attempted Fix**: Ran pending migrations (menu_deals, etc.), installed missing xlsx dependency in frontend, added 1-click Demo Credentials helper on LoginPage, and cleaned Pakistani phone normalization on SignupPage
+- **Root Cause**: Pending migrations unapplied, xlsx missing in node_modules, and lack of visual demo credentials on login page
+- **Resolution [SUCCESS]**: All 5 Auth backend tests passing, all 78 frontend Vitest tests passing, live login and signup verified
+- **Anti-Pattern / Rule Learned**: Always run npm install and php artisan migrate after pulling upstream feature branches
+
+### [2026-09-14] Entry ID: ERR-025 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**:
+  ```
+  Menu Item create/edit state synchronization failures:
+  1. Variants added in frontend disappeared upon reopening the item.
+  2. Add-ons added in frontend disappeared upon reopening the item.
+  3. Image URL was forcefully populated with an Unsplash placeholder fallback, could not be cleared or removed (reappeared upon saving).
+  ```
+- **Attempted Fix**: Fixed both frontend serialization/hydration and backend validation/relational synchronization.
+- **Root Cause**:
+  1. `catalog.api.ts` `updateMenuItem` omitted `variants` and `add_ons` from the HTTP request payload completely.
+  2. `RestaurantMenuController::update` lacked validation rules for `variants` and `add_ons`.
+  3. `MenuService::updateMenuItem` did not synchronize child relations (`MenuItemVariant`, `MenuItemAddOn`) and used `array_filter(..., fn($v) => $v !== null)` which stripped `image_url => null`, preventing clearing images.
+  4. `MenuItemForm.tsx` had a hardcoded `|| 'https://images.unsplash...'` fallback in `payload.imageUrl` and lacked direct fallback hydration for top-level `variants`/`add_ons`.
+- **Resolution [SUCCESS]**:
+  1. Updated `RestaurantMenuController` `store` and `update` to validate and accept `variants` and `add_ons`, and normalize `image_url` empty strings to `null`.
+  2. Updated `MenuService` `createMenuItem` and `updateMenuItem` with transactional sync for `variants` and `add_ons` (updating matching IDs, creating new ones with `business_id`, deleting omitted ones) and persisting explicit `null` for `image_url`.
+  3. Updated `catalog.api.ts` `formatMenuItem`, `createMenuItem`, and `updateMenuItem` to transmit and hydrate `variants`, `add_ons`, and `imageUrl`.
+  4. Updated `MenuItemForm.tsx` to hydrate variants/add-ons authoritatively, provide an interactive "Clear" button for image preview, and transmit explicit `null` on clear.
+  5. Created and verified `RestaurantMenuItemPersistenceTest.php` (4/4 tests, 44 assertions passing) and verified frontend Vitest suite (78/78 passing) and TypeScript compilation (`npx tsc --noEmit` 0 errors).
+- **Anti-Pattern / Rule Learned**: In partial update endpoints (`PATCH`), never use blanket `array_filter(..., fn($v) => $v !== null)` when nullable attributes (like image URLs) need to be cleared to NULL; check `array_key_exists` instead and perform transactional relational synchronization for 1:N children.
+

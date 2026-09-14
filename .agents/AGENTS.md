@@ -62,7 +62,8 @@ As defined in `00_README.md` & `02_ORDERPILOT_TRD.md`:
 
 ## 📁 MEMORY DIRECTORY POINTERS
 
-- **Symbolic Index & Entities**: [MEMORY/INDEX.md](file:///e:/WhatsappAgent/MEMORY/INDEX.md)
-- **Verbatim Error & Failed Attempt Drawer**: [MEMORY/DEBUG_LOG.md](file:///e:/WhatsappAgent/MEMORY/DEBUG_LOG.md)
-- **Architectural Decision Record**: [MEMORY/DECISIONS.md](file:///e:/WhatsappAgent/MEMORY/DECISIONS.md)
-- **CLI Memory Helper**: `python MEMORY/mempalace_helper.py`
+- **Symbolic Index & Entities**: [MEMORY/INDEX.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/INDEX.md)
+- **Verbatim Error & Failed Attempt Drawer**: [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md)
+- **Architectural Decision Record**: [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md)
+- **CLI Memory Helper**: `node MEMORY/mempalace_helper.js` or `python MEMORY/mempalace_helper.py`
+

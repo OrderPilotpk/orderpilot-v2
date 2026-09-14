@@ -14,12 +14,14 @@ class RestaurantOrderItem extends Model
     protected $fillable = [
         'restaurant_order_id',
         'menu_item_id',
+        'menu_deal_id',
         'item_name_snapshot',
         'unit_price',
         'quantity',
         'variant_name_snapshot',
         'variant_price_adjustment',
         'add_ons_snapshot',
+        'deal_snapshot',
         'special_instructions',
         'line_total',
     ];
@@ -29,6 +31,7 @@ class RestaurantOrderItem extends Model
         'quantity' => 'integer',
         'variant_price_adjustment' => 'float',
         'add_ons_snapshot' => 'array',
+        'deal_snapshot' => 'array',
         'line_total' => 'float',
     ];
 
@@ -40,5 +43,10 @@ class RestaurantOrderItem extends Model
     public function menuItem(): BelongsTo
     {
         return $this->belongsTo(MenuItem::class);
+    }
+
+    public function deal(): BelongsTo
+    {
+        return $this->belongsTo(MenuDeal::class, 'menu_deal_id');
     }
 }

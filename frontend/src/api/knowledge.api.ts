@@ -64,6 +64,43 @@ export const knowledgeApi = {
     }
   },
 
+  updateFAQ: async (id: string, faq: Partial<Omit<FAQItem, 'id' | 'aiUsageCount'>>): Promise<FAQItem> => {
+    try {
+      const res = await apiClient<ApiResponse<any>>(`/knowledge/faqs/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          question: faq.question,
+          answer: faq.answer,
+          category: faq.category,
+          is_active: faq.isActive,
+        }),
+      });
+      const updated: FAQItem = {
+        id: res.data.id,
+        category: res.data.category || faq.category || 'General',
+        question: res.data.question,
+        answer: res.data.answer,
+        isActive: res.data.is_active ?? true,
+        aiUsageCount: res.data.ai_usage_count ?? 0,
+      };
+      faqsStore = faqsStore.map((f) => (f.id === id ? updated : f));
+      return updated;
+    } catch {
+      await new Promise((r) => setTimeout(r, 60));
+      const existing = faqsStore.find((f) => f.id === id);
+      const updated: FAQItem = {
+        id,
+        category: faq.category ?? existing?.category ?? 'General',
+        question: faq.question ?? existing?.question ?? '',
+        answer: faq.answer ?? existing?.answer ?? '',
+        isActive: faq.isActive ?? existing?.isActive ?? true,
+        aiUsageCount: existing?.aiUsageCount ?? 0,
+      };
+      faqsStore = faqsStore.map((f) => (f.id === id ? updated : f));
+      return updated;
+    }
+  },
+
   deleteFAQ: async (id: string): Promise<void> => {
     try {
       await apiClient<ApiResponse<any>>(`/knowledge/faqs/${id}`, {

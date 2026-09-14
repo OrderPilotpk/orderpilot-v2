@@ -22,6 +22,12 @@ class MenuItem extends Model
         'image_url',
         'is_available',
         'sort_order',
+        'aliases',
+        'ingredients',
+        'spice_level',
+        'dietary_type',
+        'serving_size',
+        'prep_time_minutes',
     ];
 
     protected function casts(): array
@@ -30,6 +36,9 @@ class MenuItem extends Model
             'price' => 'decimal:2',
             'is_available' => 'boolean',
             'sort_order' => 'integer',
+            'aliases' => 'array',
+            'ingredients' => 'array',
+            'prep_time_minutes' => 'integer',
         ];
     }
 

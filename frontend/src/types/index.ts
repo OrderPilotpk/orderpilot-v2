@@ -124,9 +124,15 @@ export interface MenuItem {
   categoryName: string;
   price: number;
   description: string;
-  imageUrl?: string;
+  imageUrl?: string | null;
   isAvailable: boolean;
   aiDetails?: MenuItemAIDetails;
+  aliases?: string[];
+  ingredients?: string[];
+  spice_level?: string | null;
+  dietary_type?: string | null;
+  serving_size?: string | null;
+  prep_time_minutes?: number | null;
 }
 
 export interface MenuCategory {

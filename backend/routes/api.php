@@ -116,6 +116,7 @@ Route::prefix('v1')->group(function () {
             Route::middleware('capability:knowledge')->prefix('knowledge')->group(function () {
                 Route::get('faqs', [KnowledgeController::class, 'faqs']);
                 Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
+                Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq']);
                 Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
             });
 

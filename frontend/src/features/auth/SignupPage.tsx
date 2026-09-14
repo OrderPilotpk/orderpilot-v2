@@ -34,12 +34,18 @@ export function SignupPage() {
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
     try {
-      const formattedPhone = data.phone ? `+92${data.phone.replace(/[^0-9]/g, '')}` : undefined;
+      let cleanPhone: string | undefined = undefined;
+      if (data.phone) {
+        let digits = data.phone.replace(/[^0-9]/g, '');
+        if (digits.startsWith('92')) digits = digits.substring(2);
+        if (digits.startsWith('0')) digits = digits.substring(1);
+        cleanPhone = digits ? `+92${digits}` : undefined;
+      }
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
         password: data.password,
-        phone: formattedPhone,
+        phone: cleanPhone,
         business_name: `${data.name.trim()}'s Business`,
         business_type: 'restaurant',
       });

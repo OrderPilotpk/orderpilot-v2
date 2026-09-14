@@ -63,7 +63,7 @@ class RestaurantOrderService
 
             $this->cartService->recalculateTotals($cart, $deliveryAddress);
             $cart->refresh();
-            $cart->loadMissing(['items.menuItem']);
+            $cart->loadMissing(['items.menuItem', 'items.deal']);
 
             if ($cart->items->isEmpty()) {
                 throw new \InvalidArgumentException("Cannot create an order with an empty cart.");
@@ -71,8 +71,14 @@ class RestaurantOrderService
 
             // 4. Validate all items remain available
             foreach ($cart->items as $cartItem) {
-                if (!$cartItem->menuItem || !$cartItem->menuItem->is_available) {
-                    throw new \InvalidArgumentException("Item '{$cartItem->item_name_snapshot}' is no longer available.");
+                if ($cartItem->menu_deal_id) {
+                    if (!$cartItem->deal || !$cartItem->deal->is_available) {
+                        throw new \InvalidArgumentException("Deal '{$cartItem->item_name_snapshot}' is no longer available.");
+                    }
+                } else {
+                    if (!$cartItem->menuItem || !$cartItem->menuItem->is_available) {
+                        throw new \InvalidArgumentException("Item '{$cartItem->item_name_snapshot}' is no longer available.");
+                    }
                 }
             }
 
@@ -107,12 +113,14 @@ class RestaurantOrderService
                 RestaurantOrderItem::create([
                     'restaurant_order_id' => $order->id,
                     'menu_item_id' => $cartItem->menu_item_id,
+                    'menu_deal_id' => $cartItem->menu_deal_id,
                     'item_name_snapshot' => $cartItem->item_name_snapshot,
                     'unit_price' => $cartItem->unit_price,
                     'quantity' => $cartItem->quantity,
                     'variant_name_snapshot' => $cartItem->variant_name_snapshot,
                     'variant_price_adjustment' => $cartItem->variant_price_adjustment,
                     'add_ons_snapshot' => $cartItem->add_ons_snapshot,
+                    'deal_snapshot' => $cartItem->deal_snapshot,
                     'special_instructions' => $cartItem->special_instructions,
                     'line_total' => $cartItem->line_total,
                 ]);
@@ -140,9 +148,18 @@ class RestaurantOrderService
         $order->loadMissing(['items', 'business']);
 
         $items = $order->items->map(function (RestaurantOrderItem $item) {
+            $dealDetails = !empty($item->deal_snapshot) ? [
+                'deal_id' => $item->deal_snapshot['deal_id'] ?? $item->menu_deal_id,
+                'deal_name' => $item->deal_snapshot['deal_name'] ?? $item->item_name_snapshot,
+                'included_items' => $item->deal_snapshot['included_items'] ?? null,
+                'selections' => $item->deal_snapshot['selections'] ?? null,
+            ] : null;
+
             return [
                 'name' => $item->item_name_snapshot,
                 'variant' => $item->variant_name_snapshot,
+                'is_deal' => !empty($item->menu_deal_id),
+                'deal_details' => $dealDetails,
                 'quantity' => (int) $item->quantity,
                 'line_total' => (float) $item->line_total,
             ];

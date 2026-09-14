@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Loader2, Eye, EyeOff, Sparkles } from 'lucide-react';
 import { loginSchema, LoginFormData } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -20,6 +20,7 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -29,6 +30,11 @@ export function LoginPage() {
       rememberMe: true,
     },
   });
+
+  const fillDemoAccount = () => {
+    setValue('email', 'owner@karachispice.com');
+    setValue('password', 'Password123!');
+  };
 
   const onSubmit = async (data: LoginFormData) => {
     setApiError(null);
@@ -79,6 +85,27 @@ export function LoginPage() {
               <span>{apiError}</span>
             </div>
           )}
+
+          {/* Demo Account Helper */}
+          <div className="mb-5 p-3.5 bg-brand-surface rounded-xl border border-brand-border flex items-center justify-between text-xs">
+            <div>
+              <p className="font-semibold text-brand-navy flex items-center gap-1.5">
+                <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                Demo Credentials
+              </p>
+              <p className="text-brand-muted font-mono mt-0.5">owner@karachispice.com</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={fillDemoAccount}
+              className="text-xs h-8 px-3 font-semibold border-brand-primary/30 text-brand-primary hover:bg-brand-primary/10 transition-all flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-brand-primary" />
+              <span>Fill Demo</span>
+            </Button>
+          </div>
 
           {/* Form */}
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">

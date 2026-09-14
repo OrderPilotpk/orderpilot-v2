@@ -2,10 +2,13 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\Restaurant\Exceptions\DealClarificationException;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Conversation;
+use App\Models\MenuDeal;
+use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use App\Models\MenuItemAddOn;
 use App\Models\MenuItemVariant;
@@ -48,6 +51,32 @@ class RestaurantCartService
     }
 
     /**
+     * Clear / cancel active cart deterministically for a conversation.
+     */
+    public function resetCart(string $businessId, string $conversationId): bool
+    {
+        $activeCarts = Cart::where('business_id', $businessId)
+            ->where('conversation_id', $conversationId)
+            ->where('status', 'active')
+            ->with('items')
+            ->get();
+
+        foreach ($activeCarts as $cart) {
+            $cart->items()->delete();
+            $cart->update([
+                'status' => 'cancelled',
+                'subtotal' => 0.00,
+                'delivery_fee' => 0.00,
+                'discount' => 0.00,
+                'total' => 0.00,
+                'version' => $cart->version + 1,
+            ]);
+        }
+
+        return true;
+    }
+
+    /**
      * Add an item to the cart with strict canonical DB validation and price computation.
      */
     public function addItem(
@@ -81,10 +110,13 @@ class RestaurantCartService
         $unitPrice = (float) $menuItem->price;
 
         if (!empty($variantId)) {
-            $variant = $menuItem->variants->firstWhere('id', $variantId);
+            $variant = $menuItem->variants->firstWhere('id', $variantId)
+                ?? $menuItem->variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($variantId));
+
             if (!$variant) {
                 throw new \InvalidArgumentException("Invalid variant specified for '{$menuItem->name}'.");
             }
+            $variantId = (string) $variant->id;
             $variantName = $variant->name;
             $effectivePrice = $variant->price_override !== null ? (float) $variant->price_override : $unitPrice;
             $variantAdjustment = $effectivePrice - $unitPrice;
@@ -95,7 +127,16 @@ class RestaurantCartService
         $addOnsSnapshot = [];
         $addOnsSum = 0.00;
         if (!empty($addOnIds)) {
-            $validAddOns = $menuItem->addOns->whereIn('id', $addOnIds);
+            $resolvedAddOnIds = [];
+            $validAddOns = $menuItem->addOns->filter(function ($a) use ($addOnIds) {
+                return in_array((string)$a->id, array_map('strval', $addOnIds), true)
+                    || in_array(mb_strtolower($a->name), array_map('mb_strtolower', $addOnIds), true);
+            });
+
+            if ($validAddOns->count() !== count($addOnIds)) {
+                throw new \InvalidArgumentException("One or more invalid add-ons specified for '{$menuItem->name}'.");
+            }
+
             foreach ($validAddOns as $addOn) {
                 if (!$addOn->is_available) {
                     throw new \InvalidArgumentException("Add-on '{$addOn->name}' is currently unavailable.");
@@ -103,11 +144,13 @@ class RestaurantCartService
                 $addOnPrice = (float) $addOn->price;
                 $addOnsSum += $addOnPrice;
                 $addOnsSnapshot[] = [
-                    'id' => $addOn->id,
+                    'id' => (string) $addOn->id,
                     'name' => $addOn->name,
                     'price' => $addOnPrice,
                 ];
+                $resolvedAddOnIds[] = (string) $addOn->id;
             }
+            $addOnIds = $resolvedAddOnIds;
         }
 
         $lineUnitPrice = $unitPrice + $addOnsSum;
@@ -148,6 +191,154 @@ class RestaurantCartService
                 'variant_price_adjustment' => $variantAdjustment,
                 'add_ons_snapshot' => $addOnsSnapshot,
                 'special_instructions' => $instructions,
+                'line_total' => $lineTotal,
+            ]);
+        }
+
+        return $this->recalculateTotals($cart);
+    }
+
+    /**
+     * Add a deal to the cart with canonical DB validation, selection verification, and authoritative deal pricing.
+     */
+    public function addDeal(
+        Cart $cart,
+        string $dealId,
+        int $quantity = 1,
+        array $selections = [],
+        ?string $instructions = null
+    ): Cart {
+        if ($quantity < 1) {
+            throw new \InvalidArgumentException('Quantity must be at least 1.');
+        }
+
+        /** @var MenuDeal|null $deal */
+        $deal = MenuDeal::where('business_id', $cart->business_id)
+            ->with(['items.menuItem.variants'])
+            ->find($dealId);
+
+        if (!$deal) {
+            // Try matching by name or alias
+            $deal = MenuDeal::where('business_id', $cart->business_id)
+                ->with(['items.menuItem.variants'])
+                ->where(function ($q) use ($dealId) {
+                    $q->where('name', 'like', "%{$dealId}%")
+                      ->orWhere('description', 'like', "%{$dealId}%")
+                      ->orWhere('ai_aliases', 'like', "%{$dealId}%");
+                })
+                ->first();
+        }
+
+        if (!$deal) {
+            throw new \InvalidArgumentException("Deal '{$dealId}' not found in this restaurant.");
+        }
+
+        if (!$deal->is_available) {
+            throw new \InvalidArgumentException("Deal '{$deal->name}' is currently unavailable.");
+        }
+
+        // Check for required selections across bundled items
+        $resolvedSelections = [];
+        foreach ($deal->items as $dealItem) {
+            $menuItem = $dealItem->menuItem;
+            if (!$menuItem) continue;
+
+            $variants = $menuItem->variants ?? collect();
+            if ($variants->count() > 1) {
+                // Check if customer provided a selection for this item
+                $selectionMatched = null;
+                foreach ($selections as $key => $val) {
+                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string)$val;
+                    $matched = $variants->firstWhere('id', $valStr)
+                        ?? $variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
+                    if ($matched) {
+                        $selectionMatched = $matched;
+                        break;
+                    }
+                }
+
+                if (!$selectionMatched) {
+                    $variantNames = $variants->pluck('name')->implode(', ');
+                    $variantOptions = $variants->map(fn($v) => [
+                        'variant_id' => (string) $v->id,
+                        'name' => $v->name,
+                    ])->values()->all();
+
+                    throw new DealClarificationException(
+                        "Deal '{$deal->name}' includes '{$menuItem->name}' which requires choosing an option ({$variantNames}).",
+                        [
+                            'clarification_required' => true,
+                            'error' => 'DEAL_SELECTION_REQUIRED',
+                            'deal_id' => (string) $deal->id,
+                            'deal_name' => (string) $deal->name,
+                            'menu_item_id' => (string) $menuItem->id,
+                            'item_name' => (string) $menuItem->name,
+                            'available_choices' => $variantOptions,
+                            'message' => "Deal '{$deal->name}' includes '{$menuItem->name}' which requires choosing an option ({$variantNames}). Please ask customer which choice they prefer before adding to cart.",
+                        ]
+                    );
+                }
+
+                $resolvedSelections[] = [
+                    'menu_item_id' => (string) $menuItem->id,
+                    'item_name' => $menuItem->name,
+                    'selected_variant_id' => (string) $selectionMatched->id,
+                    'selected_variant_name' => $selectionMatched->name,
+                ];
+            }
+        }
+
+        // Build item summary
+        $itemSummaries = [];
+        foreach ($deal->items as $di) {
+            $name = $di->menuItem?->name ?? 'Item';
+            $selForThis = collect($resolvedSelections)->firstWhere('menu_item_id', (string)$di->menu_item_id);
+            if ($selForThis) {
+                $name .= " ({$selForThis['selected_variant_name']})";
+            }
+            $itemSummaries[] = "{$di->quantity}x {$name}";
+        }
+        $includedSummary = implode(', ', $itemSummaries);
+
+        $dealSnapshot = [
+            'deal_id' => (string) $deal->id,
+            'deal_name' => (string) $deal->name,
+            'deal_price' => (float) $deal->price,
+            'quantity' => (int) $quantity,
+            'included_items' => $includedSummary,
+            'selections' => $resolvedSelections,
+        ];
+
+        $unitPrice = (float) $deal->price;
+        $lineTotal = round($unitPrice * $quantity, 2);
+
+        // Check if identical deal is already in cart
+        $cart->loadMissing('items');
+        $existing = $cart->items->first(function (CartItem $item) use ($deal, $resolvedSelections) {
+            if ($item->menu_deal_id !== (string)$deal->id) {
+                return false;
+            }
+            $existingSel = $item->deal_snapshot['selections'] ?? [];
+            return $existingSel === $resolvedSelections;
+        });
+
+        if ($existing) {
+            $newQuantity = $existing->quantity + $quantity;
+            $existing->update([
+                'quantity' => $newQuantity,
+                'line_total' => round($unitPrice * $newQuantity, 2),
+                'special_instructions' => $instructions ?: $existing->special_instructions,
+            ]);
+        } else {
+            CartItem::create([
+                'cart_id' => $cart->id,
+                'menu_deal_id' => $deal->id,
+                'menu_item_id' => null,
+                'item_name_snapshot' => "[Deal] {$deal->name}",
+                'unit_price' => $unitPrice,
+                'quantity' => $quantity,
+                'deal_snapshot' => $dealSnapshot,
+                'special_instructions' => $instructions ?: ($includedSummary ?: null),
                 'line_total' => $lineTotal,
             ]);
         }
@@ -267,12 +458,25 @@ class RestaurantCartService
                 return "{$a['name']} (+Rs {$a['price']})";
             }, $item->add_ons_snapshot ?? []);
 
+            $dealDetails = null;
+            if (!empty($item->deal_snapshot)) {
+                $dealDetails = [
+                    'deal_id' => $item->deal_snapshot['deal_id'] ?? $item->menu_deal_id,
+                    'deal_name' => $item->deal_snapshot['deal_name'] ?? $item->item_name_snapshot,
+                    'included_items' => $item->deal_snapshot['included_items'] ?? null,
+                    'selections' => $item->deal_snapshot['selections'] ?? null,
+                ];
+            }
+
             return [
                 'cart_item_id' => $item->id,
                 'menu_item_id' => $item->menu_item_id,
+                'menu_deal_id' => $item->menu_deal_id,
+                'is_deal' => !empty($item->menu_deal_id),
                 'name' => $item->item_name_snapshot,
                 'variant' => $item->variant_name_snapshot,
                 'add_ons' => $addOnNames,
+                'deal_details' => $dealDetails,
                 'unit_price' => (float) $item->unit_price,
                 'quantity' => (int) $item->quantity,
                 'line_total' => (float) $item->line_total,
@@ -306,10 +510,14 @@ class RestaurantCartService
             }
         }
 
+        $isEmpty = count($items) === 0;
+
         return [
             'cart_id' => $cart->id,
             'status' => $cart->status,
             'currency' => $cart->business?->currency ?? 'PKR',
+            'is_empty' => $isEmpty,
+            'empty_message' => $isEmpty ? 'Aap ki cart abhi khali hai. (The active cart is currently empty).' : null,
             'items_count' => count($items),
             'items' => $items,
             'subtotal' => (float) $cart->subtotal,
