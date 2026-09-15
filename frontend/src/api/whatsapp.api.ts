@@ -4,6 +4,11 @@ export interface WhatsAppConnectionData {
   id?: string;
   sessionId?: string;
   status: 'disconnected' | 'connecting' | 'qr_ready' | 'connected' | 'reconnecting' | 'logged_out' | 'failed';
+  transport?: 'baileys' | 'meta_cloud';
+  coexEnabled?: boolean;
+  coexStatus?: string | null;
+  metaWabaId?: string | null;
+  metaPhoneNumberId?: string | null;
   phone?: string | null;
   qrCode?: string | null;
   connectedAt?: string | null;
@@ -25,7 +30,12 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
+      transport: d.transport || 'baileys',
+      coexEnabled: d.coex_enabled ?? false,
+      coexStatus: d.coex_status,
+      metaWabaId: d.meta_waba_id,
+      metaPhoneNumberId: d.meta_phone_number_id,
+      phone: d.display_phone_number || d.phone || null,
       qrCode: d.qr_code,
       connectedAt: d.connected_at,
       disconnectedAt: d.disconnected_at,
@@ -41,7 +51,8 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
+      transport: d.transport || 'baileys',
+      phone: d.display_phone_number || d.phone || null,
       qrCode: d.qr_code,
     };
   },
@@ -61,9 +72,32 @@ export const whatsappApi = {
       id: d.id,
       sessionId: d.session_id,
       status: d.status,
-      phone: d.phone || d.display_phone_number || d.phone_number_id || null,
+      transport: d.transport || 'baileys',
+      phone: d.display_phone_number || d.phone || null,
       qrCode: d.qr_code,
     };
+  },
+
+  metaConnect: async (payload: { code?: string; accessToken?: string; waba_id: string; phone_number_id: string }): Promise<WhatsAppConnectionData> => {
+    const res = await apiClient<ApiResponse<any>>('/whatsapp/meta-connect', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const d = res.data;
+    return {
+      id: d.connection_id,
+      status: d.status,
+      transport: d.transport,
+      coexEnabled: d.coex_enabled,
+      phone: d.display_phone_number,
+      metaWabaId: d.meta_waba_id,
+      metaPhoneNumberId: d.meta_phone_number_id,
+    };
+  },
+
+  switchToBaileys: async (): Promise<boolean> => {
+    await apiClient<ApiResponse<any>>('/whatsapp/switch-baileys', { method: 'POST' });
+    return true;
   },
 
   disconnect: async (): Promise<boolean> => {
@@ -71,3 +105,4 @@ export const whatsappApi = {
     return true;
   },
 };
+

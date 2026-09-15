@@ -49,7 +49,7 @@ class GeminiLlmClient
             throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
         }
 
-        $candidateModels = array_values(array_unique([$this->model, 'gemini-3.6-flash', 'gemini-2.5-flash']));
+        $candidateModels = array_values(array_unique([$this->model, 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-flash-lite-latest']));
         $candidateIndex = 0;
         $activeModel = $candidateModels[$candidateIndex];
 
