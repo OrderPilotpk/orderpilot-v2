@@ -51,7 +51,35 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
         </Badge>
       );
     case 'paid':
-      return <Badge variant="success" className={className}>Paid</Badge>;
+      return (
+        <Badge variant="success" className={className}>
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mr-1.5" />
+          Paid
+        </Badge>
+      );
+    case 'verification_pending':
+      return (
+        <Badge variant="warning" className={className}>
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5 animate-pulse" />
+          Verification Pending
+        </Badge>
+      );
+    case 'awaiting_receipt':
+      return (
+        <Badge variant="info" className={className}>
+          <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mr-1.5" />
+          Awaiting Receipt
+        </Badge>
+      );
+    case 'rejected':
+      return (
+        <Badge variant="danger" className={className}>
+          <span className="w-1.5 h-1.5 rounded-full bg-red-500 mr-1.5" />
+          Rejected
+        </Badge>
+      );
+    case 'refunded':
+      return <Badge variant="secondary" className={className}>Refunded</Badge>;
     case 'pending':
       return <Badge variant="warning" className={className}>Unpaid (COD)</Badge>;
     default:

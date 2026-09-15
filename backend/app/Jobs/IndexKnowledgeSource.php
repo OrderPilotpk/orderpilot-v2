@@ -2,11 +2,14 @@
 
 namespace App\Jobs;
 
+use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
+use App\Models\KnowledgeSource;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 
 class IndexKnowledgeSource implements ShouldQueue
 {
@@ -16,8 +19,22 @@ class IndexKnowledgeSource implements ShouldQueue
         public string $sourceId
     ) {}
 
-    public function handle(): void
+    public function handle(KnowledgeIndexer $indexer): void
     {
-        // Handled in Phase 2 for vector indexing via KnowledgeIndexer
+        $source = KnowledgeSource::withoutGlobalScopes()->find($this->sourceId);
+        if (!$source) {
+            Log::warning("IndexKnowledgeSource: Source {$this->sourceId} not found.");
+            return;
+        }
+
+        try {
+            $indexer->index($source);
+        } catch (\Throwable $e) {
+            Log::error("IndexKnowledgeSource failed for {$this->sourceId}: " . $e->getMessage());
+            $source->update([
+                'status' => 'failed',
+                'config' => array_merge($source->config ?? [], ['error' => $e->getMessage()]),
+            ]);
+        }
     }
 }

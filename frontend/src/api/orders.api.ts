@@ -120,4 +120,56 @@ export const ordersApi = {
       return created;
     }
   },
+
+  verifyPayment: async (id: string): Promise<Order> => {
+    try {
+      const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/verify-payment`, {
+        method: 'POST',
+      });
+      const index = ordersStore.findIndex((o) => o.id === id);
+      if (index !== -1) {
+        ordersStore[index] = res.data;
+      }
+      return res.data;
+    } catch (e: any) {
+      const index = ordersStore.findIndex((o) => o.id === id);
+      if (index !== -1) {
+        ordersStore[index] = {
+          ...ordersStore[index],
+          paymentStatus: 'paid',
+          status: 'confirmed',
+          paymentVerifiedAt: new Date().toISOString(),
+        };
+        return ordersStore[index];
+      }
+      throw e;
+    }
+  },
+
+  rejectPayment: async (id: string, rejectionReason: string): Promise<Order> => {
+    try {
+      const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/reject-payment`, {
+        method: 'POST',
+        body: JSON.stringify({ rejection_reason: rejectionReason }),
+      });
+      const index = ordersStore.findIndex((o) => o.id === id);
+      if (index !== -1) {
+        ordersStore[index] = res.data;
+      }
+      return res.data;
+    } catch (e: any) {
+      const index = ordersStore.findIndex((o) => o.id === id);
+      if (index !== -1) {
+        ordersStore[index] = {
+          ...ordersStore[index],
+          paymentStatus: 'rejected',
+          paymentRejectedAt: new Date().toISOString(),
+          paymentRejectionReason: rejectionReason,
+        };
+        return ordersStore[index];
+      }
+      throw e;
+    }
+  },
 };
+

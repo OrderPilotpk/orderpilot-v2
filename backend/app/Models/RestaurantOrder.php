@@ -28,6 +28,12 @@ class RestaurantOrder extends Model
         'total',
         'payment_method',
         'payment_status',
+        'payment_receipt_path',
+        'payment_reference',
+        'payment_verified_at',
+        'payment_verified_by',
+        'payment_rejected_at',
+        'payment_rejection_reason',
         'source',
         'idempotency_key',
         'notes',
@@ -42,6 +48,8 @@ class RestaurantOrder extends Model
         'total' => 'float',
         'placed_at' => 'datetime',
         'completed_at' => 'datetime',
+        'payment_verified_at' => 'datetime',
+        'payment_rejected_at' => 'datetime',
     ];
 
     public function business(): BelongsTo

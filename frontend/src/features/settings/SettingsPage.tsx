@@ -22,6 +22,11 @@ import {
   RefreshCw,
   Volume2,
   VolumeX,
+  CreditCard,
+  Banknote,
+  Smartphone,
+  Building2,
+  Receipt,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -66,6 +71,27 @@ export function SettingsPage() {
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? 150);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? 500);
 
+  // Payment Settings Form states
+  const [codEnabled, setCodEnabled] = useState(settings?.paymentSettings?.cod_enabled ?? true);
+  const [jazzCashEnabled, setJazzCashEnabled] = useState(settings?.paymentSettings?.jazzcash?.enabled ?? false);
+  const [jazzCashTitle, setJazzCashTitle] = useState(settings?.paymentSettings?.jazzcash?.account_title || '');
+  const [jazzCashNumber, setJazzCashNumber] = useState(settings?.paymentSettings?.jazzcash?.account_number || '');
+
+  const [easyPaisaEnabled, setEasyPaisaEnabled] = useState(settings?.paymentSettings?.easypaisa?.enabled ?? false);
+  const [easyPaisaTitle, setEasyPaisaTitle] = useState(settings?.paymentSettings?.easypaisa?.account_title || '');
+  const [easyPaisaNumber, setEasyPaisaNumber] = useState(settings?.paymentSettings?.easypaisa?.account_number || '');
+
+  const [bankTransferEnabled, setBankTransferEnabled] = useState(settings?.paymentSettings?.bank_transfer?.enabled ?? false);
+  const [bankName, setBankName] = useState(settings?.paymentSettings?.bank_transfer?.bank_name || '');
+  const [bankTitle, setBankTitle] = useState(settings?.paymentSettings?.bank_transfer?.account_title || '');
+  const [bankNumber, setBankNumber] = useState(settings?.paymentSettings?.bank_transfer?.account_number || '');
+  const [bankIban, setBankIban] = useState(settings?.paymentSettings?.bank_transfer?.iban || '');
+
+  const [receiptRequired, setReceiptRequired] = useState(settings?.paymentSettings?.receipt_required ?? false);
+  const [paymentInstructions, setPaymentInstructions] = useState(
+    settings?.paymentSettings?.instructions || 'Payment karne ke baad receipt/screenshot WhatsApp par bhej dein.'
+  );
+
   // Audio Alerts state
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(() => soundAlertService.isEnabled());
 
@@ -88,6 +114,29 @@ export function SettingsPage() {
       setClosingTime(settings.closingTime || '22:00');
       setDeliveryFee(settings.deliveryFee ?? 150);
       setMinOrder(settings.minOrder ?? 500);
+
+      if (settings.paymentSettings) {
+        setCodEnabled(settings.paymentSettings.cod_enabled ?? true);
+        setJazzCashEnabled(settings.paymentSettings.jazzcash?.enabled ?? false);
+        setJazzCashTitle(settings.paymentSettings.jazzcash?.account_title || '');
+        setJazzCashNumber(settings.paymentSettings.jazzcash?.account_number || '');
+
+        setEasyPaisaEnabled(settings.paymentSettings.easypaisa?.enabled ?? false);
+        setEasyPaisaTitle(settings.paymentSettings.easypaisa?.account_title || '');
+        setEasyPaisaNumber(settings.paymentSettings.easypaisa?.account_number || '');
+
+        setBankTransferEnabled(settings.paymentSettings.bank_transfer?.enabled ?? false);
+        setBankName(settings.paymentSettings.bank_transfer?.bank_name || '');
+        setBankTitle(settings.paymentSettings.bank_transfer?.account_title || '');
+        setBankNumber(settings.paymentSettings.bank_transfer?.account_number || '');
+        setBankIban(settings.paymentSettings.bank_transfer?.iban || '');
+
+        setReceiptRequired(settings.paymentSettings.receipt_required ?? false);
+        if (settings.paymentSettings.instructions !== undefined) {
+          setPaymentInstructions(settings.paymentSettings.instructions || '');
+        }
+      }
+
       if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
       if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
       if (settings.aiLanguages) setAiLanguages(settings.aiLanguages);
@@ -132,6 +181,29 @@ export function SettingsPage() {
 
   const handleSave = async () => {
     setIsSaving(true);
+    const paymentSettings = {
+      cod_enabled: codEnabled,
+      jazzcash: {
+        enabled: jazzCashEnabled,
+        account_title: jazzCashTitle,
+        account_number: jazzCashNumber,
+      },
+      easypaisa: {
+        enabled: easyPaisaEnabled,
+        account_title: easyPaisaTitle,
+        account_number: easyPaisaNumber,
+      },
+      bank_transfer: {
+        enabled: bankTransferEnabled,
+        bank_name: bankName,
+        account_title: bankTitle,
+        account_number: bankNumber,
+        iban: bankIban,
+      },
+      receipt_required: receiptRequired,
+      instructions: paymentInstructions,
+    };
+
     const payload = {
       name: businessName,
       phone,
@@ -145,6 +217,7 @@ export function SettingsPage() {
       closingTime,
       deliveryFee: Number(deliveryFee),
       minOrder: Number(minOrder),
+      paymentSettings,
       aiReplyStyle,
       aiResponseLength,
       aiLanguages,
@@ -215,9 +288,10 @@ export function SettingsPage() {
       </div>
 
       <Tabs defaultValue="profile" className="w-full">
-        <TabsList className="grid grid-cols-4 max-w-lg">
+        <TabsList className="grid grid-cols-5 max-w-xl">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
+          <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
         </TabsList>
@@ -403,6 +477,13 @@ export function SettingsPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-amber-100/50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <span>💳 Test "Payment Verification" Sound</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => soundAlertService.triggerCustomerAttentionAlert()}
                     className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-amber-50 text-brand-navy flex items-center gap-1.5 transition-colors shadow-xs"
                   >
@@ -573,7 +654,226 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 3. AI PREFERENCES (Section 79) */}
+        {/* 3. PAYMENTS */}
+        <TabsContent value="payments" className="pt-4">
+          <Card className="p-6 space-y-6">
+            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
+              <CreditCard className="w-5 h-5 text-brand-primary" />
+              <CardTitle>Payment Methods & Configuration</CardTitle>
+            </div>
+
+            <p className="text-xs text-brand-muted">
+              Configure accepted payment methods and account details. The WhatsApp AI bot will only mention enabled payment options to customers when discussing payment and order confirmation.
+            </p>
+
+            <div className="space-y-4">
+              {/* 1. Cash on Delivery */}
+              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs border border-emerald-200">
+                      <Banknote className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-brand-navy">Cash on Delivery (COD)</h4>
+                      <p className="text-[11px] text-brand-muted">Accept physical cash payment from customer upon delivery</p>
+                    </div>
+                  </div>
+                  <Switch checked={codEnabled} onCheckedChange={setCodEnabled} />
+                </div>
+              </div>
+
+              {/* 2. JazzCash */}
+              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs border border-red-200">
+                      <Smartphone className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-brand-navy">JazzCash</h4>
+                      <p className="text-[11px] text-brand-muted">Accept mobile wallet payments via JazzCash</p>
+                    </div>
+                  </div>
+                  <Switch checked={jazzCashEnabled} onCheckedChange={setJazzCashEnabled} />
+                </div>
+
+                {jazzCashEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        Account Title
+                      </label>
+                      <Input
+                        placeholder="e.g. Muhammad Ali"
+                        value={jazzCashTitle}
+                        onChange={(e) => setJazzCashTitle(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        JazzCash Mobile Number
+                      </label>
+                      <Input
+                        placeholder="e.g. 03001234567"
+                        value={jazzCashNumber}
+                        onChange={(e) => setJazzCashNumber(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. EasyPaisa */}
+              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-green-50 text-green-600 flex items-center justify-center font-bold text-xs border border-green-200">
+                      <Smartphone className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-brand-navy">EasyPaisa</h4>
+                      <p className="text-[11px] text-brand-muted">Accept mobile wallet payments via EasyPaisa</p>
+                    </div>
+                  </div>
+                  <Switch checked={easyPaisaEnabled} onCheckedChange={setEasyPaisaEnabled} />
+                </div>
+
+                {easyPaisaEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        Account Title
+                      </label>
+                      <Input
+                        placeholder="e.g. Muhammad Ali"
+                        value={easyPaisaTitle}
+                        onChange={(e) => setEasyPaisaTitle(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        EasyPaisa Mobile Number
+                      </label>
+                      <Input
+                        placeholder="e.g. 03331234567"
+                        value={easyPaisaNumber}
+                        onChange={(e) => setEasyPaisaNumber(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Bank Transfer */}
+              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs border border-blue-200">
+                      <Building2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-bold text-brand-navy">Bank Account Transfer</h4>
+                      <p className="text-[11px] text-brand-muted">Direct online IBFT / bank account transfer</p>
+                    </div>
+                  </div>
+                  <Switch checked={bankTransferEnabled} onCheckedChange={setBankTransferEnabled} />
+                </div>
+
+                {bankTransferEnabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        Bank Name
+                      </label>
+                      <Input
+                        placeholder="e.g. Meezan Bank / HBL"
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        Account Title
+                      </label>
+                      <Input
+                        placeholder="e.g. The Karachi Spice Grill"
+                        value={bankTitle}
+                        onChange={(e) => setBankTitle(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        Account Number
+                      </label>
+                      <Input
+                        placeholder="e.g. 01010101010101"
+                        value={bankNumber}
+                        onChange={(e) => setBankNumber(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                        IBAN (Optional)
+                      </label>
+                      <Input
+                        placeholder="e.g. PK00MEZN0000000101010101"
+                        value={bankIban}
+                        onChange={(e) => setBankIban(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* General Payment Policies */}
+              <div className="pt-2 space-y-4">
+                <div className="p-4 rounded-xl border border-brand-border bg-white space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2 font-bold text-xs text-brand-navy">
+                        <Receipt className="w-4 h-4 text-brand-primary" />
+                        <span>Require Payment Receipt / Screenshot</span>
+                      </div>
+                      <p className="text-[11px] text-brand-muted">
+                        Instruct AI bot to ask customers for a payment screenshot/receipt after digital transfers
+                      </p>
+                    </div>
+                    <Switch
+                      checked={receiptRequired}
+                      onCheckedChange={setReceiptRequired}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase text-brand-slate block">
+                    Payment Instructions for Customers
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={paymentInstructions}
+                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    placeholder="e.g. Payment karne ke baad receipt/screenshot WhatsApp par bhej dein."
+                    className="w-full text-xs p-3 rounded-lg border border-brand-border outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary"
+                  />
+                  <p className="text-[11px] text-brand-muted">
+                    This note will be communicated by the bot when providing online payment account details.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-brand-border flex justify-end">
+              <Button onClick={handleSave} disabled={isSaving} className="font-bold text-xs">
+                {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+                Save Payment Settings
+              </Button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        {/* 4. AI PREFERENCES (Section 79) */}
         <TabsContent value="ai" className="pt-4">
           <Card className="p-6 space-y-6">
             <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">

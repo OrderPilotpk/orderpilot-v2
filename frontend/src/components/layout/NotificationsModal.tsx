@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Bell, CheckCheck, Trash2, ShoppingBag, MessageSquare, ShieldCheck, Clock } from 'lucide-react';
+import { X, Bell, CheckCheck, Trash2, ShoppingBag, MessageSquare, ShieldCheck, Clock, Receipt } from 'lucide-react';
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
@@ -64,6 +64,8 @@ export function NotificationsModal() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'payment_verification':
+        return <Receipt className="w-5 h-5 text-amber-600" />;
       case 'order_received':
         return <ShoppingBag className="w-5 h-5 text-brand-primary" />;
       case 'order_updated':

@@ -40,14 +40,50 @@ class ConversationController extends Controller
         return ApiResponse::success($formatted['messages']);
     }
 
+    public function createTestConversation(): JsonResponse
+    {
+        $business = \App\Domain\MultiTenancy\CurrentBusinessResolver::get();
+        $conversation = $this->conversationService->createTestConversation($business->id);
+
+        return ApiResponse::success($this->conversationService->formatForFrontend($conversation), [], 201);
+    }
+
     public function sendMessage(Request $request, string $id): JsonResponse
     {
+        $conversation = $this->conversationService->getConversation($id);
+
+        // If conversation is a test conversation, or request explicitly says as_customer
+        if ($conversation->isTest() || $request->boolean('as_customer')) {
+            $validated = $request->validate([
+                'content' => 'nullable|string',
+                'image' => 'nullable|file|image|max:10240',
+                'image_base64' => 'nullable|string',
+            ]);
+
+            $message = $this->conversationService->simulateCustomerMessage(
+                $conversation,
+                $validated['content'] ?? '',
+                $request->file('image'),
+                $validated['image_base64'] ?? null
+            );
+
+            return ApiResponse::success([
+                'id' => $message->id,
+                'conversationId' => $message->conversation_id,
+                'sender' => 'customer',
+                'senderName' => 'Test Customer',
+                'content' => $message->content,
+                'messageType' => $message->message_type,
+                'mediaUrl' => $message->metadata['media_url'] ?? null,
+                'timestamp' => $message->created_at->format('h:i A'),
+                'status' => 'delivered',
+            ], [], 201);
+        }
+
         $validated = $request->validate([
             'content' => 'required|string',
             'sender' => 'nullable|string|in:operator,ai',
         ]);
-
-        $conversation = $this->conversationService->getConversation($id);
 
         $message = $this->conversationService->sendMessage(
             $conversation,
@@ -69,7 +105,7 @@ class ConversationController extends Controller
     public function takeover(Request $request, string $id): JsonResponse
     {
         $conversation = $this->conversationService->getConversation($id);
-        $this->conversationService->toggleTakeover($conversation, true);
+        $this->conversationService->takeover($conversation);
 
         return ApiResponse::success($this->conversationService->formatForFrontend($conversation->fresh()));
     }
@@ -77,7 +113,23 @@ class ConversationController extends Controller
     public function returnToAi(Request $request, string $id): JsonResponse
     {
         $conversation = $this->conversationService->getConversation($id);
-        $this->conversationService->toggleTakeover($conversation, false);
+        $this->conversationService->returnToAi($conversation);
+
+        return ApiResponse::success($this->conversationService->formatForFrontend($conversation->fresh()));
+    }
+
+    public function pauseAi(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->pauseAi($conversation);
+
+        return ApiResponse::success($this->conversationService->formatForFrontend($conversation->fresh()));
+    }
+
+    public function resumeAi(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->resumeAi($conversation);
 
         return ApiResponse::success($this->conversationService->formatForFrontend($conversation->fresh()));
     }

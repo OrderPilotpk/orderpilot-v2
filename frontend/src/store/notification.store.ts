@@ -3,7 +3,7 @@ import { Order } from '../types';
 
 export interface AppNotification {
   id: string;
-  type: 'order_received' | 'order_updated' | 'whatsapp_status' | 'system';
+  type: 'order_received' | 'order_updated' | 'whatsapp_status' | 'system' | 'payment_verification';
   title: string;
   message: string;
   timestamp: string; // ISO string
@@ -46,26 +46,46 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     if (!Array.isArray(orders)) return;
 
     set((state) => {
-      // Map live orders into notifications
-      const dynamicNotifs: AppNotification[] = orders.map((o) => {
-        const cleanNumber = o.orderNumber.replace('#', '');
-        const existing = state.notifications.find(
-          (n) => n.orderId === o.id || n.orderNumber === cleanNumber
-        );
+      // Map live orders into notifications (suppressing notifications for silent awaiting_receipt status)
+      const dynamicNotifs: AppNotification[] = orders
+        .filter((o) => o.paymentStatus !== 'awaiting_receipt')
+        .map((o) => {
+          const cleanNumber = o.orderNumber.replace('#', '');
+          const existing = state.notifications.find(
+            (n) => n.orderId === o.id || n.orderNumber === cleanNumber
+          );
 
-        return {
-          id: existing ? existing.id : `notif-ord-${o.id}`,
-          type: o.status === 'new' ? 'order_received' : 'order_updated',
-          title: o.status === 'new' ? 'New Order Received' : `Order ${o.status.toUpperCase()}`,
-          message: `${o.customerName} placed order #${cleanNumber} for PKR ${o.total.toLocaleString()} via WhatsApp`,
-          timestamp: o.createdAt || new Date().toISOString(),
-          read: existing ? existing.read : false,
-          orderId: o.id,
-          orderNumber: cleanNumber,
-          customerName: o.customerName,
-          total: o.total,
-        };
-      });
+          const isVerificationPending = o.paymentStatus === 'verification_pending';
+
+          const notifType: AppNotification['type'] = isVerificationPending
+            ? 'payment_verification'
+            : o.status === 'new'
+            ? 'order_received'
+            : 'order_updated';
+
+          const notifTitle = isVerificationPending
+            ? 'Payment Verification Required'
+            : o.status === 'new'
+            ? 'New Order Received'
+            : `Order ${o.status.toUpperCase()}`;
+
+          const notifMessage = isVerificationPending
+            ? `${cleanNumber} • ${o.customerName} • PKR ${o.total.toLocaleString()} • Receipt ready to review`
+            : `${o.customerName} placed order #${cleanNumber} for PKR ${o.total.toLocaleString()} via WhatsApp`;
+
+          return {
+            id: existing ? existing.id : `notif-ord-${o.id}`,
+            type: notifType,
+            title: notifTitle,
+            message: notifMessage,
+            timestamp: o.createdAt || new Date().toISOString(),
+            read: existing ? existing.read : false,
+            orderId: o.id,
+            orderNumber: cleanNumber,
+            customerName: o.customerName,
+            total: o.total,
+          };
+        });
 
       // Preserve non-order system notifications
       const systemNotifs = state.notifications.filter((n) => !n.orderId);

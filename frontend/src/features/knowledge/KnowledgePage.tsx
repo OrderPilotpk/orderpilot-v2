@@ -26,6 +26,8 @@ import {
   Phone,
   Mail,
   Info,
+  FileText,
+  Upload,
 } from 'lucide-react';
 
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -34,7 +36,19 @@ import { DeliveryZone, FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
 
 export function KnowledgePage() {
-  const { faqs, createFAQ, updateFAQ, deleteFAQ } = useKnowledge();
+  const {
+    faqs,
+    createFAQ,
+    updateFAQ,
+    deleteFAQ,
+    sources,
+    syncWebsite,
+    isSyncingWebsite,
+    uploadDocument,
+    isUploadingDocument,
+    resyncSource,
+    deleteSource,
+  } = useKnowledge();
   const { currentWorkspace, setWorkspace } = useWorkspaceStore();
 
   // Load live workspace from backend
@@ -77,11 +91,24 @@ export function KnowledgePage() {
   const [newCategory, setNewCategory] = useState('Delivery');
   const [newIsActive, setNewIsActive] = useState(true);
 
+  const websiteSource = sources.find((s) => s.type === 'website');
+  const documentSources = sources.filter((s) => s.type === 'document');
+
   // Website sync state
   const defaultUrl = `https://${currentWorkspace.slug || 'business'}.pk`;
   const [websiteUrl, setWebsiteUrl] = useState(defaultUrl);
-  const [isSyncingWeb, setIsSyncingWeb] = useState(false);
-  const [webSyncedTime, setWebSyncedTime] = useState('Today at 12:40 PM');
+
+  useEffect(() => {
+    if (websiteSource?.config?.url) {
+      setWebsiteUrl(websiteSource.config.url);
+    }
+  }, [websiteSource?.config?.url]);
+
+  // Document upload modal state
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [docTitle, setDocTitle] = useState('');
+  const [docContent, setDocContent] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   // Additional instructions state
   const [instructions, setInstructions] = useState(
@@ -255,12 +282,65 @@ export function KnowledgePage() {
   };
 
 
-  const handleSyncWebsite = () => {
-    setIsSyncingWeb(true);
-    setTimeout(() => {
-      setIsSyncingWeb(false);
-      setWebSyncedTime('Just now');
-    }, 800);
+  const handleSyncWebsite = async () => {
+    if (!websiteUrl.trim()) return;
+    try {
+      await syncWebsite({ url: websiteUrl.trim() });
+    } catch (e) {
+      console.error('Failed to sync website', e);
+    }
+  };
+
+  const handleUploadDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docTitle.trim() && !selectedFile) return;
+
+    try {
+      await uploadDocument({
+        title: docTitle.trim() || (selectedFile ? selectedFile.name : 'Untitled Document'),
+        content: docContent.trim() || undefined,
+        file: selectedFile || undefined,
+      });
+      setDocTitle('');
+      setDocContent('');
+      setSelectedFile(null);
+      setDocModalOpen(false);
+    } catch (err) {
+      console.error('Failed to upload document', err);
+    }
+  };
+
+  const renderStatusBadge = (status?: string) => {
+    switch (status) {
+      case 'processing':
+      case 'indexing':
+        return (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200">
+            <RefreshCw className="w-3 h-3 animate-spin" />
+            Processing
+          </span>
+        );
+      case 'completed':
+      case 'ready':
+        return (
+          <span className="text-[11px] font-semibold text-status-success-text px-2 py-0.5 rounded-full bg-status-success-bg">
+            Completed
+          </span>
+        );
+      case 'failed':
+        return (
+          <span className="text-[11px] font-semibold text-status-danger px-2 py-0.5 rounded-full bg-red-50 border border-red-200">
+            Failed
+          </span>
+        );
+      case 'pending':
+      default:
+        return (
+          <span className="text-[11px] font-semibold text-amber-700 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200">
+            Pending
+          </span>
+        );
+    }
   };
 
   const handleSaveInstructions = async () => {
@@ -373,9 +453,20 @@ export function KnowledgePage() {
           <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
               <CreditCard className="w-3.5 h-3.5 text-brand-primary" />
-              Payment Methods
+              Payment Methods (Settings)
             </span>
-            <p className="font-semibold text-brand-navy">Cash on Delivery (COD), JazzCash, EasyPaisa</p>
+            <p className="font-semibold text-brand-navy">
+              {(() => {
+                const ps = currentWorkspace.paymentSettings;
+                if (!ps) return 'Cash on Delivery (COD)';
+                const methods: string[] = [];
+                if (ps.cod_enabled) methods.push('Cash on Delivery (COD)');
+                if (ps.jazzcash?.enabled) methods.push('JazzCash');
+                if (ps.easypaisa?.enabled) methods.push('EasyPaisa');
+                if (ps.bank_transfer?.enabled) methods.push('Bank Transfer');
+                return methods.length > 0 ? methods.join(', ') : 'None configured';
+              })()}
+            </p>
           </div>
         </div>
       </Card>
@@ -466,6 +557,7 @@ export function KnowledgePage() {
             <Globe className="w-5 h-5 text-brand-primary" />
             <CardTitle>Website Knowledge</CardTitle>
           </div>
+          {websiteSource && renderStatusBadge(websiteSource.status)}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
@@ -482,19 +574,100 @@ export function KnowledgePage() {
           <div className="sm:col-span-4 flex sm:items-end pt-5 sm:pt-0 gap-2">
             <Button
               onClick={handleSyncWebsite}
-              disabled={isSyncingWeb}
+              disabled={isSyncingWebsite || websiteSource?.status === 'processing'}
               className="font-bold text-xs gap-1.5 w-full sm:w-auto"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWeb ? 'animate-spin' : ''}`} />
-              <span>{isSyncingWeb ? 'Syncing...' : 'Resync Website'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
+              <span>{isSyncingWebsite || websiteSource?.status === 'processing' ? 'Syncing...' : (websiteSource ? 'Resync Website' : 'Sync Website')}</span>
             </Button>
           </div>
         </div>
 
         <div className="flex items-center justify-between p-3 rounded-xl bg-brand-bg border border-brand-border text-xs">
-          <span className="text-brand-muted">Status: <strong className="text-status-success-text font-semibold">Synced</strong></span>
-          <span className="text-brand-muted">Last synced: <strong className="text-brand-navy font-semibold">{webSyncedTime}</strong></span>
+          <span className="text-brand-muted">
+            Status: <strong className="font-semibold text-brand-navy capitalize">{websiteSource?.status || 'Not connected'}</strong>
+            {websiteSource?.chunks_count !== undefined && (
+              <span className="ml-2 text-brand-muted">({websiteSource.chunks_count} chunks indexed)</span>
+            )}
+          </span>
+          <span className="text-brand-muted">
+            Last synced: <strong className="text-brand-navy font-semibold">
+              {websiteSource?.config?.last_synced_at
+                ? new Date(websiteSource.config.last_synced_at).toLocaleString()
+                : (websiteSource?.updated_at ? new Date(websiteSource.updated_at).toLocaleString() : 'Never')}
+            </strong>
+          </span>
         </div>
+      </Card>
+
+      {/* 5. Document / PDF Knowledge */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-brand-primary" />
+            <CardTitle>Document & PDF Knowledge ({documentSources.length})</CardTitle>
+          </div>
+          <Button size="sm" onClick={() => setDocModalOpen(true)} className="gap-1.5 font-bold text-xs">
+            <Upload className="w-3.5 h-3.5" />
+            <span>Upload Document</span>
+          </Button>
+        </div>
+
+        <p className="text-xs text-brand-muted">
+          Upload PDF policies, manuals, or custom textual information. Content is chunked and vectorized for Gemini Search_Knowledge retrieval.
+        </p>
+
+        {documentSources.length === 0 ? (
+          <div className="p-6 text-center border border-dashed border-brand-border rounded-xl text-xs text-brand-muted">
+            No documents uploaded yet. Click &quot;Upload Document&quot; to add PDFs or text knowledge.
+          </div>
+        ) : (
+          <div className="border border-brand-border rounded-xl divide-y divide-brand-border bg-white shadow-subtle overflow-hidden">
+            {documentSources.map((doc) => (
+              <div key={doc.id} className="p-4 hover:bg-brand-bg/40 transition-colors flex items-start justify-between gap-4">
+                <div className="space-y-1 max-w-2xl">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-brand-primary shrink-0" />
+                    <h4 className="font-bold text-sm text-brand-navy">
+                      {doc.name}
+                    </h4>
+                    {doc.config?.file_name && (
+                      <span className="text-[10px] text-brand-muted bg-brand-bg px-1.5 py-0.5 rounded border">
+                        {doc.config.file_name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-brand-slate line-clamp-2 leading-relaxed">
+                    {doc.config?.content ? doc.config.content.substring(0, 140) + '...' : 'Document content'}
+                  </p>
+                  <div className="flex items-center gap-3 text-[11px] text-brand-muted pt-1">
+                    <span>{doc.chunks_count ?? 0} chunks indexed</span>
+                    <span>•</span>
+                    <span>Uploaded {doc.created_at ? new Date(doc.created_at).toLocaleDateString() : 'Recently'}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {renderStatusBadge(doc.status)}
+                  <button
+                    onClick={() => resyncSource(doc.id)}
+                    className="p-1.5 text-brand-muted hover:text-brand-primary transition-colors"
+                    title="Resync Document"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => deleteSource(doc.id)}
+                    className="p-1.5 text-brand-muted hover:text-status-danger transition-colors"
+                    title="Delete Document"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       {/* 5. FAQs */}
@@ -911,6 +1084,68 @@ export function KnowledgePage() {
               </Button>
               <Button type="submit" className="font-bold">
                 {editingFaqId ? 'Update FAQ' : 'Save FAQ'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Upload Document Modal */}
+      <Dialog open={docModalOpen} onOpenChange={setDocModalOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Upload Knowledge Document</DialogTitle>
+          </DialogHeader>
+
+          <form onSubmit={handleUploadDocument} className="space-y-4">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold uppercase text-brand-slate">
+                Document Title
+              </label>
+              <Input
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="e.g. Return Policy / Catering Guidelines"
+                required
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold uppercase text-brand-slate">
+                Select File (PDF, TXT, MD, CSV)
+              </label>
+              <Input
+                type="file"
+                accept=".pdf,.txt,.md,.csv,.doc,.docx"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setSelectedFile(file);
+                  if (file && !docTitle) {
+                    setDocTitle(file.name.replace(/\.[^/.]+$/, ''));
+                  }
+                }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold uppercase text-brand-slate">
+                Or Paste Content Directly
+              </label>
+              <textarea
+                rows={4}
+                value={docContent}
+                onChange={(e) => setDocContent(e.target.value)}
+                placeholder="Paste business guidelines, catering terms, or policy text here..."
+                className="w-full text-xs p-2.5 rounded-lg border border-brand-border outline-none focus:border-brand-primary"
+              />
+            </div>
+
+            <div className="pt-2 flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setDocModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isUploadingDocument} className="font-bold">
+                {isUploadingDocument ? 'Uploading...' : 'Save & Index'}
               </Button>
             </div>
           </form>

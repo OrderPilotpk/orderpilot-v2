@@ -236,6 +236,55 @@ export class SessionManager {
           }
         }
 
+        const imageMsg = realMessage?.imageMessage;
+        let imagePayload: any = null;
+        if (imageMsg) {
+          try {
+            const buffer = (await downloadMediaMessage(
+              msg,
+              'buffer',
+              {},
+              {
+                logger: pinoLoggerShim,
+                reuploadRequest: socket.updateMediaMessage,
+              }
+            )) as Buffer;
+
+            imagePayload = {
+              base64: buffer.toString('base64'),
+              mimeType: imageMsg.mimetype || 'image/jpeg',
+              caption: imageMsg.caption || '',
+            };
+          } catch (err: any) {
+            logger.warn({ err: err?.message, messageId }, 'Failed to download image message buffer');
+          }
+        }
+
+        const docMsg = realMessage?.documentMessage;
+        let docPayload: any = null;
+        if (docMsg) {
+          try {
+            const buffer = (await downloadMediaMessage(
+              msg,
+              'buffer',
+              {},
+              {
+                logger: pinoLoggerShim,
+                reuploadRequest: socket.updateMediaMessage,
+              }
+            )) as Buffer;
+
+            docPayload = {
+              base64: buffer.toString('base64'),
+              mimeType: docMsg.mimetype || 'application/pdf',
+              fileName: docMsg.fileName || 'document',
+              caption: docMsg.caption || '',
+            };
+          } catch (err: any) {
+            logger.warn({ err: err?.message, messageId }, 'Failed to download document message buffer');
+          }
+        }
+
         logger.info({
           sessionId,
           messageId,
@@ -250,6 +299,8 @@ export class SessionManager {
           realPhone: jidInfo.realPhone,
           messageType,
           hasAudioPayload: !!audioPayload,
+          hasImagePayload: !!imagePayload,
+          hasDocPayload: !!docPayload,
           textContent,
         }, 'Incoming WhatsApp message received');
 
@@ -266,6 +317,8 @@ export class SessionManager {
           message_type: messageType,
           content: textContent,
           audio: audioPayload,
+          image: imagePayload,
+          document: docPayload,
           timestamp: msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now(),
           raw: {
             key: msg.key,

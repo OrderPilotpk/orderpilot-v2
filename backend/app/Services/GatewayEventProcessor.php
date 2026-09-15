@@ -287,16 +287,77 @@ class GatewayEventProcessor
                 $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? 'audio/ogg';
                 $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
             } catch (\Throwable $e) {
-                Log::warn('Failed to store voice note file', ['error' => $e->getMessage()]);
+                Log::warning('Failed to store voice note file', ['error' => $e->getMessage()]);
             }
         } elseif (!empty($payload['audio_base64'])) {
             $metadata['audio_base64'] = $payload['audio_base64'];
             $metadata['audio_mime_type'] = $payload['audio_mime_type'] ?? 'audio/ogg';
         }
 
+        // Store Inbound Images / Payment Receipts
+        if (!empty($payload['image']['base64'])) {
+            try {
+                $imageBytes = base64_decode($payload['image']['base64']);
+                $mimeType = $payload['image']['mimeType'] ?? 'image/jpeg';
+                $ext = match ($mimeType) {
+                    'image/png' => 'png',
+                    'image/webp' => 'webp',
+                    'image/gif' => 'gif',
+                    default => 'jpg',
+                };
+                $receiptDir = storage_path('app/public/payment_receipts');
+                if (!file_exists($receiptDir)) {
+                    mkdir($receiptDir, 0755, true);
+                }
+                $fileName = "receipt_{$businessId}_{$whatsappMessageId}.{$ext}";
+                $receiptFilePath = "{$receiptDir}/{$fileName}";
+                file_put_contents($receiptFilePath, $imageBytes);
+
+                $metadata['media_path'] = "payment_receipts/{$fileName}";
+                $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+                $metadata['media_type'] = 'image';
+                $metadata['image_base64'] = $payload['image']['base64'];
+                $metadata['image_mime_type'] = $mimeType;
+            } catch (\Throwable $e) {
+                Log::warning('Failed to store inbound image receipt file', ['error' => $e->getMessage()]);
+            }
+        } elseif (!empty($payload['image_base64'])) {
+            $metadata['image_base64'] = $payload['image_base64'];
+            $metadata['image_mime_type'] = $payload['image_mime_type'] ?? 'image/jpeg';
+        }
+
+        // Store Inbound Document
+        if (!empty($payload['document']['base64'])) {
+            try {
+                $docBytes = base64_decode($payload['document']['base64']);
+                $mimeType = $payload['document']['mimeType'] ?? 'application/pdf';
+                $receiptDir = storage_path('app/public/payment_receipts');
+                if (!file_exists($receiptDir)) {
+                    mkdir($receiptDir, 0755, true);
+                }
+                $fileName = "doc_{$businessId}_{$whatsappMessageId}.pdf";
+                $docFilePath = "{$receiptDir}/{$fileName}";
+                file_put_contents($docFilePath, $docBytes);
+
+                $metadata['media_path'] = "payment_receipts/{$fileName}";
+                $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+                $metadata['media_type'] = 'document';
+                $metadata['doc_base64'] = $payload['document']['base64'];
+                $metadata['doc_mime_type'] = $mimeType;
+            } catch (\Throwable $e) {
+                Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+            }
+        }
+
         $displayContent = $content;
-        if (empty($displayContent) && $messageType === 'audio') {
-            $displayContent = '🎤 [Voice Note / Audio Message]';
+        if (empty($displayContent)) {
+            if ($messageType === 'audio') {
+                $displayContent = '🎤 [Voice Note / Audio Message]';
+            } elseif ($messageType === 'image') {
+                $displayContent = '📷 [Image Attachment]';
+            } elseif ($messageType === 'document') {
+                $displayContent = '📄 [Document Attachment]';
+            }
         }
 
         // 4. Create Inbound Message

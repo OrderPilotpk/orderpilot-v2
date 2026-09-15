@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Bell, ShoppingBag, CheckCheck, MessageSquare, ShieldCheck, ArrowRight, Receipt } from 'lucide-react';
 import { useNotificationStore, AppNotification } from '../../store/notification.store';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
@@ -86,6 +86,8 @@ export function NotificationPopover() {
 
   const renderIcon = (type: AppNotification['type']) => {
     switch (type) {
+      case 'payment_verification':
+        return <Receipt className="w-4 h-4 text-amber-600" />;
       case 'order_received':
         return <ShoppingBag className="w-4 h-4 text-brand-primary" />;
       case 'order_updated':

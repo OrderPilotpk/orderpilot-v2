@@ -43,6 +43,21 @@ export function useOrders() {
     },
   });
 
+  const verifyPaymentMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.verifyPayment(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+
+  const rejectPaymentMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      ordersApi.rejectPayment(id, reason),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+
   return {
     orders: ordersQuery.data ?? [],
     isLoading: ordersQuery.isLoading,
@@ -50,5 +65,12 @@ export function useOrders() {
     updateStatus: updateStatusMutation.mutate,
     updateStatusAsync: updateStatusMutation.mutateAsync,
     createOrder: createOrderMutation.mutateAsync,
+    verifyPayment: verifyPaymentMutation.mutate,
+    verifyPaymentAsync: verifyPaymentMutation.mutateAsync,
+    isVerifyingPayment: verifyPaymentMutation.isPending,
+    rejectPayment: rejectPaymentMutation.mutate,
+    rejectPaymentAsync: rejectPaymentMutation.mutateAsync,
+    isRejectingPayment: rejectPaymentMutation.isPending,
   };
 }
+

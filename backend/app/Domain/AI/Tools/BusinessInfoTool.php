@@ -64,6 +64,52 @@ class BusinessInfoTool implements AiToolInterface
             ],
         ];
 
+        $paymentSettings = $metadata['payment_settings'] ?? null;
+        $enabledMethods = [];
+
+        if (is_array($paymentSettings)) {
+            if (!empty($paymentSettings['cod_enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'Cash on Delivery (COD)',
+                    'code' => 'cod',
+                    'details' => 'Pay cash upon delivery.',
+                ];
+            }
+            if (!empty($paymentSettings['jazzcash']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'JazzCash',
+                    'code' => 'jazzcash',
+                    'account_title' => $paymentSettings['jazzcash']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['jazzcash']['account_number'] ?? null,
+                ];
+            }
+            if (!empty($paymentSettings['easypaisa']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'EasyPaisa',
+                    'code' => 'easypaisa',
+                    'account_title' => $paymentSettings['easypaisa']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['easypaisa']['account_number'] ?? null,
+                ];
+            }
+            if (!empty($paymentSettings['bank_transfer']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'Bank Transfer',
+                    'code' => 'bank_transfer',
+                    'bank_name' => $paymentSettings['bank_transfer']['bank_name'] ?? null,
+                    'account_title' => $paymentSettings['bank_transfer']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['bank_transfer']['account_number'] ?? null,
+                    'iban' => $paymentSettings['bank_transfer']['iban'] ?? null,
+                ];
+            }
+        } else {
+            // Default backward compatibility fallback
+            $enabledMethods[] = [
+                'method' => 'Cash on Delivery (COD)',
+                'code' => 'cod',
+                'details' => 'Pay cash upon delivery.',
+            ];
+        }
+
         return [
             'name' => (string) $business->name,
             'phone' => (string) $business->phone,
@@ -82,6 +128,9 @@ class BusinessInfoTool implements AiToolInterface
             'address' => $metadata['address'] ?? 'Latifabad Unit 7, Hyderabad',
             'city' => $metadata['city'] ?? 'Hyderabad',
             'area' => $metadata['area'] ?? 'Latifabad',
+            'payment_methods' => $enabledMethods,
+            'payment_instructions' => !empty($paymentSettings['instructions']) ? $paymentSettings['instructions'] : null,
+            'receipt_required' => !empty($paymentSettings['receipt_required']),
             'operating_hours' => $hours,
         ];
     }
