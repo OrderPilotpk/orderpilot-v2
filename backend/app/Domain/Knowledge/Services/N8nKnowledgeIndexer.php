@@ -17,11 +17,33 @@ class N8nKnowledgeIndexer implements KnowledgeIndexer
 
     public function index(KnowledgeSource $source): array
     {
-        $source->update(['status' => 'indexing']);
+        $source->update(['status' => 'processing']);
 
         $n8nIngestUrl = Config::get('services.n8n.knowledge_ingest_url');
 
-        $content = $source->config['content'] ?? $source->config['text'] ?? $source->name;
+        $content = $source->config['content'] ?? $source->config['text'] ?? '';
+
+        // If website and URL is configured, fetch text if content is empty
+        if ($source->type === 'website' && !empty($source->config['url'])) {
+            $url = $source->config['url'];
+            try {
+                $resp = Http::timeout(8)->get($url);
+                if ($resp->successful()) {
+                    $html = $resp->body();
+                    $cleanHtml = preg_replace('/<(script|style|nav|footer)\b[^>]*>(.*?)<\/\1>/is', '', $html);
+                    $extractedText = trim(preg_replace('/\s+/', ' ', strip_tags($cleanHtml)));
+                    if (strlen($extractedText) > 20) {
+                        $content = $extractedText;
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::info("Website fetch for {$url}: " . $e->getMessage());
+            }
+        }
+
+        if (empty($content)) {
+            $content = $source->name;
+        }
 
         // If n8n ingestion webhook is configured, dispatch to n8n
         if (!empty($n8nIngestUrl)) {
@@ -34,12 +56,14 @@ class N8nKnowledgeIndexer implements KnowledgeIndexer
                     'business_id' => $source->business_id,
                     'title' => $source->name,
                     'content' => $content,
+                    'url' => $source->config['url'] ?? null,
+                    'type' => $source->type,
                     'callback_url' => $callbackUrl,
                 ]);
 
                 if ($response->successful()) {
                     return [
-                        'status' => 'indexing_dispatched',
+                        'status' => 'processing',
                         'source_id' => $source->id,
                         'indexer' => 'n8n',
                     ];
@@ -73,10 +97,10 @@ class N8nKnowledgeIndexer implements KnowledgeIndexer
             $count++;
         }
 
-        $source->update(['status' => 'ready']);
+        $source->update(['status' => 'completed']);
 
         return [
-            'status' => 'ready',
+            'status' => 'completed',
             'source_id' => $source->id,
             'chunks_indexed' => $count,
             'indexer' => 'embedded_rag',

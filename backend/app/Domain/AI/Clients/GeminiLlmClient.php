@@ -72,75 +72,97 @@ class GeminiLlmClient
             $payload['tools'] = $tools;
         }
 
-        $maxRetries = 3;
-        $attempt = 0;
-        $retryStatuses = [429, 500, 502, 503, 504];
+        $maxRetriesPerModel = 2;
+        $retryStatuses = [500, 502, 503, 504];
         $totalStartTime = microtime(true);
         $response = null;
         $httpStatus = 0;
+        $lastException = null;
 
-        do {
-            $attempt++;
-            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$activeModel}:generateContent?key={$this->apiKey}";
+        foreach ($candidateModels as $candidateIndex => $candidateModel) {
+            $activeModel = $candidateModel;
+            $attempt = 0;
 
-            // Check simulation hook for testing resilience
-            if (self::$simulateStatusOnce !== null) {
-                $simulated = self::$simulateStatusOnce;
-                self::$simulateStatusOnce = null; // Clear after firing once
-                $httpStatus = $simulated;
-                Log::warning("GeminiLlmClient: Simulated status {$simulated} on attempt {$attempt}.");
-                if ($attempt < $maxRetries) {
-                    $delayMs = (int) (pow(2, $attempt - 1) * 300 + rand(50, 150));
-                    Log::info("GeminiLlmClient: Retrying after simulated {$simulated} in {$delayMs}ms...");
-                    usleep($delayMs * 1000);
-                    continue;
+            while ($attempt < $maxRetriesPerModel) {
+                $attempt++;
+                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$activeModel}:generateContent?key={$this->apiKey}";
+
+                // Check simulation hook for testing resilience
+                if (self::$simulateStatusOnce !== null) {
+                    $simulated = self::$simulateStatusOnce;
+                    self::$simulateStatusOnce = null; // Clear after firing once
+                    $httpStatus = $simulated;
+                    Log::warning("GeminiLlmClient: Simulated status {$simulated} on attempt {$attempt}.");
+                    if (in_array($simulated, [429, 502, 503, 504], true) && $candidateIndex < count($candidateModels) - 1) {
+                        Log::warning("GeminiLlmClient: Simulated status {$simulated}. Failing over from {$activeModel} to {$candidateModels[$candidateIndex + 1]}.");
+                        break; // Break attempt loop to try next model
+                    }
+                    if ($attempt < $maxRetriesPerModel) {
+                        $delayMs = (int) (pow(2, $attempt - 1) * 300 + rand(50, 150));
+                        Log::info("GeminiLlmClient: Retrying after simulated {$simulated} in {$delayMs}ms...");
+                        usleep($delayMs * 1000);
+                        continue;
+                    }
+                    throw new \RuntimeException("Gemini API request failed with simulated status {$simulated}.");
                 }
-                throw new \RuntimeException("Gemini API request failed with simulated status {$simulated}.");
-            }
 
-            try {
-                $response = Http::timeout($this->timeout)
-                    ->withHeaders([
-                        'Content-Type' => 'application/json',
-                        'Accept' => 'application/json',
-                    ])
-                    ->post($url, $payload);
+                try {
+                    $response = Http::timeout($this->timeout)
+                        ->withHeaders([
+                            'Content-Type' => 'application/json',
+                            'Accept' => 'application/json',
+                        ])
+                        ->post($url, $payload);
 
-                $httpStatus = $response->status();
+                    $httpStatus = $response->status();
 
-                if ($response->successful()) {
+                    if ($response->successful()) {
+                        break 2; // Success! Exit both loops
+                    }
+
+                    $body = $response->body();
+                    $isOverloaded = in_array($httpStatus, [429, 502, 503, 504], true)
+                        || str_contains($body, 'UNAVAILABLE')
+                        || str_contains($body, 'RESOURCE_EXHAUSTED')
+                        || str_contains($body, 'high demand')
+                        || str_contains($body, 'overloaded');
+
+                    // If model is 404 (not found / deprecated) or overloaded and more models exist
+                    if (($httpStatus === 404 || $isOverloaded) && $candidateIndex < count($candidateModels) - 1) {
+                        Log::warning("Gemini API model [{$activeModel}] returned status {$httpStatus} (provider load/unavailable). Failing over to candidate model: {$candidateModels[$candidateIndex + 1]}");
+                        break; // Break inner loop to try next candidate model
+                    }
+
+                    if (in_array($httpStatus, $retryStatuses, true) && $attempt < $maxRetriesPerModel) {
+                        $delayMs = (int) (pow(2, $attempt - 1) * 300 + rand(50, 150));
+                        Log::warning("Gemini API transient failure [{$httpStatus}] on {$activeModel}. Retrying attempt {$attempt}/{$maxRetriesPerModel} after {$delayMs}ms...");
+                        usleep($delayMs * 1000);
+                        continue;
+                    }
+
+                    $sanitizedBody = preg_replace('/key=[A-Za-z0-9_-]+/', 'key=REDACTED', $body);
+                    Log::error("Gemini API error [{$httpStatus}] on {$activeModel}: {$sanitizedBody}");
+                    $lastException = new \RuntimeException("Gemini API request failed with status {$httpStatus}: {$sanitizedBody}");
+                    break;
+                } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                    $lastException = $e;
+                    if ($attempt < $maxRetriesPerModel) {
+                        $delayMs = (int) (pow(2, $attempt - 1) * 300 + rand(50, 150));
+                        Log::warning("Gemini API connection exception on {$activeModel}. Retrying attempt {$attempt}/{$maxRetriesPerModel} after {$delayMs}ms: " . $e->getMessage());
+                        usleep($delayMs * 1000);
+                        continue;
+                    }
                     break;
                 }
-
-                // If 429 quota limit or 404 model deprecated, try falling back to next candidate model if available
-                if (($httpStatus === 429 || $httpStatus === 404) && $candidateIndex < count($candidateModels) - 1) {
-                    $candidateIndex++;
-                    $activeModel = $candidateModels[$candidateIndex];
-                    Log::warning("Gemini API returned status {$httpStatus} for previous model. Switching to candidate model: {$activeModel}");
-                    continue;
-                }
-
-                if (in_array($httpStatus, $retryStatuses, true) && $attempt < $maxRetries) {
-                    $delayMs = (int) (pow(2, $attempt - 1) * 500 + rand(50, 200));
-                    Log::warning("Gemini API transient failure [{$httpStatus}]. Retrying attempt {$attempt}/{$maxRetries} after {$delayMs}ms...");
-                    usleep($delayMs * 1000);
-                    continue;
-                }
-
-                $body = $response->body();
-                $sanitizedBody = preg_replace('/key=[A-Za-z0-9_-]+/', 'key=REDACTED', $body);
-                Log::error("Gemini API error [{$httpStatus}]: {$sanitizedBody}");
-                throw new \RuntimeException("Gemini API request failed with status {$httpStatus}: {$sanitizedBody}");
-            } catch (\Illuminate\Http\Client\ConnectionException $e) {
-                if ($attempt < $maxRetries) {
-                    $delayMs = (int) (pow(2, $attempt - 1) * 500 + rand(50, 200));
-                    Log::warning("Gemini API connection exception. Retrying attempt {$attempt}/{$maxRetries} after {$delayMs}ms: " . $e->getMessage());
-                    usleep($delayMs * 1000);
-                    continue;
-                }
-                throw $e;
             }
-        } while ($attempt < $maxRetries);
+        }
+
+        if (!$response || !$response->successful()) {
+            if ($lastException) {
+                throw $lastException;
+            }
+            throw new \RuntimeException("Gemini API request failed across all candidate models with status {$httpStatus}.");
+        }
 
         $callLatencyMs = (int) ((microtime(true) - $totalStartTime) * 1000);
 

@@ -137,6 +137,8 @@ class MetaWebhookController extends Controller
                         $content = '';
                         $msgType = $msg['type'] ?? 'text';
                         $audioPayload = null;
+                        $imagePayload = null;
+                        $documentPayload = null;
 
                         if ($msgType === 'text') {
                             $content = $msg['text']['body'] ?? '';
@@ -148,22 +150,48 @@ class MetaWebhookController extends Controller
                             $content = $msg['interactive']['button_reply']['title'] ?? $msg['interactive']['list_reply']['title'] ?? '';
                         }
 
+                        $token = $connection->meta_access_token;
+                        if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
+                            $token = env('META_SYSTEM_USER_TOKEN');
+                        }
+
                         if ($msgType === 'audio' || $msgType === 'voice') {
                             $mediaId = $msg['audio']['id'] ?? $msg['voice']['id'] ?? null;
                             $mimeType = $msg['audio']['mime_type'] ?? $msg['voice']['mime_type'] ?? 'audio/ogg';
 
                             if ($mediaId) {
-                                $token = $connection->meta_access_token;
-                                if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
-                                    $token = env('META_SYSTEM_USER_TOKEN');
-                                }
-
                                 $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
                                 if ($downloaded) {
                                     $audioPayload = [
                                         'base64' => $downloaded['base64'],
                                         'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                         'seconds' => 0,
+                                    ];
+                                }
+                            }
+                        } elseif ($msgType === 'image') {
+                            $mediaId = $msg['image']['id'] ?? null;
+                            $mimeType = $msg['image']['mime_type'] ?? 'image/jpeg';
+
+                            if ($mediaId) {
+                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                if ($downloaded) {
+                                    $imagePayload = [
+                                        'base64' => $downloaded['base64'],
+                                        'mimeType' => $downloaded['mimeType'] ?? $mimeType,
+                                    ];
+                                }
+                            }
+                        } elseif ($msgType === 'document') {
+                            $mediaId = $msg['document']['id'] ?? null;
+                            $mimeType = $msg['document']['mime_type'] ?? 'application/pdf';
+
+                            if ($mediaId) {
+                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                if ($downloaded) {
+                                    $documentPayload = [
+                                        'base64' => $downloaded['base64'],
+                                        'mimeType' => $downloaded['mimeType'] ?? $mimeType,
                                     ];
                                 }
                             }
@@ -183,6 +211,8 @@ class MetaWebhookController extends Controller
                                 'message_type' => $msgType,
                                 'media_url' => $msg[$msgType]['link'] ?? null,
                                 'audio' => $audioPayload,
+                                'image' => $imagePayload,
+                                'document' => $documentPayload,
                                 'direction' => 'inbound',
                                 'raw' => $msg,
                             ],
@@ -213,13 +243,16 @@ class MetaWebhookController extends Controller
                             'payload' => [
                                 'whatsapp_message_id' => $echo['id'],
                                 'from_phone' => "+{$toPhone}",
+                                'to_phone' => "+{$toPhone}",
                                 'remote_jid' => "{$toPhone}@s.whatsapp.net",
                                 'canonical_reply_jid' => "{$toPhone}@s.whatsapp.net",
                                 'content' => $content,
                                 'push_name' => 'Store Owner (Mobile App)',
                                 'message_type' => $msgType,
                                 'direction' => 'outbound',
+                                'sender_type' => 'operator',
                                 'from_me' => true,
+                                'is_echo' => true,
                                 'raw' => $echo,
                             ],
                         ];

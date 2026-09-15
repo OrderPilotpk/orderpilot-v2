@@ -82,6 +82,45 @@ class NativeChatbotEngine implements ChatbotEngine
             $zonesListText = "No specific delivery zones configured. Use Base Delivery Fee.\n";
         }
 
+        $paymentSettings = $metadata['payment_settings'] ?? null;
+        $paymentInfoLines = [];
+        if (is_array($paymentSettings)) {
+            if (!empty($paymentSettings['cod_enabled'])) {
+                $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
+            }
+            if (!empty($paymentSettings['jazzcash']['enabled'])) {
+                $title = $paymentSettings['jazzcash']['account_title'] ?? '';
+                $num = $paymentSettings['jazzcash']['account_number'] ?? '';
+                $paymentInfoLines[] = "- JazzCash: Account Title: {$title}, Account Number: {$num}";
+            }
+            if (!empty($paymentSettings['easypaisa']['enabled'])) {
+                $title = $paymentSettings['easypaisa']['account_title'] ?? '';
+                $num = $paymentSettings['easypaisa']['account_number'] ?? '';
+                $paymentInfoLines[] = "- EasyPaisa: Account Title: {$title}, Account Number: {$num}";
+            }
+            if (!empty($paymentSettings['bank_transfer']['enabled'])) {
+                $bank = $paymentSettings['bank_transfer']['bank_name'] ?? '';
+                $title = $paymentSettings['bank_transfer']['account_title'] ?? '';
+                $num = $paymentSettings['bank_transfer']['account_number'] ?? '';
+                $iban = $paymentSettings['bank_transfer']['iban'] ?? '';
+                $paymentInfoLines[] = "- Bank Transfer: Bank: {$bank}, Account Title: {$title}, Account Number: {$num}, IBAN: {$iban}";
+            }
+            if (!empty($paymentSettings['instructions'])) {
+                $inst = trim($paymentSettings['instructions']);
+                $paymentInfoLines[] = "- Payment Instructions: {$inst}";
+            }
+            if (!empty($paymentSettings['receipt_required'])) {
+                $paymentInfoLines[] = "- Receipt Requirement: Customer must send payment receipt/screenshot on WhatsApp before confirmation.";
+            }
+        } else {
+            $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
+        }
+
+        if (empty($paymentInfoLines)) {
+            $paymentInfoLines[] = "- Cash on Delivery (COD)";
+        }
+        $paymentText = implode("\n", $paymentInfoLines);
+
         $aiStyle = $metadata['ai_reply_style'] ?? 'friendly';
         $aiLength = $metadata['ai_response_length'] ?? 'balanced';
         $aiLangs = $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true];
@@ -190,26 +229,30 @@ CORE PRINCIPLES:
    - If the tool payload returns delivery_fee: 0, state delivery fee as 0 PKR (or Free Delivery). NEVER invent a fake fee like 100 PKR!
    - All subtotals, delivery fees, and grand totals MUST come directly from tool outputs (Get_Cart, Add_To_Cart, Create_Order). You MUST state the exact total returned by the tool payload (e.g. if tool total is 150 PKR, say 150 PKR; if tool total is 250 PKR, say 250 PKR).
 
-7. STRICT TWO-STEP ORDER CONFIRMATION PROTOCOL (NEVER CALL Create_Order PREMATURELY):
-   - DO NOT call Create_Order merely because the customer provided their address or area (e.g. "house no 35", "latifabad 11 number"). Giving an address is NOT order placement confirmation!
+7. STRICT ORDER PLACEMENT & PAYMENT PROTOCOL:
+   - DO NOT call Create_Order merely because the customer provided their address or area. Giving an address is NOT order placement confirmation!
    - When the customer provides their address or area:
      1. Call Get_Cart to get the food subtotal, exact area delivery fee, and grand total.
-     2. Present the clear order breakdown: "Latifabad 11 ke liye delivery fee 100 PKR hai. Subtotal 3,000 PKR + Delivery 100 PKR = Kul bill 3,100 PKR hai."
-     3. ASK for explicit confirmation: "Kya main aap ka order confirm kar doon?"
-8. GROUNDED ORDER CONFIRMATION (NO UNSUPPORTED TIMING / ETA CLAIMS):
-   - After a successful order creation (Create_Order), ONLY state authoritative facts returned by the backend, such as:
-     * Order number (e.g. OP-0001)
-     * Confirmed status
-     * Total bill and delivery fee
-     * Delivery address
-   - STRICT PROHIBITION: DO NOT claim or promise:
-     * "jald hi pohanch jayega" / "jaldi pohonch jaye ga"
-     * Preparation has started
-     * Rider is on the way / out for delivery
-     * Estimated delivery time / arrival ETA
-     * Staff action
-     unless that information is explicitly returned by the backend/tool.
-   - Quote only authoritative confirmed facts (e.g. "Order OP-0002 confirm ho gaya hai! ✅ Total 2,380 PKR hai. Shukriya!").
+     2. Present the clear order breakdown (e.g. "Latifabad 11 ke liye delivery fee 100 PKR hai. Subtotal 3,000 PKR + Delivery 100 PKR = Kul bill 3,100 PKR hai.").
+     3. If payment method is not specified, ask: "Aap payment Cash on Delivery (COD) karein ge ya Online (JazzCash/EasyPaisa/Bank Transfer)?"
+     4. If the customer selects a payment method and confirms to proceed:
+        - Call Create_Order with delivery_address and payment_method ("cod", "jazzcash", "easypaisa", "bank_transfer").
+   - STRICT RULE: Once Create_Order has been called, DO NOT ask "Kya main ab aap ka order confirm kar doon?".
+
+8. GROUNDED ORDER & PAYMENT STATUS RULES:
+   - FOR CASH ON DELIVERY (COD):
+     * Every new order starts in "new" status with payment_status "pending".
+     * State the received order facts: "Order OP-0002 receive ho gaya hai! ✅ Total 2,380 PKR Cash on Delivery hai. Shukriya!"
+   - FOR ONLINE / MANUAL PAYMENT (JazzCash / EasyPaisa / Bank Transfer):
+     * The order is created in NEW status with payment_status "awaiting_receipt".
+     * State the configured account details for that payment method.
+     * Instruct the customer: "Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga."
+     * STRICT PROHIBITION: NEVER say "Order confirm ho gaya hai" or promise confirmation before operator verifies receipt.
+   - WHEN CUSTOMER SAYS IN TEXT "payment kar di", "paid", "transfer ho gaye", "done payment" WITHOUT AN IMAGE:
+     * Tell the customer politely: "Barah-e-karam payment ki receipt ya screenshot share kar dein taakay payment verify ki ja sakay."
+     * NEVER mark or assume the order as confirmed or paid on text alone.
+   - STRICT PROHIBITION ON FAKE PROMISES:
+     * DO NOT claim or promise: "jald hi pohanch jayega", "rider on the way", or invent fake delivery ETA unless explicitly returned by backend.
 
 LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO:
 - Store Name: {$business->name}
@@ -224,6 +267,8 @@ LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO:
 - Store Opening Time: {$operatingStatus['opening_formatted']}
 - Store Closing Time: {$operatingStatus['closing_formatted']}
 - Store Operating Status Right Now: {$statusText}
+- Configured & Accepted Payment Methods (ONLY mention enabled methods):
+{$paymentText}
 
 {$zonesListText}
 

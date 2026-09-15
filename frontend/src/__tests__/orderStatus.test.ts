@@ -28,6 +28,7 @@ describe('Restaurant Order Status & Kanban Invariants', () => {
   it('should validate forward order status lifecycle transitions', () => {
     const validTransitions: Record<OrderStatus, OrderStatus[]> = {
       new: ['confirmed', 'cancelled'],
+      pending: ['confirmed', 'cancelled'],
       confirmed: ['preparing', 'cancelled'],
       preparing: ['ready', 'cancelled'],
       ready: ['completed', 'cancelled'],

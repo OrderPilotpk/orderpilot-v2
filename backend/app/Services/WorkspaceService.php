@@ -71,6 +71,28 @@ class WorkspaceService
             'delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0.00),
             'min_order' => (float) ($metadata['min_order_amount'] ?? $metadata['min_order'] ?? 500.00),
             'payment_methods' => $metadata['payment_methods'] ?? ['cod', 'jazzcash', 'easypaisa'],
+            'payment_settings' => array_replace_recursive([
+                'cod_enabled' => true,
+                'jazzcash' => [
+                    'enabled' => false,
+                    'account_title' => '',
+                    'account_number' => '',
+                ],
+                'easypaisa' => [
+                    'enabled' => false,
+                    'account_title' => '',
+                    'account_number' => '',
+                ],
+                'bank_transfer' => [
+                    'enabled' => false,
+                    'bank_name' => '',
+                    'account_title' => '',
+                    'account_number' => '',
+                    'iban' => '',
+                ],
+                'receipt_required' => false,
+                'instructions' => '',
+            ], $metadata['payment_settings'] ?? []),
             'ai_instructions' => $metadata['ai_instructions'] ?? "Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item or variant.\nConfirm delivery address before asking for order confirmation.",
             'delivery_zones' => $metadata['delivery_zones'] ?? $defaultZones,
             'ai_reply_style' => $metadata['ai_reply_style'] ?? 'friendly',
@@ -115,6 +137,7 @@ class WorkspaceService
         if (array_key_exists('delivery_fee', $data)) $updatedMeta['delivery_fee'] = (float) $data['delivery_fee'];
         if (array_key_exists('min_order', $data)) $updatedMeta['min_order_amount'] = (float) $data['min_order'];
         if (array_key_exists('payment_methods', $data)) $updatedMeta['payment_methods'] = $data['payment_methods'];
+        if (array_key_exists('payment_settings', $data)) $updatedMeta['payment_settings'] = $data['payment_settings'];
         if (array_key_exists('ai_instructions', $data)) $updatedMeta['ai_instructions'] = $data['ai_instructions'];
         if (array_key_exists('delivery_zones', $data)) $updatedMeta['delivery_zones'] = $data['delivery_zones'];
         if (array_key_exists('ai_reply_style', $data)) $updatedMeta['ai_reply_style'] = $data['ai_reply_style'];

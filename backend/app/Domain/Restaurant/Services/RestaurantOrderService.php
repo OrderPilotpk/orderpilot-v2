@@ -51,14 +51,14 @@ class RestaurantOrderService
             }
 
             // 3. Save customer address if supplied and recalculate totals with delivery location
-            $cart->loadMissing(['customer', 'business']);
-            $deliveryAddress = $params['delivery_address'] ?? $params['area'] ?? $cart->customer?->area ?? $cart->customer?->address;
+            $cart->loadMissing(['customer', 'business', 'conversation']);
+            $deliveryAddress = $params['delivery_address'] 
+                ?? $params['area'] 
+                ?? ($cart->conversation?->metadata['delivery_address'] ?? null)
+                ?? $cart->customer?->notes;
             
             if (!empty($params['delivery_address']) && $cart->customer) {
-                $cart->customer->update(['address' => $params['delivery_address']]);
-            }
-            if (!empty($params['area']) && $cart->customer) {
-                $cart->customer->update(['area' => $params['area']]);
+                $cart->customer->update(['notes' => $params['delivery_address']]);
             }
 
             $this->cartService->recalculateTotals($cart, $deliveryAddress);
@@ -86,13 +86,30 @@ class RestaurantOrderService
             $count = RestaurantOrder::where('business_id', $businessId)->count() + 1;
             $orderNumber = 'OP-' . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
 
-            // 6. Create Restaurant Order
+            // 6. Determine order status & payment status based on payment method
+            $rawMethod = $params['payment_method'] ?? 'cod';
+            $paymentMethod = PaymentMethodResolver::resolve($rawMethod) ?? strtolower($rawMethod);
+            $isManualOnline = in_array($paymentMethod, ['jazzcash', 'easypaisa', 'bank_transfer'], true);
+
+            $business = Business::find($businessId);
+            $paymentSettings = $business?->metadata['payment_settings'] ?? [];
+            $receiptRequired = array_key_exists('receipt_required', $paymentSettings) 
+                ? (bool)$paymentSettings['receipt_required'] 
+                : true;
+
+            $isAwaitingReceipt = $isManualOnline && $receiptRequired;
+
+            // Every new order starts in 'new' status. Operator actions later move new -> confirmed.
+            $orderStatus = 'new';
+            $paymentStatus = $isAwaitingReceipt ? 'awaiting_receipt' : 'pending';
+
+            // Create Restaurant Order
             $order = RestaurantOrder::create([
                 'business_id' => $businessId,
                 'order_number' => $orderNumber,
                 'customer_id' => $cart->customer_id,
                 'conversation_id' => $conversationId,
-                'status' => 'confirmed',
+                'status' => $orderStatus,
                 'fulfillment_type' => $params['fulfillment_type'] ?? 'delivery',
                 'delivery_address' => $params['delivery_address'] ?? $cart->customer?->address,
                 'area' => $params['area'] ?? $cart->customer?->area,
@@ -100,8 +117,8 @@ class RestaurantOrderService
                 'delivery_fee' => $cart->delivery_fee,
                 'discount' => $cart->discount,
                 'total' => $cart->total,
-                'payment_method' => $params['payment_method'] ?? 'cod',
-                'payment_status' => 'pending',
+                'payment_method' => $paymentMethod,
+                'payment_status' => $paymentStatus,
                 'source' => 'whatsapp_ai',
                 'idempotency_key' => $idempotencyKey,
                 'notes' => $params['notes'] ?? null,
@@ -169,6 +186,9 @@ class RestaurantOrderService
             'order_id' => $order->id,
             'order_number' => $order->order_number,
             'status' => $order->status,
+            'payment_method' => $order->payment_method,
+            'payment_status' => $order->payment_status,
+            'requires_receipt' => $order->payment_status === 'awaiting_receipt',
             'fulfillment_type' => $order->fulfillment_type,
             'currency' => $order->business?->currency ?? 'PKR',
             'items_count' => count($items),
@@ -178,6 +198,9 @@ class RestaurantOrderService
             'total' => (float) $order->total,
             'placed_at' => $order->placed_at?->toIso8601String(),
             'is_replay' => $isDuplicate,
+            'instructions' => $order->payment_status === 'awaiting_receipt'
+                ? "Order {$order->order_number} has been placed in pending state. Payment method is {$order->payment_method}. Provide account details to customer and instruct: 'Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga.' Do NOT say the order is confirmed."
+                : "Order {$order->order_number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received.",
         ];
     }
 }

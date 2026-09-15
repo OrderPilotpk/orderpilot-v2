@@ -11,8 +11,43 @@ export function useInbox() {
   });
 
   const sendMessageMutation = useMutation({
-    mutationFn: ({ conversationId, content, sender }: { conversationId: string; content: string; sender?: 'operator' | 'ai' }) =>
-      conversationsApi.sendMessage(conversationId, content, sender),
+    mutationFn: ({ conversationId, content, sender, image }: { conversationId: string; content: string; sender?: 'operator' | 'ai' | 'customer'; image?: File | null }) =>
+      conversationsApi.sendMessage(conversationId, content, sender, image),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+
+  const createTestConversationMutation = useMutation({
+    mutationFn: () => conversationsApi.createTestConversation(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+
+  const takeoverMutation = useMutation({
+    mutationFn: (conversationId: string) => conversationsApi.takeover(conversationId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+
+  const returnToAiMutation = useMutation({
+    mutationFn: (conversationId: string) => conversationsApi.returnToAi(conversationId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+
+  const pauseAiMutation = useMutation({
+    mutationFn: (conversationId: string) => conversationsApi.pauseAi(conversationId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+
+  const resumeAiMutation = useMutation({
+    mutationFn: (conversationId: string) => conversationsApi.resumeAi(conversationId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['conversations'] });
     },
@@ -36,7 +71,14 @@ export function useInbox() {
   return {
     conversations: conversationsQuery.data ?? [],
     isLoading: conversationsQuery.isLoading,
+    createTestConversation: createTestConversationMutation.mutateAsync,
+    isCreatingTest: createTestConversationMutation.isPending,
     sendMessage: sendMessageMutation.mutateAsync,
+    isSending: sendMessageMutation.isPending,
+    takeover: takeoverMutation.mutateAsync,
+    returnToAi: returnToAiMutation.mutateAsync,
+    pauseAi: pauseAiMutation.mutateAsync,
+    resumeAi: resumeAiMutation.mutateAsync,
     toggleTakeover: toggleTakeoverMutation.mutateAsync,
     markAsRead: markAsReadMutation.mutateAsync,
   };

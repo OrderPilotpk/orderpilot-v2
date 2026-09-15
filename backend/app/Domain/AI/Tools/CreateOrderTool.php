@@ -2,6 +2,7 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Cart;
@@ -21,7 +22,7 @@ class CreateOrderTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Confirm and place the customer order from the active cart. Delivery address is required.';
+        return 'Place customer order from active cart. Every order is created in "new" status. For COD, payment_status is "pending". For manual online payments (JazzCash/EasyPaisa/Bank Transfer), payment_status is "awaiting_receipt".';
     }
 
     public function getParameters(): array
@@ -35,13 +36,14 @@ class CreateOrderTool implements AiToolInterface
                 ],
                 'payment_method' => [
                     'type' => 'STRING',
-                    'description' => 'Payment method: "cod" (Cash On Delivery). Defaults to "cod".',
+                    'description' => 'Payment method (REQUIRED): "cod" (Cash On Delivery), "jazzcash", "easypaisa", or "bank_transfer".',
                 ],
                 'notes' => [
                     'type' => 'STRING',
                     'description' => 'Optional customer delivery notes (e.g. call upon arrival, gate code).',
                 ],
             ],
+            'required' => ['delivery_address', 'payment_method'],
         ];
     }
 
@@ -84,12 +86,29 @@ class CreateOrderTool implements AiToolInterface
             ];
         }
 
-        // 3. Place order via domain service
+        // 3. Validate payment method strictly
+        $rawPaymentMethod = $args['payment_method'] ?? null;
+        if (empty($rawPaymentMethod)) {
+            return [
+                'error' => 'PAYMENT_METHOD_REQUIRED',
+                'message' => 'Payment method is required to place the order. Options: cod, jazzcash, easypaisa, bank_transfer.',
+            ];
+        }
+
+        $canonicalPaymentMethod = PaymentMethodResolver::resolve($rawPaymentMethod);
+        if (!$canonicalPaymentMethod) {
+            return [
+                'error' => 'INVALID_PAYMENT_METHOD',
+                'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: " . implode(', ', PaymentMethodResolver::SUPPORTED_METHODS) . '.',
+            ];
+        }
+
+        // 4. Place order via domain service
         $idempotencyKey = (string) Str::uuid();
         $params = [
             'fulfillment_type' => 'delivery',
             'delivery_address' => $deliveryAddress,
-            'payment_method' => $args['payment_method'] ?? 'cod',
+            'payment_method' => $canonicalPaymentMethod,
             'notes' => $args['notes'] ?? null,
         ];
 

@@ -32,6 +32,14 @@ export const workspaceApi = {
         deliveryFee: d.delivery_fee ?? 150,
         minOrder: d.min_order ?? 500,
         paymentMethods: d.payment_methods || ['cod', 'jazzcash', 'easypaisa'],
+        paymentSettings: d.payment_settings || {
+          cod_enabled: true,
+          jazzcash: { enabled: false, account_title: '', account_number: '' },
+          easypaisa: { enabled: false, account_title: '', account_number: '' },
+          bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
+          receipt_required: false,
+          instructions: '',
+        },
         aiInstructions: d.ai_instructions || '',
         deliveryZones: d.delivery_zones || [],
         aiReplyStyle: d.ai_reply_style || 'friendly',
@@ -61,6 +69,14 @@ export const workspaceApi = {
         timezone: 'Asia/Karachi',
         deliveryFee: 150,
         minOrder: 500,
+        paymentSettings: {
+          cod_enabled: true,
+          jazzcash: { enabled: false, account_title: '', account_number: '' },
+          easypaisa: { enabled: false, account_title: '', account_number: '' },
+          bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
+          receipt_required: false,
+          instructions: '',
+        },
         aiReplyStyle: 'friendly',
         aiResponseLength: 'balanced',
         aiLanguages: { english: true, urdu: false, romanUrdu: true },
@@ -86,6 +102,7 @@ export const workspaceApi = {
     if (updates.deliveryFee !== undefined) payload.delivery_fee = updates.deliveryFee;
     if (updates.minOrder !== undefined) payload.min_order = updates.minOrder;
     if (updates.paymentMethods !== undefined) payload.payment_methods = updates.paymentMethods;
+    if (updates.paymentSettings !== undefined) payload.payment_settings = updates.paymentSettings;
     if (updates.aiInstructions !== undefined) payload.ai_instructions = updates.aiInstructions;
     if (updates.deliveryZones !== undefined) payload.delivery_zones = updates.deliveryZones;
     if (updates.aiReplyStyle !== undefined) payload.ai_reply_style = updates.aiReplyStyle;
@@ -121,6 +138,14 @@ export const workspaceApi = {
       deliveryFee: d.delivery_fee ?? 150,
       minOrder: d.min_order ?? 500,
       paymentMethods: d.payment_methods || ['cod', 'jazzcash', 'easypaisa'],
+      paymentSettings: d.payment_settings || {
+        cod_enabled: true,
+        jazzcash: { enabled: false, account_title: '', account_number: '' },
+        easypaisa: { enabled: false, account_title: '', account_number: '' },
+        bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
+        receipt_required: false,
+        instructions: '',
+      },
       aiInstructions: d.ai_instructions || '',
       deliveryZones: d.delivery_zones || [],
       aiReplyStyle: d.ai_reply_style || 'friendly',

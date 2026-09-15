@@ -149,6 +149,50 @@ class AiToolController extends Controller
         $metadata = $business->metadata ?? [];
         $daysMap = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
+        $paymentSettings = $metadata['payment_settings'] ?? null;
+        $enabledMethods = [];
+        if (is_array($paymentSettings)) {
+            if (!empty($paymentSettings['cod_enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'Cash on Delivery (COD)',
+                    'code' => 'cod',
+                    'details' => 'Pay cash upon delivery.',
+                ];
+            }
+            if (!empty($paymentSettings['jazzcash']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'JazzCash',
+                    'code' => 'jazzcash',
+                    'account_title' => $paymentSettings['jazzcash']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['jazzcash']['account_number'] ?? null,
+                ];
+            }
+            if (!empty($paymentSettings['easypaisa']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'EasyPaisa',
+                    'code' => 'easypaisa',
+                    'account_title' => $paymentSettings['easypaisa']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['easypaisa']['account_number'] ?? null,
+                ];
+            }
+            if (!empty($paymentSettings['bank_transfer']['enabled'])) {
+                $enabledMethods[] = [
+                    'method' => 'Bank Transfer',
+                    'code' => 'bank_transfer',
+                    'bank_name' => $paymentSettings['bank_transfer']['bank_name'] ?? null,
+                    'account_title' => $paymentSettings['bank_transfer']['account_title'] ?? null,
+                    'account_number' => $paymentSettings['bank_transfer']['account_number'] ?? null,
+                    'iban' => $paymentSettings['bank_transfer']['iban'] ?? null,
+                ];
+            }
+        } else {
+            $enabledMethods[] = [
+                'method' => 'Cash on Delivery (COD)',
+                'code' => 'cod',
+                'details' => 'Pay cash upon delivery.',
+            ];
+        }
+
         return response()->json([
             'business_id' => $business->id,
             'name' => $business->name,
@@ -161,6 +205,9 @@ class AiToolController extends Controller
             'min_order_amount' => (float) ($metadata['min_order_amount'] ?? 500),
             'delivery_zones' => $metadata['delivery_zones'] ?? [],
             'address' => $metadata['address'] ?? null,
+            'payment_methods' => $enabledMethods,
+            'payment_instructions' => !empty($paymentSettings['instructions']) ? $paymentSettings['instructions'] : null,
+            'receipt_required' => !empty($paymentSettings['receipt_required']),
             'operating_hours' => $business->hours->map(fn ($h) => [
                 'day' => is_numeric($h->day_of_week) ? ($daysMap[(int) $h->day_of_week] ?? $h->day_of_week) : $h->day_of_week,
                 'day_index' => (int) $h->day_of_week,

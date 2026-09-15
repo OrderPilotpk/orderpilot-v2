@@ -23,6 +23,35 @@ export interface DeliveryZone {
   min_order: number;
 }
 
+export interface JazzCashSettings {
+  enabled: boolean;
+  account_title?: string | null;
+  account_number?: string | null;
+}
+
+export interface EasyPaisaSettings {
+  enabled: boolean;
+  account_title?: string | null;
+  account_number?: string | null;
+}
+
+export interface BankTransferSettings {
+  enabled: boolean;
+  bank_name?: string | null;
+  account_title?: string | null;
+  account_number?: string | null;
+  iban?: string | null;
+}
+
+export interface PaymentSettings {
+  cod_enabled: boolean;
+  jazzcash: JazzCashSettings;
+  easypaisa: EasyPaisaSettings;
+  bank_transfer: BankTransferSettings;
+  receipt_required: boolean;
+  instructions?: string | null;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -44,6 +73,7 @@ export interface Workspace {
   openingTime?: string;
   closingTime?: string;
   paymentMethods?: string[];
+  paymentSettings?: PaymentSettings;
   aiInstructions?: string;
   deliveryZones?: DeliveryZone[];
   aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
@@ -54,7 +84,7 @@ export interface Workspace {
   fallbackMessage?: string;
 }
 
-export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';
+export type OrderStatus = 'new' | 'pending' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';
 
 export interface OrderItemModifier {
   name: string;
@@ -72,6 +102,15 @@ export interface OrderItem {
   specialInstructions?: string;
 }
 
+export type PaymentStatus = 
+  | 'pending' 
+  | 'awaiting_receipt' 
+  | 'verification_pending' 
+  | 'paid' 
+  | 'rejected' 
+  | 'refunded'
+  | 'failed';
+
 export interface Order {
   id: string;
   orderNumber: string;
@@ -86,8 +125,14 @@ export interface Order {
   deliveryFee: number;
   discount: number;
   total: number;
-  paymentMethod: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa';
-  paymentStatus: 'pending' | 'paid';
+  paymentMethod: 'cod' | 'bank_transfer' | 'jazzcash' | 'easypaisa' | string;
+  paymentStatus: PaymentStatus;
+  paymentReceiptPath?: string | null;
+  paymentReference?: string | null;
+  paymentVerifiedAt?: string | null;
+  paymentVerifiedBy?: string | null;
+  paymentRejectedAt?: string | null;
+  paymentRejectionReason?: string | null;
   createdAt: string;
   updatedAt: string;
   notes?: string;
@@ -171,6 +216,8 @@ export interface Customer {
   tags: string[];
 }
 
+export type MessageStatus = 'received' | 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -178,11 +225,20 @@ export interface ChatMessage {
   senderName?: string;
   content: string;
   timestamp: string;
-  status: 'sent' | 'delivered' | 'read';
+  createdAt?: string;
+  status: MessageStatus;
   isSystemAlert?: boolean;
+  isSystemEvent?: boolean;
   messageType?: string;
   mediaUrl?: string | null;
+  replyTo?: {
+    id: string;
+    senderName?: string;
+    content: string;
+  };
 }
+
+export type ConversationHandlingMode = 'ai' | 'ai_paused' | 'human';
 
 export interface Conversation {
   id: string;
@@ -193,12 +249,15 @@ export interface Conversation {
   unreadCount: number;
   lastMessage: string;
   lastMessageTime: string;
+  handlingMode?: ConversationHandlingMode;
   isAiHandled: boolean;
+  isAiPaused?: boolean;
   isTakeoverActive: boolean;
   aiStatus?: 'normal' | 'needs_attention';
   tags: string[];
   recentOrderNumber?: string;
   messages: ChatMessage[];
+  isTest?: boolean;
 }
 
 export interface BroadcastCampaign {
@@ -231,6 +290,25 @@ export interface KnowledgeFile {
   uploadedAt: string;
   status: 'ready' | 'processing' | 'failed';
   tokenCount: number;
+}
+
+export interface KnowledgeSourceItem {
+  id: string;
+  name: string;
+  type: 'website' | 'document';
+  status: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
+  config?: {
+    url?: string;
+    content?: string;
+    file_name?: string;
+    file_size?: number;
+    last_synced_at?: string;
+    uploaded_at?: string;
+    error?: string;
+  };
+  chunks_count?: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface BusinessSettings {
@@ -337,7 +415,7 @@ export type EcommerceOrderStatus =
   | 'delivered' 
   | 'cancelled';
 
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export type EcommercePaymentStatus = PaymentStatus;
 
 export type PaymentMethod = 'cod' | 'bank_transfer' | 'card' | 'jazzcash' | 'easypaisa';
 

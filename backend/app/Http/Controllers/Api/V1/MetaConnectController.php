@@ -72,20 +72,18 @@ class MetaConnectController extends Controller
             }
         }
 
-        // Fallback for direct token testing / dev bypass
+        // Fallback to configured system user token if no direct token provided
         if (empty($accessToken)) {
-            $accessToken = env('META_SYSTEM_USER_TOKEN', env('META_TEST_ACCESS_TOKEN'));
-        }
-
-        if (empty($accessToken) && !empty($appId) && !empty($appSecret)) {
-            $accessToken = "{$appId}|{$appSecret}";
+            $accessToken = env('META_SYSTEM_USER_TOKEN');
         }
 
         if (empty($accessToken)) {
-            $accessToken = 'meta_access_token_' . time();
+            return response()->json([
+                'error' => 'Meta access token is required. Please provide a valid access token or complete the OAuth connection.',
+            ], 422);
         }
 
-        // 2. Fetch Phone Number details from Meta Graph API
+        // 2. Fetch and Validate Phone Number details from Meta Graph API
         $displayPhoneNumber = null;
         try {
             $phoneRes = Http::timeout(8)
@@ -94,9 +92,23 @@ class MetaConnectController extends Controller
 
             if ($phoneRes->successful()) {
                 $displayPhoneNumber = $phoneRes->json('display_phone_number') ?? $phoneRes->json('verified_name');
+            } else {
+                $errorMessage = $phoneRes->json('error.message') ?? 'Invalid Meta Cloud credentials or phone number ID';
+                Log::error('Meta Cloud API phone number validation failed', [
+                    'phone_number_id' => $validated['phone_number_id'],
+                    'status' => $phoneRes->status(),
+                    'error' => $phoneRes->json(),
+                ]);
+
+                return response()->json([
+                    'error' => "Meta connection validation failed: {$errorMessage}",
+                ], 422);
             }
         } catch (\Throwable $e) {
-            Log::warning('Could not fetch Meta phone number details', ['error' => $e->getMessage()]);
+            Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
+            return response()->json([
+                'error' => 'Could not connect to Meta Graph API: ' . $e->getMessage(),
+            ], 422);
         }
 
         // 3. Save or update WhatsAppConnection model
