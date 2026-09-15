@@ -9,10 +9,25 @@ import { RouteLoadingFallback } from '../components/shared/RouteLoadingFallback'
 
 // Auth & Onboarding (eagerly loaded for immediate initial render/auth flows)
 import { AuthGuard } from '../components/layout/AuthGuard';
+import { SuperAdminGuard } from '../components/layout/SuperAdminGuard';
 import { LoginPage } from '../features/auth/LoginPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
+
+// Super Admin Modules
+const SuperAdminDashboard = lazy(() =>
+  import('../features/superadmin/SuperAdminDashboard').then((m) => ({ default: m.SuperAdminDashboard }))
+);
+const TenantsManagementPage = lazy(() =>
+  import('../features/superadmin/TenantsManagementPage').then((m) => ({ default: m.TenantsManagementPage }))
+);
+const GatewayMonitorPage = lazy(() =>
+  import('../features/superadmin/GatewayMonitorPage').then((m) => ({ default: m.GatewayMonitorPage }))
+);
+const AiUsagePage = lazy(() =>
+  import('../features/superadmin/AiUsagePage').then((m) => ({ default: m.AiUsagePage }))
+);
 
 // Lazy-loaded Restaurant Modules
 const RestaurantDashboard = lazy(() =>
@@ -356,6 +371,39 @@ export const router = createBrowserRouter([
       {
         path: 'settings',
         element: <SettingsPage />,
+      },
+      // Super Admin Platform Control Tower Modules
+      {
+        path: 'superadmin',
+        element: (
+          <SuperAdminGuard>
+            <SuperAdminDashboard />
+          </SuperAdminGuard>
+        ),
+      },
+      {
+        path: 'superadmin/tenants',
+        element: (
+          <SuperAdminGuard>
+            <TenantsManagementPage />
+          </SuperAdminGuard>
+        ),
+      },
+      {
+        path: 'superadmin/gateway',
+        element: (
+          <SuperAdminGuard>
+            <GatewayMonitorPage />
+          </SuperAdminGuard>
+        ),
+      },
+      {
+        path: 'superadmin/ai',
+        element: (
+          <SuperAdminGuard>
+            <AiUsagePage />
+          </SuperAdminGuard>
+        ),
       },
       // Aliased /app/* routes for spec compatibility
       {

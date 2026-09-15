@@ -103,6 +103,18 @@ class ConversationService
                 ? 'customer'
                 : ($m->sender_type === 'system' ? 'system' : ($m->sender_type === 'operator' ? 'operator' : 'ai'));
 
+            $voiceFilePath = $m->metadata['voice_file_path'] ?? null;
+            $audioBase64 = $m->metadata['audio_base64'] ?? null;
+            $mediaUrl = null;
+
+            if (!empty($voiceFilePath) && file_exists($voiceFilePath)) {
+                $mediaUrl = asset('storage/voice_notes/' . basename($voiceFilePath));
+            } elseif (!empty($audioBase64)) {
+                $mediaUrl = 'data:audio/ogg;base64,' . $audioBase64;
+            } elseif ($m->message_type === 'image' || $m->message_type === 'document') {
+                $mediaUrl = $m->metadata['media_url'] ?? (str_starts_with($m->content, 'http') ? $m->content : null);
+            }
+
             return [
                 'id' => $m->id,
                 'conversationId' => $m->conversation_id,
@@ -112,6 +124,8 @@ class ConversationService
                 'timestamp' => $m->created_at->format('h:i A'),
                 'status' => in_array($m->status, ['sent', 'delivered', 'read']) ? $m->status : 'sent',
                 'isSystemAlert' => $m->sender_type === 'system' || !empty($m->metadata['is_system_alert']),
+                'messageType' => $m->message_type,
+                'mediaUrl' => $mediaUrl,
             ];
         });
 

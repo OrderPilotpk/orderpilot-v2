@@ -21,6 +21,17 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        // 0. Create Super Admin User
+        $superAdmin = User::create([
+            'id' => (string) Str::uuid(),
+            'name' => 'OrderPilot Admin',
+            'email' => 'admin@orderpilot.com',
+            'phone' => '+923000000000',
+            'password' => Hash::make('SuperAdmin123!'),
+            'is_superadmin' => true,
+            'email_verified_at' => now(),
+        ]);
+
         // 1. Create Owner User
         $owner = User::create([
             'id' => (string) Str::uuid(),
@@ -28,6 +39,7 @@ class DatabaseSeeder extends Seeder
             'email' => 'owner@karachispice.com',
             'phone' => '+923001234567',
             'password' => Hash::make('Password123!'),
+            'is_superadmin' => false,
             'email_verified_at' => now(),
         ]);
 
