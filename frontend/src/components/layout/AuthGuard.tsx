@@ -36,6 +36,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
           email: me.user.email,
           role: me.user.role,
           avatarUrl: me.user.avatarUrl,
+          is_superadmin: me.user.is_superadmin,
         });
 
         if (me.businesses && me.businesses.length > 0) {

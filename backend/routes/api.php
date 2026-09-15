@@ -9,8 +9,10 @@ use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
+use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
+use App\Http\Middleware\EnsureSuperAdmin;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -36,6 +38,18 @@ Route::prefix('v1')->group(function () {
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::patch('auth/me', [AuthController::class, 'updateProfile']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
+
+        // Super Admin Platform Routes (requires superadmin flag)
+        Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
+            Route::get('overview', [SuperAdminController::class, 'overview']);
+            Route::get('businesses', [SuperAdminController::class, 'businesses']);
+            Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);
+            Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
+            Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
+            Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
+            Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
+            Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
+        });
 
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {

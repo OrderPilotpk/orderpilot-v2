@@ -57,6 +57,14 @@ export class SessionManager {
     }
   }
 
+  private async safeDispatch(eventType: string, sessionId: string, payload: any): Promise<void> {
+    const res = await this.dispatcher.dispatch(eventType, sessionId, payload);
+    if (res?.unknownSession) {
+      logger.warn({ sessionId }, 'Laravel backend reported unknown_session. Auto-deleting session from disk');
+      await this.deleteSession(sessionId);
+    }
+  }
+
   async initExistingSessions(): Promise<void> {
     try {
       const entries = fs.readdirSync(this.sessionsDir, { withFileTypes: true });
@@ -117,7 +125,7 @@ export class SessionManager {
         try {
           const qrDataUrl = await QRCode.toDataURL(qr);
           sessionRecord.qr = qrDataUrl;
-          await this.dispatcher.dispatch('connection.qr', sessionId, {
+          await this.safeDispatch('connection.qr', sessionId, {
             qr: qrDataUrl,
             raw_qr: qr,
           });
@@ -136,7 +144,7 @@ export class SessionManager {
           sessionRecord.status = 'logged_out';
           sessionRecord.qr = null;
           sessionRecord.phone = null;
-          await this.dispatcher.dispatch('connection.logged_out', sessionId, {
+          await this.safeDispatch('connection.logged_out', sessionId, {
             reason: 'logged_out',
           });
           // Remove session directory on logout
@@ -144,7 +152,7 @@ export class SessionManager {
           this.sessions.delete(sessionId);
         } else {
           sessionRecord.status = 'reconnecting';
-          await this.dispatcher.dispatch('connection.reconnecting', sessionId, {
+          await this.safeDispatch('connection.reconnecting', sessionId, {
             statusCode,
           });
           // Auto reconnect after short delay
@@ -163,7 +171,7 @@ export class SessionManager {
 
         logger.info({ sessionId, phone }, 'WhatsApp socket connection established');
 
-        await this.dispatcher.dispatch('connection.connected', sessionId, {
+        await this.safeDispatch('connection.connected', sessionId, {
           phone,
           display_phone_number: `+${phone}`,
           user_id: userJid,
@@ -253,7 +261,7 @@ export class SessionManager {
           textContent,
         }, 'Incoming WhatsApp message received');
 
-        await this.dispatcher.dispatch('message.received', sessionId, {
+        await this.safeDispatch('message.received', sessionId, {
           whatsapp_message_id: messageId,
           from_phone: jidInfo.realPhone,
           phone: jidInfo.realPhone,
@@ -296,7 +304,7 @@ export class SessionManager {
         }, 'Message status update evaluated');
 
         if (evaluation.shouldDispatch && evaluation.normalizedStatus && update.key?.id) {
-          await this.dispatcher.dispatch('message.status', sessionId, {
+          await this.safeDispatch('message.status', sessionId, {
             whatsapp_message_id: update.key.id,
             status: evaluation.normalizedStatus,
           });
@@ -396,7 +404,7 @@ export class SessionManager {
         this.statusTracker.trackOutboundMessage(sessionId, realMessageId, 'sent');
         this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
 
-        await this.dispatcher.dispatch('message.sent', sessionId, {
+        await this.safeDispatch('message.sent', sessionId, {
           whatsapp_message_id: realMessageId,
           client_message_id: clientMessageId,
           to_phone: target,
@@ -405,7 +413,7 @@ export class SessionManager {
         });
       } catch (err: any) {
         logger.error({ sessionId, jid, err: err?.message }, 'Failed to transmit outbound message via socket');
-        await this.dispatcher.dispatch('message.status', sessionId, {
+        await this.safeDispatch('message.status', sessionId, {
           whatsapp_message_id: assignedMessageId,
           client_message_id: clientMessageId,
           status: 'failed',

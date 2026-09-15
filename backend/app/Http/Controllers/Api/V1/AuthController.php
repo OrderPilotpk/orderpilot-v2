@@ -37,6 +37,7 @@ class AuthController extends Controller
                 'email' => $result['user']->email,
                 'phone' => $result['user']->phone,
                 'avatar_url' => $result['user']->avatar_url,
+                'is_superadmin' => (bool) $result['user']->is_superadmin,
             ],
             'business' => [
                 'id' => $result['business']->id,
@@ -73,6 +74,7 @@ class AuthController extends Controller
                 'email' => $result['user']->email,
                 'phone' => $result['user']->phone,
                 'avatar_url' => $result['user']->avatar_url,
+                'is_superadmin' => (bool) $result['user']->is_superadmin,
             ],
             'business' => $result['business'] ? [
                 'id' => $result['business']->id,
@@ -97,6 +99,7 @@ class AuthController extends Controller
                 'email' => $user->email,
                 'phone' => $user->phone,
                 'avatar_url' => $user->avatar_url,
+                'is_superadmin' => (bool) $user->is_superadmin,
             ],
             'businesses' => $businesses->map(fn ($b) => [
                 'id' => $b->id,

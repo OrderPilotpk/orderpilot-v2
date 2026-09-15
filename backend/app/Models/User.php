@@ -20,6 +20,7 @@ class User extends Authenticatable
         'phone',
         'avatar_url',
         'password',
+        'is_superadmin',
     ];
 
     protected $hidden = [
@@ -32,7 +33,13 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_superadmin' => 'boolean',
         ];
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return (bool) $this->is_superadmin;
     }
 
     public function memberships(): HasMany
