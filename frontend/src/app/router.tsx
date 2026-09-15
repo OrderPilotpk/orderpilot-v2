@@ -16,17 +16,38 @@ import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 
 // Super Admin Modules
-const SuperAdminDashboard = lazy(() =>
-  import('../features/superadmin/SuperAdminDashboard').then((m) => ({ default: m.SuperAdminDashboard }))
+const SuperAdminLayoutPage = lazy(() =>
+  import('../features/superadmin/pages/SuperAdminLayoutPage').then((m) => ({ default: m.SuperAdminLayoutPage }))
 );
-const TenantsManagementPage = lazy(() =>
-  import('../features/superadmin/TenantsManagementPage').then((m) => ({ default: m.TenantsManagementPage }))
+const DashboardPage = lazy(() =>
+  import('../features/superadmin/pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
-const GatewayMonitorPage = lazy(() =>
-  import('../features/superadmin/GatewayMonitorPage').then((m) => ({ default: m.GatewayMonitorPage }))
+const BusinessesListPage = lazy(() =>
+  import('../features/superadmin/pages/BusinessesListPage').then((m) => ({ default: m.BusinessesListPage }))
 );
-const AiUsagePage = lazy(() =>
-  import('../features/superadmin/AiUsagePage').then((m) => ({ default: m.AiUsagePage }))
+const Business360DetailPage = lazy(() =>
+  import('../features/superadmin/pages/Business360DetailPage').then((m) => ({ default: m.Business360DetailPage }))
+);
+const UsersListPage = lazy(() =>
+  import('../features/superadmin/pages/UsersListPage').then((m) => ({ default: m.UsersListPage }))
+);
+const PlansBillingPage = lazy(() =>
+  import('../features/superadmin/pages/PlansBillingPage').then((m) => ({ default: m.PlansBillingPage }))
+);
+const WhatsAppMonitoringPage = lazy(() =>
+  import('../features/superadmin/pages/WhatsAppMonitoringPage').then((m) => ({ default: m.WhatsAppMonitoringPage }))
+);
+const AiUsageMonitoringPage = lazy(() =>
+  import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
+);
+const SupportTicketsPage = lazy(() =>
+  import('../features/superadmin/pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage }))
+);
+const ActivityLogsPage = lazy(() =>
+  import('../features/superadmin/pages/ActivityLogsPage').then((m) => ({ default: m.ActivityLogsPage }))
+);
+const PlatformSettingsPage = lazy(() =>
+  import('../features/superadmin/pages/PlatformSettingsPage').then((m) => ({ default: m.PlatformSettingsPage }))
 );
 
 // Lazy-loaded Restaurant Modules
@@ -372,39 +393,7 @@ export const router = createBrowserRouter([
         path: 'settings',
         element: <SettingsPage />,
       },
-      // Super Admin Platform Control Tower Modules
-      {
-        path: 'superadmin',
-        element: (
-          <SuperAdminGuard>
-            <SuperAdminDashboard />
-          </SuperAdminGuard>
-        ),
-      },
-      {
-        path: 'superadmin/tenants',
-        element: (
-          <SuperAdminGuard>
-            <TenantsManagementPage />
-          </SuperAdminGuard>
-        ),
-      },
-      {
-        path: 'superadmin/gateway',
-        element: (
-          <SuperAdminGuard>
-            <GatewayMonitorPage />
-          </SuperAdminGuard>
-        ),
-      },
-      {
-        path: 'superadmin/ai',
-        element: (
-          <SuperAdminGuard>
-            <AiUsagePage />
-          </SuperAdminGuard>
-        ),
-      },
+
       // Aliased /app/* routes for spec compatibility
       {
         path: 'app',
@@ -508,5 +497,105 @@ export const router = createBrowserRouter([
         element: <Navigate to="/dashboard" replace />,
       },
     ],
+  },
+  // Dedicated Standalone Super Admin Section (Independent of AppShell)
+  {
+    path: '/admin',
+    element: (
+      <AuthGuard>
+        <SuperAdminGuard>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <SuperAdminLayoutPage />
+          </Suspense>
+        </SuperAdminGuard>
+      </AuthGuard>
+    ),
+    children: [
+      {
+        index: true,
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <DashboardPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'businesses',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <BusinessesListPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'businesses/:businessId',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Business360DetailPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'users',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <UsersListPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'plans',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <PlansBillingPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'whatsapp',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <WhatsAppMonitoringPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'ai-usage',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <AiUsageMonitoringPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'support',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <SupportTicketsPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'activity',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <ActivityLogsPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'settings',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <PlatformSettingsPage />
+          </Suspense>
+        ),
+      },
+    ],
+  },
+  // Legacy alias for /superadmin -> /admin
+  {
+    path: '/superadmin/*',
+    element: <Navigate to="/admin" replace />,
   },
 ]);

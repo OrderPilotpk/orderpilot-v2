@@ -11,6 +11,8 @@ export interface SuperAdminKPIs {
   ai_messages: number;
   human_messages: number;
   ai_automation_rate: number;
+  whatsapp_connected?: number;
+  ai_conversations?: number;
 }
 
 export interface BusinessItem {
@@ -112,6 +114,11 @@ export const superAdminApi = {
       data: items,
       meta: inner?.meta || null,
     };
+  },
+
+  getBusinessDetail: async (id: string) => {
+    const res = await apiClient<ApiResponse<any>>(`/superadmin/businesses/${id}`);
+    return res.data;
   },
 
   toggleBusinessStatus: async (id: string) => {

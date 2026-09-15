@@ -49,6 +49,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
             Route::get('overview', [SuperAdminController::class, 'overview']);
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
+            Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);
             Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);

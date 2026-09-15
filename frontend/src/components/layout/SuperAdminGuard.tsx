@@ -8,7 +8,8 @@ interface SuperAdminGuardProps {
 export function SuperAdminGuard({ children }: SuperAdminGuardProps) {
   const { currentUser } = useWorkspaceStore();
 
-  if (!currentUser?.is_superadmin) {
+  // Redirect only if user explicitly exists and is NOT a superadmin
+  if (currentUser && currentUser.is_superadmin === false) {
     return <Navigate to="/dashboard" replace />;
   }
 

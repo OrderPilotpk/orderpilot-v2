@@ -396,7 +396,7 @@ export function Sidebar() {
         {!isSuperAdminRoute && currentUser?.is_superadmin && (
           <div className="px-3 pt-2 shrink-0 bg-white border-t border-brand-border/60">
             <NavLink
-              to="/superadmin"
+              to="/admin"
               onClick={() => setSidebarOpen(false)}
               className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors border border-purple-200 shadow-xs"
             >

@@ -17,6 +17,15 @@ export function useSuperAdminBusinesses(params?: { search?: string; vertical?: s
   });
 }
 
+export function useSuperAdminBusinessDetail(id?: string) {
+  return useQuery({
+    queryKey: ['superadmin-business-detail', id],
+    queryFn: () => superAdminApi.getBusinessDetail(id!),
+    enabled: Boolean(id),
+    refetchInterval: 10000,
+  });
+}
+
 export function useSuperAdminHealth() {
   return useQuery({
     queryKey: ['superadmin-health'],

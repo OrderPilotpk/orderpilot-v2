@@ -1,0 +1,68 @@
+import { cn } from '../../../lib/utils';
+import { BusinessStatus, WhatsAppStatus, TicketStatus, UserStatus } from '../mock/mockAdminData';
+
+interface StatusBadgeProps {
+  status: BusinessStatus | WhatsAppStatus | TicketStatus | UserStatus | 'indexed' | 'processing' | 'failed' | 'paid' | 'pending' | 'overdue' | string;
+  className?: string;
+}
+
+export function StatusBadge({ status, className }: StatusBadgeProps) {
+  const normalized = status.toLowerCase();
+
+  let style = 'bg-gray-100 text-gray-700 border-gray-200';
+  let label = status;
+
+  switch (normalized) {
+    case 'active':
+    case 'connected':
+    case 'complete':
+    case 'indexed':
+    case 'paid':
+    case 'resolved':
+      style = 'bg-emerald-50 text-emerald-700 border-emerald-200/80 font-semibold';
+      label = status === 'active' ? 'Active' : status === 'connected' ? 'Connected' : status === 'indexed' ? 'Indexed' : status === 'paid' ? 'Paid' : status === 'resolved' ? 'Resolved' : 'Complete';
+      break;
+
+    case 'trial':
+    case 'setup_pending':
+    case 'processing':
+    case 'pending':
+    case 'in_progress':
+    case 'open':
+      style = 'bg-amber-50 text-amber-700 border-amber-200/80 font-semibold';
+      label = status === 'setup_pending' ? 'Setup Pending' : status === 'in_progress' ? 'In Progress' : status === 'trial' ? 'Trial' : status === 'processing' ? 'Processing' : status === 'open' ? 'Open' : 'Pending';
+      break;
+
+    case 'suspended':
+    case 'disconnected':
+    case 'expired':
+    case 'failed':
+    case 'overdue':
+    case 'disabled':
+    case 'cancelled':
+      style = 'bg-rose-50 text-rose-700 border-rose-200/80 font-semibold';
+      label = status === 'suspended' ? 'Suspended' : status === 'disconnected' ? 'Disconnected' : status === 'expired' ? 'Expired' : status === 'failed' ? 'Failed' : status === 'disabled' ? 'Disabled' : status === 'overdue' ? 'Overdue' : 'Cancelled';
+      break;
+
+    default:
+      style = 'bg-slate-100 text-slate-700 border-slate-200 font-medium';
+      label = status;
+      break;
+  }
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border tracking-tight shrink-0 select-none',
+        style,
+        className
+      )}
+    >
+      <span className={cn('w-1.5 h-1.5 rounded-full', 
+        normalized.includes('active') || normalized.includes('connected') || normalized === 'paid' || normalized === 'resolved' ? 'bg-emerald-500' :
+        normalized.includes('trial') || normalized.includes('pending') || normalized === 'in_progress' ? 'bg-amber-500' : 'bg-rose-500'
+      )} />
+      {label}
+    </span>
+  );
+}
