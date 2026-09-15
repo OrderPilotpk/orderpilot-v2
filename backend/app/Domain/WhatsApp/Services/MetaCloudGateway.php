@@ -142,6 +142,7 @@ class MetaCloudGateway implements WhatsAppGateway
                 return [
                     'success' => true,
                     'message_id' => $messageId,
+                    'messageId' => $messageId,
                     'raw' => $response->json(),
                 ];
             }

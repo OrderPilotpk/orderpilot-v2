@@ -61,9 +61,10 @@ class SendWhatsAppMessage implements ShouldQueue
 
         if ($messageModel) {
             if (!empty($result['success'])) {
+                $canonicalMessageId = $result['message_id'] ?? $result['messageId'] ?? $messageModel->whatsapp_message_id;
                 $messageModel->update([
                     'status' => 'sent',
-                    'whatsapp_message_id' => $result['messageId'] ?? $messageModel->whatsapp_message_id,
+                    'whatsapp_message_id' => $canonicalMessageId,
                 ]);
             } else {
                 $messageModel->update(['status' => 'failed']);
