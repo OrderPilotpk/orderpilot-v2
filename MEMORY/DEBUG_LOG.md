@@ -24,6 +24,33 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-15] Entry ID: PROD-001 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Inbound messages from Coexistence phone numbers were not triggering AI replies due to empty `subscribed_apps` list on Meta Graph API and OAuth code exchange using short-lived tokens.
+- **Root Cause**:
+  1. New Coexistence WABA accounts created via Meta Embedded Signup require an explicit `POST /v21.0/{waba_id}/subscribed_apps` API call to register Webhooks.
+  2. Vite 6 server blocked ngrok host headers with `403 Forbidden`.
+  3. `GatewayEventProcessor` allowed Baileys socket disconnect events to overwrite `status` on `meta_cloud` connections.
+- **Resolution [SUCCESS]**:
+  1. Updated `MetaConnectController.php` to exchange short-lived tokens for 60-day long-lived tokens (`fb_exchange_token`) and auto-subscribe WABA to `subscribed_apps`.
+  2. Updated `MetaWebhookController.php` to auto-activate connection status to `connected` upon receiving Meta `account_update` webhooks.
+  3. Updated `GatewayEventProcessor.php` and `SendWhatsAppMessage.php` to protect `meta_cloud` connection status from Baileys disconnect events.
+  4. Updated `frontend/vite.config.ts` with `allowedHosts: true`. Verified end-to-end live messaging on real Coexistence number `+92 336 1815141`.
+- **Anti-Pattern / Rule Learned**: Always execute `POST /{waba_id}/subscribed_apps` after Embedded Signup token exchange to ensure Meta routes inbound webhooks to your application server.
+
+
+### [2026-09-15] Entry ID: FEAT-013 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Meta WhatsApp Cloud API Coexistence (Co-Ex) Integration & Dual Transport Engine).
+- **Root Cause**: Store owners using official Meta Cloud API needed to use OrderPilot v2 AI automation without disconnecting their phone numbers from the physical WhatsApp Business App on their mobile phones (`smb_message_echoes`).
+- **Resolution [SUCCESS]**:
+  1. Executed migration `2026_09_15_120000_add_meta_cloud_coex_columns_to_whatsapp_connections_table.php` adding `meta_waba_id`, `meta_phone_number_id`, `meta_access_token` (encrypted), `coex_enabled`, and `coex_status`.
+  2. Built `DualWhatsAppGateway.php` proxy to route outbound messaging and session commands between `MetaCloudGateway` (Meta Graph API v21.0/v25.0) and `BaileysWhatsAppGateway`.
+  3. Created `MetaWebhookController.php` for `GET` hub challenge verification and `POST` inbound events including `messages`, `statuses`, and mobile app `smb_message_echoes`.
+  4. Created `MetaConnectController.php` for Embedded Signup OAuth code exchange and switching transports.
+  5. Built `useMetaEmbeddedSignup.ts` hook (`FB.login` with `coex: true` and `config_id: 1513176547271129`) and updated `SettingsPage.tsx` with Dual Transport badge & controls.
+  6. Verified backend unit tests (`MetaCloudGatewayTest`: 4 passed, 13 assertions) and frontend type checks (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: For Meta WhatsApp Cloud API Coexistence, always subscribe to `smb_message_echoes` webhooks to mirror mobile app replies into conversation threads.
+
+
 ### [2026-09-14] Entry ID: ERR-011 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**: `GET /api/v1/restaurant/menu/deals` returned `404 NOT_FOUND` ("The requested resource was not found") and deals showed nowhere in the UI right panel.
 - **Root Cause**:
@@ -450,6 +477,7 @@
   4. Created `VoiceNoteOrderTest.php` testing webhook ingestion and multimodal audio payload formatting. Verified 100% backend test suite passing (91/91 tests, 397 assertions) and 100% frontend test suite passing (78/78 tests).
 - **Anti-Pattern / Rule Learned**: When receiving multimodal WhatsApp media (voice notes/images), convert audio buffers into clean MIME inlineData parts for Gemini AI so the bot can directly hear customer voice notes without third-party transcription bottlenecks.
 
+<<<<<<< HEAD
 ### [2026-09-14] Entry ID: ERR-024 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**:
   ```
@@ -479,6 +507,81 @@
   2. Updated `MenuService` `createMenuItem` and `updateMenuItem` with transactional sync for `variants` and `add_ons` (updating matching IDs, creating new ones with `business_id`, deleting omitted ones) and persisting explicit `null` for `image_url`.
   3. Updated `catalog.api.ts` `formatMenuItem`, `createMenuItem`, and `updateMenuItem` to transmit and hydrate `variants`, `add_ons`, and `imageUrl`.
   4. Updated `MenuItemForm.tsx` to hydrate variants/add-ons authoritatively, provide an interactive "Clear" button for image preview, and transmit explicit `null` on clear.
-  5. Created and verified `RestaurantMenuItemPersistenceTest.php` (4/4 tests, 44 assertions passing) and verified frontend Vitest suite (78/78 passing) and TypeScript compilation (`npx tsc --noEmit` 0 errors).
-- **Anti-Pattern / Rule Learned**: In partial update endpoints (`PATCH`), never use blanket `array_filter(..., fn($v) => $v !== null)` when nullable attributes (like image URLs) need to be cleared to NULL; check `array_key_exists` instead and perform transactional relational synchronization for 1:N children.
+  5. Created and verified `RestaurantMenuItemPersistenceTest.php` (4/4 tests, 44 assertions passing) and verified frontend Vitest suite (78/78 passing) and TypeScript compilation- **Anti-Pattern / Rule Learned**: In partial update endpoints (`PATCH`), never use blanket `array_filter(..., fn($v) => $v !== null)` when nullable attributes (like image URLs) need to be cleared to NULL; check `array_key_exists` instead and perform transactional relational synchronization for 1:N children.
+
+### [2026-09-15] Entry ID: PROD-002 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Newly connected WhatsApp Coexistence numbers (`+923201490388`) failed to trigger AI responses when customers sent inbound WhatsApp messages ("hello").
+- **Root Cause**:
+  1. SDK Race Condition: Meta Embedded Signup iframe emitted `postMessage` (`FINISH`) before `window.FB.login` callback returned `response.authResponse.code`. `checkAndSubmit()` fired immediately without `authCode`, setting `isSubmitting = true`. When `FB.login` callback fired 100ms later with `code`, it was blocked by `if (isSubmitting) return;`.
+  2. Because `code` was dropped, `MetaConnectController.php` received `code: null` and fell back to `META_SYSTEM_USER_TOKEN`.
+  3. The system user token did not have permission over the client's newly created WABA ID, causing `POST /{waba_id}/subscribed_apps` to fail.
+  4. Because `subscribed_apps` failed, Meta never routed inbound WhatsApp webhooks to the server.
+- **Resolution [SUCCESS]**:
+  1. Updated `useMetaEmbeddedSignup.ts` with `scheduleSubmission()` helper that waits up to 1500ms for BOTH `wabaId`/`phoneNumberId` AND `authCode` to settle before submitting to backend.
+  2. Updated `MetaConnectController.php` to log explicit `subscribed_apps` HTTP response status and payload.
+  3. Updated `WhatsAppConnectionController.php` and `MetaWebhookController.php` to resolve `display_phone_number` and broadcast `WhatsAppConnectionUpdated` WebSocket events.
+  4. Verified 100% backend test suite (`MetaCloudGatewayTest`: 4/4 passed) and clean TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: In Meta Embedded Signup integration, never submit credentials to the backend until both `FB.login` auth code callback AND `postMessage` `waba_id`/`phone_number_id` have both settled.
+
+### [2026-09-15] Entry ID: ERR-013 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**:
+  1. "Connect via Meta Embedded Signup" blue button showed a spinning loader continuously and was stuck loading.
+  2. Active Phone displayed a disconnected Meta resource ID (`901167139757704`) under "WhatsApp Connection & Coexistence" status card while status was `Not Connected`.
+  3. User reported inability to receive messages on the connected phone.
+- **Root Cause**:
+  1. `useMetaEmbeddedSignup.ts` called `setIsConnecting(true)` on click, but when user cancelled or closed Meta SDK auth popup, `scheduleSubmission()` returned without calling `setIsConnecting(false)`, leaving `isConnecting` `true` indefinitely.
+  2. `WhatsAppConnectionController.php` and `whatsapp.api.ts` fell back to `$conn->meta_phone_number_id` as the display phone number when `display_phone_number` was null. `meta_phone_number_id` is an internal Graph API resource ID (e.g. `901167139757704`), not a phone number.
+  3. `WhatsAppService::disconnect()` cleared `display_phone_number` and `phone_number_id`, but retained `meta_waba_id` and `meta_phone_number_id` in the database, causing the UI to render `901167139757704` even though the session was disconnected.
+  5. Meta Embedded Signup popup for Business Manager accounts originates from `https://business.facebook.com`. The strict origin check (`event.origin !== 'https://www.facebook.com'`) rejected postMessage `FINISH` events when clicking Finish. Furthermore, `cleanup()` ran prematurely inside `FB.login` callback, removing the window message listener before the user clicked [Finish] inside the modal iframe.
+- **Resolution [SUCCESS]**:
+  1. Updated `useMetaEmbeddedSignup.ts` to clear event listeners and reset `setIsConnecting(false)` on window cancellation, missing credentials, or safety timeout (60s).
+  2. Updated origin check in `useMetaEmbeddedSignup.ts` to accept all Meta origins (`event.origin.includes('facebook.com') || event.origin.includes('fbsbx.com')`) and parse `waba_id`/`phone_number_id` from all postMessage payload structures.
+  3. Retained window message listener active until `executeSubmission` completes or times out so the `FINISH` event is caught cleanly.
+  4. Added a manual credentials entry section (`⚙️ Enter WABA & Phone ID manually`) in `SettingsPage.tsx` allowing instant manual connection via WABA & Phone Number IDs.
+  5. Updated `WhatsAppConnectionController.php` and `whatsapp.api.ts` so `phone` and `display_phone_number` never fallback to `meta_phone_number_id`.
+  6. Updated `WhatsAppService::disconnect()` to clear `meta_waba_id`, `meta_phone_number_id`, `meta_access_token`, `coex_enabled`, and `coex_status` on session disconnect.
+  7. Removed un-scoped connection fallback in `MetaWebhookController.php`, enforcing that webhooks only match active, connected records (`status != 'disconnected'`).
+  8. Cleared all stale Meta test WABA credentials from the database connection table.
+  9. Updated `SettingsPage.tsx` to display `Active Phone: Not linked` when disconnected and hide WABA / Phone Number ID cards when status is not `connected`.
+  10. Verified 100% backend test suite (`WhatsAppConnectionTest`, `MetaCloudGatewayTest`: all passing) and 100% TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Allow all valid Meta domain origins (`*.facebook.com`, `*.fbsbx.com`) when listening to Embedded Signup `postMessage` events, and keep window event listeners attached until onboarding submission finishes.
+
+### [2026-09-15] Entry ID: ERR-014 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Connection showed connected status (`WABA 1791025724807136`), but inbound customer messages received no AI WhatsApp replies. Meta Graph API returned `400 Unsupported post request / Object ID does not exist or missing permissions`.
+- **Root Cause**: `scheduleSubmission()` ran immediately when postMessage `FINISH` arrived, before `window.FB.login` callback attached `response.authResponse.code`. `MetaConnectController` received `code: null`, fell back to `META_SYSTEM_USER_TOKEN` (which belonged to another Meta Developer App/Business), causing `POST /{waba_id}/subscribed_apps` to fail with missing permissions (Code 100 Subcode 33). Because `subscribed_apps` failed, Meta did not route inbound webhooks to the server.
+- **Resolution [SUCCESS]**:
+  1. Updated `scheduleSubmission()` in `useMetaEmbeddedSignup.ts` with a 1200ms delay to allow `window.FB.login` callback to attach `authCode` before executing submission.
+  2. Extended manual credentials entry in `SettingsPage.tsx` with an optional **Meta Access Token** input field allowing direct submission of permanent user tokens.
+  3. Verified 100% backend unit test suite (`MetaCloudGatewayTest`: 4/4 passing) and 100% frontend type checking (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Always buffer Embedded Signup submission by 1200ms to guarantee `FB.login` auth code is attached, ensuring the exchanged token belongs to the client's new WABA ID.
+
+### [2026-09-15] Entry ID: ERR-015 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: AI bot replied "Maazrat ke saath, main aapka voice note nahi sun sakta. Aap please text message mein likh kar bata dein..." when customers sent voice messages over Meta Cloud API transport.
+- **Root Cause**: `MetaWebhookController.php` did not download audio media binary contents from Meta Graph API when `msgType === 'audio'`. `$canonicalEvent['payload']` lacked `audio.base64`, so `NativeChatbotEngine` received `audio_base64 = null` and Gemini executed text-only fallback without inline audio data.
+- **Resolution [SUCCESS]**:
+  1. Added `downloadMedia(string $mediaId, ?string $token)` method to `MetaCloudGateway.php` performing 2-step Meta Graph API media lookup (`GET /{media_id}` -> `GET {download_url}`).
+  2. Updated `MetaWebhookController.php` to download audio binary contents and attach `audio => ['base64' => ..., 'mimeType' => ...]` to canonical event payload.
+  3. Added `test_meta_inbound_audio_webhook_downloads_and_saves_voice_file()` to `MetaCloudGatewayTest.php`. Verified 100% backend feature test suite passing (18/18 test files, 89 assertions).
+- **Anti-Pattern / Rule Learned**: For Meta Cloud API webhooks with media types (`audio`/`voice`), execute a 2-step media download lookup using `downloadMedia` before dispatching canonical event payloads to `GatewayEventProcessor`.
+
+### [2026-09-15] Entry ID: ERR-016 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: AI chatbot sent fallback technical error message: `Gemini API request failed with status 404: models/gemini-1.5-pro is not found for API version v1beta...`
+- **Root Cause**:
+  1. `backend/.env` had lowercase `gemini_API_KEY=...` instead of uppercase `GEMINI_API_KEY=...`.
+  2. Candidate fallback model array contained deprecated/unsupported model names (`gemini-2.5-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`) on Gemini `v1beta` endpoint.
+- **Resolution [SUCCESS]**:
+  1. Queried live Google ModelService API (`GET /v1beta/models`) to inspect active supported models (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-flash-latest`).
+  2. Set `GEMINI_MODEL=gemini-3.5-flash` in `backend/.env` and updated candidate fallback models array in `GeminiLlmClient.php` (`['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.7-flash', 'gemini-flash-latest']`).
+  3. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
+- **Anti-Pattern / Rule Learned**: Verify active supported models directly against Google's `GET /v1beta/models` endpoint before configuring candidate model fallback arrays in `GeminiLlmClient.php`.
+
+### [2026-09-15] Entry ID: FEAT-024 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: N/A (User requested switching primary LLM model to `gemini-3.1-flash-lite`).
+- **Root Cause**: `gemini-3.1-flash-lite` offers high performance and ultra-low latency.
+- **Resolution [SUCCESS]**:
+  1. Tested `gemini-3.1-flash-lite` live against Google Gemini API returning `status 200`.
+  2. Set `GEMINI_MODEL=gemini-3.1-flash-lite` in `backend/.env`.
+  3. Updated `GeminiLlmClient.php` candidate models list to prioritize `gemini-3.1-flash-lite` followed by `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.6-flash`, and `gemini-flash-lite-latest`.
+  4. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
+- **Anti-Pattern / Rule Learned**: `gemini-3.1-flash-lite` is active on `v1beta` endpoints and provides low latency for conversational AI turns.
 

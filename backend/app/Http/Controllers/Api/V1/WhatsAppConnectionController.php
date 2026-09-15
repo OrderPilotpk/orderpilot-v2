@@ -22,9 +22,14 @@ class WhatsAppConnectionController extends Controller
 
         return ApiResponse::success([
             'status' => $conn->status,
-            'phone' => $conn->display_phone_number,
+            'transport' => $conn->transport ?? 'baileys',
+            'coex_enabled' => (bool) $conn->coex_enabled,
+            'coex_status' => $conn->coex_status,
+            'meta_waba_id' => $conn->meta_waba_id,
+            'meta_phone_number_id' => $conn->meta_phone_number_id,
+            'phone' => $conn->status === 'connected' ? ($conn->display_phone_number ?? ($conn->transport === 'baileys' ? $conn->phone_number_id : null)) : null,
             'display_phone_number' => $conn->display_phone_number,
-            'phone_number_id' => $conn->phone_number_id,
+            'phone_number_id' => $conn->phone_number_id ?? $conn->meta_phone_number_id,
             'qr_code' => $conn->qr_code,
             'connected_at' => $conn->connected_at?->toISOString() ?? $conn->last_connected_at?->toISOString(),
             'last_seen_at' => $conn->last_seen_at?->toISOString(),

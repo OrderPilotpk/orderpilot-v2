@@ -6,6 +6,7 @@
 auth.json
 Homestead.json
 Homestead.yaml
+ngrok.yml
 
 # Node and Frontend
 **/node_modules/

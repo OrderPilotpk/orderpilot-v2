@@ -1,0 +1,254 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\WhatsAppConnection;
+use App\Services\GatewayEventProcessor;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
+
+class MetaWebhookController extends Controller
+{
+    public function __construct(
+        private readonly GatewayEventProcessor $eventProcessor,
+        private readonly \App\Domain\WhatsApp\Services\MetaCloudGateway $metaCloudGateway
+    ) {}
+
+    /**
+     * Handle Meta Webhook Verification (GET request).
+     */
+    public function verify(Request $request): Response
+    {
+        $mode = $request->query('hub_mode', $request->query('hub.mode'));
+        $token = $request->query('hub_verify_token', $request->query('hub.verify_token'));
+        $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
+
+        $expectedToken = config('services.meta.webhook_verify_token', env('META_WEBHOOK_VERIFY_TOKEN', 'orderpilot_meta_webhook_secret_2026'));
+
+        if ($mode === 'subscribe' && $token === $expectedToken) {
+            Log::info('Meta Webhook verified successfully');
+            return response($challenge, 200)->header('Content-Type', 'text/plain');
+        }
+
+        Log::warning('Meta Webhook verification failed', [
+            'received_token' => $token,
+            'expected_token' => $expectedToken,
+            'mode' => $mode,
+        ]);
+
+        return response('Forbidden', 403);
+    }
+
+    /**
+     * Handle Meta Incoming Webhook Events (POST request).
+     */
+    public function handle(Request $request)
+    {
+        $data = $request->all();
+
+        Log::info('Meta Webhook POST payload received', ['payload' => $data]);
+
+        if (($data['object'] ?? '') !== 'whatsapp_business_account') {
+            return response()->json(['status' => 'ignored', 'reason' => 'invalid_object']);
+        }
+
+        $entries = $data['entry'] ?? [];
+
+        foreach ($entries as $entry) {
+            $wabaId = $entry['id'] ?? null;
+            $changes = $entry['changes'] ?? [];
+
+            foreach ($changes as $change) {
+                $field = $change['field'] ?? '';
+                $value = $change['value'] ?? [];
+
+                $phoneNumberId = $value['metadata']['phone_number_id'] ?? null;
+
+                // Resolve active WhatsApp Connection by phone_number_id or waba_id
+                $connection = null;
+                if ($phoneNumberId || $wabaId) {
+                    $connection = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
+                        if ($phoneNumberId) {
+                            $q->where('meta_phone_number_id', $phoneNumberId);
+                        }
+                        if ($wabaId) {
+                            $q->orWhere('meta_waba_id', $wabaId);
+                        }
+                    })
+                    ->where('transport', 'meta_cloud')
+                    ->where('status', '!=', 'disconnected')
+                    ->first();
+                }
+
+                if (!$connection) {
+                    Log::info("Meta webhook ignored for unlinked or disconnected phone_number_id: {$phoneNumberId} / waba_id: {$wabaId}");
+                    continue;
+                }
+
+                if ($connection) {
+                    $displayPhone = $connection->display_phone_number;
+                    if (empty($displayPhone) && ($phoneNumberId || $connection->meta_phone_number_id)) {
+                        $targetPhoneId = $phoneNumberId ?? $connection->meta_phone_number_id;
+                        $token = $connection->meta_access_token ?? env('META_SYSTEM_USER_TOKEN');
+                        if ($token) {
+                            try {
+                                $phoneRes = \Illuminate\Support\Facades\Http::timeout(5)
+                                    ->withToken($token)
+                                    ->get("https://graph.facebook.com/v21.0/{$targetPhoneId}");
+                                if ($phoneRes->successful()) {
+                                    $displayPhone = $phoneRes->json('display_phone_number') ?? $phoneRes->json('verified_name');
+                                }
+                            } catch (\Throwable $e) {
+                                Log::warning('Could not fetch display phone number in MetaWebhookController', ['error' => $e->getMessage()]);
+                            }
+                        }
+                    }
+
+                    $updateData = [
+                        'status' => 'connected',
+                        'coex_status' => 'linked',
+                        'coex_enabled' => true,
+                        'connected_at' => $connection->connected_at ?? now(),
+                        'display_phone_number' => $displayPhone ?? $connection->display_phone_number ?? 'Meta Cloud Number',
+                    ];
+                    if ($wabaId) {
+                        $updateData['meta_waba_id'] = $wabaId;
+                    }
+                    if ($phoneNumberId) {
+                        $updateData['meta_phone_number_id'] = $phoneNumberId;
+                        $updateData['phone_number_id'] = $phoneNumberId;
+                    }
+                    $connection->update($updateData);
+
+                    event(new \App\Events\WhatsAppConnectionUpdated($connection));
+                }
+
+                // Handle Inbound Customer Messages
+                if (!empty($value['messages'])) {
+                    $contacts = collect($value['contacts'] ?? []);
+
+                    foreach ($value['messages'] as $msg) {
+                        $fromWaId = $msg['from'] ?? null;
+                        $contact = $contacts->firstWhere('wa_id', $fromWaId);
+                        $pushName = $contact['profile']['name'] ?? '';
+
+                        $content = '';
+                        $msgType = $msg['type'] ?? 'text';
+                        $audioPayload = null;
+
+                        if ($msgType === 'text') {
+                            $content = $msg['text']['body'] ?? '';
+                        } elseif (isset($msg[$msgType]['caption'])) {
+                            $content = $msg[$msgType]['caption'];
+                        } elseif ($msgType === 'button') {
+                            $content = $msg['button']['text'] ?? '';
+                        } elseif ($msgType === 'interactive') {
+                            $content = $msg['interactive']['button_reply']['title'] ?? $msg['interactive']['list_reply']['title'] ?? '';
+                        }
+
+                        if ($msgType === 'audio' || $msgType === 'voice') {
+                            $mediaId = $msg['audio']['id'] ?? $msg['voice']['id'] ?? null;
+                            $mimeType = $msg['audio']['mime_type'] ?? $msg['voice']['mime_type'] ?? 'audio/ogg';
+
+                            if ($mediaId) {
+                                $token = $connection->meta_access_token;
+                                if (empty($token) || str_starts_with((string)$token, 'meta_access_token_')) {
+                                    $token = env('META_SYSTEM_USER_TOKEN');
+                                }
+
+                                $downloaded = $this->metaCloudGateway->downloadMedia($mediaId, $token);
+                                if ($downloaded) {
+                                    $audioPayload = [
+                                        'base64' => $downloaded['base64'],
+                                        'mimeType' => $downloaded['mimeType'] ?? $mimeType,
+                                        'seconds' => 0,
+                                    ];
+                                }
+                            }
+                        }
+
+                        $canonicalEvent = [
+                            'event_id' => $msg['id'],
+                            'event_type' => 'message.received',
+                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'payload' => [
+                                'whatsapp_message_id' => $msg['id'],
+                                'from_phone' => "+{$fromWaId}",
+                                'remote_jid' => "{$fromWaId}@s.whatsapp.net",
+                                'canonical_reply_jid' => "{$fromWaId}@s.whatsapp.net",
+                                'content' => $content,
+                                'push_name' => $pushName,
+                                'message_type' => $msgType,
+                                'media_url' => $msg[$msgType]['link'] ?? null,
+                                'audio' => $audioPayload,
+                                'direction' => 'inbound',
+                                'raw' => $msg,
+                            ],
+                        ];
+
+                        $this->eventProcessor->process($canonicalEvent);
+                    }
+                }
+
+                // Handle Coexistence SMB Message Echoes (messages sent from mobile phone app)
+                $echoes = $value['smb_message_echoes'] ?? $value['message_echoes'] ?? [];
+                if (!empty($echoes)) {
+                    foreach ($echoes as $echo) {
+                        $toPhone = $echo['to'] ?? null;
+                        $content = '';
+                        $msgType = $echo['type'] ?? 'text';
+
+                        if ($msgType === 'text') {
+                            $content = $echo['text']['body'] ?? '';
+                        } elseif (isset($echo[$msgType]['caption'])) {
+                            $content = $echo[$msgType]['caption'];
+                        }
+
+                        $canonicalEvent = [
+                            'event_id' => $echo['id'],
+                            'event_type' => 'message.received',
+                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'payload' => [
+                                'whatsapp_message_id' => $echo['id'],
+                                'from_phone' => "+{$toPhone}",
+                                'remote_jid' => "{$toPhone}@s.whatsapp.net",
+                                'canonical_reply_jid' => "{$toPhone}@s.whatsapp.net",
+                                'content' => $content,
+                                'push_name' => 'Store Owner (Mobile App)',
+                                'message_type' => $msgType,
+                                'direction' => 'outbound',
+                                'from_me' => true,
+                                'raw' => $echo,
+                            ],
+                        ];
+
+                        $this->eventProcessor->process($canonicalEvent);
+                    }
+                }
+
+                // Handle Delivery / Read Statuses
+                if (!empty($value['statuses'])) {
+                    foreach ($value['statuses'] as $statusUpdate) {
+                        $canonicalEvent = [
+                            'event_id' => $statusUpdate['id'] . '_' . ($statusUpdate['status'] ?? 'status'),
+                            'event_type' => 'message.status',
+                            'session_id' => $connection->session_id ?? $connection->business_id,
+                            'payload' => [
+                                'whatsapp_message_id' => $statusUpdate['id'],
+                                'status' => $statusUpdate['status'],
+                                'recipient_id' => $statusUpdate['recipient_id'] ?? null,
+                                'raw' => $statusUpdate,
+                            ],
+                        ];
+
+                        $this->eventProcessor->process($canonicalEvent);
+                    }
+                }
+            }
+        }
+
+        return response()->json(['status' => 'success']);
+    }
+}

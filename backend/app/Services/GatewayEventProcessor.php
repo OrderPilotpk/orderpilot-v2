@@ -111,14 +111,16 @@ class GatewayEventProcessor
 
                     case 'connection.disconnected':
                     case 'connection.logged_out':
-                        $connection->update([
-                            'status' => 'disconnected',
-                            'display_phone_number' => null,
-                            'phone_number_id' => null,
-                            'qr_code' => null,
-                            'disconnected_at' => now(),
-                        ]);
-                        event(new WhatsAppConnectionUpdated($connection));
+                        if (!$connection->isMetaCloud()) {
+                            $connection->update([
+                                'status' => 'disconnected',
+                                'display_phone_number' => null,
+                                'phone_number_id' => null,
+                                'qr_code' => null,
+                                'disconnected_at' => now(),
+                            ]);
+                            event(new WhatsAppConnectionUpdated($connection));
+                        }
                         break;
 
                     case 'connection.failed':

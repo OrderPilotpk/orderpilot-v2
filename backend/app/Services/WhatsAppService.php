@@ -99,6 +99,11 @@ class WhatsAppService
             'status' => 'disconnected',
             'display_phone_number' => null,
             'phone_number_id' => null,
+            'meta_waba_id' => null,
+            'meta_phone_number_id' => null,
+            'meta_access_token' => null,
+            'coex_enabled' => false,
+            'coex_status' => null,
             'qr_code' => null,
             'disconnected_at' => now(),
         ]);

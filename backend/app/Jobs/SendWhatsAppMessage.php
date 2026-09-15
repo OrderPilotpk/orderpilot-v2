@@ -37,7 +37,8 @@ class SendWhatsAppMessage implements ShouldQueue
                 ->first();
         }
 
-        if (!$connection || $connection->status !== 'connected') {
+        $isConnected = $connection && ($connection->status === 'connected' || ($connection->isMetaCloud() && !empty($connection->meta_phone_number_id)));
+        if (!$isConnected) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
             if ($messageModel) {
                 $messageModel->update(['status' => 'failed']);

@@ -22,6 +22,11 @@ class WhatsAppConnection extends Model
         'display_phone_number',
         'status',
         'transport',
+        'meta_waba_id',
+        'meta_phone_number_id',
+        'meta_access_token',
+        'coex_enabled',
+        'coex_status',
         'qr_code',
         'last_connected_at',
         'connected_at',
@@ -33,6 +38,8 @@ class WhatsAppConnection extends Model
     protected function casts(): array
     {
         return [
+            'coex_enabled' => 'boolean',
+            'meta_access_token' => 'encrypted',
             'last_connected_at' => 'datetime',
             'connected_at' => 'datetime',
             'disconnected_at' => 'datetime',
@@ -40,8 +47,19 @@ class WhatsAppConnection extends Model
         ];
     }
 
+    public function isMetaCloud(): bool
+    {
+        return $this->transport === 'meta_cloud';
+    }
+
+    public function isCoexEnabled(): bool
+    {
+        return (bool) $this->coex_enabled;
+    }
+
     public function sessionSecret(): HasOne
     {
         return $this->hasOne(WhatsAppSessionSecret::class, 'connection_id');
     }
 }
+

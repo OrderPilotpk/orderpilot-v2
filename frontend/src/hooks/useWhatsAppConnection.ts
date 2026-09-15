@@ -8,11 +8,11 @@ export function useWhatsAppConnection() {
     queryKey: ['whatsapp-connection'],
     queryFn: whatsappApi.getConnection,
     refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      if (status === 'connecting' || status === 'qr_ready' || status === 'reconnecting') {
+      const data = query.state.data;
+      if (!data || data.status === 'connecting' || data.status === 'qr_ready' || data.status === 'reconnecting') {
         return 3000;
       }
-      return false;
+      return 5000;
     },
   });
 

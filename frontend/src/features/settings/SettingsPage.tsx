@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
+import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
 
@@ -42,6 +43,13 @@ export function SettingsPage() {
     errorMessage,
   } = useWhatsAppConnection();
 
+  const {
+    isConnecting: isMetaConnecting,
+    error: metaError,
+    launchSignup: launchMetaSignup,
+    switchToBaileys,
+  } = useMetaEmbeddedSignup();
+
   const { data: settings } = useQuery({
     queryKey: ['workspace-settings'],
     queryFn: workspaceApi.getWorkspace,
@@ -49,6 +57,12 @@ export function SettingsPage() {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Manual Meta Connection states
+  const [showManualMeta, setShowManualMeta] = useState(false);
+  const [manualWabaId, setManualWabaId] = useState('');
+  const [manualPhoneId, setManualPhoneId] = useState('');
+  const [manualAccessToken, setManualAccessToken] = useState('');
 
   // Business Profile Form states
   const [businessName, setBusinessName] = useState(settings?.name || currentWorkspace.name);
@@ -421,16 +435,209 @@ export function SettingsPage() {
         </TabsContent>
 
         {/* 2. WHATSAPP (Section 78) */}
-        <TabsContent value="whatsapp" className="pt-4">
+        <TabsContent value="whatsapp" className="pt-4 space-y-6">
           <Card className="p-6 space-y-6">
-            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
-              <MessageSquare className="w-5 h-5 text-brand-primary" />
-              <CardTitle>WhatsApp Connection</CardTitle>
+            <div className="flex items-center justify-between pb-4 border-b border-brand-border">
+              <div className="flex items-center gap-2.5">
+                <MessageSquare className="w-5 h-5 text-brand-primary" />
+                <CardTitle>WhatsApp Connection & Coexistence</CardTitle>
+              </div>
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-brand-primary/10 text-brand-primary">
+                Dual Transport Engine
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            {/* Transport Options Grid */}
+            <div className={`grid gap-4 ${
+              connection.status === 'connected' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
+            }`}>
+              {/* Option 1: Meta Cloud API Coexistence */}
+              {(connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
+                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  connection.transport === 'meta_cloud' && connection.status === 'connected'
+                    ? 'border-blue-500 bg-blue-50/40 shadow-sm'
+                    : 'border-brand-border bg-white hover:border-blue-400'
+                }`}>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                          f
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-brand-navy">Meta Cloud API (Coexistence)</h4>
+                          <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
+                            Official Meta Onboarding
+                          </span>
+                        </div>
+                      </div>
+                      {connection.transport === 'meta_cloud' && connection.status === 'connected' && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">
+                          Active Connection
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-brand-muted leading-relaxed">
+                      Connected with <strong>Meta Graph API Coexistence</strong>. Using your physical WhatsApp Business App on your phone while OrderPilot AI handles auto-replies simultaneously.
+                    </p>
+                  </div>
+
+                  <div className="pt-4 space-y-3">
+                    {connection.status !== 'connected' && (
+                      <div className="space-y-3">
+                        <Button
+                          onClick={() => launchMetaSignup()}
+                          disabled={isMetaConnecting}
+                          className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center justify-center gap-2 py-2.5"
+                        >
+                          {isMetaConnecting ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="w-4 h-4" />
+                          )}
+                          <span>Connect via Meta Embedded Signup</span>
+                        </Button>
+
+                        <div className="text-center pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowManualMeta(!showManualMeta)}
+                            className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>{showManualMeta ? 'Hide manual connection' : '⚙️ Enter WABA & Phone ID manually'}</span>
+                          </button>
+                        </div>
+
+                        {showManualMeta && (
+                          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3 text-xs">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
+                                Meta WABA ID
+                              </label>
+                              <Input
+                                placeholder="e.g. 1513176547271129"
+                                value={manualWabaId}
+                                onChange={(e) => setManualWabaId(e.target.value)}
+                                className="bg-white text-xs h-9"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
+                                Phone Number ID
+                              </label>
+                              <Input
+                                placeholder="e.g. 901167139757704"
+                                value={manualPhoneId}
+                                onChange={(e) => setManualPhoneId(e.target.value)}
+                                className="bg-white text-xs h-9"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
+                                Meta Access Token <span className="normal-case font-normal text-brand-muted">(Optional / Permanent User Token)</span>
+                              </label>
+                              <Input
+                                type="password"
+                                placeholder="EAA..."
+                                value={manualAccessToken}
+                                onChange={(e) => setManualAccessToken(e.target.value)}
+                                className="bg-white text-xs h-9 font-mono"
+                              />
+                            </div>
+                            <Button
+                              type="button"
+                              onClick={() => {
+                                if (manualWabaId && manualPhoneId) {
+                                  launchMetaSignup({
+                                    waba_id: manualWabaId.trim(),
+                                    phone_number_id: manualPhoneId.trim(),
+                                    access_token: manualAccessToken.trim() || undefined,
+                                  });
+                                }
+                              }}
+                              disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
+                              className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2 shadow-xs"
+                            >
+                              {isMetaConnecting ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                'Link Meta Credentials'
+                              )}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {metaError && (
+                      <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-700 font-medium">
+                        ⚠️ {metaError}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Option 2: Baileys Web Gateway */}
+              {(connection.status !== 'connected' || connection.transport === 'baileys') && (
+                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  connection.transport === 'baileys' && connection.status === 'connected'
+                    ? 'border-emerald-500 bg-emerald-50/40 shadow-sm'
+                    : 'border-brand-border bg-white hover:border-emerald-400'
+                }`}>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                          <QrCode className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-brand-navy">Baileys Web Gateway</h4>
+                          <span className="text-[10px] font-semibold text-emerald-700 uppercase tracking-wider block">
+                            Direct QR Scan
+                          </span>
+                        </div>
+                      </div>
+                      {connection.transport === 'baileys' && connection.status === 'connected' && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                          Active Connection
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-brand-muted leading-relaxed">
+                      Connected by scanning a QR code with WhatsApp on your mobile device. Recommended for numbers not registered on Meta Developer account.
+                    </p>
+                  </div>
+
+                  <div className="pt-4">
+                    <Button
+                      onClick={() => {
+                        if (connection.transport === 'meta_cloud') {
+                          switchToBaileys().then(() => handleConnectWhatsApp());
+                        } else {
+                          handleConnectWhatsApp();
+                        }
+                      }}
+                      disabled={isConnecting}
+                      className="w-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-2 py-2.5"
+                    >
+                      {isConnecting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <QrCode className="w-4 h-4" />
+                      )}
+                      <span>
+                        {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect via Baileys QR Code'}
+                      </span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Active Status Display Box */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-brand-border">
               <div className="md:col-span-7 space-y-4">
-                {/* Status banner */}
                 <div className={`p-4 rounded-xl border space-y-1.5 ${
                   connection.status === 'connected'
                     ? 'bg-status-success-bg border-status-success/20 text-status-success-text'
@@ -474,10 +681,10 @@ export function SettingsPage() {
                   </p>
                 </div>
 
-                {errorMessage && (
+                {(errorMessage || metaError) && (
                   <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                    <span>WhatsApp connection failed: {errorMessage}</span>
+                    <span>WhatsApp connection error: {errorMessage || metaError}</span>
                   </div>
                 )}
 
@@ -485,19 +692,35 @@ export function SettingsPage() {
                   <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
                     <span className="text-brand-muted">Active Phone:</span>
                     <span className="font-semibold text-brand-navy">
-                      {connection.phone || (connection.status === 'connected' ? 'Linked' : 'Not linked')}
+                      {connection.status === 'connected' ? (connection.phone || 'Linked') : 'Not linked'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
-                    <span className="text-brand-muted">Provider:</span>
+                    <span className="text-brand-muted">Provider Transport:</span>
                     <span className="font-semibold text-brand-navy">
-                      {connection.status === 'connected' ? 'WhatsApp Gateway (Active)' : 'WhatsApp Gateway'}
+                      {connection.transport === 'meta_cloud' ? 'Meta Cloud API Coexistence (v21.0)' : 'Baileys Web Socket Gateway'}
                     </span>
                   </div>
+                  {connection.status === 'connected' && connection.metaWabaId && (
+                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
+                      <span className="text-brand-muted">Meta WABA ID:</span>
+                      <span className="font-mono text-[11px] font-semibold text-brand-navy">
+                        {connection.metaWabaId}
+                      </span>
+                    </div>
+                  )}
+                  {connection.status === 'connected' && connection.metaPhoneNumberId && (
+                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
+                      <span className="text-brand-muted">Phone Number ID:</span>
+                      <span className="font-mono text-[11px] font-semibold text-brand-navy">
+                        {connection.metaPhoneNumberId}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="pt-2 flex gap-2">
-                  {connection.status === 'connected' ? (
+                {connection.status === 'connected' && (
+                  <div className="pt-2 flex flex-wrap gap-2">
                     <Button
                       variant="outline"
                       onClick={() => handleDisconnectWhatsApp()}
@@ -507,22 +730,8 @@ export function SettingsPage() {
                       {isDisconnecting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                       Disconnect WhatsApp
                     </Button>
-                  ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
-                    <Button disabled className="text-xs font-semibold">
-                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                      Connecting...
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={() => handleConnectWhatsApp()}
-                      disabled={isConnecting}
-                      className="text-xs font-semibold"
-                    >
-                      {isConnecting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-                      {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect WhatsApp'}
-                    </Button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* QR / Status Display Box */}
@@ -534,13 +743,15 @@ export function SettingsPage() {
                     </div>
                     <span className="text-xs font-bold text-brand-navy">WhatsApp Connected</span>
                     <span className="text-[11px] text-brand-muted">
-                      Ready to send and receive WhatsApp messages
+                      {connection.transport === 'meta_cloud'
+                        ? 'Connected via Meta Cloud API Coexistence'
+                        : 'Connected via Baileys Web Gateway'}
                     </span>
                   </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
                     <Loader2 className="w-10 h-10 text-brand-primary animate-spin" />
-                    <span className="text-xs font-bold text-brand-navy">Generating QR Code...</span>
+                    <span className="text-xs font-bold text-brand-navy">Initializing Session...</span>
                     <span className="text-[11px] text-brand-muted">Please wait a moment</span>
                   </div>
                 ) : connection.status === 'qr_ready' && connection.qrCode ? (
@@ -559,12 +770,12 @@ export function SettingsPage() {
                   </div>
                 ) : (
                   <div className="flex flex-col items-center">
-                    <div className="w-36 h-36 bg-white p-2.5 rounded-xl border border-brand-border shadow-sm flex items-center justify-center mb-3">
-                      <QrCode className="w-full h-full text-brand-slate/40" />
+                    <div className="w-32 h-32 bg-white p-2.5 rounded-xl border border-brand-border shadow-sm flex items-center justify-center mb-3">
+                      <ShieldCheck className="w-full h-full text-blue-500/80" />
                     </div>
-                    <span className="text-xs font-bold text-brand-navy">OrderPilot Gateway</span>
+                    <span className="text-xs font-bold text-brand-navy">Dual Connection Engine</span>
                     <span className="text-[11px] text-brand-muted mt-0.5">
-                      Click 'Connect WhatsApp' to generate a login QR
+                      Select Meta Embedded Signup or Baileys QR scan above
                     </span>
                   </div>
                 )}

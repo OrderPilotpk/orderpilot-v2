@@ -13,7 +13,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(
             \App\Domain\WhatsApp\Contracts\WhatsAppGateway::class,
-            \App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class
+            \App\Domain\WhatsApp\Services\DualWhatsAppGateway::class
         );
 
         $this->app->singleton(\App\Domain\AI\Tools\AiToolRegistry::class, function ($app) {

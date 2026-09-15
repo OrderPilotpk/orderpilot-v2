@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
+use App\Http\Controllers\Api\V1\MetaConnectController;
+use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
@@ -22,6 +24,10 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('v1')->group(function () {
+
+    // Public Meta WhatsApp Cloud API Webhooks
+    Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify']);
+    Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
 
     // Public Authentication
     Route::prefix('auth')->group(function () {
@@ -65,6 +71,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('connection/qr', [WhatsAppConnectionController::class, 'qr']);
                 Route::post('reconnect', [WhatsAppConnectionController::class, 'reconnect']);
                 Route::delete('connection', [WhatsAppConnectionController::class, 'disconnect']);
+                Route::post('meta-connect', [MetaConnectController::class, 'connect']);
+                Route::post('switch-baileys', [MetaConnectController::class, 'switchToBaileys']);
             });
 
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
