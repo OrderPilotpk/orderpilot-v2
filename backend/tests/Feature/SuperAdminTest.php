@@ -1,0 +1,84 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Business;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class SuperAdminTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_non_superadmin_user_cannot_access_superadmin_endpoints(): void
+    {
+        $user = User::factory()->create(['is_superadmin' => false]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/api/v1/superadmin/overview');
+
+        $response->assertStatus(403)
+            ->assertJsonPath('error.code', 'FORBIDDEN_SUPERADMIN');
+    }
+
+    public function test_superadmin_user_can_access_overview_and_health(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $response = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/overview');
+
+        $response->assertStatus(200)
+            ->assertJsonStructure([
+                'data' => [
+                    'kpis' => [
+                        'total_businesses',
+                        'active_businesses',
+                        'suspended_businesses',
+                        'total_users',
+                        'total_orders',
+                        'total_revenue',
+                    ],
+                ],
+            ]);
+
+        $healthRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/system-health');
+
+        $healthRes->assertStatus(200)
+            ->assertJsonPath('data.services.backend_api.status', 'healthy');
+    }
+
+    public function test_superadmin_can_toggle_business_status_and_ai(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Test Restaurant',
+            'slug' => 'test-restaurant',
+            'type' => 'restaurant',
+            'phone' => '+923001234567',
+            'is_active' => true,
+            'ai_enabled' => true,
+        ]);
+
+        // Toggle status to false (suspended)
+        $toggleStatusRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status");
+
+        $toggleStatusRes->assertStatus(200)
+            ->assertJsonPath('data.is_active', false);
+
+        $this->assertDatabaseHas('businesses', [
+            'id' => $business->id,
+            'is_active' => false,
+        ]);
+
+        // Toggle AI to false
+        $toggleAiRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai");
+
+        $toggleAiRes->assertStatus(200)
+            ->assertJsonPath('data.ai_enabled', false);
+    }
+}

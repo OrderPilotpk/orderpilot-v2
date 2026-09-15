@@ -31,6 +31,7 @@ import {
   Pause,
   Play,
   MoreVertical,
+  Mic,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -824,8 +825,25 @@ export function WhatsAppInbox() {
                         </span>
                       )}
 
-                      {/* Message Content & Image */}
-                      {hasMedia ? (
+                      {/* Message Content */}
+                      {msg.messageType === 'audio' || msg.mediaUrl?.includes('/voice_notes/') || msg.mediaUrl?.startsWith('data:audio') ? (
+                        <div className="my-1.5 p-2 rounded-xl bg-slate-100/90 border border-slate-200 space-y-1.5 min-w-[220px]">
+                          <div className="flex items-center gap-1.5 font-semibold text-xs text-brand-navy">
+                            <Mic className="w-3.5 h-3.5 text-brand-primary animate-pulse shrink-0" />
+                            <span>Voice Note Recording</span>
+                          </div>
+                          {msg.mediaUrl ? (
+                            <audio controls className="w-full h-8 rounded-lg outline-none">
+                              <source src={msg.mediaUrl} type="audio/ogg" />
+                              Your browser does not support audio playback.
+                            </audio>
+                          ) : (
+                            <span className="text-[11px] text-brand-muted block italic">
+                              🎤 Voice message received
+                            </span>
+                          )}
+                        </div>
+                      ) : hasMedia ? (
                         <div className="my-1 rounded-xl overflow-hidden border border-brand-border/80 max-w-xs shadow-sm bg-slate-50">
                           <img
                             src={mediaSrc}

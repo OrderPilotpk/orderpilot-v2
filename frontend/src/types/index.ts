@@ -12,6 +12,7 @@ export interface User {
   email: string;
   role: 'owner' | 'manager' | 'operator';
   avatarUrl?: string;
+  is_superadmin?: boolean;
 }
 
 export interface DeliveryZone {
@@ -229,7 +230,7 @@ export interface ChatMessage {
   isSystemAlert?: boolean;
   isSystemEvent?: boolean;
   messageType?: string;
-  mediaUrl?: string;
+  mediaUrl?: string | null;
   replyTo?: {
     id: string;
     senderName?: string;

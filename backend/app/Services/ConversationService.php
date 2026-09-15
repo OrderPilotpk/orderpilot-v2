@@ -296,6 +296,20 @@ class ConversationService
 
             $isSystemEvent = $m->message_type === 'system_event' || !empty($m->metadata['is_system_event']);
 
+            $voiceFilePath = $m->metadata['voice_file_path'] ?? null;
+            $audioBase64 = $m->metadata['audio_base64'] ?? null;
+            $mediaUrl = null;
+
+            if (!empty($voiceFilePath) && file_exists($voiceFilePath)) {
+                $mediaUrl = asset('storage/voice_notes/' . basename($voiceFilePath));
+            } elseif (!empty($audioBase64)) {
+                $mediaUrl = 'data:audio/ogg;base64,' . $audioBase64;
+            } elseif ($m->message_type === 'image' || $m->message_type === 'document') {
+                $mediaUrl = $m->metadata['media_url'] ?? (str_starts_with($m->content, 'http') ? $m->content : null);
+            } else {
+                $mediaUrl = $m->metadata['media_url'] ?? null;
+            }
+
             return [
                 'id' => $m->id,
                 'conversationId' => $m->conversation_id,
@@ -303,7 +317,7 @@ class ConversationService
                 'senderName' => $m->metadata['sender_name'] ?? ($m->direction === 'inbound' ? ($m->metadata['push_name'] ?? 'Customer') : ($isSystemEvent ? 'System' : 'OrderPilot')),
                 'content' => $m->content,
                 'messageType' => $m->message_type,
-                'mediaUrl' => $m->metadata['media_url'] ?? null,
+                'mediaUrl' => $mediaUrl,
                 'timestamp' => $m->created_at->format('h:i A'),
                 'createdAt' => $m->created_at->toIso8601String(),
                 'status' => in_array($m->status, ['queued', 'sent', 'delivered', 'read', 'failed', 'received']) ? $m->status : ($m->status ?: 'sent'),

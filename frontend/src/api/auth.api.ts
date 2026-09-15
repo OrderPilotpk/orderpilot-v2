@@ -9,6 +9,7 @@ interface LoginApiResponse {
       email: string;
       phone?: string | null;
       avatar_url?: string | null;
+      is_superadmin?: boolean;
     };
     business?: {
       id: string;
@@ -27,8 +28,11 @@ interface MeApiResponse {
       id: string;
       name: string;
       email: string;
+      role?: any;
       phone?: string | null;
       avatar_url?: string | null;
+      avatarUrl?: string | null;
+      is_superadmin?: boolean;
     };
     businesses: Array<{
       id: string;
@@ -99,6 +103,7 @@ export const authApi = {
         email: user.email,
         role: 'owner' as const,
         avatarUrl: user.avatar_url || '',
+        is_superadmin: Boolean(user.is_superadmin),
       },
       business,
     };
@@ -134,6 +139,7 @@ export const authApi = {
         email: user.email,
         role: (businesses[0]?.role || 'owner') as any,
         avatarUrl: user.avatar_url || '',
+        is_superadmin: Boolean(user.is_superadmin),
       },
       businesses,
     };
