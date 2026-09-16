@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Jobs\IndexKnowledgeSource;
 use App\Models\KnowledgeFaq;
+use App\Models\KnowledgeSource;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -88,4 +90,178 @@ class KnowledgeController extends Controller
 
         return ApiResponse::success(['message' => 'FAQ deleted successfully.']);
     }
+
+    /**
+     * List all knowledge sources for current business.
+     */
+    public function sources(): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+        $query = KnowledgeSource::query()->withCount('chunks');
+        if ($businessId) {
+            $query->where('business_id', $businessId);
+        }
+        $sources = $query->latest()->get();
+
+        return ApiResponse::success($sources);
+    }
+
+    /**
+     * Create or update website KnowledgeSource and trigger ingestion.
+     */
+    public function syncWebsite(Request $request): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+        if (!$businessId) {
+            return ApiResponse::error('FORBIDDEN', 'Business context required.', 403);
+        }
+
+        $validated = $request->validate([
+            'url' => 'required|url',
+            'name' => 'nullable|string|max:255',
+            'content' => 'nullable|string',
+        ]);
+
+        $url = rtrim($validated['url'], '/');
+        $host = parse_url($url, PHP_URL_HOST) ?: $url;
+        $name = $validated['name'] ?? ($host . ' Website');
+
+        $source = KnowledgeSource::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('type', 'website')
+            ->first();
+
+        $configData = [
+            'url' => $url,
+            'last_synced_at' => now()->toIso8601String(),
+        ];
+        if (!empty($validated['content'])) {
+            $configData['content'] = $validated['content'];
+        }
+
+        if ($source) {
+            $source->update([
+                'name' => $name,
+                'status' => 'pending',
+                'config' => array_merge($source->config ?? [], $configData),
+            ]);
+        } else {
+            $source = KnowledgeSource::create([
+                'business_id' => $businessId,
+                'name' => $name,
+                'type' => 'website',
+                'status' => 'pending',
+                'config' => $configData,
+            ]);
+        }
+
+        IndexKnowledgeSource::dispatch($source->id);
+
+        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Website ingestion started.']);
+    }
+
+    /**
+     * Upload or create document KnowledgeSource and trigger ingestion.
+     */
+    public function storeDocument(Request $request): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+        if (!$businessId) {
+            return ApiResponse::error('FORBIDDEN', 'Business context required.', 403);
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'content' => 'nullable|string',
+            'file' => 'nullable|file|max:10240',
+        ]);
+
+        $content = $validated['content'] ?? '';
+        $fileName = null;
+        $fileSize = null;
+
+        if ($request->hasFile('file')) {
+            $file = $request->file('file');
+            $fileName = $file->getClientOriginalName();
+            $fileSize = $file->getSize();
+
+            $ext = strtolower($file->getClientOriginalExtension());
+            if (in_array($ext, ['txt', 'md', 'json', 'csv'])) {
+                $content = file_get_contents($file->getRealPath()) ?: $content;
+            } else {
+                $raw = @file_get_contents($file->getRealPath());
+                if (empty($content) && !empty($raw)) {
+                    preg_match_all('/[a-zA-Z0-9\s,\.\?\!\:\'\-]{4,}/', $raw, $matches);
+                    $extracted = implode(' ', $matches[0] ?? []);
+                    $content = strlen($extracted) > 50 ? substr($extracted, 0, 5000) : "Document: {$fileName}";
+                }
+            }
+        }
+
+        if (empty(trim((string)$content))) {
+            $content = $validated['title'];
+        }
+
+        $source = KnowledgeSource::create([
+            'business_id' => $businessId,
+            'name' => $validated['title'],
+            'type' => 'document',
+            'status' => 'pending',
+            'config' => [
+                'content' => $content,
+                'file_name' => $fileName,
+                'file_size' => $fileSize,
+                'uploaded_at' => now()->toIso8601String(),
+            ],
+        ]);
+
+        IndexKnowledgeSource::dispatch($source->id);
+
+        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Document submitted for indexing.'], 201);
+    }
+
+    /**
+     * Re-sync / Re-index an existing KnowledgeSource.
+     */
+    public function resyncSource(string $id): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+
+        $source = KnowledgeSource::withoutGlobalScopes()->findOrFail($id);
+
+        if ($businessId && $source->business_id !== $businessId) {
+            return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
+        }
+
+        $source->update([
+            'status' => 'pending',
+            'config' => array_merge($source->config ?? [], [
+                'last_synced_at' => now()->toIso8601String(),
+            ]),
+        ]);
+
+        IndexKnowledgeSource::dispatch($source->id);
+
+        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Re-indexing dispatched.']);
+    }
+
+    /**
+     * Delete a KnowledgeSource and its indexed chunks.
+     */
+    public function destroySource(string $id): JsonResponse
+    {
+        $businessId = $this->getBusinessId();
+
+        $source = KnowledgeSource::withoutGlobalScopes()->findOrFail($id);
+
+        if ($businessId && $source->business_id !== $businessId) {
+            return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
+        }
+
+        $source->chunks()->delete();
+        $source->delete();
+
+        return ApiResponse::success(['message' => 'Knowledge source deleted successfully.']);
+    }
 }
+

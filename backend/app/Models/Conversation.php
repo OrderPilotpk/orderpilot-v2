@@ -25,6 +25,7 @@ class Conversation extends Model
         'unread_count',
         'last_message_preview',
         'last_message_at',
+        'metadata',
     ];
 
     protected function casts(): array
@@ -32,7 +33,15 @@ class Conversation extends Model
         return [
             'unread_count' => 'integer',
             'last_message_at' => 'datetime',
+            'metadata' => 'array',
         ];
+    }
+
+    public function isTest(): bool
+    {
+        return $this->channel === 'test' 
+            || ($this->metadata['transport'] ?? '') === 'test' 
+            || !empty($this->metadata['is_test']);
     }
 
     public function customer(): BelongsTo

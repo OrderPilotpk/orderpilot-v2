@@ -168,6 +168,65 @@ class ConversationsApiTest extends TestCase
             'id' => $this->conversation->id,
             'handling_mode' => 'ai',
         ]);
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $this->conversation->id,
+            'message_type' => 'system_event',
+            'content' => 'Restaurant team took over this conversation',
+        ]);
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $this->conversation->id,
+            'message_type' => 'system_event',
+            'content' => 'Restaurant team returned conversation to AI',
+        ]);
+    }
+
+    public function test_can_pause_and_resume_ai(): void
+    {
+        // 1. Pause AI
+        $pauseRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->postJson("/api/v1/conversations/{$this->conversation->id}/pause-ai");
+
+        $pauseRes->assertStatus(200)
+            ->assertJsonPath('data.isAiPaused', true)
+            ->assertJsonPath('data.isAiHandled', false)
+            ->assertJsonPath('data.isTakeoverActive', false)
+            ->assertJsonPath('data.handlingMode', 'ai_paused');
+
+        $this->assertDatabaseHas('conversations', [
+            'id' => $this->conversation->id,
+            'handling_mode' => 'ai_paused',
+        ]);
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $this->conversation->id,
+            'message_type' => 'system_event',
+            'content' => 'AI paused by restaurant team',
+        ]);
+
+        // 2. Resume AI
+        $resumeRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->postJson("/api/v1/conversations/{$this->conversation->id}/resume-ai");
+
+        $resumeRes->assertStatus(200)
+            ->assertJsonPath('data.isAiPaused', false)
+            ->assertJsonPath('data.isAiHandled', true)
+            ->assertJsonPath('data.isTakeoverActive', false)
+            ->assertJsonPath('data.handlingMode', 'ai');
+
+        $this->assertDatabaseHas('conversations', [
+            'id' => $this->conversation->id,
+            'handling_mode' => 'ai',
+        ]);
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $this->conversation->id,
+            'message_type' => 'system_event',
+            'content' => 'AI resumed handling this conversation',
+        ]);
     }
 
     public function test_can_mark_conversation_as_read(): void

@@ -100,9 +100,16 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
 
                 <TableCell>
                   <span className="text-xs uppercase font-medium text-brand-muted block">
-                    {order.paymentMethod}
+                    {order.paymentMethod?.replace('_', ' ')}
                   </span>
-                  <StatusBadge status={order.paymentStatus} className="mt-0.5 text-[10px]" />
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <StatusBadge status={order.paymentStatus} className="text-[10px]" />
+                    {order.paymentReceiptPath && (
+                      <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200">
+                        Receipt
+                      </span>
+                    )}
+                  </div>
                 </TableCell>
 
                 <TableCell>

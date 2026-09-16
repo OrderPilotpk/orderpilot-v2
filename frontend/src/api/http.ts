@@ -12,8 +12,10 @@ export async function apiClient<T>(
   const token = localStorage.getItem('orderpilot_token');
   const businessId = localStorage.getItem('orderpilot_business_id');
 
+  const isFormData = options.body instanceof FormData;
+
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     'Accept': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };

@@ -106,7 +106,12 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                 ]);
 
             if ($response->successful()) {
-                return $response->json('data') ?? ['success' => true];
+                $data = $response->json('data') ?? [];
+                $msgId = $data['message_id'] ?? $data['messageId'] ?? null;
+                return array_merge(['success' => true], $data, [
+                    'message_id' => $msgId,
+                    'messageId' => $msgId,
+                ]);
             }
 
             return [

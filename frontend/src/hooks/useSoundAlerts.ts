@@ -11,45 +11,77 @@ export function useSoundAlerts() {
   const { orders } = useOrders();
   const { conversations } = useInbox();
 
-  const isInitializedRef = useRef(false);
-  const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const isOrdersInitializedRef = useRef(false);
+  const isConvsInitializedRef = useRef(false);
+  const knownOrderPaymentStatusesRef = useRef<Map<string, string>>(new Map());
   const knownHumanConversationIdsRef = useRef<Set<string>>(new Set());
 
-  // Handle Order Alerts
+  // Handle Order Alerts & Payment Verification Alerts
   useEffect(() => {
-    if (!orders || orders.length === 0) return;
+    if (!orders) return;
 
-    if (!isInitializedRef.current) {
+    if (!isOrdersInitializedRef.current) {
       // Record initial baseline without firing sound on app start
-      orders.forEach((o) => knownOrderIdsRef.current.add(o.id));
+      orders.forEach((o) => {
+        knownOrderPaymentStatusesRef.current.set(o.id, o.paymentStatus || 'pending');
+      });
+      isOrdersInitializedRef.current = true;
       return;
     }
 
-    let newlyArrived = false;
+    let shouldAlertPaymentVerification = false;
+    let shouldAlertNewOrder = false;
+
     for (const order of orders) {
-      if (!knownOrderIdsRef.current.has(order.id)) {
-        knownOrderIdsRef.current.add(order.id);
-        newlyArrived = true;
+      const prevPaymentStatus = knownOrderPaymentStatusesRef.current.get(order.id);
+      const currentPaymentStatus = order.paymentStatus || 'pending';
+
+      if (prevPaymentStatus === undefined) {
+        // 1. Brand new order never observed before
+        knownOrderPaymentStatusesRef.current.set(order.id, currentPaymentStatus);
+
+        if (currentPaymentStatus === 'verification_pending') {
+          shouldAlertPaymentVerification = true;
+        } else if (currentPaymentStatus === 'awaiting_receipt') {
+          // Awaiting receipt is silent on creation (no sound/alert)
+        } else {
+          shouldAlertNewOrder = true;
+        }
+      } else if (prevPaymentStatus !== currentPaymentStatus) {
+        // 2. Existing order transitioned payment status
+        knownOrderPaymentStatusesRef.current.set(order.id, currentPaymentStatus);
+
+        if (currentPaymentStatus === 'verification_pending' && prevPaymentStatus !== 'verification_pending') {
+          shouldAlertPaymentVerification = true;
+        }
       }
     }
 
-    if (newlyArrived) {
+    // Priority: Payment verification alert has priority over new-order alert
+    if (shouldAlertPaymentVerification) {
+      soundAlertService.triggerPaymentVerificationAlert();
+    } else if (shouldAlertNewOrder) {
       soundAlertService.triggerNewOrderAlert();
     }
   }, [orders]);
 
   // Handle Customer Attention Alerts
   useEffect(() => {
-    if (!conversations || conversations.length === 0) return;
+    if (!conversations) return;
 
     const currentHumanConvs = conversations.filter(
-      (c: any) => c.mode === 'human' || c.requiresHuman || c.human_takeover === true
+      (c: any) =>
+        c.mode === 'human' ||
+        c.requiresHuman ||
+        c.human_takeover === true ||
+        c.isTakeoverActive === true ||
+        c.aiStatus === 'needs_attention'
     );
 
-    if (!isInitializedRef.current) {
+    if (!isConvsInitializedRef.current) {
       // Record initial baseline without firing sound on app start
       currentHumanConvs.forEach((c: any) => knownHumanConversationIdsRef.current.add(c.id));
-      isInitializedRef.current = true;
+      isConvsInitializedRef.current = true;
       return;
     }
 

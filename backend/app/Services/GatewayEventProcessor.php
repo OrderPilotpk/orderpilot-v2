@@ -154,6 +154,7 @@ class GatewayEventProcessor
     {
         $whatsappMessageId = $payload['whatsapp_message_id'] ?? null;
         $fromPhone = $payload['from_phone'] ?? $payload['phone'] ?? null;
+        $toPhone = $payload['to_phone'] ?? null;
         $remoteJid = $payload['remote_jid'] ?? $payload['sender_jid'] ?? $payload['raw']['key']['remoteJid'] ?? null;
         $canonicalReplyJid = $payload['canonical_reply_jid'] ?? null;
         $alternatePnJid = $payload['alternate_pn_jid'] ?? $payload['raw']['key']['senderPn'] ?? null;
@@ -161,7 +162,12 @@ class GatewayEventProcessor
         $messageType = $payload['message_type'] ?? 'text';
         $pushName = $payload['push_name'] ?? '';
 
-        if (!$whatsappMessageId || (!$fromPhone && !$remoteJid)) {
+        $isOutbound = ($payload['direction'] ?? '') === 'outbound' || !empty($payload['from_me']) || !empty($payload['is_echo']);
+        $senderType = $isOutbound ? 'operator' : 'customer';
+
+        $targetPhone = $isOutbound ? ($toPhone ?: $fromPhone) : $fromPhone;
+
+        if (!$whatsappMessageId || (!$targetPhone && !$remoteJid)) {
             return;
         }
 
@@ -171,8 +177,8 @@ class GatewayEventProcessor
                 $canonicalReplyJid = $remoteJid;
             } elseif ($alternatePnJid) {
                 $canonicalReplyJid = $alternatePnJid;
-            } elseif ($fromPhone) {
-                $cleanDigits = preg_replace('/\D/', '', $fromPhone);
+            } elseif ($targetPhone) {
+                $cleanDigits = preg_replace('/\D/', '', $targetPhone);
                 $canonicalReplyJid = "{$cleanDigits}@s.whatsapp.net";
             }
         }
@@ -188,7 +194,7 @@ class GatewayEventProcessor
         }
 
         // Clean real phone number when available
-        $cleanPhone = $fromPhone ? preg_replace('/[^\d+]/', '', $fromPhone) : null;
+        $cleanPhone = $targetPhone ? preg_replace('/[^\d+]/', '', $targetPhone) : null;
         if (!$cleanPhone && $alternatePnJid) {
             $digits = preg_replace('/\D/', '', explode('@', $alternatePnJid)[0]);
             if ($digits) {
@@ -210,7 +216,7 @@ class GatewayEventProcessor
                 ->first();
         }
 
-        $displayName = !empty($pushName)
+        $displayName = !empty($pushName) && !$isOutbound
             ? $pushName
             : ($cleanPhone ? "Customer ({$cleanPhone})" : "WhatsApp Customer (" . substr((string)$remoteJid, 0, 15) . ")");
 
@@ -230,7 +236,7 @@ class GatewayEventProcessor
             if ($remoteJid && empty($customer->whatsapp_jid)) {
                 $updates['whatsapp_jid'] = $remoteJid;
             }
-            if (!empty($pushName) && (empty($customer->name) || str_starts_with($customer->name, 'Customer (') || str_starts_with($customer->name, 'WhatsApp Customer ('))) {
+            if (!empty($pushName) && !$isOutbound && (empty($customer->name) || str_starts_with($customer->name, 'Customer (') || str_starts_with($customer->name, 'WhatsApp Customer ('))) {
                 $updates['name'] = $pushName;
             }
             $customer->update($updates);
@@ -273,6 +279,11 @@ class GatewayEventProcessor
             'raw_timestamp' => $payload['timestamp'] ?? null,
         ];
 
+        if ($isOutbound) {
+            $metadata['is_echo'] = true;
+            $metadata['source'] = 'whatsapp_smb_coex_echo';
+        }
+
         // Store Voice Note Audio Data
         if (!empty($payload['audio']['base64'])) {
             try {
@@ -289,45 +300,111 @@ class GatewayEventProcessor
                 $metadata['audio_mime_type'] = $payload['audio']['mimeType'] ?? 'audio/ogg';
                 $metadata['audio_seconds'] = $payload['audio']['seconds'] ?? 0;
             } catch (\Throwable $e) {
-                Log::warn('Failed to store voice note file', ['error' => $e->getMessage()]);
+                Log::warning('Failed to store voice note file', ['error' => $e->getMessage()]);
             }
         } elseif (!empty($payload['audio_base64'])) {
             $metadata['audio_base64'] = $payload['audio_base64'];
             $metadata['audio_mime_type'] = $payload['audio_mime_type'] ?? 'audio/ogg';
         }
 
-        $displayContent = $content;
-        if (empty($displayContent) && $messageType === 'audio') {
-            $displayContent = '🎤 [Voice Note / Audio Message]';
+        // Store Inbound Images / Payment Receipts
+        if (!empty($payload['image']['base64'])) {
+            try {
+                $imageBytes = base64_decode($payload['image']['base64']);
+                $mimeType = $payload['image']['mimeType'] ?? 'image/jpeg';
+                $ext = match ($mimeType) {
+                    'image/png' => 'png',
+                    'image/webp' => 'webp',
+                    'image/gif' => 'gif',
+                    default => 'jpg',
+                };
+                $receiptDir = storage_path('app/public/payment_receipts');
+                if (!file_exists($receiptDir)) {
+                    mkdir($receiptDir, 0755, true);
+                }
+                $fileName = "receipt_{$businessId}_{$whatsappMessageId}.{$ext}";
+                $receiptFilePath = "{$receiptDir}/{$fileName}";
+                file_put_contents($receiptFilePath, $imageBytes);
+
+                $metadata['media_path'] = "payment_receipts/{$fileName}";
+                $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+                $metadata['media_type'] = 'image';
+                $metadata['image_base64'] = $payload['image']['base64'];
+                $metadata['image_mime_type'] = $mimeType;
+            } catch (\Throwable $e) {
+                Log::warning('Failed to store inbound image receipt file', ['error' => $e->getMessage()]);
+            }
+        } elseif (!empty($payload['image_base64'])) {
+            $metadata['image_base64'] = $payload['image_base64'];
+            $metadata['image_mime_type'] = $payload['image_mime_type'] ?? 'image/jpeg';
         }
 
-        // 4. Create Inbound Message
+        // Store Inbound Document
+        if (!empty($payload['document']['base64'])) {
+            try {
+                $docBytes = base64_decode($payload['document']['base64']);
+                $mimeType = $payload['document']['mimeType'] ?? 'application/pdf';
+                $receiptDir = storage_path('app/public/payment_receipts');
+                if (!file_exists($receiptDir)) {
+                    mkdir($receiptDir, 0755, true);
+                }
+                $fileName = "doc_{$businessId}_{$whatsappMessageId}.pdf";
+                $docFilePath = "{$receiptDir}/{$fileName}";
+                file_put_contents($docFilePath, $docBytes);
+
+                $metadata['media_path'] = "payment_receipts/{$fileName}";
+                $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+                $metadata['media_type'] = 'document';
+                $metadata['doc_base64'] = $payload['document']['base64'];
+                $metadata['doc_mime_type'] = $mimeType;
+            } catch (\Throwable $e) {
+                Log::warning('Failed to store inbound document file', ['error' => $e->getMessage()]);
+            }
+        }
+
+        $displayContent = $content;
+        if (empty($displayContent)) {
+            if ($messageType === 'audio') {
+                $displayContent = '🎤 [Voice Note / Audio Message]';
+            } elseif ($messageType === 'image') {
+                $displayContent = '📷 [Image Attachment]';
+            } elseif ($messageType === 'document') {
+                $displayContent = '📄 [Document Attachment]';
+            }
+        }
+
+        // 4. Create Message
         $message = Message::create([
             'business_id' => $businessId,
             'conversation_id' => $conversation->id,
             'whatsapp_message_id' => $whatsappMessageId,
             'remote_jid' => $remoteJid,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
+            'direction' => $isOutbound ? 'outbound' : 'inbound',
+            'sender_type' => $senderType,
             'content' => $displayContent,
             'message_type' => $messageType,
-            'status' => 'received',
+            'status' => $isOutbound ? 'sent' : 'received',
             'metadata' => $metadata,
         ]);
 
         // 5. Update Conversation summary
-        $conversation->update([
+        $convUpdate = [
             'last_message_preview' => Str::limit($content, 120),
             'last_message_at' => now(),
-            'unread_count' => $conversation->unread_count + 1,
-        ]);
+        ];
+        if (!$isOutbound) {
+            $convUpdate['unread_count'] = $conversation->unread_count + 1;
+        } else {
+            $convUpdate['unread_count'] = 0; // Operator spoke, clear unread
+        }
+        $conversation->update($convUpdate);
 
         // 6. Realtime Broadcasting
         event(new MessageCreated($message));
         event(new ConversationUpdated($conversation));
 
-        // 7. Dispatch AI Orchestration if enabled
-        if ($conversation->handling_mode === 'ai' && $conversation->business->isAiEnabled()) {
+        // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages)
+        if (!$isOutbound && $conversation->handling_mode === 'ai' && $conversation->business->isAiEnabled()) {
             \App\Jobs\ProcessConversationMessage::dispatch($conversation->id, $message->id);
         }
     }

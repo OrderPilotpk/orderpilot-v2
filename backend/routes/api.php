@@ -79,11 +79,14 @@ Route::prefix('v1')->group(function () {
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
             Route::middleware('capability:inbox')->group(function () {
                 Route::get('conversations', [ConversationController::class, 'index']);
+                Route::post('conversations/test', [ConversationController::class, 'createTestConversation']);
                 Route::get('conversations/{id}', [ConversationController::class, 'show']);
                 Route::get('conversations/{id}/messages', [ConversationController::class, 'messages']);
                 Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage']);
                 Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover']);
                 Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi']);
+                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi']);
+                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi']);
                 Route::post('conversations/{id}/read', [ConversationController::class, 'markAsRead']);
             });
 
@@ -128,11 +131,23 @@ Route::prefix('v1')->group(function () {
             });
 
             // Restaurant Orders (requires 'orders' capability)
-            Route::middleware('capability:orders')->prefix('restaurant')->group(function () {
+            Route::middleware('capability:orders')->group(function () {
+                Route::prefix('restaurant')->group(function () {
+                    Route::get('orders', [RestaurantOrderController::class, 'index']);
+                    Route::post('orders', [RestaurantOrderController::class, 'store']);
+                    Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                    Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                    Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
+                    Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
+                });
+
+                // Top-level aliases
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
+                Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
             });
 
             // Knowledge Foundation (requires 'knowledge' capability)
@@ -141,6 +156,13 @@ Route::prefix('v1')->group(function () {
                 Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
                 Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq']);
                 Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
+
+                // Knowledge Sources (Website & Documents)
+                Route::get('sources', [KnowledgeController::class, 'sources']);
+                Route::post('sources/website', [KnowledgeController::class, 'syncWebsite']);
+                Route::post('sources/document', [KnowledgeController::class, 'storeDocument']);
+                Route::post('sources/{id}/resync', [KnowledgeController::class, 'resyncSource']);
+                Route::delete('sources/{id}', [KnowledgeController::class, 'destroySource']);
             });
 
             // Operational Analytics (requires 'analytics' capability)

@@ -15,6 +15,7 @@ use App\Models\RestaurantOrderItem;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class RestaurantOrderController extends Controller
@@ -103,6 +104,106 @@ class RestaurantOrderController extends Controller
     }
 
     /**
+     * Verify manual payment for an order.
+     * POST /api/v1/orders/{id}/verify-payment
+     */
+    public function verifyPayment(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        // Prevent duplicate verification / invalid state transition
+        if ($order->payment_status === 'paid') {
+            return ApiResponse::error(
+                'PAYMENT_ALREADY_VERIFIED',
+                'This order payment has already been verified and marked as paid.',
+                422
+            );
+        }
+
+        $isManualOnline = in_array(strtolower($order->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
+
+        // For receipt-required manual online payments, require verification_pending AND payment_receipt_path
+        if ($isManualOnline) {
+            if ($order->payment_status !== 'verification_pending' || empty($order->payment_receipt_path)) {
+                return ApiResponse::error(
+                    'RECEIPT_REQUIRED',
+                    'Payment receipt must be uploaded and in verification_pending status before payment can be verified.',
+                    422
+                );
+            }
+        } else {
+            if (!in_array($order->payment_status, ['verification_pending', 'pending'], true)) {
+                return ApiResponse::error(
+                    'INVALID_PAYMENT_STATUS',
+                    "Order payment cannot be verified from status '{$order->payment_status}'.",
+                    422
+                );
+            }
+        }
+
+        $userId = $request->user()?->id;
+
+        $order->update([
+            'payment_status' => 'paid',
+            'payment_verified_at' => now(),
+            'payment_verified_by' => $userId,
+            'payment_rejected_at' => null,
+            'payment_rejection_reason' => null,
+            'status' => 'confirmed',
+        ]);
+
+        // Dispatch transactional notification to customer
+        $formattedTotal = number_format($order->total);
+        $notificationText = "Payment verify ho gayi ✅\nOrder {$order->order_number} confirm ho gaya hai.\nPaid: {$formattedTotal} PKR.";
+        $this->sendTransactionalWhatsAppNotification($order, $notificationText, 'payment_verified');
+
+        return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+    }
+
+    /**
+     * Reject manual payment for an order.
+     * POST /api/v1/orders/{id}/reject-payment
+     */
+    public function rejectPayment(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'rejection_reason' => 'required|string|max:1000',
+        ]);
+
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        if ($order->payment_status === 'paid') {
+            return ApiResponse::error(
+                'PAYMENT_ALREADY_PAID',
+                'Cannot reject a payment that has already been verified and paid.',
+                422
+            );
+        }
+
+        if ($order->payment_status === 'rejected') {
+            return ApiResponse::error(
+                'PAYMENT_ALREADY_REJECTED',
+                'This payment has already been rejected.',
+                422
+            );
+        }
+
+        $order->update([
+            'payment_status' => 'rejected',
+            'payment_rejected_at' => now(),
+            'payment_rejection_reason' => $validated['rejection_reason'],
+        ]);
+
+        // Dispatch transactional notification to customer
+        $notificationText = "Payment verify nahi ho saki.\nReason: {$validated['rejection_reason']}\nPlease correct payment/receipt bhej dein.";
+        $this->sendTransactionalWhatsAppNotification($order, $notificationText, 'payment_rejected');
+
+        return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+    }
+
+    /**
      * Send WhatsApp notification to customer and record in message history on order state change.
      */
     private function notifyCustomerOnStatusChange(RestaurantOrder $order, string $newStatus): void
@@ -160,13 +261,13 @@ class RestaurantOrderController extends Controller
                 ?: ($order->customer?->whatsapp_jid)
                 ?: ($order->customer?->phone ? (preg_replace('/\D/', '', $order->customer->phone) . '@s.whatsapp.net') : null);
 
-            if ($targetJid) {
+            if ($targetJid && !$conversation->isTest()) {
                 SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
                     'client_message_id' => $message->client_message_id,
                     'to_jid' => (string) $targetJid,
                 ]);
             }
-        } elseif ($order->customer?->phone) {
+        } elseif ($order->customer?->phone && !str_starts_with($order->customer->phone, 'TEST-')) {
             $cleanPhone = preg_replace('/\D/', '', $order->customer->phone);
             if ($cleanPhone) {
                 $targetJid = $cleanPhone . '@s.whatsapp.net';
@@ -174,6 +275,81 @@ class RestaurantOrderController extends Controller
                     'to_jid' => (string) $targetJid,
                 ]);
             }
+        }
+    }
+
+    /**
+     * Send transactional WhatsApp notification to customer safely without failing the payment action.
+     */
+    private function sendTransactionalWhatsAppNotification(RestaurantOrder $order, string $notificationText, string $actionType): void
+    {
+        try {
+            // Find associated conversation
+            $conversation = $order->conversation
+                ?: Conversation::where('business_id', $order->business_id)
+                    ->where('customer_id', $order->customer_id)
+                    ->latest('updated_at')
+                    ->first();
+
+            if ($conversation) {
+                $message = Message::create([
+                    'business_id' => $order->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => 'msg_' . (string) Str::uuid(),
+                    'direction' => 'outbound',
+                    'sender_type' => 'operator',
+                    'content' => $notificationText,
+                    'message_type' => 'text',
+                    'status' => 'sent',
+                    'metadata' => [
+                        'sender_name' => 'Payment Notification',
+                        'order_id' => $order->id,
+                        'order_number' => $order->order_number,
+                        'action' => $actionType,
+                        'payment_status' => $order->payment_status,
+                    ],
+                ]);
+
+                $conversation->update([
+                    'last_message_preview' => $notificationText,
+                    'last_message_at' => now(),
+                ]);
+
+                event(new MessageCreated($message));
+                event(new ConversationUpdated($conversation));
+
+                if (!$conversation->isTest()) {
+                    $targetJid = $conversation->canonical_reply_jid
+                        ?: $conversation->remote_jid
+                        ?: ($order->customer?->whatsapp_jid)
+                        ?: ($order->customer?->phone ? (preg_replace('/\D/', '', $order->customer->phone) . '@s.whatsapp.net') : null);
+
+                    if ($targetJid) {
+                        SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
+                            'client_message_id' => $message->client_message_id,
+                            'to_jid' => (string) $targetJid,
+                        ]);
+                    } else {
+                        Log::warning("[PaymentNotification] No valid WhatsApp target JID for order {$order->id}, customer {$order->customer_id}");
+                    }
+                }
+            } elseif ($order->customer?->phone && !str_starts_with($order->customer->phone, 'TEST-')) {
+                $cleanPhone = preg_replace('/\D/', '', $order->customer->phone);
+                if ($cleanPhone) {
+                    $targetJid = $cleanPhone . '@s.whatsapp.net';
+                    SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
+                        'to_jid' => (string) $targetJid,
+                    ]);
+                } else {
+                    Log::warning("[PaymentNotification] Customer phone invalid for order {$order->id}");
+                }
+            } else {
+                Log::warning("[PaymentNotification] No conversation or customer phone found for order {$order->id}");
+            }
+        } catch (\Throwable $e) {
+            Log::error("[PaymentNotification] Failed to dispatch payment notification for order {$order->id}: " . $e->getMessage(), [
+                'exception' => $e,
+            ]);
         }
     }
 
@@ -303,6 +479,12 @@ class RestaurantOrderController extends Controller
             'total' => (float) $order->total,
             'paymentMethod' => $order->payment_method ?? 'cod',
             'paymentStatus' => $order->payment_status ?? 'pending',
+            'paymentReceiptPath' => $order->payment_receipt_path,
+            'paymentReference' => $order->payment_reference,
+            'paymentVerifiedAt' => $order->payment_verified_at ? $order->payment_verified_at->toISOString() : null,
+            'paymentVerifiedBy' => $order->payment_verified_by,
+            'paymentRejectedAt' => $order->payment_rejected_at ? $order->payment_rejected_at->toISOString() : null,
+            'paymentRejectionReason' => $order->payment_rejection_reason,
             'createdAt' => $order->created_at ? $order->created_at->toISOString() : now()->toISOString(),
             'updatedAt' => $order->updated_at ? $order->updated_at->toISOString() : now()->toISOString(),
             'notes' => $order->notes,

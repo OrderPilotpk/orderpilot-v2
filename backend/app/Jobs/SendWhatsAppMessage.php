@@ -26,6 +26,16 @@ class SendWhatsAppMessage implements ShouldQueue
 
     public function handle(WhatsAppGateway $gateway): void
     {
+        // Safety Guard: NEVER call external WhatsApp gateway for test conversations
+        if (
+            ($this->options['transport'] ?? null) === 'test' ||
+            str_contains($this->toPhone, '@test.local') ||
+            str_starts_with($this->toPhone, 'TEST-')
+        ) {
+            Log::info("SendWhatsAppMessage: Skipped sending to external gateway for test conversation.");
+            return;
+        }
+
         $connection = WhatsAppConnection::where('business_id', $this->businessId)->first();
 
         $clientMessageId = $this->options['client_message_id'] ?? null;
@@ -51,9 +61,10 @@ class SendWhatsAppMessage implements ShouldQueue
 
         if ($messageModel) {
             if (!empty($result['success'])) {
+                $canonicalMessageId = $result['message_id'] ?? $result['messageId'] ?? $messageModel->whatsapp_message_id;
                 $messageModel->update([
                     'status' => 'sent',
-                    'whatsapp_message_id' => $result['messageId'] ?? $messageModel->whatsapp_message_id,
+                    'whatsapp_message_id' => $canonicalMessageId,
                 ]);
             } else {
                 $messageModel->update(['status' => 'failed']);

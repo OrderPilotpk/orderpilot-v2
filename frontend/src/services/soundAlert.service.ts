@@ -92,6 +92,13 @@ export const soundAlertService = {
   },
 
   /**
+   * Trigger "Payment verification required!" alert.
+   */
+  async triggerPaymentVerificationAlert(): Promise<void> {
+    await this.playSoundOrSpeak('/sounds/payment_verification.mp3', 'Payment verification required!');
+  },
+
+  /**
    * Trigger "Customer needs attention!" alert.
    */
   async triggerCustomerAttentionAlert(): Promise<void> {
