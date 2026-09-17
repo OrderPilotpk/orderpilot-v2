@@ -42,6 +42,7 @@ export function MenuPage() {
   const {
     items,
     categories,
+    isLoading,
     toggleAvailability,
     deleteItemAsync,
     bulkDeleteItems,
@@ -75,7 +76,7 @@ export function MenuPage() {
     isOpen: false,
     title: '',
     description: '',
-    onConfirm: async () => {},
+    onConfirm: async () => { },
   });
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -251,9 +252,7 @@ export function MenuPage() {
           <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
             Menu Catalog
           </h1>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
-            Manage your dishes, availability toggles, pricing, and WhatsApp AI ground-truth knowledge.
-          </p>
+
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
@@ -336,20 +335,29 @@ export function MenuPage() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               {/* Category Pills */}
               <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-2xl">
-                {categories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={cn(
-                      'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
-                      selectedCategory === cat.id
-                        ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                        : 'bg-white text-brand-muted border-brand-border hover:border-brand-border-dark hover:text-brand-slate'
-                    )}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
+                {isLoading && categories.length === 0 ? (
+                  Array.from({ length: 5 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-8 w-20 rounded-xl bg-slate-200/70 animate-pulse shrink-0"
+                    />
+                  ))
+                ) : (
+                  categories.map((cat) => (
+                    <button
+                      key={cat.id}
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={cn(
+                        'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                        selectedCategory === cat.id
+                          ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
+                          : 'bg-white text-brand-muted border-brand-border hover:border-brand-border-dark hover:text-brand-slate'
+                      )}
+                    >
+                      {cat.name}
+                    </button>
+                  ))
+                )}
               </div>
 
               {/* Search */}
@@ -385,7 +393,47 @@ export function MenuPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredItems.length === 0 ? (
+                  {isLoading ? (
+                    Array.from({ length: 5 }).map((_, idx) => (
+                      <TableRow key={idx} className="animate-pulse border-b border-brand-border/40">
+                        <TableCell className="pl-4">
+                          <div className="w-4 h-4 rounded bg-slate-200" />
+                        </TableCell>
+                        <TableCell>
+                          <div className="w-12 h-12 rounded-lg bg-slate-200" />
+                        </TableCell>
+                        <TableCell>
+                          <div className="space-y-2">
+                            <div className="h-4 w-36 bg-slate-200 rounded" />
+                            <div className="h-3 w-48 bg-slate-150 bg-slate-200/50 rounded" />
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <div className="h-3 w-10 bg-slate-200 rounded" />
+                              <div className="h-4 w-14 bg-slate-200/60 rounded" />
+                              <div className="h-4 w-14 bg-slate-200/60 rounded" />
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="h-4 w-20 bg-slate-200 rounded" />
+                        </TableCell>
+                        <TableCell>
+                          <div className="h-4 w-16 bg-slate-200 rounded" />
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <div className="w-9 h-5 rounded-full bg-slate-200" />
+                            <div className="h-3 w-14 bg-slate-200/60 rounded" />
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <div className="w-7 h-7 rounded-lg bg-slate-200" />
+                            <div className="w-7 h-7 rounded-lg bg-slate-200" />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : filteredItems.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={7} className="h-32 text-center text-brand-muted text-sm">
                         No menu items found in this category.
