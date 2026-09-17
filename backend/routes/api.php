@@ -37,6 +37,11 @@ Route::prefix('v1')->group(function () {
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
     });
 
+    // Public Customer Storefront
+    Route::prefix('storefront')->group(function () {
+        Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
+    });
+
     // Authenticated Routes
     Route::middleware('auth:sanctum')->group(function () {
 

@@ -1,0 +1,82 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Business;
+use App\Models\MenuCategory;
+use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class StorefrontApiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_can_fetch_public_storefront_menu_by_slug(): void
+    {
+        $business = Business::create([
+            'name' => 'Burger Bar',
+            'slug' => 'burger-bar',
+            'type' => 'restaurant',
+            'phone' => '+923009988776',
+            'currency' => 'PKR',
+            'is_active' => true,
+            'metadata' => [
+                'address' => 'Clifton Block 2, Karachi',
+                'rating' => 4.9,
+                'delivery_fee' => 120,
+            ],
+        ]);
+
+        $category = MenuCategory::create([
+            'business_id' => $business->id,
+            'name' => 'Burgers',
+            'sort_order' => 1,
+        ]);
+
+        $item = MenuItem::create([
+            'business_id' => $business->id,
+            'category_id' => $category->id,
+            'name' => 'Classic Smash',
+            'price' => 750,
+            'is_available' => true,
+        ]);
+
+        MenuItemVariant::create([
+            'business_id' => $business->id,
+            'item_id' => $item->id,
+            'name' => 'Double Patty',
+            'price_override' => 950,
+            'sort_order' => 1,
+        ]);
+
+        MenuItemAddOn::create([
+            'business_id' => $business->id,
+            'item_id' => $item->id,
+            'name' => 'Extra Cheese',
+            'price' => 100,
+            'is_available' => true,
+        ]);
+
+        $response = $this->getJson('/api/v1/storefront/burger-bar/menu');
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.restaurant.name', 'Burger Bar')
+            ->assertJsonPath('data.restaurant.slug', 'burger-bar')
+            ->assertJsonPath('data.restaurant.deliveryFee', 120)
+            ->assertJsonCount(1, 'data.categories')
+            ->assertJsonPath('data.categories.0.name', 'Burgers')
+            ->assertJsonCount(1, 'data.products')
+            ->assertJsonPath('data.products.0.name', 'Classic Smash')
+            ->assertJsonPath('data.products.0.variants.0.name', 'Double Patty')
+            ->assertJsonPath('data.products.0.addOns.0.name', 'Extra Cheese');
+    }
+
+    public function test_returns_404_for_non_existent_slug(): void
+    {
+        $response = $this->getJson('/api/v1/storefront/non-existent-store/menu');
+        $response->assertStatus(404);
+    }
+}

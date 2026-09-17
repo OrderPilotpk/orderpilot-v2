@@ -21,6 +21,7 @@ import {
   type MenuDeal,
   type MenuProduct,
 } from "@/features/storefront/customer-menu-page"
+import { fetchStorefrontMenu, type StorefrontCatalog } from "@/lib/api"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import {
   CustomerProductCustomizationDialog,
@@ -53,70 +54,6 @@ const restaurant: RestaurantContext = {
     "https://lh3.googleusercontent.com/aida-public/AB6AXuATY8qxDSskCnGYmbdy-IwZ4x7iilDHoCLtXUC14G-vZKWJ_vkvPqqdDg-GBrHDCdCnTEoU3n2a0H563ryk4X7H9tO6VeMoQhCQXMze6PtLHuop_JLE_hFGWUa6Z0YqtCEGFCNzfLyrwiO5QPZkjfQUDLcVxFNF8e1_AY8pWKb7_bmaomwW8xdKpOOUCI8K0KDgcOLsnSEQu50q6-Li6gdH_kPxhoYV1xqv4DYfF5HdOv3DMWYn88vJraw-F7bGe8hEpKqAZYwchCBb",
 }
 
-const menuProducts: MenuProduct[] = [
-  {
-    id: "fajita-large",
-    categoryId: "popular",
-    name: "Chicken Fajita",
-    description: "Spiced fajita chicken, onions, peppers, and signature sauce.",
-    price: 1699,
-    imageUrl:
-      "https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80",
-    variations: ["Large", "Medium", "Small"],
-    badge: "Best Seller",
-  },
-  {
-    id: "pepperoni",
-    categoryId: "popular",
-    name: "Pepperoni Feast",
-    description: "Beef pepperoni, mozzarella, and herb-seasoned crust.",
-    price: 1549,
-    imageUrl:
-      "https://images.unsplash.com/photo-1534308983496-4fabb1a015ee?auto=format&fit=crop&w=900&q=80",
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "tikka",
-    categoryId: "pizza",
-    name: "Tikka Delight",
-    description: "Chicken tikka chunks with onions and a spicy yogurt drizzle.",
-    price: 1799,
-    imageUrl:
-      "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=900&q=80",
-    variations: ["Large", "Medium", "Small"],
-  },
-  {
-    id: "zinger-burger",
-    categoryId: "burgers",
-    name: "Zinger Burger",
-    description: "Crispy chicken fillet, fresh lettuce, and spicy mayo.",
-    price: 799,
-    imageUrl:
-      "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=900&q=80",
-    variations: ["Single"],
-  },
-]
-
-const customizationSizes: ProductPriceOption[] = [
-  { id: "small", name: "Small 9 inch", price: 1299 },
-  { id: "medium", name: "Medium 12 inch", price: 1599 },
-  { id: "large", name: "Large 15 inch", price: 1899 },
-]
-
-const customizationSuggestions: ProductAddOnOption[] = [
-  { id: "pepsi", name: "Pepsi 345 ml", price: 100, imageUrl: restaurant.logoUrl },
-  { id: "garlic-bread", name: "Garlic Bread", price: 299, imageUrl: restaurant.logoUrl },
-  { id: "dip", name: "Garlic Mayo Dip", price: 100, imageUrl: restaurant.logoUrl },
-  { id: "cake", name: "Choco Lava Cake", price: 499, imageUrl: restaurant.logoUrl },
-]
-
-const customizationExtras: ProductAddOnOption[] = [
-  { id: "extra-cheese", name: "Extra Cheese", price: 200 },
-  { id: "jalapenos", name: "Jalapenos", price: 120 },
-  { id: "olives", name: "Olives", price: 100 },
-  { id: "fries", name: "Fries", price: 150 },
-]
-
 function formatDetails(item: {
   sizeLabel?: string
   extras?: string[]
@@ -128,20 +65,25 @@ function formatDetails(item: {
     .join(" • ")
 }
 
-function resolveTenant(hostname: string, searchParams: URLSearchParams): TenantState {
-  const localSlug = searchParams.get("restaurant")
-  if (hostname === "localhost" || hostname === "127.0.0.1") {
-    return !localSlug || localSlug === restaurant.slug ? "active" : "not_found"
+function getStoreSlug(searchParams: URLSearchParams): string {
+  const param = searchParams.get("restaurant") || searchParams.get("tenant")
+  if (param) return param
+
+  const host = window.location.hostname
+  if (host !== "localhost" && host !== "127.0.0.1") {
+    const parts = host.split(".")
+    if (parts.length > 2) {
+      return parts[0]
+    }
   }
-  if (hostname === restaurant.hostname || hostname === restaurant.slug) return "active"
-  if (hostname === "paused.orderpilot.pk") return "unavailable"
-  return "not_found"
+
+  return "abdul-wajid-khans-business-m6DZ8"
 }
 
-function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
+function withTenantQuery(pathname: string, searchParams: URLSearchParams, currentSlug: string = "abdul-wajid-khans-business-m6DZ8") {
   const params = new URLSearchParams(searchParams)
-  if (!params.get("restaurant") && window.location.hostname === "localhost") {
-    params.set("restaurant", restaurant.slug)
+  if (!params.get("restaurant") && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+    params.set("restaurant", currentSlug)
   }
 
   const query = params.toString()
@@ -157,7 +99,7 @@ function StoreUnavailable() {
         </CardHeader>
         <CardContent className="space-y-4 text-[#59635a]">
           <p>This restaurant is not currently accepting web orders.</p>
-          <p>PRD-safe behavior is active: the hostname stays live, but checkout is paused.</p>
+          <p>The store is paused by the restaurant management.</p>
         </CardContent>
       </Card>
     </div>
@@ -172,8 +114,8 @@ function StoreNotFound() {
           <CardTitle className="text-3xl text-[#141e17]">Store not found</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-[#59635a]">
-          <p>The hostname did not resolve to a public restaurant store.</p>
-          <p>Use `?restaurant=webui-test` locally to preview the tenant shell.</p>
+          <p>The requested restaurant store could not be found.</p>
+          <p>Please check the URL or use a valid restaurant link.</p>
         </CardContent>
       </Card>
     </div>
@@ -183,39 +125,36 @@ function StoreNotFound() {
 function StoreApp() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const [storeCatalog, setStoreCatalog] = useState<StorefrontCatalog | null>(null)
   const [tenantState, setTenantState] = useState<TenantState>("loading")
   const [loadingMethod, setLoadingMethod] = useState<LoginMethod | null>(null)
-  const [cartItems, setCartItems] = useState<CustomerCartItem[]>([
-    {
-      id: "cart-chicken-fajita",
-      productId: "chicken-fajita",
-      name: "Chicken Fajita",
-      details: "Small • Thin Crust",
-      imageUrl:
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuCuxUVB57NwRpjbvOwtk4IcAhApB-DAhoKRabHTI2hRgPiej9YyDBD0YD5Twh2bqerJzcrTbBmqzvkCFLS-I6WiRwzNwbG5UmbcLHgtfpj5VXrK69aQADE7Gt-SkGioZ9__0HBPRocSrLUb-mNqFUQA2xVb7lTopA-Euyab8q9YXM2T-Tj-r8eRUJcatMLNYMURWAcqqj1Exq48OqGX_-KO4N9-9l6SXlqGERN46CSsM7VSEAXmqqzN8gJ7b30y2RIIY6OVScm5l5qq",
-      price: 1699,
-      quantity: 1,
-    },
-    {
-      id: "cart-zinger",
-      productId: "zinger-burger",
-      name: "Zinger",
-      details: "No Mayo",
-      imageUrl:
-        "https://lh3.googleusercontent.com/aida-public/AB6AXuAeHLWtsWfMTNbbVsR5XD_zWTTKfq2YrN0Sqjl2cvvgyTnjBW6eCmKE6MsTvn79fSX0rNIsrYzRPF2jKhjzB0VKC7qNiH6O9NOwfASU5W7GwkP72FQSevLl-v0nkBsmMiVozVlCx3dXXeoy3cVsY-Bz-I4QNlKu-PtDoC8hNj4lQqLvTnzR73plcCuvCA-8De9zid3rvfxyPoVl7L9vIWsh9Q3zONyit7bIe479GDR9rvi8PPFJqNiaU6ThwYRclwFKr3rifrapl-qR",
-      price: 799,
-      quantity: 1,
-    },
-  ])
+  const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
   const [selectedProduct, setSelectedProduct] = useState<MenuProduct | null>(null)
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup">("delivery")
 
+  const currentSlug = useMemo(() => getStoreSlug(searchParams), [searchParams])
+
   useEffect(() => {
-    const nextState = resolveTenant(window.location.hostname, searchParams)
-    const timer = window.setTimeout(() => setTenantState(nextState), 450)
-    return () => window.clearTimeout(timer)
-  }, [searchParams])
+    let isMounted = true
+    setTenantState("loading")
+
+    fetchStorefrontMenu(currentSlug)
+      .then((data) => {
+        if (!isMounted) return
+        setStoreCatalog(data)
+        setTenantState(data.restaurant.isOpen ? "active" : "unavailable")
+      })
+      .catch((err) => {
+        if (!isMounted) return
+        console.error("Storefront API error:", err)
+        setTenantState("not_found")
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [currentSlug])
 
   const checkoutItems = useMemo(
     () =>
@@ -278,22 +217,22 @@ function StoreApp() {
         <Route
           element={
             <CustomerWebLoginPage
-              backgroundImageUrl={restaurant.heroImageUrl}
+              backgroundImageUrl={storeCatalog?.restaurant.heroImageUrl || restaurant.heroImageUrl}
               loadingMethod={loadingMethod}
               onContinueAsGuest={() => {
                 setLoadingMethod("guest")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 500)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 500)
               }}
               onFacebookLogin={() => {
                 setLoadingMethod("facebook")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 600)
               }}
               onGoogleLogin={() => {
                 setLoadingMethod("google")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 600)
               }}
-              restaurantLogoUrl={restaurant.logoUrl}
-              restaurantName={restaurant.name}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl || restaurant.logoUrl}
+              restaurantName={storeCatalog?.restaurant.name || restaurant.name}
             />
           }
           path="/login"
@@ -304,8 +243,10 @@ function StoreApp() {
               <CustomerMenuPage
                 activeMobileTab="menu"
                 cartItems={cartItems}
-                currencyLabel="Rs."
-                deliveryFee={fulfillmentMode === "delivery" ? 150 : 0}
+                categories={storeCatalog?.categories}
+                currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
+                deals={storeCatalog?.deals as any}
+                deliveryFee={fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
                 fulfillmentMode={fulfillmentMode}
                 onAddProduct={addSimpleProduct}
                 onCartItemQuantityChange={(item, quantity) =>
@@ -318,18 +259,20 @@ function StoreApp() {
                 onCartItemRemove={(item) =>
                   setCartItems((current) => current.filter((entry) => entry.id !== item.id))
                 }
-                onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
+                onCheckout={() => navigate(withTenantQuery("/checkout", searchParams, currentSlug))}
                 onFulfillmentModeChange={setFulfillmentMode}
                 onMobileTabChange={(tab) => {
-                  if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
-                  if (tab === "account") navigate(withTenantQuery("/login", searchParams))
+                  if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams, currentSlug))
+                  if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
                 }}
                 onDealSelect={setSelectedDeal}
                 onProductSelect={setSelectedProduct}
+                products={storeCatalog?.products as any}
+                restaurant={storeCatalog?.restaurant as any}
                 tax={0}
               />
               <CustomerDealDialog
-                currencyLabel="Rs."
+                currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
                 onAddDealToCart={(deal) => {
@@ -357,19 +300,17 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
-                currencyLabel="Rs."
-                extras={customizationExtras}
-                frequentlyBoughtTogether={customizationSuggestions}
-                initialSizeId="medium"
+                currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
+                extras={(selectedProduct as any)?.addOns || []}
+                frequentlyBoughtTogether={[]}
+                initialSizeId={(selectedProduct as any)?.variants?.[0]?.id || "standard"}
                 key={selectedProduct?.id ?? "dialog-closed"}
                 onAddToCart={(payload) => {
-                  const product = selectedProduct ?? menuProducts[0]
-                  const sizeLabel = customizationSizes.find((size) => size.id === payload.sizeId)?.name
-                  const extras = customizationExtras
+                  const product = selectedProduct ?? (storeCatalog?.products[0] as any)
+                  const variants = ((product as any)?.variants || []) as ProductPriceOption[]
+                  const sizeLabel = variants.find((size) => size.id === payload.sizeId)?.name
+                  const extras = (((product as any)?.addOns || []) as ProductAddOnOption[])
                     .filter((entry) => payload.extraIds.includes(entry.id))
-                    .map((entry) => entry.name)
-                  const suggestions = customizationSuggestions
-                    .filter((entry) => payload.frequentlyBoughtTogetherIds.includes(entry.id))
                     .map((entry) => entry.name)
 
                   setCartItems((current) => [
@@ -384,7 +325,7 @@ function StoreApp() {
                       details: formatDetails({
                         sizeLabel,
                         extras,
-                        suggestions,
+                        suggestions: [],
                         notes: payload.specialInstructions,
                       }),
                     },
@@ -405,7 +346,11 @@ function StoreApp() {
                       } satisfies CustomizableProduct)
                     : undefined
                 }
-                sizeOptions={customizationSizes}
+                sizeOptions={
+                  (selectedProduct as any)?.variants?.length
+                    ? (selectedProduct as any).variants
+                    : [{ id: "standard", name: "Standard", price: selectedProduct?.price ?? 0 }]
+                }
               />
             </>
           }
@@ -415,34 +360,28 @@ function StoreApp() {
           element={
             <CustomerCheckoutPage
               activeMobileTab="cart"
-              bankDetails={{
+              bankDetails={storeCatalog?.restaurant.bankDetails || {
                 bankName: "Meezan Bank",
-                accountNumber: "0217-001245678",
-                accountTitle: "Pizza 1111",
-                iban: "PK15MEZN00021001245678",
+                accountNumber: "0217-0104567890",
+                accountTitle: storeCatalog?.restaurant.name || "OrderPilot Store",
+                iban: "PK15MEZN0002170104567890",
               }}
-              coupon={{
-                code: "PIZZA15",
-                description: "Coupon PIZZA15 applied: 15% discount",
-                discountAmount: 345,
-              }}
-              deliveryFee={fulfillmentMode === "delivery" ? 150 : 0}
+              deliveryFee={fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
               initialCustomerDetails={{
-                fullName: "Wajid Khan",
-                phone: "+92 300 1234567",
-                deliveryAddress:
-                  fulfillmentMode === "delivery" ? "Street 5, Qasimabad, Hyderabad" : "",
+                fullName: "",
+                phone: "",
+                deliveryAddress: "",
               }}
               isApplyingCoupon={false}
               isSubmitting={false}
               items={checkoutItems}
               onApplyCoupon={() => undefined}
               onMobileTabChange={(tab) => {
-                if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams))
+                if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
+                if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
               }}
               onPlaceOrder={() =>
-                navigate(withTenantQuery("/order/OP-12345/success", searchParams))
+                navigate(withTenantQuery("/order/OP-12345/success", searchParams, currentSlug))
               }
               tax={0}
             />
