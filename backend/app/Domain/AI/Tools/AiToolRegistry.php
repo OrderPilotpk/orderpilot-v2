@@ -31,12 +31,17 @@ class AiToolRegistry
     /**
      * Returns function declarations for Gemini function calling.
      *
+     * @param array<int, string>|null $allowedTools
      * @return array<int, array<string, mixed>>
      */
-    public function getGeminiDeclarations(): array
+    public function getGeminiDeclarations(?array $allowedTools = null): array
     {
         $declarations = [];
         foreach ($this->tools as $tool) {
+            if ($allowedTools !== null && !in_array($tool->getName(), $allowedTools, true)) {
+                continue;
+            }
+
             $decl = [
                 'name' => $tool->getName(),
                 'description' => $tool->getDescription(),
@@ -64,10 +69,17 @@ class AiToolRegistry
      *
      * @param array<string, mixed> $args
      * @param array<string, mixed> $context
+     * @param array<int, string>|null $allowedTools
      * @return array<string, mixed>
      */
-    public function execute(string $name, array $args, array $context): array
+    public function execute(string $name, array $args, array $context, ?array $allowedTools = null): array
     {
+        if ($allowedTools !== null && !in_array($name, $allowedTools, true)) {
+            return [
+                'error' => "Tool '{$name}' is not permitted for this profile",
+            ];
+        }
+
         $tool = $this->get($name);
         if (!$tool) {
             return [

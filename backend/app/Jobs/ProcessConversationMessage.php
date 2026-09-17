@@ -406,7 +406,7 @@ class ProcessConversationMessage implements ShouldQueue
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
-                $errorMsg = $result['error'] ?? 'unknown_error';
+                $errorMsg = \App\Services\SensitiveDataRedactor::redact((string) ($result['error'] ?? 'unknown_error'));
                 $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
                                 str_contains(strtolower($errorMsg), 'quota') ||
                                 str_contains(strtolower($errorMsg), 'resource_exhausted') ||

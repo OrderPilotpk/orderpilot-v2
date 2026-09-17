@@ -52,11 +52,18 @@ class SearchCatalogTool implements AiToolInterface
         $category = isset($args['category']) ? (string) $args['category'] : null;
 
         $items = $this->catalogService->search($businessId, $query, $category, 10);
+        $addOns = $this->catalogService->searchAddOns($businessId, $query, 10);
 
-        return [
+        $result = [
             'query' => $query,
-            'count' => count($items),
+            'count' => count($items) + count($addOns),
             'items' => $items,
         ];
+
+        if (!empty($addOns)) {
+            $result['matching_add_ons'] = $addOns;
+        }
+
+        return $result;
     }
 }

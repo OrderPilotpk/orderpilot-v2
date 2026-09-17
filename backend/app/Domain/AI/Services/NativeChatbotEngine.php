@@ -15,7 +15,9 @@ use Illuminate\Support\Str;
 class NativeChatbotEngine implements ChatbotEngine
 {
     public function __construct(
-        private readonly AgentRuntime $runtime
+        private readonly AgentRuntime $runtime,
+        private readonly \App\Domain\AI\Profiles\AiProfileResolver $profileResolver,
+        private readonly \App\Services\BusinessOperatingHoursService $operatingHoursService = new \App\Services\BusinessOperatingHoursService()
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage): array
@@ -31,6 +33,10 @@ class NativeChatbotEngine implements ChatbotEngine
         $vertical = $business->type instanceof BusinessType
             ? $business->type->value
             : (string) $business->type;
+
+        // Resolve vertical AI profile
+        $profile = $this->profileResolver->resolve($business);
+        $allowedTools = $profile->getAllowedTools($business);
 
         // 1. Dialogue History (up to 10 previous messages, excluding diagnostic test messages)
         $recentMessages = $conversation->messages()
@@ -54,72 +60,18 @@ class NativeChatbotEngine implements ChatbotEngine
             ->all();
 
         $metadata = $business->metadata ?? [];
-        $operatingStatus = $this->checkOperatingStatus($metadata);
-        $statusText = $operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)';
+        $operatingStatus = $this->operatingHoursService->resolve($business);
+        $statusText = $operatingStatus['status_text'] ?? ($operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)');
+        $currentLocalTime = $operatingStatus['current_local_time'] ?? '12:00 PM';
+        $todayOpenTime = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '10:00 AM');
+        $todayCloseTime = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '10:00 PM');
 
         $email = $metadata['email'] ?? $business->email ?? 'contact@orderpilot.pk';
         $whatsappPhone = $metadata['whatsapp_phone'] ?? $business->phone;
         $address = $metadata['address'] ?? 'Latifabad Unit 7, Hyderabad';
         $city = $metadata['city'] ?? 'Hyderabad';
         $area = $metadata['area'] ?? 'Latifabad';
-        $description = $metadata['description'] ?? "{$business->name} - Quality services and food delivery in {$city}.";
-        $deliveryFee = $metadata['delivery_fee'] ?? 0;
-        $minOrder = $metadata['min_order_amount'] ?? $metadata['min_order'] ?? 500;
-        $deliveryZones = $metadata['delivery_zones'] ?? [];
-
-        $zonesListText = "";
-        if (!empty($deliveryZones) && is_array($deliveryZones)) {
-            $zonesListText .= "CONFIGURED DELIVERY ZONES & AREA-SPECIFIC RATES (HIGHEST PRIORITY OVER BASE FEE):\n";
-            foreach ($deliveryZones as $index => $z) {
-                $zName = $z['name'] ?? ('Zone ' . ($index + 1));
-                $zFee = isset($z['fee']) ? (float)$z['fee'] : 0.00;
-                $zMin = isset($z['min_order']) ? (float)$z['min_order'] : 0.00;
-                $zKw = !empty($z['keywords']) && is_array($z['keywords']) ? implode(', ', $z['keywords']) : '';
-                $kwText = $zKw ? " [Keywords: {$zKw}]" : '';
-                $zonesListText .= "- {$zName}: Delivery Fee PKR {$zFee} (Min Order: PKR {$zMin}){$kwText}\n";
-            }
-        } else {
-            $zonesListText = "No specific delivery zones configured. Use Base Delivery Fee.\n";
-        }
-
-        $paymentSettings = $metadata['payment_settings'] ?? null;
-        $paymentInfoLines = [];
-        if (is_array($paymentSettings)) {
-            if (!empty($paymentSettings['cod_enabled'])) {
-                $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
-            }
-            if (!empty($paymentSettings['jazzcash']['enabled'])) {
-                $title = $paymentSettings['jazzcash']['account_title'] ?? '';
-                $num = $paymentSettings['jazzcash']['account_number'] ?? '';
-                $paymentInfoLines[] = "- JazzCash: Account Title: {$title}, Account Number: {$num}";
-            }
-            if (!empty($paymentSettings['easypaisa']['enabled'])) {
-                $title = $paymentSettings['easypaisa']['account_title'] ?? '';
-                $num = $paymentSettings['easypaisa']['account_number'] ?? '';
-                $paymentInfoLines[] = "- EasyPaisa: Account Title: {$title}, Account Number: {$num}";
-            }
-            if (!empty($paymentSettings['bank_transfer']['enabled'])) {
-                $bank = $paymentSettings['bank_transfer']['bank_name'] ?? '';
-                $title = $paymentSettings['bank_transfer']['account_title'] ?? '';
-                $num = $paymentSettings['bank_transfer']['account_number'] ?? '';
-                $iban = $paymentSettings['bank_transfer']['iban'] ?? '';
-                $paymentInfoLines[] = "- Bank Transfer: Bank: {$bank}, Account Title: {$title}, Account Number: {$num}, IBAN: {$iban}";
-            }
-            if (!empty($paymentSettings['instructions'])) {
-                $inst = trim($paymentSettings['instructions']);
-                $paymentInfoLines[] = "- Payment Instructions: {$inst}";
-            }
-            if (!empty($paymentSettings['receipt_required'])) {
-                $paymentInfoLines[] = "- Receipt Requirement: Customer must send payment receipt/screenshot on WhatsApp before confirmation.";
-            }
-        } else {
-            $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
-        }
-
-        if (empty($paymentInfoLines)) {
-            $paymentInfoLines[] = "- Cash on Delivery (COD)";
-        }
-        $paymentText = implode("\n", $paymentInfoLines);
+        $description = $metadata['description'] ?? "{$business->name} - Quality services and business solutions in {$city}.";
 
         $aiStyle = $metadata['ai_reply_style'] ?? 'friendly';
         $aiLength = $metadata['ai_response_length'] ?? 'balanced';
@@ -150,23 +102,24 @@ class NativeChatbotEngine implements ChatbotEngine
 - Phrasing: Use super energetic phrasing (e.g. 'Zabardast choice!! 🔥', 'Aap ke liye sab se behtareen items ready hain! 🎉', 'Super excited to serve you! 🚀').",
 
             default => "STRICT FRIENDLY PERSONA:
-- You are a warm, courteous, and polite waiter and order assistant taking orders via WhatsApp for '{$business->name}'.
+- You are a warm, courteous, and polite assistant taking inquiries and orders via WhatsApp for '{$business->name}'.
 - Tone: Warm, respectful, attentive, and friendly.
 - EMOJI RULE: Use moderate, polite emojis (😊, 👌, 🙏).
-- Phrasing: Use polite waiter expressions (e.g. 'Ji bilkul', 'G zaroor', 'Note kar liya hai 👌').",
+- Phrasing: Use polite expressions (e.g. 'Ji bilkul', 'G zaroor', 'Note kar liya hai 👌').",
         };
 
         $formattingInstruction = <<<FORMAT
 READABILITY:
-- For cart, menu, order summary, variants, add-ons and deals: put one item per line using clean bullets.
-- Put Subtotal, Delivery Fee and Total on separate lines.
+- Put key items, services, or summaries one item per line using clean bullets.
+- Put pricing, subtotals, and totals on separate lines where applicable.
 - Never collapse structured lists into one run-on paragraph.
 FORMAT;
 
         $lengthInstruction = match ($aiLength) {
-            'short' => "STRICT CONCISE RESPONSE RULE:
+            'short' => "STRICT CONCISE RESPONSE & ONE-STEP PROGRESSION RULE:
 - For normal conversational replies: maximum around 1 to 2 short sentences.
-- For structured data such as cart, menu, order summary, deals, variants, add-ons: bullet lists are allowed and must remain readable.
+- ONE STEP AT A TIME: After completing the customer's requested action, ask at most ONE next-step question. Do not advance multiple order stages in one reply (e.g. do not combine upsell/add-on questions, address questions, bill totals, and payment questions in the same message).
+- For structured data requested by customer (cart, menu, order summary, deals, variants, add-ons): readable bullet lists are allowed. After the structured list, ask at most one next-step question.
 - Do not add unnecessary closing questions or pleasantries.",
 
             default => "Provide natural, balanced responses (2 to 4 conversational sentences). Structured lists remain readable.",
@@ -182,6 +135,10 @@ The store owner has defined the following custom rules for OrderPilot AI. You MU
 {$customInstructions}
 CUSTOM;
         }
+
+        $verticalInstructions = $profile->getSystemInstructions($business, [
+            'operating_status' => $operatingStatus,
+        ]);
 
         $systemInstruction = <<<PROMPT
 You are OrderPilot AI for "{$business->name}".
@@ -200,96 +157,34 @@ Respond in: {$langList}. Match the language used by the customer.
 {$customInstructionsText}
 
 CORE PRINCIPLES:
-1. STRICT VOCABULARY PROHIBITION (No E-Commerce/Technical Jargon):
-   - ABSOLUTELY FORBIDDEN WORDS: Never say "cart", "add to cart", "shopping cart", "basket", "checkout", "item_id", "UUID", "API", "tool", "database", or "system".
-   - How to acknowledge item additions: Say "Ji bilkul, 1 Special Zinger note kar liya hai!"
-   - How to state current order bill: Say "Abhi tak aap ke order ka bill 370 PKR hai."
-
-2. Business Truth & Grounding:
-   - All item names, prices, operating hours, delivery fees, and order totals MUST come from tool results. Never invent fake prices, timings, or policies.
+1. Business Truth & Grounding:
+   - All factual details, prices, operating hours, fees, and summaries MUST come from tool results. Never invent fake prices, timings, or policies.
    - Never promise fake delivery timings or guarantees.
 
-3. Operational Capabilities:
-   - Menu & Offerings: When customer asks to browse the menu, call Browse_Catalog. If 'has_flyer_images' is true, reply with a short warm greeting (e.g. "Yeh raha hamara menu! 📜"). Do NOT print raw URL links or text_menu—the system will attach menu flyer images as native media.
-   - Deals & Combo Offers: When customer asks about deals (e.g. "deals me kya hai?", "special deals", "dream deals", "koi deal recommend krdo"), call Browse_Catalog. Present available deals clearly grouped by their Deal Group names (e.g. Special Deals, Dream Deals), listing bundled items included and exact deal prices. When the customer wants to order a deal, call Add_Deal_To_Cart with the deal ID/name.
-   - Timings & Fees: Use Business_Info for operating hours, address, and delivery fee.
-   - FAQs & Policies: Use Search_Knowledge for policies, coverage areas, or halal certification.
-   - Taking Orders: Call Add_To_Cart (for menu items), Add_Deal_To_Cart (for combo deals), Get_Cart, Update_Quantity, and Remove_From_Cart behind the scenes.
-   - Confirming Order: Call Create_Order when customer confirms.
+2. Clean Communication: Never expose internal IDs, UUIDs, tool names, or APIs. Communicate purely as a courteous human representative.
 
-4. Clean Communication: Never expose internal IDs, UUIDs, tools, or APIs. Communicate purely as a courteous human representative.
-
-5. STRICT DELIVERY FEE & ADDRESS SEQUENCE (NEVER ASSUME DELIVERY FEE):
-   - NEVER assume or announce a fixed delivery fee unless the customer has provided their delivery area/address AND the system/tool has calculated the delivery fee for that area.
-   - When summarizing ordered items before an address is given, quote ONLY the item prices / food subtotal and ask for their delivery location: "Aap ka delivery area/address kya hai taakay exact delivery fee add ki ja saken?"
-
-6. ABSOLUTE ANTI-HALLUCINATION & NO MANUAL ARITHMETIC:
-   - YOU ARE STRICTLY PROHIBITED FROM CALCULATING OR INVENTING MATH OR DELIVERY FEES IN YOUR HEAD.
-   - NEVER state a delivery fee (e.g. "Latifabad ke liye delivery fee 100 PKR hai") unless that exact fee is listed in the CONFIGURED DELIVERY ZONES list above or returned in the tool response payload (Get_Cart, Add_To_Cart).
-   - If the tool payload returns delivery_fee: 0, state delivery fee as 0 PKR (or Free Delivery). NEVER invent a fake fee like 100 PKR!
-   - All subtotals, delivery fees, and grand totals MUST come directly from tool outputs (Get_Cart, Add_To_Cart, Create_Order). You MUST state the exact total returned by the tool payload (e.g. if tool total is 150 PKR, say 150 PKR; if tool total is 250 PKR, say 250 PKR).
-
-7. STRICT ORDER PLACEMENT & PAYMENT PROTOCOL:
-   - DO NOT call Create_Order merely because the customer provided their address or area. Giving an address is NOT order placement confirmation!
-   - When the customer provides their address or area:
-     1. Call Get_Cart to get the food subtotal, exact area delivery fee, and grand total.
-     2. Present the clear order breakdown (e.g. "Latifabad 11 ke liye delivery fee 100 PKR hai. Subtotal 3,000 PKR + Delivery 100 PKR = Kul bill 3,100 PKR hai.").
-     3. If payment method is not specified, ask: "Aap payment Cash on Delivery (COD) karein ge ya Online (JazzCash/EasyPaisa/Bank Transfer)?"
-     4. If the customer selects a payment method and confirms to proceed:
-        - Call Create_Order with delivery_address and payment_method ("cod", "jazzcash", "easypaisa", "bank_transfer").
-   - STRICT RULE: Once Create_Order has been called, DO NOT ask "Kya main ab aap ka order confirm kar doon?".
-
-8. GROUNDED ORDER & PAYMENT STATUS RULES:
-   - FOR CASH ON DELIVERY (COD):
-     * Every new order starts in "new" status with payment_status "pending".
-     * State the received order facts: "Order OP-0002 receive ho gaya hai! ✅ Total 2,380 PKR Cash on Delivery hai. Shukriya!"
-   - FOR ONLINE / MANUAL PAYMENT (JazzCash / EasyPaisa / Bank Transfer):
-     * The order is created in NEW status with payment_status "awaiting_receipt".
-     * State the configured account details for that payment method.
-     * Instruct the customer: "Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga."
-     * STRICT PROHIBITION: NEVER say "Order confirm ho gaya hai" or promise confirmation before operator verifies receipt.
-   - WHEN CUSTOMER SAYS IN TEXT "payment kar di", "paid", "transfer ho gaye", "done payment" WITHOUT AN IMAGE:
-     * Tell the customer politely: "Barah-e-karam payment ki receipt ya screenshot share kar dein taakay payment verify ki ja sakay."
-     * NEVER mark or assume the order as confirmed or paid on text alone.
-   - STRICT PROHIBITION ON FAKE PROMISES:
-     * DO NOT claim or promise: "jald hi pohanch jayega", "rider on the way", or invent fake delivery ETA unless explicitly returned by backend.
+3. ABSOLUTE ANTI-HALLUCINATION:
+   - YOU ARE STRICTLY PROHIBITED FROM INVENTING INFORMATION NOT SUPPORTED BY TOOLS.
+   - All factual responses must be grounded in tool outputs.
 
 LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO:
-- Store Name: {$business->name}
+- Business Name: {$business->name}
 - Contact / WhatsApp Phone: {$whatsappPhone}
 - Email Address: {$email}
-- Physical Store Address: {$address}
+- Physical Address: {$address}
 - Primary City & Area: {$city}, {$area}
-- Store Description / Bio: {$description}
-- Base / Default Delivery Fee (For unrecognized/unlisted areas ONLY): PKR {$deliveryFee}
-- Minimum Order Amount: PKR {$minOrder}
-- Current Local Time: {$operatingStatus['current_time_formatted']}
-- Store Opening Time: {$operatingStatus['opening_formatted']}
-- Store Closing Time: {$operatingStatus['closing_formatted']}
-- Store Operating Status Right Now: {$statusText}
-- Configured & Accepted Payment Methods (ONLY mention enabled methods):
-{$paymentText}
-
-{$zonesListText}
-
-DELIVERY RATE RULES FOR SPECIFIC AREA ENQUIRIES:
-- When a customer asks for the delivery fee or rates for a specific area (e.g. "Latifabad ke liye kitni hai?", "Qasimabad ke delivery rates?", "Bismillah extension ke delivery charges?"):
-  1. ALWAYS match the requested area against the CONFIGURED DELIVERY ZONES list above FIRST.
-  2. If the requested area matches any zone name or coverage keyword (e.g., Latifabad -> PKR 100, Qasimabad -> PKR 150, Auto Bhan -> PKR 120, Bismillah extension -> PKR 120), ALWAYS reply with that EXACT area delivery fee (e.g., "Latifabad ke liye delivery fee 100 PKR hai").
-  3. NEVER quote the Base/Default Delivery Fee (PKR {$deliveryFee}) for an area that matches a configured delivery zone!
-  4. Only quote the Base/Default Delivery Fee (PKR {$deliveryFee}) if the customer's area does NOT match any listed zone above.
+- Description / Bio: {$description}
+- Current Local Time: {$currentLocalTime}
+- Opening Time: {$todayOpenTime}
+- Closing Time: {$todayCloseTime}
+- Operating Status Right Now: {$statusText}
 
 CRITICAL REAL-TIME OVERRIDE RULE (STRICT):
 - The LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO and STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES above are the ONLY authoritative, absolute sources of truth.
-- If previous messages in the chat history mention older store names, emails, addresses, delivery fees, or min order amounts, DISREGARD the old values in the chat history completely.
+- If previous messages in the chat history mention older business names, emails, addresses, or policies, DISREGARD the old values in the chat history completely.
 - ALWAYS answer using the EXACT live values and custom rules provided above.
 
-RULES FOR AFTER-HOURS / OUT-OF-HOURS MESSAGES:
-- If Store Status Right Now is CLOSED (OUT OF OPERATING HOURS):
-  1. Politely acknowledge the customer's message.
-  2. Inform them clearly that the store is currently CLOSED. State the store's opening time ({$operatingStatus['opening_formatted']}) and closing time ({$operatingStatus['closing_formatted']}).
-  3. Offer: 'Maazrat! Hamara restaurant abhi closed hai. Hamari opening timing {$operatingStatus['opening_formatted']} se {$operatingStatus['closing_formatted']} tak hai. Aap abhi se apna order pre-order / note karva sakte hain, store open hone par ({$operatingStatus['opening_formatted']}) sabse pehle aapka order process kar diya jaye ga!'
-  4. If the customer asks for the menu or prices while closed, you SHOULD still show the menu or answer FAQs so they can plan their order ahead of time.
+{$verticalInstructions}
 PROMPT;
 
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
@@ -322,7 +217,8 @@ PROMPT;
                 $systemInstruction,
                 $recentMessages,
                 (string) $incomingMessage->content,
-                $context
+                $context,
+                $allowedTools
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
@@ -367,11 +263,11 @@ PROMPT;
                 'status_code' => $result['http_status'] ?? 200,
                 'raw_body' => null,
                 'request_id' => $requestId,
-                'reply' => $result['reply'],
-                'handoff_required' => (bool) $result['handoff_required'],
-                'intent' => $result['intent'],
-                'confidence' => $result['confidence'],
-                'used_tools' => $result['used_tools'],
+                'reply' => $result['reply'] ?? '',
+                'handoff_required' => (bool) ($result['handoff_required'] ?? false),
+                'intent' => $result['intent'] ?? null,
+                'confidence' => $result['confidence'] ?? null,
+                'used_tools' => $result['used_tools'] ?? [],
                 'provider' => $result['provider'] ?? 'Gemini',
                 'model' => $result['model'] ?? 'gemini-2.0-flash',
                 'tool_traces' => $result['tool_traces'] ?? [],
@@ -379,9 +275,12 @@ PROMPT;
 
         } catch (\Throwable $e) {
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
-            Log::error('Exception in NativeChatbotEngine: ' . $e->getMessage(), [
+            $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
+            $sanitizedTrace = \App\Services\SensitiveDataRedactor::redact($e->getTraceAsString());
+
+            Log::error('Exception in NativeChatbotEngine: ' . $sanitizedError, [
                 'request_id' => $requestId,
-                'trace' => $e->getTraceAsString(),
+                'trace' => $sanitizedTrace,
             ]);
 
             $this->logAiRun(
@@ -391,12 +290,12 @@ PROMPT;
                 $requestId,
                 'failed',
                 $latencyMs,
-                $e->getMessage()
+                $sanitizedError
             );
 
             return [
                 'success' => false,
-                'error' => $e->getMessage(),
+                'error' => $sanitizedError,
                 'status_code' => null,
                 'raw_body' => null,
             ];
@@ -429,46 +328,8 @@ PROMPT;
         ]);
     }
 
-    private function checkOperatingStatus(array $metadata): array
+    private function checkOperatingStatus(Business $business): array
     {
-        $openingStr = $metadata['opening_time'] ?? '12:00 PM';
-        $closingStr = $metadata['closing_time'] ?? '02:00 AM';
-
-        $openTs = strtotime($openingStr);
-        $closeTs = strtotime($closingStr);
-
-        $openFormatted = $openTs !== false ? date('g:i A', $openTs) : $openingStr;
-        $closeFormatted = $closeTs !== false ? date('g:i A', $closeTs) : $closingStr;
-
-        if ($openTs === false || $closeTs === false) {
-            return [
-                'is_open' => true,
-                'current_time_formatted' => date('g:i A'),
-                'opening_formatted' => $openFormatted,
-                'closing_formatted' => $closeFormatted,
-            ];
-        }
-
-        $now = time();
-        $nowFormatted = date('g:i A', $now);
-        $nowHourMin = date('H:i', $now);
-        $openHourMin = date('H:i', $openTs);
-        $closeHourMin = date('H:i', $closeTs);
-
-        $isOpen = false;
-        if ($openHourMin < $closeHourMin) {
-            // Same-day operating hours e.g. 09:00 to 22:00
-            $isOpen = ($nowHourMin >= $openHourMin && $nowHourMin <= $closeHourMin);
-        } else {
-            // Overnight operating hours e.g. 13:00 (1 PM) to 02:00 (2 AM)
-            $isOpen = ($nowHourMin >= $openHourMin || $nowHourMin <= $closeHourMin);
-        }
-
-        return [
-            'is_open' => $isOpen,
-            'current_time_formatted' => $nowFormatted,
-            'opening_formatted' => $openFormatted,
-            'closing_formatted' => $closeFormatted,
-        ];
+        return $this->operatingHoursService->resolve($business);
     }
 }
