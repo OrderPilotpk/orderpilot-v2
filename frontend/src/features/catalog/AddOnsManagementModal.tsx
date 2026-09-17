@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
 import { AddOnVariation } from '../../types';
+import { catalogApi } from '../../api/catalog.api';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Dialog,
   DialogContent,
@@ -27,7 +29,8 @@ interface AddOnsManagementModalProps {
 }
 
 export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModalProps) {
-  const { items, updateItem } = useCatalog();
+  const { items } = useCatalog();
+  const queryClient = useQueryClient();
 
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -167,44 +170,52 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       confirmText: 'Delete Add-on',
       onConfirm: async () => {
         setDeletingId(addon.id);
+        setError(null);
         try {
-          // Remove from custom local storage
-          const updatedCustom = customAddOns.filter((a) => a.name.toLowerCase() !== addon.name.toLowerCase());
+          const targetName = addon.name.trim().toLowerCase();
+
+          // 1. Remove from custom local storage
+          const updatedCustom = customAddOns.filter((a) => a.name.trim().toLowerCase() !== targetName);
           saveCustomAddOns(updatedCustom);
 
-          // Remove from attached catalog items
+          // 2. Remove from attached catalog items concurrently
           const itemsWithThisAddon = items.filter((item) =>
-            (item.aiDetails?.addOns || []).some((a) => a.name.toLowerCase() === addon.name.toLowerCase())
+            (item.aiDetails?.addOns || []).some((a) => a.name.trim().toLowerCase() === targetName)
           );
 
-          for (const item of itemsWithThisAddon) {
-            const updatedAddons = (item.aiDetails?.addOns || []).filter(
-              (a) => a.name.toLowerCase() !== addon.name.toLowerCase()
+          if (itemsWithThisAddon.length > 0) {
+            await Promise.all(
+              itemsWithThisAddon.map((item) => {
+                const updatedAddons = (item.aiDetails?.addOns || []).filter(
+                  (a) => a.name.trim().toLowerCase() !== targetName
+                );
+                return catalogApi.updateMenuItem(item.id, {
+                  ...item,
+                  aiDetails: {
+                    aliases: item.aiDetails?.aliases || [item.name],
+                    ingredients: item.aiDetails?.ingredients || [],
+                    spiceLevel: item.aiDetails?.spiceLevel || 'mild',
+                    dietaryType: item.aiDetails?.dietaryType || 'halal',
+                    servingSize: item.aiDetails?.servingSize || '1 Person',
+                    prepTimeMinutes: item.aiDetails?.prepTimeMinutes || 15,
+                    variants: item.aiDetails?.variants || [],
+                    addOns: updatedAddons,
+                  },
+                });
+              })
             );
-            await updateItem({
-              id: item.id,
-              updates: {
-                ...item,
-                aiDetails: {
-                  aliases: item.aiDetails?.aliases || [item.name],
-                  ingredients: item.aiDetails?.ingredients || [],
-                  spiceLevel: item.aiDetails?.spiceLevel || 'mild',
-                  dietaryType: item.aiDetails?.dietaryType || 'halal',
-                  servingSize: item.aiDetails?.servingSize || '1 Person',
-                  prepTimeMinutes: item.aiDetails?.prepTimeMinutes || 15,
-                  variants: item.aiDetails?.variants || [],
-                  addOns: updatedAddons,
-                },
-              },
-            });
+
+            // Invalidate React Query store ONCE after all items updated
+            await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
           }
 
           showToast(`Add-on "${addon.name}" deleted.`);
-          if (editingAddOn?.name.toLowerCase() === addon.name.toLowerCase()) {
+          if (editingAddOn?.name.trim().toLowerCase() === targetName) {
             resetForm();
           }
-        } catch {
-          setError('Failed to delete add-on. Please try again.');
+        } catch (err: any) {
+          console.error('Failed to delete add-on:', err);
+          setError(err?.message || 'Failed to delete add-on. Please try again.');
         } finally {
           setDeletingId(null);
           setConfirmModal((prev) => ({ ...prev, isOpen: false }));
@@ -252,42 +263,47 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       };
 
       if (editingAddOn) {
+        const oldTargetName = editingAddOn.name.trim().toLowerCase();
+
         // Update custom local storage
         const updatedCustom = customAddOns.map((a) =>
-          a.name.toLowerCase() === editingAddOn.name.toLowerCase() ? newAddonObj : a
+          a.name.trim().toLowerCase() === oldTargetName ? newAddonObj : a
         );
-        if (!updatedCustom.some((a) => a.name.toLowerCase() === trimmedName.toLowerCase())) {
+        if (!updatedCustom.some((a) => a.name.trim().toLowerCase() === trimmedName.toLowerCase())) {
           updatedCustom.push(newAddonObj);
         }
         saveCustomAddOns(updatedCustom);
 
-        // Update items attached to old add-on name
+        // Update items attached to old add-on name concurrently
         const itemsToUpdate = items.filter((item) =>
-          (item.aiDetails?.addOns || []).some((a) => a.name.toLowerCase() === editingAddOn.name.toLowerCase())
+          (item.aiDetails?.addOns || []).some((a) => a.name.trim().toLowerCase() === oldTargetName)
         );
 
-        for (const item of itemsToUpdate) {
-          const updatedAddons = (item.aiDetails?.addOns || []).map((a) =>
-            a.name.toLowerCase() === editingAddOn.name.toLowerCase()
-              ? { ...a, name: trimmedName, price: parsedPrice, variations: parsedVariations.length > 0 ? parsedVariations : undefined }
-              : a
+        if (itemsToUpdate.length > 0) {
+          await Promise.all(
+            itemsToUpdate.map((item) => {
+              const updatedAddons = (item.aiDetails?.addOns || []).map((a) =>
+                a.name.trim().toLowerCase() === oldTargetName
+                  ? { ...a, name: trimmedName, price: parsedPrice, variations: parsedVariations.length > 0 ? parsedVariations : undefined }
+                  : a
+              );
+              return catalogApi.updateMenuItem(item.id, {
+                ...item,
+                aiDetails: {
+                  aliases: item.aiDetails?.aliases || [item.name],
+                  ingredients: item.aiDetails?.ingredients || [],
+                  spiceLevel: item.aiDetails?.spiceLevel || 'mild',
+                  dietaryType: item.aiDetails?.dietaryType || 'halal',
+                  servingSize: item.aiDetails?.servingSize || '1 Person',
+                  prepTimeMinutes: item.aiDetails?.prepTimeMinutes || 15,
+                  variants: item.aiDetails?.variants || [],
+                  addOns: updatedAddons,
+                },
+              });
+            })
           );
-          await updateItem({
-            id: item.id,
-            updates: {
-              ...item,
-              aiDetails: {
-                aliases: item.aiDetails?.aliases || [item.name],
-                ingredients: item.aiDetails?.ingredients || [],
-                spiceLevel: item.aiDetails?.spiceLevel || 'mild',
-                dietaryType: item.aiDetails?.dietaryType || 'halal',
-                servingSize: item.aiDetails?.servingSize || '1 Person',
-                prepTimeMinutes: item.aiDetails?.prepTimeMinutes || 15,
-                variants: item.aiDetails?.variants || [],
-                addOns: updatedAddons,
-              },
-            },
-          });
+
+          await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
         }
 
         showToast(`Add-on updated to "${trimmedName}" (${formatPKR(parsedPrice)})`);
@@ -299,8 +315,9 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       }
 
       resetForm();
-    } catch {
-      setError('Failed to save add-on. Please try again.');
+    } catch (err: any) {
+      console.error('Failed to save add-on:', err);
+      setError(err?.message || 'Failed to save add-on. Please try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -587,6 +604,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
           confirmText={confirmModal.confirmText}
           onConfirm={confirmModal.onConfirm}
           onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
+          isLoading={deletingId !== null}
         />
       </DialogContent>
     </Dialog>
