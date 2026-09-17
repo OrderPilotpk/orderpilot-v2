@@ -41,10 +41,45 @@ export interface GroupedMenuItem {
   servingSize: string;
   prepTimeMinutes: number;
   variants: Array<{ name: string; price_override: number; sort_order: number }>;
+  addOns: Array<{ name: string; price: number }>;
+}
+
+export function isAddonCategory(cat: string): boolean {
+  if (!cat) return false;
+  const clean = cat.trim().toLowerCase();
+  return (
+    /^(extra\s*)?add-?ons?$|^extras?$/i.test(clean) ||
+    clean.includes('addon') ||
+    clean.includes('add-on') ||
+    clean.includes('extra addon')
+  );
 }
 
 export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[] {
   const sizeSuffixRegex = /\s*[-–—:]\s*(small|medium|large|jumbo|half|full|regular|single|double|family|1\s*person|2\s*persons|\d+\s*pcs|\d+\s*inch)\s*$/i;
+
+  const collectedAddOns: Array<{ name: string; price: number }> = [];
+  const addOnNameSet = new Set<string>();
+  const mainRows: ParsedCSVRow[] = [];
+
+  for (const r of rows) {
+    if (isAddonCategory(r.category)) {
+      const cleanName = r.name.trim();
+      const key = cleanName.toLowerCase();
+      if (cleanName && !addOnNameSet.has(key)) {
+        addOnNameSet.add(key);
+        collectedAddOns.push({
+          name: cleanName,
+          price: r.price || 0,
+        });
+      }
+    } else {
+      mainRows.push(r);
+    }
+  }
+
+  const rowsToGroup = mainRows.length > 0 ? mainRows : rows;
+  const isFallbackOnlyAddons = mainRows.length === 0;
 
   const groupedMap = new Map<string, {
     baseName: string;
@@ -59,7 +94,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     variants: Array<{ name: string; price: number }>;
   }>();
 
-  for (const r of rows) {
+  for (const r of rowsToGroup) {
     let cleanName = r.name.trim();
     let variantName = r.servingSize ? r.servingSize.trim() : '';
 
@@ -112,6 +147,8 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     }
   }
 
+  const addOnsForItems = isFallbackOnlyAddons ? [] : collectedAddOns;
+
   return Array.from(groupedMap.values()).map((g) => {
     const hasVariants = g.variants.length > 1;
     const basePrice = g.variants.length > 0 ? Math.min(...g.variants.map((v) => v.price)) : 0;
@@ -135,6 +172,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
             sort_order: idx,
           }))
         : [],
+      addOns: addOnsForItems,
     };
   });
 }
@@ -355,7 +393,11 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               price_override: v.price_override,
               sort_order: i,
             })),
-            addOns: [],
+            addOns: (r.addOns || []).map((a, i) => ({
+              id: `add_${i + 1}`,
+              name: a.name,
+              price: a.price,
+            })),
           },
         }))
       );
@@ -500,7 +542,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between">
               <p className="text-xs text-brand-muted">
-                Validation passed: {parsedRows.length} rows grouped into {groupedItems.length} menu items with variations.
+                Validation passed: {parsedRows.length} rows grouped into {groupedItems.length} menu items.
               </p>
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
                 All Rows Valid & Grouped
@@ -511,7 +553,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               <div className="grid grid-cols-4 bg-brand-bg p-2.5 font-bold text-brand-navy border-b border-brand-border sticky top-0">
                 <span>Item Name</span>
                 <span>Category</span>
-                <span>Variations & Sizes</span>
+                <span>Variations & Add-ons</span>
                 <span className="text-right">Starting Price (PKR)</span>
               </div>
               {groupedItems.map((r, i) => (
@@ -521,7 +563,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 >
                   <span className="font-semibold text-brand-navy truncate">{r.name}</span>
                   <span className="text-brand-muted truncate">{r.category}</span>
-                  <div className="truncate text-[11px]">
+                  <div className="truncate text-[11px] space-y-0.5">
                     {r.variants.length > 0 ? (
                       <span className="inline-flex items-center gap-1 font-medium text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
                         <Layers className="w-3 h-3 shrink-0" />
@@ -529,6 +571,11 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                       </span>
                     ) : (
                       <span className="text-brand-muted">{r.servingSize}</span>
+                    )}
+                    {r.addOns && r.addOns.length > 0 && (
+                      <div className="text-[10px] text-emerald-600 font-medium">
+                        + {r.addOns.length} Add-on{r.addOns.length > 1 ? 's' : ''} ({r.addOns.map((a) => a.name).join(', ')})
+                      </div>
                     )}
                   </div>
                   <span className="text-right font-bold text-brand-primary">
