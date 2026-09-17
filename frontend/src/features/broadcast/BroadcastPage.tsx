@@ -65,23 +65,23 @@ export function BroadcastPage() {
     .replace(/\{\{business_name\}\}/g, currentWorkspace.name);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
           WhatsApp Broadcast Campaigns
         </h1>
-        <p className="text-xs sm:text-sm text-brand-muted mt-1">
+        <p className="text-sm text-slate-500 mt-1">
           Send high-conversion promotional WhatsApp messages directly to your past customer database.
         </p>
       </div>
 
       {sentSuccess && (
-        <div className="p-4 rounded-xl bg-status-success-bg border border-status-success/30 text-status-success-text flex items-center gap-3">
-          <CheckCircle2 className="w-5 h-5 shrink-0" />
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-3">
+          <CheckCircle2 className="w-5 h-5 shrink-0 text-[#16A34A]" />
           <div>
             <h4 className="font-bold text-sm">Campaign Dispatched Successfully!</h4>
-            <p className="text-xs">
+            <p className="text-xs text-emerald-700">
               Sent to {recipientCount} customer WhatsApp numbers in Hyderabad.
             </p>
           </div>
@@ -91,23 +91,23 @@ export function BroadcastPage() {
       {/* Composer & Phone Mockup Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Message Composer */}
-        <Card className="lg:col-span-7 p-6 space-y-5">
+        <Card className="lg:col-span-7 p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
               Campaign Name (Internal)
             </label>
             <input
               type="text"
               value={campaignName}
               onChange={(e) => setCampaignName(e.target.value)}
-              className="w-full h-10 px-3.5 rounded-lg border border-brand-border text-sm focus:border-brand-primary focus:ring-1 focus:ring-brand-primary outline-none"
+              className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none shadow-xs"
               placeholder="e.g. Weekend Flash Sale"
             />
           </div>
 
           {/* Target Audience Selector */}
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate block">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
               Target Audience
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -122,14 +122,14 @@ export function BroadcastPage() {
                   type="button"
                   onClick={() => setAudience(aud.id as any)}
                   className={cn(
-                    'p-3 rounded-xl border text-left transition-colors',
+                    'p-3 rounded-xl border text-left transition-all',
                     audience === aud.id
-                      ? 'border-brand-primary bg-brand-primary-light/40 text-brand-navy ring-1 ring-brand-primary'
-                      : 'border-brand-border bg-white text-brand-muted hover:bg-brand-bg'
+                      ? 'border-[#16A34A] bg-emerald-50/50 text-slate-900 ring-1 ring-[#16A34A]'
+                      : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
                   )}
                 >
                   <span className="block text-xs font-semibold">{aud.label}</span>
-                  <span className="block text-sm font-bold text-brand-navy mt-1">
+                  <span className="block text-sm font-bold text-slate-900 mt-1">
                     {aud.count} recipients
                   </span>
                 </button>
@@ -140,15 +140,15 @@ export function BroadcastPage() {
           {/* Message Text Editor */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                 WhatsApp Message Body
               </label>
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-brand-muted">Variables:</span>
+                <span className="text-slate-400">Variables:</span>
                 <button
                   type="button"
                   onClick={() => handleInsertTag('customer_name')}
-                  className="px-2 py-0.5 rounded bg-brand-bg border border-brand-border hover:bg-slate-200 text-[11px] font-semibold text-brand-navy"
+                  className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 hover:bg-slate-200 text-[11px] font-semibold text-slate-700"
                 >
                   + customer_name
                 </button>
@@ -158,18 +158,18 @@ export function BroadcastPage() {
               rows={5}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              className="w-full text-sm p-3.5 rounded-xl border border-brand-border focus:border-brand-primary focus:ring-1 focus:ring-brand-primary outline-none"
+              className="w-full text-sm p-3.5 rounded-xl border border-slate-200 text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none shadow-xs"
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-brand-border">
-            <span className="text-xs text-brand-muted">
-              Estimated Delivery: <strong className="text-brand-navy">{recipientCount} WhatsApp Numbers</strong>
+          <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+            <span className="text-xs text-slate-500">
+              Estimated Delivery: <strong className="text-slate-900">{recipientCount} WhatsApp Numbers</strong>
             </span>
             <Button
               onClick={handleSend}
               disabled={isSending || !message.trim()}
-              className="font-bold gap-2"
+              className="font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
             >
               <Send className="w-4 h-4" />
               <span>{isSending ? 'Dispatching...' : `Broadcast to ${recipientCount}`}</span>
@@ -179,13 +179,13 @@ export function BroadcastPage() {
 
         {/* Right: Realistic Phone Mockup */}
         <div className="lg:col-span-5 flex flex-col items-center">
-          <div className="w-[300px] sm:w-[320px] rounded-[36px] border-4 border-slate-800 bg-[#E5DDD5] p-3 shadow-modal relative overflow-hidden">
+          <div className="w-[300px] sm:w-[320px] rounded-[36px] border-4 border-slate-800 bg-[#E5DDD5] p-3 shadow-xl relative overflow-hidden">
             {/* Phone Notch */}
             <div className="w-24 h-4 bg-slate-800 rounded-full mx-auto mb-2" />
 
             {/* WhatsApp Mockup Header */}
             <div className="bg-[#075E54] text-white p-2.5 rounded-t-xl flex items-center gap-2 text-xs">
-              <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-brand-navy font-bold text-[10px]">
+              <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-slate-900 font-bold text-[10px]">
                 {currentWorkspace.name.substring(0, 2).toUpperCase()}
               </div>
               <div className="min-w-0">
@@ -196,7 +196,7 @@ export function BroadcastPage() {
 
             {/* Chat Canvas with Wallpaper */}
             <div className="p-3 min-h-[300px] flex flex-col justify-end">
-              <div className="bg-[#DCFCE7] text-slate-900 rounded-2xl rounded-tr-none p-3 shadow-sm text-xs leading-relaxed">
+              <div className="bg-[#DCFCE7] text-slate-900 rounded-2xl rounded-tr-none p-3 shadow-xs text-xs leading-relaxed">
                 <p className="whitespace-pre-line">{previewMessage}</p>
                 <div className="flex items-center justify-end gap-1 mt-1 text-[9px] text-slate-500">
                   <span>Just now</span>
@@ -209,7 +209,7 @@ export function BroadcastPage() {
             <div className="w-28 h-1 bg-slate-400 rounded-full mx-auto mt-3" />
           </div>
 
-          <p className="text-[11px] text-brand-muted mt-3 text-center">
+          <p className="text-[11px] text-slate-400 mt-3 text-center">
             Live recipient preview using sample customer name "Bilawal Memon"
           </p>
         </div>
@@ -217,12 +217,12 @@ export function BroadcastPage() {
 
       {/* Broadcast History Table */}
       <div className="space-y-3">
-        <h3 className="font-bold text-base text-brand-navy">
+        <h3 className="font-bold text-base text-slate-900">
           Past Broadcast Campaigns
         </h3>
-        <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+        <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
           <table className="w-full text-xs text-left">
-            <thead className="bg-brand-bg text-brand-muted uppercase tracking-wider font-semibold border-b border-brand-border">
+            <thead className="bg-slate-50/70 text-slate-400 uppercase tracking-wider font-bold text-[11px] border-b border-slate-200/80">
               <tr>
                 <th className="p-3.5">Campaign Name</th>
                 <th className="p-3.5">Dispatched</th>
@@ -232,20 +232,20 @@ export function BroadcastPage() {
                 <th className="p-3.5">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-brand-border">
+            <tbody className="divide-y divide-slate-100">
               {campaigns.map((camp) => (
-                <tr key={camp.id} className="hover:bg-brand-bg/40 transition-colors">
-                  <td className="p-3.5 font-bold text-brand-navy">
+                <tr key={camp.id} className="hover:bg-slate-50/60 transition-colors">
+                  <td className="p-3.5 font-bold text-slate-900">
                     {camp.name}
                   </td>
-                  <td className="p-3.5 text-brand-muted">{camp.sentAt}</td>
-                  <td className="p-3.5 capitalize font-medium text-brand-slate">
+                  <td className="p-3.5 text-slate-400">{camp.sentAt}</td>
+                  <td className="p-3.5 capitalize font-medium text-slate-700">
                     {camp.targetAudience.replace('_', ' ')}
                   </td>
-                  <td className="p-3.5 font-bold text-brand-navy">
+                  <td className="p-3.5 font-bold text-slate-900">
                     {camp.recipientCount}
                   </td>
-                  <td className="p-3.5 font-semibold text-status-success-text">
+                  <td className="p-3.5 font-semibold text-emerald-700">
                     {camp.deliveryRate}% ({camp.deliveredCount})
                   </td>
                   <td className="p-3.5">

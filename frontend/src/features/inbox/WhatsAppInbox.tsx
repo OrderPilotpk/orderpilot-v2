@@ -338,18 +338,18 @@ export function WhatsAppInbox() {
   });
 
   return (
-    <div className="h-[calc(100vh-108px)] flex rounded-2xl border border-brand-border bg-white shadow-subtle overflow-hidden relative">
+    <div className="h-[calc(100vh-108px)] flex rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden relative">
       {/* LEFT PANEL (320px): Conversation List */}
       <div
         className={cn(
-          'w-full sm:w-80 md:w-[320px] border-r border-brand-border flex-col shrink-0 bg-brand-bg/30',
+          'w-full sm:w-80 md:w-[320px] border-r border-slate-200/80 flex-col shrink-0 bg-slate-50/50',
           showMobileChat ? 'hidden sm:flex' : 'flex'
         )}
       >
-        <div className="p-3.5 border-b border-brand-border bg-white space-y-2.5">
+        <div className="p-3.5 border-b border-slate-200/80 bg-white space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-bold text-sm text-brand-navy flex items-center gap-1.5 shrink-0">
-              <MessageSquare className="w-4 h-4 text-brand-primary" />
+            <h2 className="font-bold text-sm text-slate-900 flex items-center gap-1.5 shrink-0">
+              <MessageSquare className="w-4 h-4 text-[#16A34A]" />
               Chats
             </h2>
             <div className="flex items-center gap-1.5">
@@ -358,13 +358,13 @@ export function WhatsAppInbox() {
                 variant="outline"
                 onClick={handleCreateTest}
                 disabled={isCreatingTest}
-                className="h-7 px-2 text-[11px] font-semibold border-brand-border hover:bg-brand-bg text-brand-navy flex items-center gap-1"
+                className="h-7 px-2 text-[11px] font-semibold border-slate-200 hover:bg-slate-50 text-slate-700 flex items-center gap-1 rounded-lg"
                 title="Create a local test conversation to test AI, orders and receipts"
               >
-                <Plus className="w-3 h-3 text-brand-primary" />
+                <Plus className="w-3 h-3 text-[#16A34A]" />
                 <span>New Test Conv</span>
               </Button>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-brand-primary-light text-brand-primary-hover shrink-0">
+              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 shrink-0">
                 {conversations.length}
               </span>
             </div>
@@ -378,7 +378,7 @@ export function WhatsAppInbox() {
         </div>
 
         {/* Conversation items */}
-        <div className="flex-1 overflow-y-auto divide-y divide-brand-border/60">
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
           {filteredConversations.map((conv) => {
             const isSelected = conv.id === activeConv?.id;
             const convIsHuman = conv.handlingMode === 'human' || conv.isTakeoverActive;
@@ -398,15 +398,15 @@ export function WhatsAppInbox() {
                 className={cn(
                   'w-full p-3.5 text-left transition-colors flex items-start gap-3 relative',
                   isSelected
-                    ? 'bg-white shadow-sm border-l-4 border-l-brand-primary'
-                    : 'hover:bg-brand-bg/80'
+                    ? 'bg-white shadow-xs border-l-4 border-l-[#16A34A]'
+                    : 'hover:bg-slate-100/70'
                 )}
               >
                 <div className="relative shrink-0">
                   <div
                     className={cn(
                       'w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-xs',
-                      conv.isTest ? 'bg-amber-600' : 'bg-brand-navy'
+                      conv.isTest ? 'bg-amber-600' : 'bg-slate-900'
                     )}
                   >
                     {conv.isTest ? (
@@ -422,17 +422,17 @@ export function WhatsAppInbox() {
                     className={cn(
                       'absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white',
                       convIsHuman
-                        ? 'bg-status-warning'
+                        ? 'bg-amber-500'
                         : convIsPaused
                         ? 'bg-slate-400'
-                        : 'bg-status-success'
+                        : 'bg-[#16A34A]'
                     )}
                   />
                 </div>
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between mb-0.5">
-                    <h4 className="font-semibold text-xs text-brand-navy truncate flex items-center gap-1.5">
+                    <h4 className="font-semibold text-xs text-slate-900 truncate flex items-center gap-1.5">
                       <span>{conv.customerName}</span>
                       {conv.isTest && (
                         <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300">
@@ -440,18 +440,18 @@ export function WhatsAppInbox() {
                         </span>
                       )}
                     </h4>
-                    <span className="text-[10px] text-brand-muted shrink-0">
+                    <span className="text-[10px] text-slate-400 shrink-0">
                       {conv.lastMessageTime}
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-brand-muted truncate leading-snug flex-1 min-w-0">
+                    <p className="text-xs text-slate-500 truncate leading-snug flex-1 min-w-0">
                       {conv.lastMessage}
                     </p>
                     {/* WhatsApp-Style Unread Count Badge */}
                     {conv.unreadCount > 0 && (
-                      <span className="min-w-[18px] h-4.5 px-1.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs">
+                      <span className="px-1.5 py-0.2 rounded-full bg-[#16A34A] text-white text-[10px] font-bold shrink-0">
                         {conv.unreadCount}
                       </span>
                     )}
@@ -499,12 +499,12 @@ export function WhatsAppInbox() {
         {activeConv ? (
           <>
             {/* Top Chat Header */}
-            <div className="h-16 px-4 border-b border-brand-border bg-white flex items-center justify-between shrink-0">
+            <div className="h-16 px-4 border-b border-slate-200/80 bg-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setShowMobileChat(false)}
-                  className="sm:hidden p-1.5 -ml-1 text-brand-slate hover:text-brand-navy rounded-lg hover:bg-brand-bg"
+                  className="sm:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100"
                   title="Back to chats"
                 >
                   <ArrowLeft className="w-5 h-5" />
@@ -512,7 +512,7 @@ export function WhatsAppInbox() {
                 <div
                   className={cn(
                     'w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0',
-                    activeConv.isTest ? 'bg-amber-600' : 'bg-brand-navy'
+                    activeConv.isTest ? 'bg-amber-600' : 'bg-slate-900'
                   )}
                 >
                   {activeConv.isTest ? (
@@ -525,7 +525,7 @@ export function WhatsAppInbox() {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h3 className="font-bold text-sm text-brand-navy truncate flex items-center gap-2">
+                  <h3 className="font-bold text-sm text-slate-900 truncate flex items-center gap-2">
                     <span>{activeConv.customerName}</span>
                     {activeConv.isTest && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1 shrink-0">
@@ -539,7 +539,7 @@ export function WhatsAppInbox() {
                       </span>
                     )}
                   </h3>
-                  <p className="text-[11px] text-brand-muted truncate">
+                  <p className="text-[11px] text-slate-400 truncate">
                     {activeConv.customerPhone} {activeConv.area ? `• ${activeConv.area}` : ''}
                   </p>
                 </div>
@@ -553,7 +553,7 @@ export function WhatsAppInbox() {
                       size="sm"
                       variant="outline"
                       onClick={handleTakeover}
-                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50"
+                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg"
                       title="Take over conversation from AI to reply manually"
                     >
                       <UserCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
@@ -563,7 +563,7 @@ export function WhatsAppInbox() {
                       size="sm"
                       variant="ghost"
                       onClick={handlePauseAi}
-                      className="h-8 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      className="h-8 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg"
                       title="Temporarily pause AI auto-replies"
                     >
                       <Pause className="w-3.5 h-3.5 mr-1 text-slate-500" />
@@ -578,7 +578,7 @@ export function WhatsAppInbox() {
                       size="sm"
                       variant="outline"
                       onClick={handleTakeover}
-                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50"
+                      className="h-8 px-2.5 text-xs font-semibold border-amber-300 text-amber-800 hover:bg-amber-50 rounded-lg"
                       title="Take over conversation to reply manually"
                     >
                       <UserCheck className="w-3.5 h-3.5 mr-1 text-amber-600" />
@@ -587,7 +587,7 @@ export function WhatsAppInbox() {
                     <Button
                       size="sm"
                       onClick={handleResumeAi}
-                      className="h-8 px-2.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                      className="h-8 px-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-lg"
                       title="Resume AI autonomous handling"
                     >
                       <Play className="w-3.5 h-3.5 mr-1" />
@@ -601,10 +601,10 @@ export function WhatsAppInbox() {
                     size="sm"
                     variant="outline"
                     onClick={handleReturnToAi}
-                    className="h-8 px-2.5 text-xs font-semibold border-brand-primary text-brand-primary hover:bg-brand-primary-light"
+                    className="h-8 px-2.5 text-xs font-semibold border-emerald-300 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 rounded-lg"
                     title="Hand conversation back to autonomous AI"
                   >
-                    <Bot className="w-3.5 h-3.5 mr-1.5" />
+                    <Bot className="w-3.5 h-3.5 mr-1.5 text-[#16A34A]" />
                     <span>Return to AI</span>
                   </Button>
                 )}
@@ -616,9 +616,9 @@ export function WhatsAppInbox() {
                   onClick={() => setShowInfoPanel((prev) => !prev)}
                   className={cn(
                     'h-8 w-8 p-0 rounded-lg',
-                    showInfoPanel ? 'bg-brand-primary text-white' : 'text-brand-slate hover:bg-brand-bg'
+                    showInfoPanel ? 'bg-[#16A34A] text-white' : 'text-slate-600 hover:bg-slate-100'
                   )}
-                  title="Customer Information & Context"
+                  title="Toggle customer details panel"
                 >
                   <Info className="w-4 h-4" />
                 </Button>

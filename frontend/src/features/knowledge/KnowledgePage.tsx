@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
@@ -36,6 +37,7 @@ import { DeliveryZone, FAQItem } from '../../types';
 import { format12HourTime } from '../../lib/utils';
 
 export function KnowledgePage() {
+  const navigate = useNavigate();
   const {
     faqs,
     createFAQ,
@@ -70,8 +72,6 @@ export function KnowledgePage() {
   const [editWhatsappPhone, setEditWhatsappPhone] = useState(currentWorkspace.whatsappPhone || '');
   const [editEmail, setEditEmail] = useState(currentWorkspace.email || '');
   const [editDescription, setEditDescription] = useState(currentWorkspace.description || '');
-  const [editOpeningTime, setEditOpeningTime] = useState(currentWorkspace.openingTime || '01:00 PM');
-  const [editClosingTime, setEditClosingTime] = useState(currentWorkspace.closingTime || '02:00 AM');
   const [editDeliveryFee, setEditDeliveryFee] = useState<number>(currentWorkspace.deliveryFee ?? 150);
   const [editMinOrder, setEditMinOrder] = useState<number>(currentWorkspace.minOrder ?? 500);
 
@@ -129,8 +129,6 @@ export function KnowledgePage() {
     setEditWhatsappPhone(currentWorkspace.whatsappPhone || '');
     setEditEmail(currentWorkspace.email || '');
     setEditDescription(currentWorkspace.description || '');
-    setEditOpeningTime(currentWorkspace.openingTime || '01:00 PM');
-    setEditClosingTime(currentWorkspace.closingTime || '02:00 AM');
     setEditDeliveryFee(currentWorkspace.deliveryFee ?? 150);
     setEditMinOrder(currentWorkspace.minOrder ?? 500);
     setBizModalOpen(true);
@@ -147,8 +145,6 @@ export function KnowledgePage() {
       whatsappPhone: editWhatsappPhone,
       email: editEmail,
       description: editDescription,
-      openingTime: editOpeningTime,
-      closingTime: editClosingTime,
       deliveryFee: Number(editDeliveryFee),
       minOrder: Number(editMinOrder),
     };
@@ -358,104 +354,117 @@ export function KnowledgePage() {
     <div className="space-y-6 max-w-5xl">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
           Knowledge Foundation
         </h1>
-        <p className="text-xs sm:text-sm text-brand-muted mt-1">
+        <p className="text-sm text-slate-500 mt-1">
           Teach OrderPilot what it should know about your business, delivery zones, FAQs, and custom AI behavior.
         </p>
       </div>
 
       {/* 1. Business Information */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-          <div className="flex items-center gap-2">
-            <Store className="w-5 h-5 text-brand-primary" />
-            <CardTitle>Business Information</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+              <Store className="w-4.5 h-4.5 stroke-[2]" />
+            </div>
+            <CardTitle className="text-base font-bold text-slate-900">Business Information</CardTitle>
           </div>
-          <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs gap-1.5">
-            <Edit2 className="w-3.5 h-3.5 text-brand-primary" />
+          <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl">
+            <Edit2 className="w-3.5 h-3.5 text-[#16A34A]" />
             <span>Edit Information</span>
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-brand-primary" />
-              Opening Hours
-            </span>
-            <p className="font-semibold text-brand-navy">
-              {format12HourTime(currentWorkspace.openingTime) || '1:00 PM'} – {format12HourTime(currentWorkspace.closingTime) || '2:00 AM'}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 text-xs">
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
+                Operating Hours
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/settings?tab=profile')}
+                className="text-slate-400 hover:text-[#16A34A] transition-colors p-0.5 rounded-md hover:bg-slate-100"
+                title="Edit Operating Hours in Settings"
+              >
+                <Edit2 className="w-3 h-3 text-[#16A34A]" />
+              </button>
+            </div>
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
+              {format12HourTime(currentWorkspace.openingTime) || '10:00 AM'} – {format12HourTime(currentWorkspace.closingTime) || '10:00 PM'}
             </p>
+            <span className="text-[10px] text-slate-400 block">Managed from Business Settings</span>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <Phone className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <Phone className="w-3.5 h-3.5 text-[#16A34A]" />
               WhatsApp / Phone
             </span>
-            <p className="font-semibold text-brand-navy truncate">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
               {currentWorkspace.whatsappPhone || currentWorkspace.phone || '0312-3456789'}
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <Mail className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <Mail className="w-3.5 h-3.5 text-[#16A34A]" />
               Email Address
             </span>
-            <p className="font-semibold text-brand-navy truncate">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
               {currentWorkspace.email || 'support@orderpilot.pk'}
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#16A34A]" />
               Store Address
             </span>
-            <p className="font-semibold text-brand-navy truncate">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
               {currentWorkspace.address || 'Latifabad Unit 7, Hyderabad'}
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <DollarSign className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <DollarSign className="w-3.5 h-3.5 text-[#16A34A]" />
               Default Delivery & Min. Order
             </span>
-            <p className="font-semibold text-brand-navy">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
               {currentWorkspace.currency || 'PKR'} {currentWorkspace.deliveryFee ?? 150} (Min. Order {currentWorkspace.currency || 'PKR'} {currentWorkspace.minOrder ?? 500})
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#16A34A]" />
               Primary Coverage Area
             </span>
-            <p className="font-semibold text-brand-navy">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
               {currentWorkspace.city || 'Hyderabad'} ({currentWorkspace.area || 'Latifabad'})
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1 sm:col-span-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <Info className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1 sm:col-span-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <Info className="w-3.5 h-3.5 text-[#16A34A]" />
               Business Description / Bio
             </span>
-            <p className="font-semibold text-brand-navy">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
               {currentWorkspace.description || 'Fast food & burgers takeaway'}
             </p>
           </div>
 
-          <div className="p-3 rounded-xl bg-brand-bg/60 border border-brand-border space-y-1">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1">
-              <CreditCard className="w-3.5 h-3.5 text-brand-primary" />
+          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+              <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
               Payment Methods (Settings)
             </span>
-            <p className="font-semibold text-brand-navy">
+            <p className="font-semibold text-slate-900 text-xs sm:text-sm">
               {(() => {
                 const ps = currentWorkspace.paymentSettings;
                 if (!ps) return 'Cash on Delivery (COD)';
@@ -472,38 +481,40 @@ export function KnowledgePage() {
       </Card>
 
       {/* 2. Delivery Zones & Dynamic Area Charges Manager */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-          <div className="flex items-center gap-2">
-            <Navigation className="w-5 h-5 text-brand-primary" />
-            <CardTitle>Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+              <Navigation className="w-4.5 h-4.5 stroke-[2]" />
+            </div>
+            <CardTitle className="text-base font-bold text-slate-900">Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-bold gap-1.5">
+          <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-3.5 h-3.5" />
             <span>Add Delivery Zone</span>
           </Button>
         </div>
 
-        <p className="text-xs text-brand-muted">
+        <p className="text-sm text-slate-500">
           Define custom delivery fees and minimum order requirements for specific areas. The WhatsApp bot automatically matches the customer's area and calculates the exact delivery fee.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {deliveryZones.map((zone) => (
             <div
               key={zone.id}
-              className="p-3.5 rounded-xl border border-brand-border bg-white shadow-subtle flex flex-col justify-between gap-3 relative hover:border-brand-primary/40 transition-colors"
+              className="p-4 rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between gap-3 relative hover:border-slate-300 transition-all"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="font-bold text-sm text-brand-navy truncate">{zone.name}</h4>
-                  <span className="px-2 py-0.5 rounded-md bg-brand-primary/10 text-brand-primary font-bold text-xs shrink-0">
+                  <h4 className="font-bold text-sm text-slate-900 truncate">{zone.name}</h4>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/60 text-[#16A34A] font-bold text-xs shrink-0">
                     Rs {zone.fee}
                   </span>
                 </div>
 
-                <p className="text-[11px] text-brand-muted mt-1">
-                  Min. Order: <strong className="text-brand-navy font-semibold">Rs {zone.min_order}</strong>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Min. Order: <strong className="text-slate-900 font-semibold">Rs {zone.min_order}</strong>
                 </p>
 
                 {zone.keywords && zone.keywords.length > 0 && (
@@ -511,13 +522,13 @@ export function KnowledgePage() {
                     {zone.keywords.slice(0, 4).map((kw, i) => (
                       <span
                         key={i}
-                        className="text-[10px] px-1.5 py-0.5 rounded bg-brand-bg border border-brand-border text-brand-slate"
+                        className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 font-medium"
                       >
                         {kw}
                       </span>
                     ))}
                     {zone.keywords.length > 4 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-brand-bg text-brand-muted">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 font-medium">
                         +{zone.keywords.length - 4} more
                       </span>
                     )}
@@ -525,19 +536,19 @@ export function KnowledgePage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-brand-border/60">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   onClick={() => handleOpenEditZone(zone)}
-                  className="p-1 text-brand-muted hover:text-brand-primary transition-colors text-xs flex items-center gap-1 font-medium"
+                  className="text-slate-500 hover:text-[#16A34A] transition-colors text-xs flex items-center gap-1 font-medium"
                   title="Edit Zone"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit</span>
                 </button>
-                <span className="text-brand-border">|</span>
+                <span className="text-slate-300">|</span>
                 <button
                   onClick={() => handleDeleteZone(zone.id)}
-                  className="p-1 text-brand-muted hover:text-status-danger transition-colors text-xs flex items-center gap-1 font-medium"
+                  className="text-slate-500 hover:text-red-600 transition-colors text-xs flex items-center gap-1 font-medium"
                   title="Delete Zone"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -549,20 +560,21 @@ export function KnowledgePage() {
         </div>
       </Card>
 
-
       {/* 4. Website Sync */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-          <div className="flex items-center gap-2">
-            <Globe className="w-5 h-5 text-brand-primary" />
-            <CardTitle>Website Knowledge</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+              <Globe className="w-4.5 h-4.5 stroke-[2]" />
+            </div>
+            <CardTitle className="text-base font-bold text-slate-900">Website Knowledge</CardTitle>
           </div>
           {websiteSource && renderStatusBadge(websiteSource.status)}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           <div className="sm:col-span-8">
-            <label className="text-xs font-semibold text-brand-slate uppercase block mb-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
               Website URL
             </label>
             <Input
@@ -575,7 +587,7 @@ export function KnowledgePage() {
             <Button
               onClick={handleSyncWebsite}
               disabled={isSyncingWebsite || websiteSource?.status === 'processing'}
-              className="font-bold text-xs gap-1.5 w-full sm:w-auto"
+              className="font-semibold text-xs gap-1.5 w-full sm:w-auto bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
               <span>{isSyncingWebsite || websiteSource?.status === 'processing' ? 'Syncing...' : (websiteSource ? 'Resync Website' : 'Sync Website')}</span>
@@ -583,15 +595,15 @@ export function KnowledgePage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between p-3 rounded-xl bg-brand-bg border border-brand-border text-xs">
-          <span className="text-brand-muted">
-            Status: <strong className="font-semibold text-brand-navy capitalize">{websiteSource?.status || 'Not connected'}</strong>
+        <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+          <span className="text-slate-500">
+            Status: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.status || 'Not connected'}</strong>
             {websiteSource?.chunks_count !== undefined && (
-              <span className="ml-2 text-brand-muted">({websiteSource.chunks_count} chunks indexed)</span>
+              <span className="ml-2 text-slate-400">({websiteSource.chunks_count} chunks indexed)</span>
             )}
           </span>
-          <span className="text-brand-muted">
-            Last synced: <strong className="text-brand-navy font-semibold">
+          <span className="text-slate-500">
+            Last synced: <strong className="text-slate-900 font-semibold">
               {websiteSource?.config?.last_synced_at
                 ? new Date(websiteSource.config.last_synced_at).toLocaleString()
                 : (websiteSource?.updated_at ? new Date(websiteSource.updated_at).toLocaleString() : 'Never')}
@@ -601,46 +613,48 @@ export function KnowledgePage() {
       </Card>
 
       {/* 5. Document / PDF Knowledge */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-          <div className="flex items-center gap-2">
-            <FileText className="w-5 h-5 text-brand-primary" />
-            <CardTitle>Document & PDF Knowledge ({documentSources.length})</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+              <FileText className="w-4.5 h-4.5 stroke-[2]" />
+            </div>
+            <CardTitle className="text-base font-bold text-slate-900">Document & PDF Knowledge ({documentSources.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={() => setDocModalOpen(true)} className="gap-1.5 font-bold text-xs">
+          <Button size="sm" onClick={() => setDocModalOpen(true)} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Upload className="w-3.5 h-3.5" />
             <span>Upload Document</span>
           </Button>
         </div>
 
-        <p className="text-xs text-brand-muted">
+        <p className="text-sm text-slate-500">
           Upload PDF policies, manuals, or custom textual information. Content is chunked and vectorized for Gemini Search_Knowledge retrieval.
         </p>
 
         {documentSources.length === 0 ? (
-          <div className="p-6 text-center border border-dashed border-brand-border rounded-xl text-xs text-brand-muted">
+          <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">
             No documents uploaded yet. Click &quot;Upload Document&quot; to add PDFs or text knowledge.
           </div>
         ) : (
-          <div className="border border-brand-border rounded-xl divide-y divide-brand-border bg-white shadow-subtle overflow-hidden">
+          <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
             {documentSources.map((doc) => (
-              <div key={doc.id} className="p-4 hover:bg-brand-bg/40 transition-colors flex items-start justify-between gap-4">
+              <div key={doc.id} className="p-4 hover:bg-slate-50/60 transition-colors flex items-start justify-between gap-4">
                 <div className="space-y-1 max-w-2xl">
                   <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-brand-primary shrink-0" />
-                    <h4 className="font-bold text-sm text-brand-navy">
+                    <FileText className="w-4 h-4 text-[#16A34A] shrink-0" />
+                    <h4 className="font-bold text-sm text-slate-900">
                       {doc.name}
                     </h4>
                     {doc.config?.file_name && (
-                      <span className="text-[10px] text-brand-muted bg-brand-bg px-1.5 py-0.5 rounded border">
+                      <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
                         {doc.config.file_name}
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-brand-slate line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
                     {doc.config?.content ? doc.config.content.substring(0, 140) + '...' : 'Document content'}
                   </p>
-                  <div className="flex items-center gap-3 text-[11px] text-brand-muted pt-1">
+                  <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1">
                     <span>{doc.chunks_count ?? 0} chunks indexed</span>
                     <span>•</span>
                     <span>Uploaded {doc.created_at ? new Date(doc.created_at).toLocaleDateString() : 'Recently'}</span>
@@ -651,14 +665,14 @@ export function KnowledgePage() {
                   {renderStatusBadge(doc.status)}
                   <button
                     onClick={() => resyncSource(doc.id)}
-                    className="p-1.5 text-brand-muted hover:text-brand-primary transition-colors"
+                    className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
                     title="Resync Document"
                   >
                     <RefreshCw className="w-4 h-4" />
                   </button>
                   <button
                     onClick={() => deleteSource(doc.id)}
-                    className="p-1.5 text-brand-muted hover:text-status-danger transition-colors"
+                    className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
                     title="Delete Document"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -671,55 +685,57 @@ export function KnowledgePage() {
       </Card>
 
       {/* 5. FAQs */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-brand-border">
-          <div className="flex items-center gap-2">
-            <HelpCircle className="w-5 h-5 text-brand-primary" />
-            <CardTitle>FAQs ({faqs.length})</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+              <HelpCircle className="w-4.5 h-4.5 stroke-[2]" />
+            </div>
+            <CardTitle className="text-base font-bold text-slate-900">FAQs ({faqs.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-bold text-xs">
+          <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-3.5 h-3.5" />
             <span>Add FAQ</span>
           </Button>
         </div>
 
-        <div className="border border-brand-border rounded-xl divide-y divide-brand-border bg-white shadow-subtle overflow-hidden">
+        <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
           {faqs.map((faq) => (
-            <div key={faq.id} className="p-4 hover:bg-brand-bg/40 transition-colors flex items-start justify-between gap-4">
+            <div key={faq.id} className="p-4 hover:bg-slate-50/60 transition-colors flex items-start justify-between gap-4">
               <div className="space-y-1 max-w-3xl">
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-brand-bg border text-brand-slate">
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700">
                     {faq.category}
                   </span>
-                  <h4 className="font-bold text-sm text-brand-navy">
+                  <h4 className="font-bold text-sm text-slate-900">
                     {faq.question}
                   </h4>
                 </div>
-                <p className="text-xs text-brand-slate whitespace-pre-line leading-relaxed pl-1">
+                <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed pl-1">
                   {faq.answer}
                 </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
                 <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
                     faq.isActive
-                      ? 'text-status-success-text bg-status-success-bg'
-                      : 'text-brand-muted bg-brand-bg border border-brand-border'
+                      ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/60'
+                      : 'text-slate-500 bg-slate-100 border border-slate-200'
                   }`}
                 >
                   {faq.isActive ? 'Active' : 'Inactive'}
                 </span>
                 <button
                   onClick={() => handleOpenEditFAQ(faq)}
-                  className="p-1.5 text-brand-muted hover:text-brand-primary transition-colors"
+                  className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
                   title="Edit FAQ"
                 >
                   <Edit2 className="w-4 h-4" />
                 </button>
                 <button
                   onClick={() => deleteFAQ(faq.id)}
-                  className="p-1.5 text-brand-muted hover:text-status-danger transition-colors"
+                  className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
                   title="Delete FAQ"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -731,18 +747,18 @@ export function KnowledgePage() {
       </Card>
 
       {/* 6. Additional Instructions */}
-      <Card className="p-5 space-y-3">
-        <div className="flex items-center justify-between pb-2 border-b border-brand-border">
-          <CardTitle>Custom AI System Instructions</CardTitle>
+      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+          <CardTitle className="text-base font-bold text-slate-900">Custom AI System Instructions</CardTitle>
           {savedInstructions && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-status-success-text">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A]">
               <Check className="w-3.5 h-3.5" />
               Saved to Database
             </span>
           )}
         </div>
 
-        <p className="text-xs text-brand-muted">
+        <p className="text-sm text-slate-500">
           Short, specific rules for OrderPilot AI personality and behavior. Changes are saved to the backend database and enforced in real time.
         </p>
 
@@ -751,11 +767,11 @@ export function KnowledgePage() {
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
           placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
-          className="w-full text-xs p-3 rounded-xl border border-brand-border outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary font-mono text-brand-slate leading-relaxed"
+          className="w-full text-sm p-3.5 rounded-xl border border-slate-200 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] font-mono text-slate-900 leading-relaxed shadow-xs"
         />
 
         <div className="flex justify-end pt-1">
-          <Button onClick={handleSaveInstructions} size="sm" className="font-bold text-xs">
+          <Button onClick={handleSaveInstructions} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             Save Instructions
           </Button>
         </div>
@@ -809,42 +825,23 @@ export function KnowledgePage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase text-brand-slate">
-                    Opening Time
-                  </label>
-                  {editOpeningTime && (
-                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
-                      {format12HourTime(editOpeningTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={editOpeningTime}
-                  onChange={(e) => setEditOpeningTime(e.target.value)}
-                />
+            {/* Read-Only Operating Hours notice */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs text-slate-600">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span>Operating hours are managed from <strong>Settings → Business Profile</strong>.</span>
               </div>
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase text-brand-slate">
-                    Closing Time
-                  </label>
-                  {editClosingTime && (
-                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
-                      {format12HourTime(editClosingTime)}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  type="time"
-                  value={editClosingTime}
-                  onChange={(e) => setEditClosingTime(e.target.value)}
-                />
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setBizModalOpen(false);
+                  navigate('/settings?tab=profile');
+                }}
+                className="text-[#16A34A] font-semibold hover:underline flex items-center gap-1 text-xs shrink-0 ml-2"
+              >
+                <span>Edit</span>
+                <Edit2 className="w-3 h-3" />
+              </button>
             </div>
 
             <div className="space-y-1">
