@@ -733,7 +733,6 @@
   4. Created `VoiceNoteOrderTest.php` testing webhook ingestion and multimodal audio payload formatting. Verified 100% backend test suite passing (91/91 tests, 397 assertions) and 100% frontend test suite passing (78/78 tests).
 - **Anti-Pattern / Rule Learned**: When receiving multimodal WhatsApp media (voice notes/images), convert audio buffers into clean MIME inlineData parts for Gemini AI so the bot can directly hear customer voice notes without third-party transcription bottlenecks.
 
-<<<<<<< HEAD
 ### [2026-09-14] Entry ID: ERR-024 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**:
   ```
@@ -841,7 +840,6 @@
   4. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
 - **Anti-Pattern / Rule Learned**: `gemini-3.1-flash-lite` is active on `v1beta` endpoints and provides low latency for conversational AI turns.
 
-<<<<<<< HEAD
 ### [2026-09-17] Entry ID: FEAT-025 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**: `/admin/settings` was using local mock state (`DEFAULT_PLATFORM_SETTINGS`) and did not store changes to database.
 - **Root Cause**: Platform settings lacked database persistence and GET/POST API endpoints in `SuperAdminController.php`.
@@ -1251,4 +1249,3 @@
      - Added `hours` to `Workspace` type and `workspace.api.ts` mapping.
   5. Created and verified backend test suite `BusinessOperatingHoursCanonicalTest.php` (5 tests, 25 assertions) and frontend test suite `knowledgeBusinessHours.test.ts` (3 tests).
 - **Anti-Pattern / Rule Learned**: Maintain one single canonical source of truth for temporal business state (`business_hours`), evaluate via a shared service, enforce single-surface editing in UI, and instruct LLMs that structured tool data outranks unstructured RAG retrieval.
->>>>>>> local/orderpilot-integration-work
