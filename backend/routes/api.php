@@ -63,6 +63,7 @@ Route::prefix('v1')->group(function () {
             // Workspace
             Route::get('workspace', [WorkspaceController::class, 'show']);
             Route::patch('workspace', [WorkspaceController::class, 'update']);
+            Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo']);
 
             // WhatsApp Gateway Connection
             Route::prefix('whatsapp')->group(function () {

@@ -5,6 +5,7 @@ export function useAnalytics() {
   const analyticsQuery = useQuery({
     queryKey: ['analytics-overview'],
     queryFn: analyticsApi.getOverview,
+    refetchInterval: 3000,
   });
 
   return {

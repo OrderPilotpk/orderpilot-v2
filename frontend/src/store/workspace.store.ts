@@ -37,6 +37,7 @@ const defaultWorkspace: Workspace = {
   prepTimeMinutes: 20,
   deliveryFee: 150,
   minOrder: 500,
+  logoUrl: null,
 };
 
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({

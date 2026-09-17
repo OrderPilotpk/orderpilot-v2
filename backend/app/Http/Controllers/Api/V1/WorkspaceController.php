@@ -66,6 +66,7 @@ class WorkspaceController extends Controller
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
+            'logo_url' => 'sometimes|nullable|string',
             'hours' => 'sometimes|array',
             'hours.*.day_of_week' => 'required_with:hours|integer|min:0|max:6',
             'hours.*.open_time' => 'required_with:hours|string',
@@ -78,5 +79,38 @@ class WorkspaceController extends Controller
         $updatedWorkspace = $this->workspaceService->getCurrentWorkspace($request->user());
 
         return ApiResponse::success($updatedWorkspace);
+    }
+
+    public function uploadLogo(Request $request): JsonResponse
+    {
+        $request->validate([
+            'logo' => [
+                'required',
+                'file',
+                'image',
+                'mimes:png,jpg,jpeg,webp,svg',
+                'max:2048', // 2 MB
+            ],
+        ], [
+            'logo.required' => 'Please select a logo to upload.',
+            'logo.image' => 'The file must be an image.',
+            'logo.mimes' => 'Supported formats are PNG, JPG, JPEG, WEBP, and SVG.',
+            'logo.max' => 'Logo size must not exceed 2 MB.',
+        ]);
+
+        $file = $request->file('logo');
+        $extension = strtolower($file->getClientOriginalExtension());
+        $filename = 'logo_' . \Illuminate\Support\Str::uuid() . '.' . $extension;
+        $filePath = $file->storeAs('business-logos', $filename, 'public');
+        $logoUrl = asset('storage/' . $filePath);
+
+        $business = CurrentBusinessResolver::get();
+        $this->workspaceService->updateWorkspace($business, ['logo_url' => $logoUrl]);
+        $updatedWorkspace = $this->workspaceService->getCurrentWorkspace($request->user());
+
+        return ApiResponse::success([
+            'logo_url' => $logoUrl,
+            'workspace' => $updatedWorkspace,
+        ]);
     }
 }

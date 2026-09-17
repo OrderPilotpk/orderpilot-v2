@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
@@ -20,13 +21,39 @@ class AnalyticsController extends Controller
     public function overview(): JsonResponse
     {
         $businessId = CurrentBusinessResolver::id();
+        $business = Business::find($businessId);
+        $timezone = $business?->timezone ?: 'Asia/Karachi';
 
-        $todayStart = Carbon::today();
-        $todayEnd = Carbon::tomorrow();
-        $yesterdayStart = Carbon::yesterday();
-        $yesterdayEnd = Carbon::today();
+        // 1. Timezone-aware date boundaries (converted to UTC for database querying)
+        $nowTz = Carbon::now($timezone);
+        $todayStart = $nowTz->copy()->startOfDay()->setTimezone('UTC');
+        $todayEnd = $nowTz->copy()->endOfDay()->setTimezone('UTC');
 
-        // 1. Revenue Calculations
+        $yesterdayStart = $nowTz->copy()->subDay()->startOfDay()->setTimezone('UTC');
+        $yesterdayEnd = $nowTz->copy()->subDay()->endOfDay()->setTimezone('UTC');
+
+        // Helper for percentage change comparison vs yesterday
+        $calcChangePct = function (float $today, float $yesterday): float {
+            if ($yesterday <= 0.0) {
+                return $today > 0 ? 100.0 : 0.0;
+            }
+            return round((($today - $yesterday) / $yesterday) * 100, 1);
+        };
+
+        // 2. Orders Calculations (non-cancelled)
+        $ordersToday = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$todayStart, $todayEnd])
+            ->where('status', '!=', 'cancelled')
+            ->count();
+
+        $ordersYesterday = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$yesterdayStart, $yesterdayEnd])
+            ->where('status', '!=', 'cancelled')
+            ->count();
+
+        $ordersChangePct = $calcChangePct($ordersToday, $ordersYesterday);
+
+        // 3. Revenue Calculations (non-cancelled)
         $revenueToday = (float) RestaurantOrder::where('business_id', $businessId)
             ->whereBetween('created_at', [$todayStart, $todayEnd])
             ->where('status', '!=', 'cancelled')
@@ -37,27 +64,46 @@ class AnalyticsController extends Controller
             ->where('status', '!=', 'cancelled')
             ->sum('total');
 
-        if ($revenueYesterday > 0) {
-            $revenueChangePct = round((($revenueToday - $revenueYesterday) / $revenueYesterday) * 100, 1);
-        } else {
-            $revenueChangePct = $revenueToday > 0 ? 100.0 : 0.0;
-        }
+        $revenueChangePct = $calcChangePct($revenueToday, $revenueYesterday);
 
-        // 2. Order Counts
-        $ordersToday = RestaurantOrder::where('business_id', $businessId)
+        // 4. Customers Calculations (unique customers from orders & conversations)
+        $todayOrderCust = RestaurantOrder::where('business_id', $businessId)
             ->whereBetween('created_at', [$todayStart, $todayEnd])
+            ->where('status', '!=', 'cancelled')
+            ->pluck('customer_id')
+            ->filter();
+        $todayConvCust = Conversation::where('business_id', $businessId)
+            ->whereBetween('updated_at', [$todayStart, $todayEnd])
+            ->pluck('customer_id')
+            ->filter();
+        $customersToday = $todayOrderCust->concat($todayConvCust)->unique()->count();
+
+        $yesterdayOrderCust = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$yesterdayStart, $yesterdayEnd])
+            ->where('status', '!=', 'cancelled')
+            ->pluck('customer_id')
+            ->filter();
+        $yesterdayConvCust = Conversation::where('business_id', $businessId)
+            ->whereBetween('updated_at', [$yesterdayStart, $yesterdayEnd])
+            ->pluck('customer_id')
+            ->filter();
+        $customersYesterday = $yesterdayOrderCust->concat($yesterdayConvCust)->unique()->count();
+
+        $customersChangePct = $calcChangePct($customersToday, $customersYesterday);
+
+        // 5. Pending & Active Orders Count
+        $pendingOrdersCount = RestaurantOrder::where('business_id', $businessId)
+            ->whereIn('status', ['pending', 'new', 'preparing', 'confirmed'])
             ->count();
 
-        $activeOrders = RestaurantOrder::where('business_id', $businessId)
-            ->whereIn('status', ['new', 'pending', 'confirmed', 'processing', 'preparing', 'ready'])
-            ->count();
+        $activeOrders = $pendingOrdersCount;
 
         $deliveredToday = RestaurantOrder::where('business_id', $businessId)
             ->whereBetween('created_at', [$todayStart, $todayEnd])
             ->whereIn('status', ['delivered', 'completed'])
             ->count();
 
-        // 3. Average Fulfillment Minutes
+        // 6. Average Fulfillment Minutes
         $completedOrdersToday = RestaurantOrder::where('business_id', $businessId)
             ->whereBetween('created_at', [$todayStart, $todayEnd])
             ->whereIn('status', ['delivered', 'completed'])
@@ -73,7 +119,7 @@ class AnalyticsController extends Controller
             $avgFulfillmentMinutes = 15;
         }
 
-        // 4. Conversation AI / Human Takeover Autonomy
+        // 7. Conversation AI / Human Takeover Autonomy
         $totalConversations = Conversation::where('business_id', $businessId)->count();
         $aiConversations = Conversation::where('business_id', $businessId)
             ->where('handling_mode', 'ai')
@@ -87,7 +133,7 @@ class AnalyticsController extends Controller
             $humanTakeoverPercentage = 0;
         }
 
-        // 5. Channel Split
+        // 8. Channel Split
         $whatsappOrders = RestaurantOrder::where('business_id', $businessId)
             ->whereIn('source', ['whatsapp_ai', 'whatsapp'])
             ->count();
@@ -110,7 +156,7 @@ class AnalyticsController extends Controller
             ['channel' => 'Manual Entry', 'percentage' => $manualPct, 'color' => '#2563EB'],
         ];
 
-        // 6. Orders Over Time (6 Time Windows Covering Today)
+        // 9. Orders Over Time (6 Time Windows Covering Today)
         $ordersOverTime = [];
         $timeSlots = [
             '1:00 AM' => [0, 3],
@@ -122,8 +168,8 @@ class AnalyticsController extends Controller
         ];
 
         foreach ($timeSlots as $label => [$startHour, $endHour]) {
-            $slotStart = Carbon::today()->addHours($startHour);
-            $slotEnd = Carbon::today()->addHours($endHour)->endOfHour();
+            $slotStart = $nowTz->copy()->startOfDay()->addHours($startHour)->setTimezone('UTC');
+            $slotEnd = $nowTz->copy()->startOfDay()->addHours($endHour)->endOfHour()->setTimezone('UTC');
 
             $slotOrders = RestaurantOrder::where('business_id', $businessId)
                 ->whereBetween('created_at', [$slotStart, $slotEnd])
@@ -137,7 +183,7 @@ class AnalyticsController extends Controller
             ];
         }
 
-        // 7. Top Items Today (or overall for business)
+        // 10. Top Items Today (or overall for business)
         $topItemsQuery = RestaurantOrderItem::query()
             ->join('restaurant_orders', 'restaurant_orders.id', '=', 'restaurant_order_items.restaurant_order_id')
             ->where('restaurant_orders.business_id', $businessId)
@@ -155,7 +201,6 @@ class AnalyticsController extends Controller
                 'revenue' => (float) $item->revenue,
             ])->values()->all();
         } else {
-            // Fallback to active menu items in database if no order items exist
             $menuItems = MenuItem::where('business_id', $businessId)
                 ->where('is_available', true)
                 ->limit(5)
@@ -169,10 +214,52 @@ class AnalyticsController extends Controller
         }
 
         return ApiResponse::success([
+            // Primary structured objects requested:
+            'orders_today' => [
+                'count' => $ordersToday,
+                'change_pct' => $ordersChangePct,
+                'is_positive' => $ordersChangePct >= 0,
+            ],
+            'revenue_today' => [
+                'amount' => $revenueToday,
+                'change_pct' => $revenueChangePct,
+                'is_positive' => $revenueChangePct >= 0,
+            ],
+            'customers_today' => [
+                'count' => $customersToday,
+                'change_pct' => $customersChangePct,
+                'is_positive' => $customersChangePct >= 0,
+            ],
+            'pending_orders_count' => $pendingOrdersCount,
+
+            // CamelCase equivalents for JS frontend:
+            'ordersTodayData' => [
+                'count' => $ordersToday,
+                'changePct' => $ordersChangePct,
+                'isPositive' => $ordersChangePct >= 0,
+            ],
+            'revenueTodayData' => [
+                'amount' => $revenueToday,
+                'changePct' => $revenueChangePct,
+                'isPositive' => $revenueChangePct >= 0,
+            ],
+            'customersTodayData' => [
+                'count' => $customersToday,
+                'changePct' => $customersChangePct,
+                'isPositive' => $customersChangePct >= 0,
+            ],
+            'pendingOrdersCount' => $pendingOrdersCount,
+
+            // Direct scalars:
             'revenueToday' => $revenueToday,
             'revenueYesterday' => $revenueYesterday,
             'revenueChangePct' => $revenueChangePct,
             'ordersToday' => $ordersToday,
+            'ordersYesterday' => $ordersYesterday,
+            'ordersChangePct' => $ordersChangePct,
+            'customersToday' => $customersToday,
+            'customersYesterday' => $customersYesterday,
+            'customersChangePct' => $customersChangePct,
             'activeOrders' => $activeOrders,
             'deliveredToday' => $deliveredToday,
             'totalConversations' => $totalConversations,
