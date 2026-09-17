@@ -287,7 +287,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
     // 2. Trigger toast with live 10-second countdown & Undo action
     toast.custom(
-      (t) => (
+      (t: string | number) => (
         <DeleteToastCard
           addonName={addon.name}
           durationSeconds={10}
