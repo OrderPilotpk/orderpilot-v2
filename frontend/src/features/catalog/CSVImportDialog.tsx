@@ -1,4 +1,4 @@
-import { useState, useRef, ChangeEvent } from 'react';
+import { useState, useRef, ChangeEvent, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import { useCatalog } from '../../hooks/useCatalog';
 import {
@@ -9,7 +9,7 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { formatPKR } from '../../lib/utils';
-import { Download, UploadCloud, CheckCircle2, FileText, ArrowRight, ArrowLeft, AlertCircle } from 'lucide-react';
+import { Download, UploadCloud, CheckCircle2, FileText, ArrowRight, ArrowLeft, AlertCircle, Layers } from 'lucide-react';
 
 interface CSVImportDialogProps {
   isOpen: boolean;
@@ -29,6 +29,116 @@ interface ParsedCSVRow {
   prepTimeMinutes: number;
 }
 
+export interface GroupedMenuItem {
+  name: string;
+  category: string;
+  price: number;
+  description: string;
+  aliases: string[];
+  ingredients: string[];
+  spiceLevel: string;
+  dietaryType: string;
+  servingSize: string;
+  prepTimeMinutes: number;
+  variants: Array<{ name: string; price_override: number; sort_order: number }>;
+}
+
+export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[] {
+  const sizeSuffixRegex = /\s*[-–—:]\s*(small|medium|large|jumbo|half|full|regular|single|double|family|1\s*person|2\s*persons|\d+\s*pcs|\d+\s*inch)\s*$/i;
+
+  const groupedMap = new Map<string, {
+    baseName: string;
+    category: string;
+    description: string;
+    aliases: Set<string>;
+    ingredients: Set<string>;
+    spiceLevel: string;
+    dietaryType: string;
+    servingSizes: Set<string>;
+    prepTimeMinutes: number;
+    variants: Array<{ name: string; price: number }>;
+  }>();
+
+  for (const r of rows) {
+    let cleanName = r.name.trim();
+    let variantName = r.servingSize ? r.servingSize.trim() : '';
+
+    const match = cleanName.match(sizeSuffixRegex);
+    if (match) {
+      const extractedSize = match[1].trim();
+      cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
+      if (!variantName || variantName === '1 Person') {
+        variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
+      }
+    }
+
+    const categoryKey = (r.category || 'General').trim().toLowerCase();
+    const groupKey = `${categoryKey}:::${cleanName.toLowerCase()}`;
+
+    let group = groupedMap.get(groupKey);
+    if (!group) {
+      group = {
+        baseName: cleanName,
+        category: (r.category || 'General').trim(),
+        description: r.description ? r.description.trim() : '',
+        aliases: new Set(r.aliases ? r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [cleanName]),
+        ingredients: new Set(r.ingredients ? r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : []),
+        spiceLevel: r.spiceLevel || 'mild',
+        dietaryType: r.dietaryType || 'halal',
+        servingSizes: new Set(),
+        prepTimeMinutes: r.prepTimeMinutes || 15,
+        variants: [],
+      };
+      groupedMap.set(groupKey, group);
+    }
+
+    if (!group.description && r.description) group.description = r.description.trim();
+
+    if (variantName) {
+      group.servingSizes.add(variantName);
+      if (!group.variants.some((v) => v.name.toLowerCase() === variantName.toLowerCase())) {
+        group.variants.push({
+          name: variantName,
+          price: r.price,
+        });
+      }
+    } else {
+      if (!group.variants.some((v) => v.price === r.price)) {
+        group.variants.push({
+          name: 'Regular',
+          price: r.price,
+        });
+      }
+    }
+  }
+
+  return Array.from(groupedMap.values()).map((g) => {
+    const hasVariants = g.variants.length > 1;
+    const basePrice = g.variants.length > 0 ? Math.min(...g.variants.map((v) => v.price)) : 0;
+    const servingSizeStr = Array.from(g.servingSizes).join(', ') || '1 Person';
+
+    return {
+      name: g.baseName,
+      category: g.category,
+      price: basePrice,
+      description: g.description,
+      aliases: Array.from(g.aliases),
+      ingredients: Array.from(g.ingredients),
+      spiceLevel: g.spiceLevel,
+      dietaryType: g.dietaryType,
+      servingSize: servingSizeStr,
+      prepTimeMinutes: g.prepTimeMinutes,
+      variants: hasVariants
+        ? g.variants.map((v, idx) => ({
+            name: v.name,
+            price_override: v.price,
+            sort_order: idx,
+          }))
+        : [],
+    };
+  });
+}
+
 export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   const { bulkImport } = useCatalog();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -38,6 +148,8 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   const [parsedRows, setParsedRows] = useState<ParsedCSVRow[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+
+  const groupedItems = useMemo(() => groupCSVRowsToMenuItems(parsedRows), [parsedRows]);
 
   // Generate downloadable sample CSV template
   const handleDownloadTemplate = () => {
@@ -211,25 +323,38 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
   };
 
   const handleStartImport = async () => {
-    if (parsedRows.length === 0) return;
+    if (groupedItems.length === 0) return;
     setIsImporting(true);
     try {
       await bulkImport(
-        parsedRows.map((r) => ({
+        groupedItems.map((r) => ({
           name: r.name,
           categoryId: '', // catalogApi will resolve/create category by categoryName
           categoryName: r.category || 'General',
           price: r.price,
           description: r.description,
           isAvailable: true,
+          variants: r.variants.map((v, i) => ({
+            id: `v_${i + 1}`,
+            name: v.name,
+            price: v.price_override,
+            price_override: v.price_override,
+            sort_order: i,
+          })),
           aiDetails: {
-            aliases: r.aliases ? r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [r.name],
-            ingredients: r.ingredients ? r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : ['Fresh Ingredients'],
+            aliases: r.aliases.length > 0 ? r.aliases : [r.name],
+            ingredients: r.ingredients.length > 0 ? r.ingredients : ['Fresh Ingredients'],
             spiceLevel: (['none', 'mild', 'medium', 'hot'].includes(r.spiceLevel) ? r.spiceLevel : 'mild') as any,
             dietaryType: (['halal', 'vegetarian', 'non_vegetarian', 'vegan', 'other'].includes(r.dietaryType) ? r.dietaryType : 'halal') as any,
             servingSize: r.servingSize || '1 Person',
             prepTimeMinutes: r.prepTimeMinutes || 15,
-            variants: [],
+            variants: r.variants.map((v, i) => ({
+              id: `v_${i + 1}`,
+              name: v.name,
+              price: v.price_override,
+              price_override: v.price_override,
+              sort_order: i,
+            })),
             addOns: [],
           },
         }))
@@ -252,7 +377,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Import Menu via CSV / Excel</DialogTitle>
           <p className="text-xs text-brand-muted">
@@ -347,7 +472,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-brand-primary" />
                   <span className="font-semibold text-brand-navy">{fileName}</span>
-                  <span className="text-brand-muted">({parsedRows.length} items ready)</span>
+                  <span className="text-brand-muted">({parsedRows.length} rows → {groupedItems.length} menu items ready)</span>
                 </div>
                 <span className="text-status-success-text font-bold">Valid Format</span>
               </div>
@@ -375,26 +500,37 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           <div className="space-y-4 py-2">
             <div className="flex items-center justify-between">
               <p className="text-xs text-brand-muted">
-                Validation passed: {parsedRows.length} items parsed successfully.
+                Validation passed: {parsedRows.length} rows grouped into {groupedItems.length} menu items with variations.
               </p>
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
-                All Rows Valid
+                All Rows Valid & Grouped
               </span>
             </div>
 
-            <div className="border border-brand-border rounded-xl overflow-hidden text-xs bg-white max-h-60 overflow-y-auto">
-              <div className="grid grid-cols-3 bg-brand-bg p-2.5 font-bold text-brand-navy border-b border-brand-border sticky top-0">
+            <div className="border border-brand-border rounded-xl overflow-hidden text-xs bg-white max-h-64 overflow-y-auto">
+              <div className="grid grid-cols-4 bg-brand-bg p-2.5 font-bold text-brand-navy border-b border-brand-border sticky top-0">
                 <span>Item Name</span>
                 <span>Category</span>
-                <span className="text-right">Price (PKR)</span>
+                <span>Variations & Sizes</span>
+                <span className="text-right">Starting Price (PKR)</span>
               </div>
-              {parsedRows.map((r, i) => (
+              {groupedItems.map((r, i) => (
                 <div
                   key={i}
-                  className="grid grid-cols-3 p-2.5 border-b border-brand-border/40 last:border-0 items-center"
+                  className="grid grid-cols-4 p-2.5 border-b border-brand-border/40 last:border-0 items-center"
                 >
                   <span className="font-semibold text-brand-navy truncate">{r.name}</span>
                   <span className="text-brand-muted truncate">{r.category}</span>
+                  <div className="truncate text-[11px]">
+                    {r.variants.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
+                        <Layers className="w-3 h-3 shrink-0" />
+                        {r.variants.length} Sizes ({r.variants.map((v) => v.name).join(', ')})
+                      </span>
+                    ) : (
+                      <span className="text-brand-muted">{r.servingSize}</span>
+                    )}
+                  </div>
                   <span className="text-right font-bold text-brand-primary">
                     {formatPKR(r.price)}
                   </span>
@@ -408,10 +544,10 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               </Button>
               <Button
                 onClick={handleStartImport}
-                disabled={isImporting || parsedRows.length === 0}
+                disabled={isImporting || groupedItems.length === 0}
                 className="font-bold gap-2"
               >
-                <span>{isImporting ? 'Importing...' : 'Confirm & Complete Import'}</span>
+                <span>{isImporting ? 'Importing Menu...' : `Import ${groupedItems.length} Menu Items`}</span>
               </Button>
             </div>
           </div>
@@ -428,7 +564,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                 Import Complete!
               </h3>
               <p className="text-xs text-brand-muted max-w-sm mx-auto mt-1">
-                {parsedRows.length} new menu items have been added to your catalog and indexed for WhatsApp AI ordering.
+                {groupedItems.length} menu items with size variations ({parsedRows.length} spreadsheet rows) have been added to your catalog and indexed for WhatsApp AI ordering.
               </p>
             </div>
             <Button onClick={handleClose} className="w-full max-w-xs mx-auto">

@@ -160,7 +160,7 @@ export interface MenuItemAIDetails {
   dietaryType: 'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other';
   servingSize: string;
   prepTimeMinutes: number;
-  variants: { id: string; name: string; price: number }[];
+  variants: { id?: string; name: string; price: number; price_override?: number }[];
   addOns: MenuItemAddOn[];
 }
 
