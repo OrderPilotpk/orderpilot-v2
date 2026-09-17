@@ -274,8 +274,14 @@ class MenuService
             ?? \App\Models\Business::first()?->id;
 
         $cleanName = trim($name);
+        $lowerName = strtolower($cleanName);
+
         return \App\Models\MenuItemAddOn::where('business_id', $businessId)
-            ->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])
+            ->where(function ($query) use ($lowerName) {
+                $query->whereRaw('LOWER(name) = ?', [$lowerName])
+                    ->orWhereRaw('LOWER(name) LIKE ?', [$lowerName . ' - %'])
+                    ->orWhereRaw('LOWER(name) LIKE ?', [$lowerName . ' %']);
+            })
             ->delete();
     }
 }

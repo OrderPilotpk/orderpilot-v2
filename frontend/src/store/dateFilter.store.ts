@@ -2,16 +2,31 @@ import { create } from 'zustand';
 import { format, startOfDay, endOfDay, subDays, startOfMonth } from 'date-fns';
 
 export type DateFilterPreset = 'all' | 'today' | 'yesterday' | '7days' | '30days' | 'thisMonth' | 'custom';
+export type DateFilterScope = 'orders' | 'analytics';
+
+export interface DateRangeFilter {
+  preset: DateFilterPreset;
+  startDate: string | null; // ISO YYYY-MM-DD
+  endDate: string | null;
+}
 
 interface DateFilterState {
+  activeScope: DateFilterScope;
+  ordersFilter: DateRangeFilter;
+  analyticsFilter: DateRangeFilter;
+
+  // Direct backwards-compatible properties mirroring activeScope
   preset: DateFilterPreset;
-  startDate: string | null; // ISO YYYY-MM-DD or full timestamp
+  startDate: string | null;
   endDate: string | null;
-  setPreset: (preset: DateFilterPreset) => void;
-  setCustomRange: (start: string, end: string) => void;
-  resetFilter: () => void;
-  isDateInFilter: (dateInput: string | Date) => boolean;
-  getDisplayLabel: () => string;
+
+  setActiveScope: (scope: DateFilterScope) => void;
+  getFilter: (scope?: DateFilterScope) => DateRangeFilter;
+  setPreset: (preset: DateFilterPreset, scope?: DateFilterScope) => void;
+  setCustomRange: (start: string, end: string, scope?: DateFilterScope) => void;
+  resetFilter: (scope?: DateFilterScope, resetTo?: DateFilterPreset) => void;
+  isDateInFilter: (dateInput: string | Date, scope?: DateFilterScope) => boolean;
+  getDisplayLabel: (scope?: DateFilterScope) => string;
 }
 
 const getPresetDates = (preset: DateFilterPreset): { startDate: string | null; endDate: string | null } => {
@@ -49,56 +64,141 @@ const getPresetDates = (preset: DateFilterPreset): { startDate: string | null; e
   }
 };
 
+const parseLocalDate = (dateStr: string): Date => {
+  return new Date(`${dateStr}T00:00:00`);
+};
+
 export const useDateFilterStore = create<DateFilterState>((set, get) => {
-  const initialPreset: DateFilterPreset = 'all';
+  // Default to 'today' as requested by the user
+  const initialPreset: DateFilterPreset = 'today';
   const initialRange = getPresetDates(initialPreset);
 
-  return {
+  const initialOrders: DateRangeFilter = {
     preset: initialPreset,
     startDate: initialRange.startDate,
     endDate: initialRange.endDate,
+  };
 
-    setPreset: (preset) => {
-      if (preset === 'custom') {
-        const todayStr = format(new Date(), 'yyyy-MM-dd');
-        set({ preset: 'custom', startDate: todayStr, endDate: todayStr });
-        return;
-      }
-      const range = getPresetDates(preset);
-      set({ preset, startDate: range.startDate, endDate: range.endDate });
+  const initialAnalytics: DateRangeFilter = {
+    preset: initialPreset,
+    startDate: initialRange.startDate,
+    endDate: initialRange.endDate,
+  };
+
+  return {
+    activeScope: 'orders',
+    ordersFilter: initialOrders,
+    analyticsFilter: initialAnalytics,
+
+    // Initial backwards-compatible values
+    preset: initialOrders.preset,
+    startDate: initialOrders.startDate,
+    endDate: initialOrders.endDate,
+
+    setActiveScope: (scope: DateFilterScope) => {
+      const current = scope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      set({
+        activeScope: scope,
+        preset: current.preset,
+        startDate: current.startDate,
+        endDate: current.endDate,
+      });
     },
 
-    setCustomRange: (start, end) => {
-      set({
+    getFilter: (scope?: DateFilterScope) => {
+      const targetScope = scope || get().activeScope;
+      return targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+    },
+
+    setPreset: (preset, scope) => {
+      const targetScope = scope || get().activeScope;
+      const todayStr = format(new Date(), 'yyyy-MM-dd');
+
+      const range = preset === 'custom'
+        ? { startDate: todayStr, endDate: todayStr }
+        : getPresetDates(preset);
+
+      const updatedFilter: DateRangeFilter = {
+        preset,
+        startDate: range.startDate,
+        endDate: range.endDate,
+      };
+
+      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
+        ? { analyticsFilter: updatedFilter }
+        : { ordersFilter: updatedFilter };
+
+      if (targetScope === get().activeScope) {
+        partialUpdate.preset = updatedFilter.preset;
+        partialUpdate.startDate = updatedFilter.startDate;
+        partialUpdate.endDate = updatedFilter.endDate;
+      }
+
+      set(partialUpdate as DateFilterState);
+    },
+
+    setCustomRange: (start, end, scope) => {
+      const targetScope = scope || get().activeScope;
+      const updatedFilter: DateRangeFilter = {
         preset: 'custom',
         startDate: start || null,
         endDate: end || null,
-      });
+      };
+
+      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
+        ? { analyticsFilter: updatedFilter }
+        : { ordersFilter: updatedFilter };
+
+      if (targetScope === get().activeScope) {
+        partialUpdate.preset = updatedFilter.preset;
+        partialUpdate.startDate = updatedFilter.startDate;
+        partialUpdate.endDate = updatedFilter.endDate;
+      }
+
+      set(partialUpdate as DateFilterState);
     },
 
-    resetFilter: () => {
-      set({
-        preset: 'all',
-        startDate: null,
-        endDate: null,
-      });
+    resetFilter: (scope, resetTo = 'today') => {
+      const targetScope = scope || get().activeScope;
+      const range = getPresetDates(resetTo);
+
+      const updatedFilter: DateRangeFilter = {
+        preset: resetTo,
+        startDate: range.startDate,
+        endDate: range.endDate,
+      };
+
+      const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'
+        ? { analyticsFilter: updatedFilter }
+        : { ordersFilter: updatedFilter };
+
+      if (targetScope === get().activeScope) {
+        partialUpdate.preset = updatedFilter.preset;
+        partialUpdate.startDate = updatedFilter.startDate;
+        partialUpdate.endDate = updatedFilter.endDate;
+      }
+
+      set(partialUpdate as DateFilterState);
     },
 
-    isDateInFilter: (dateInput) => {
-      const { startDate, endDate } = get();
-      if (!startDate && !endDate) return true;
+    isDateInFilter: (dateInput, scope) => {
+      const targetScope = scope || 'orders';
+      const filter = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+      const { startDate, endDate, preset } = filter;
+
+      if (preset === 'all' || (!startDate && !endDate)) return true;
 
       try {
         const targetDate = new Date(dateInput);
         if (isNaN(targetDate.getTime())) return true;
 
         if (startDate) {
-          const start = startOfDay(new Date(startDate));
+          const start = startOfDay(parseLocalDate(startDate));
           if (targetDate < start) return false;
         }
 
         if (endDate) {
-          const end = endOfDay(new Date(endDate));
+          const end = endOfDay(parseLocalDate(endDate));
           if (targetDate > end) return false;
         }
 
@@ -108,28 +208,50 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
       }
     },
 
-    getDisplayLabel: () => {
-      const { preset, startDate, endDate } = get();
+    getDisplayLabel: (scope) => {
+      const targetScope = scope || get().activeScope;
+      const { preset, startDate, endDate } = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+
       if (preset === 'all' || (!startDate && !endDate)) {
-        return format(new Date(), 'MMM d, yyyy'); // Default current date badge
+        return 'All Dates';
+      }
+
+      if (preset === 'today') {
+        return format(new Date(), 'MMM d, yyyy');
+      }
+
+      if (preset === 'yesterday' && startDate) {
+        return `Yesterday (${format(parseLocalDate(startDate), 'MMM d')})`;
+      }
+
+      if (preset === '7days') {
+        return 'Last 7 Days';
+      }
+
+      if (preset === '30days') {
+        return 'Last 30 Days';
+      }
+
+      if (preset === 'thisMonth') {
+        return 'This Month';
       }
 
       if (startDate && endDate && startDate === endDate) {
-        return format(new Date(startDate), 'MMM d, yyyy');
+        return format(parseLocalDate(startDate), 'MMM d, yyyy');
       }
 
       if (startDate && endDate) {
-        const startFormatted = format(new Date(startDate), 'MMM d');
-        const endFormatted = format(new Date(endDate), 'MMM d, yyyy');
+        const startFormatted = format(parseLocalDate(startDate), 'MMM d');
+        const endFormatted = format(parseLocalDate(endDate), 'MMM d, yyyy');
         return `${startFormatted} - ${endFormatted}`;
       }
 
       if (startDate) {
-        return `From ${format(new Date(startDate), 'MMM d, yyyy')}`;
+        return `From ${format(parseLocalDate(startDate), 'MMM d, yyyy')}`;
       }
 
       if (endDate) {
-        return `Until ${format(new Date(endDate), 'MMM d, yyyy')}`;
+        return `Until ${format(parseLocalDate(endDate), 'MMM d, yyyy')}`;
       }
 
       return format(new Date(), 'MMM d, yyyy');

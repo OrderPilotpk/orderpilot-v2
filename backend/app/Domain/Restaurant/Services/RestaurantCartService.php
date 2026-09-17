@@ -245,6 +245,23 @@ class RestaurantCartService
 
             $variants = $menuItem->variants ?? collect();
             if ($variants->count() > 1) {
+                // Check if deal item already has a fixed variant specified by the owner
+                if (!empty($dealItem->special_instructions)) {
+                    $fixedVariant = $variants->first(fn($v) =>
+                        mb_strtolower($v->name) === mb_strtolower($dealItem->special_instructions)
+                        || (string)$v->id === (string)$dealItem->special_instructions
+                    );
+                    if ($fixedVariant) {
+                        $resolvedSelections[] = [
+                            'menu_item_id' => (string) $menuItem->id,
+                            'item_name' => $menuItem->name,
+                            'selected_variant_id' => (string) $fixedVariant->id,
+                            'selected_variant_name' => $fixedVariant->name,
+                        ];
+                        continue;
+                    }
+                }
+
                 // Check if customer provided a selection for this item
                 $selectionMatched = null;
                 foreach ($selections as $key => $val) {

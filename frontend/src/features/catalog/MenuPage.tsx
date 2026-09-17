@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { useCatalog } from '../../hooks/useCatalog';
 import { MenuItemForm } from './MenuItemForm';
 import { CSVImportDialog } from './CSVImportDialog';
@@ -63,7 +64,6 @@ export function MenuPage() {
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   // Custom Confirmation Dialog State
   const [confirmModal, setConfirmModal] = useState<{
@@ -80,8 +80,11 @@ export function MenuPage() {
   });
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    if (type === 'success') {
+      toast.success(message);
+    } else {
+      toast.error(message);
+    }
   };
 
   const filteredItems = items.filter((item) => {
@@ -181,26 +184,6 @@ export function MenuPage() {
 
   return (
     <div className="space-y-6 relative">
-      {/* Toast Notification Popup */}
-      {toast && (
-        <div
-          className={cn(
-            'fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2.5 transition-all animate-in fade-in slide-in-from-bottom-5',
-            toast.type === 'success'
-              ? 'bg-slate-900 text-white border-slate-800'
-              : 'bg-rose-600 text-white border-rose-700'
-          )}
-        >
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toast.message}</span>
-          <button
-            onClick={() => setToast(null)}
-            className="ml-2 text-slate-400 hover:text-white"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Floating Bulk Action Bar */}
       {selectedItemIds.length > 0 && (

@@ -101,4 +101,31 @@ class AnalyticsTest extends TestCase
             ->assertJsonPath('data.topItems.0.name', 'Special Zinger Burger')
             ->assertJsonPath('data.topItems.0.count', 2);
     }
+
+    public function test_analytics_overview_filters_by_date_range(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Date Filter Restaurant',
+            'slug' => 'date-filter-restaurant',
+            'type' => 'restaurant',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        // Query yesterday should have 0 orders
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview?preset=yesterday');
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.revenueToday', 0)
+            ->assertJsonPath('data.ordersToday', 0);
+    }
 }

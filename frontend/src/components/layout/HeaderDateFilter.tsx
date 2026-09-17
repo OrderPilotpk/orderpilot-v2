@@ -1,25 +1,38 @@
 import { useState, useRef, useEffect } from 'react';
 import { Calendar, ChevronDown, Check, RotateCcw } from 'lucide-react';
-import { useDateFilterStore, DateFilterPreset } from '../../store/dateFilter.store';
+import { useLocation } from 'react-router-dom';
+import { useDateFilterStore, DateFilterPreset, DateFilterScope } from '../../store/dateFilter.store';
 import { cn } from '../../lib/utils';
 
 export function HeaderDateFilter() {
+  const location = useLocation();
+  const isAnalytics = location.pathname.startsWith('/analytics');
+  const scope: DateFilterScope = isAnalytics ? 'analytics' : 'orders';
+
   const {
-    preset,
-    startDate,
-    endDate,
+    getFilter,
     setPreset,
     setCustomRange,
     resetFilter,
     getDisplayLabel,
+    setActiveScope,
   } = useDateFilterStore();
+
+  useEffect(() => {
+    setActiveScope(scope);
+  }, [scope, setActiveScope]);
+
+  const activeFilter = getFilter(scope);
+  const preset = activeFilter.preset;
+  const startDate = activeFilter.startDate;
+  const endDate = activeFilter.endDate;
 
   const [isOpen, setIsOpen] = useState(false);
   const [customStart, setCustomStart] = useState(startDate || '');
   const [customEnd, setCustomEnd] = useState(endDate || '');
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  // Sync custom inputs when store dates change
+  // Sync custom inputs when active filter dates change
   useEffect(() => {
     setCustomStart(startDate || '');
     setCustomEnd(endDate || '');
@@ -41,7 +54,7 @@ export function HeaderDateFilter() {
   }, [isOpen]);
 
   const handleSelectPreset = (p: DateFilterPreset) => {
-    setPreset(p);
+    setPreset(p, scope);
     if (p !== 'custom') {
       setIsOpen(false);
     }
@@ -50,22 +63,22 @@ export function HeaderDateFilter() {
   const handleApplyCustom = (e: React.FormEvent) => {
     e.preventDefault();
     if (customStart && customEnd) {
-      setCustomRange(customStart, customEnd);
+      setCustomRange(customStart, customEnd, scope);
       setIsOpen(false);
     }
   };
 
   const presetsList: { id: DateFilterPreset; label: string }[] = [
-    { id: 'all', label: 'All Dates' },
     { id: 'today', label: 'Today' },
     { id: 'yesterday', label: 'Yesterday' },
     { id: '7days', label: 'Last 7 Days' },
     { id: '30days', label: 'Last 30 Days' },
     { id: 'thisMonth', label: 'This Month' },
+    { id: 'all', label: 'All Dates' },
     { id: 'custom', label: 'Custom Range...' },
   ];
 
-  const isFiltered = preset !== 'all';
+  const isCustomOrNonToday = preset !== 'today' && preset !== 'all';
 
   return (
     <div className="relative" ref={popoverRef}>
@@ -75,14 +88,14 @@ export function HeaderDateFilter() {
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
           'hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 shadow-xs',
-          isFiltered
+          isCustomOrNonToday
             ? 'bg-brand-primary-light/40 border-brand-primary/40 text-brand-primary hover:bg-brand-primary-light/60'
             : 'bg-brand-bg border-brand-border text-brand-slate hover:bg-slate-100 hover:border-brand-border-dark'
         )}
-        title="Filter Orders by Date Range"
+        title={isAnalytics ? 'Filter Analytics by Date Range' : 'Filter Orders by Date Range'}
       >
-        <Calendar className={cn('w-3.5 h-3.5', isFiltered ? 'text-brand-primary' : 'text-brand-muted')} />
-        <span>{getDisplayLabel()}</span>
+        <Calendar className={cn('w-3.5 h-3.5', isCustomOrNonToday ? 'text-brand-primary' : 'text-brand-muted')} />
+        <span>{getDisplayLabel(scope)}</span>
         <ChevronDown className={cn('w-3 h-3 transition-transform', isOpen && 'rotate-180')} />
       </button>
 
@@ -90,15 +103,23 @@ export function HeaderDateFilter() {
       {isOpen && (
         <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
           <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-brand-border">
-            <span className="text-xs font-bold text-brand-navy">Select Date Range</span>
-            {isFiltered && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-brand-navy">
+                {isAnalytics ? 'Analytics Date Range' : 'Orders Date Range'}
+              </span>
+              <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-brand-muted">
+                {scope}
+              </span>
+            </div>
+            {preset !== 'today' && (
               <button
                 type="button"
                 onClick={() => {
-                  resetFilter();
+                  resetFilter(scope, 'today');
                   setIsOpen(false);
                 }}
                 className="flex items-center gap-1 text-[11px] font-semibold text-brand-muted hover:text-brand-navy"
+                title="Reset back to Today"
               >
                 <RotateCcw className="w-3 h-3" />
                 Reset
@@ -126,7 +147,7 @@ export function HeaderDateFilter() {
             ))}
           </div>
 
-          {/* Custom Date Inputs (when preset === 'custom' or expanding custom section) */}
+          {/* Custom Date Inputs (when preset === 'custom') */}
           {preset === 'custom' && (
             <form onSubmit={handleApplyCustom} className="pt-2 border-t border-brand-border/60 space-y-2.5">
               <div className="grid grid-cols-2 gap-2">

@@ -11,29 +11,56 @@ use App\Models\RestaurantOrderItem;
 use App\Support\ApiResponse;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class AnalyticsController extends Controller
 {
     /**
      * Get high-level operational performance analytics for current tenant.
      */
-    public function overview(): JsonResponse
+    public function overview(Request $request): JsonResponse
     {
         $businessId = CurrentBusinessResolver::id();
+        $preset = $request->query('preset', 'today');
+        $startDateInput = $request->query('start_date');
+        $endDateInput = $request->query('end_date');
 
-        $todayStart = Carbon::today();
-        $todayEnd = Carbon::tomorrow();
-        $yesterdayStart = Carbon::yesterday();
-        $yesterdayEnd = Carbon::today();
+        if ($startDateInput && $endDateInput) {
+            $periodStart = Carbon::parse($startDateInput)->startOfDay();
+            $periodEnd = Carbon::parse($endDateInput)->endOfDay();
+        } elseif ($preset === 'yesterday') {
+            $periodStart = Carbon::yesterday()->startOfDay();
+            $periodEnd = Carbon::yesterday()->endOfDay();
+        } elseif ($preset === '7days') {
+            $periodStart = Carbon::today()->subDays(6)->startOfDay();
+            $periodEnd = Carbon::today()->endOfDay();
+        } elseif ($preset === '30days') {
+            $periodStart = Carbon::today()->subDays(29)->startOfDay();
+            $periodEnd = Carbon::today()->endOfDay();
+        } elseif ($preset === 'thisMonth') {
+            $periodStart = Carbon::today()->startOfMonth()->startOfDay();
+            $periodEnd = Carbon::today()->endOfDay();
+        } elseif ($preset === 'all') {
+            $periodStart = Carbon::parse('2020-01-01')->startOfDay();
+            $periodEnd = Carbon::tomorrow()->endOfDay();
+        } else {
+            // Default 'today'
+            $periodStart = Carbon::today()->startOfDay();
+            $periodEnd = Carbon::today()->endOfDay();
+        }
+
+        $diffInDays = max(1, (int) round($periodEnd->diffInDays($periodStart)));
+        $prevPeriodEnd = $periodStart->copy()->subSecond();
+        $prevPeriodStart = $prevPeriodEnd->copy()->subDays($diffInDays)->startOfDay();
 
         // 1. Revenue Calculations
         $revenueToday = (float) RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$todayStart, $todayEnd])
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->where('status', '!=', 'cancelled')
             ->sum('total');
 
         $revenueYesterday = (float) RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$yesterdayStart, $yesterdayEnd])
+            ->whereBetween('created_at', [$prevPeriodStart, $prevPeriodEnd])
             ->where('status', '!=', 'cancelled')
             ->sum('total');
 
@@ -45,7 +72,7 @@ class AnalyticsController extends Controller
 
         // 2. Order Counts
         $ordersToday = RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$todayStart, $todayEnd])
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->count();
 
         $activeOrders = RestaurantOrder::where('business_id', $businessId)
@@ -53,22 +80,22 @@ class AnalyticsController extends Controller
             ->count();
 
         $deliveredToday = RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$todayStart, $todayEnd])
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->whereIn('status', ['delivered', 'completed'])
             ->count();
 
         // 3. Average Fulfillment Minutes
-        $completedOrdersToday = RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$todayStart, $todayEnd])
+        $completedOrders = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->whereIn('status', ['delivered', 'completed'])
             ->whereNotNull('completed_at')
             ->get();
 
-        if ($completedOrdersToday->count() > 0) {
-            $totalMinutes = $completedOrdersToday->sum(function ($order) {
+        if ($completedOrders->count() > 0) {
+            $totalMinutes = $completedOrders->sum(function ($order) {
                 return $order->placed_at ? $order->completed_at->diffInMinutes($order->placed_at) : $order->completed_at->diffInMinutes($order->created_at);
             });
-            $avgFulfillmentMinutes = (int) round($totalMinutes / $completedOrdersToday->count());
+            $avgFulfillmentMinutes = (int) round($totalMinutes / $completedOrders->count());
         } else {
             $avgFulfillmentMinutes = 15;
         }
@@ -89,9 +116,11 @@ class AnalyticsController extends Controller
 
         // 5. Channel Split
         $whatsappOrders = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->whereIn('source', ['whatsapp_ai', 'whatsapp'])
             ->count();
         $manualOrders = RestaurantOrder::where('business_id', $businessId)
+            ->whereBetween('created_at', [$periodStart, $periodEnd])
             ->where('source', 'manual')
             ->count();
         $totalOrdersCount = $whatsappOrders + $manualOrders;
@@ -110,38 +139,67 @@ class AnalyticsController extends Controller
             ['channel' => 'Manual Entry', 'percentage' => $manualPct, 'color' => '#2563EB'],
         ];
 
-        // 6. Orders Over Time (6 Time Windows Covering Today)
+        // 6. Orders Over Time
         $ordersOverTime = [];
-        $timeSlots = [
-            '1:00 AM' => [0, 3],
-            '5:00 AM' => [4, 7],
-            '9:00 AM' => [8, 11],
-            '1:00 PM' => [12, 15],
-            '5:00 PM' => [16, 19],
-            '9:00 PM' => [20, 23],
-        ];
-
-        foreach ($timeSlots as $label => [$startHour, $endHour]) {
-            $slotStart = Carbon::today()->addHours($startHour);
-            $slotEnd = Carbon::today()->addHours($endHour)->endOfHour();
-
-            $slotOrders = RestaurantOrder::where('business_id', $businessId)
-                ->whereBetween('created_at', [$slotStart, $slotEnd])
-                ->where('status', '!=', 'cancelled')
-                ->get();
-
-            $ordersOverTime[] = [
-                'time' => $label,
-                'orders' => $slotOrders->count(),
-                'revenue' => (float) $slotOrders->sum('total'),
+        if ($diffInDays <= 1) {
+            // Hourly breakdown for single day
+            $timeSlots = [
+                '1:00 AM' => [0, 3],
+                '5:00 AM' => [4, 7],
+                '9:00 AM' => [8, 11],
+                '1:00 PM' => [12, 15],
+                '5:00 PM' => [16, 19],
+                '9:00 PM' => [20, 23],
             ];
+
+            foreach ($timeSlots as $label => [$startHour, $endHour]) {
+                $slotStart = $periodStart->copy()->addHours($startHour);
+                $slotEnd = $periodStart->copy()->addHours($endHour)->endOfHour();
+
+                $slotOrders = RestaurantOrder::where('business_id', $businessId)
+                    ->whereBetween('created_at', [$slotStart, $slotEnd])
+                    ->where('status', '!=', 'cancelled')
+                    ->get();
+
+                $ordersOverTime[] = [
+                    'time' => $label,
+                    'orders' => $slotOrders->count(),
+                    'revenue' => (float) $slotOrders->sum('total'),
+                ];
+            }
+        } else {
+            // Multi-day timeline breakdown
+            $stepDays = max(1, (int) ceil($diffInDays / 12));
+            $cursor = $periodStart->copy();
+            while ($cursor <= $periodEnd) {
+                $slotEnd = $cursor->copy()->addDays($stepDays - 1)->endOfDay();
+                if ($slotEnd > $periodEnd) {
+                    $slotEnd = $periodEnd->copy();
+                }
+
+                $slotOrders = RestaurantOrder::where('business_id', $businessId)
+                    ->whereBetween('created_at', [$cursor, $slotEnd])
+                    ->where('status', '!=', 'cancelled')
+                    ->get();
+
+                $label = $stepDays === 1 ? $cursor->format('M d') : ($cursor->format('M d') . ' - ' . $slotEnd->format('M d'));
+
+                $ordersOverTime[] = [
+                    'time' => $label,
+                    'orders' => $slotOrders->count(),
+                    'revenue' => (float) $slotOrders->sum('total'),
+                ];
+
+                $cursor = $cursor->addDays($stepDays)->startOfDay();
+            }
         }
 
-        // 7. Top Items Today (or overall for business)
+        // 7. Top Items In Selected Period
         $topItemsQuery = RestaurantOrderItem::query()
             ->join('restaurant_orders', 'restaurant_orders.id', '=', 'restaurant_order_items.restaurant_order_id')
             ->where('restaurant_orders.business_id', $businessId)
             ->where('restaurant_orders.status', '!=', 'cancelled')
+            ->whereBetween('restaurant_orders.created_at', [$periodStart, $periodEnd])
             ->selectRaw('restaurant_order_items.item_name_snapshot as name, SUM(restaurant_order_items.quantity) as count, SUM(restaurant_order_items.line_total) as revenue')
             ->groupBy('restaurant_order_items.item_name_snapshot')
             ->orderByDesc('count')
@@ -155,7 +213,6 @@ class AnalyticsController extends Controller
                 'revenue' => (float) $item->revenue,
             ])->values()->all();
         } else {
-            // Fallback to active menu items in database if no order items exist
             $menuItems = MenuItem::where('business_id', $businessId)
                 ->where('is_available', true)
                 ->limit(5)

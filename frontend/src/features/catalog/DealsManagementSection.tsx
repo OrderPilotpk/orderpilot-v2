@@ -23,6 +23,7 @@ import {
   ChevronRight,
   Tag,
   FolderEdit,
+  Layers,
 } from 'lucide-react';
 
 interface DealsManagementSectionProps {
@@ -161,11 +162,17 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     setSelectedItems(deal.items || []);
   };
 
-  const handleAddItemToDeal = (menuItemId: string) => {
+  const handleAddItemToDeal = (menuItemId: string, variantName?: string, variantPrice?: number) => {
     const catalogItem = catalogItems.find((i) => i.id === menuItemId);
     if (!catalogItem) return;
 
-    const existingIndex = selectedItems.findIndex((i) => i.menu_item_id === menuItemId);
+    const trimmedVariant = variantName ? variantName.trim() : undefined;
+    const finalPrice = variantPrice !== undefined ? variantPrice : catalogItem.price;
+
+    const existingIndex = selectedItems.findIndex(
+      (i) => i.menu_item_id === menuItemId && (i.special_instructions || '') === (trimmedVariant || '')
+    );
+
     if (existingIndex >= 0) {
       const updated = [...selectedItems];
       updated[existingIndex].quantity += 1;
@@ -175,18 +182,19 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
         ...selectedItems,
         {
           menu_item_id: catalogItem.id,
-          name: catalogItem.name,
+          name: trimmedVariant ? `${catalogItem.name} (${trimmedVariant})` : catalogItem.name,
           quantity: 1,
-          price: catalogItem.price,
+          price: finalPrice,
+          special_instructions: trimmedVariant,
         },
       ]);
     }
   };
 
-  const handleQuantityChange = (menuItemId: string, delta: number) => {
+  const handleQuantityChange = (index: number, delta: number) => {
     const updated = selectedItems
-      .map((item) => {
-        if (item.menu_item_id === menuItemId) {
+      .map((item, idx) => {
+        if (idx === index) {
           const newQty = item.quantity + delta;
           return newQty > 0 ? { ...item, quantity: newQty } : null;
         }
@@ -197,14 +205,36 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     setSelectedItems(updated);
   };
 
-  const handleRemoveItem = (menuItemId: string) => {
-    setSelectedItems(selectedItems.filter((i) => i.menu_item_id !== menuItemId));
+  const handleRemoveItem = (index: number) => {
+    setSelectedItems(selectedItems.filter((_, idx) => idx !== index));
+  };
+
+  const handleVariantChange = (index: number, newVariantName: string) => {
+    const item = selectedItems[index];
+    if (!item) return;
+
+    const catalogItem = catalogItems.find((c) => c.id === item.menu_item_id);
+    const variants = catalogItem?.aiDetails?.variants || (catalogItem as any)?.variants || [];
+    const matched = variants.find((v: any) => v.name === newVariantName);
+
+    const updated = [...selectedItems];
+    const trimmed = newVariantName ? newVariantName.trim() : undefined;
+    const baseName = catalogItem?.name || item.name?.replace(/\s*\([^)]+\)$/, '') || 'Item';
+
+    updated[index] = {
+      ...item,
+      special_instructions: trimmed,
+      name: trimmed ? `${baseName} (${trimmed})` : baseName,
+      price: matched
+        ? (matched.price_override ?? matched.price ?? catalogItem?.price ?? item.price)
+        : (catalogItem?.price ?? item.price),
+    };
+    setSelectedItems(updated);
   };
 
   // Calculate auto-suggested original value from selected items
   const calcOriginalPrice = selectedItems.reduce((sum, item) => {
-    const itemObj = catalogItems.find((i) => i.id === item.menu_item_id);
-    const itemPrice = itemObj ? itemObj.price : item.price || 0;
+    const itemPrice = item.price ?? 0;
     return sum + itemPrice * item.quantity;
   }, 0);
 
@@ -481,38 +511,94 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                         onChange={(e) => setItemPickerQuery(e.target.value)}
                         className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none"
                       />
-                      <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                      <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
                         {availableCatalogItemsForPicker.length === 0 ? (
                           <p className="text-xs text-slate-400 p-3 text-center">No menu items found.</p>
                         ) : (
                           availableCatalogItemsForPicker.map((item) => {
-                            const existing = selectedItems.find((i) => i.menu_item_id === item.id);
+                            const variants = item.aiDetails?.variants || (item as any).variants || [];
+                            const hasVariants = variants.length > 0;
+                            const existingBase = selectedItems.find(
+                              (i) => i.menu_item_id === item.id && !i.special_instructions
+                            );
+
                             return (
                               <div
                                 key={item.id}
-                                onClick={() => handleAddItemToDeal(item.id)}
-                                className={cn(
-                                  'w-full flex items-center justify-between p-2 rounded-xl text-xs transition-colors cursor-pointer border',
-                                  existing
-                                    ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
-                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/80 border-transparent text-slate-800 dark:text-slate-200'
-                                )}
+                                className="w-full p-2.5 rounded-xl text-xs border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 space-y-2"
                               >
-                                <div className="truncate pr-2">
-                                  <p className="font-semibold truncate">{item.name}</p>
-                                  <p className="text-[10px] text-slate-400 font-mono">{formatPKR(item.price)}</p>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {existing ? (
-                                    <span className="px-2 py-0.5 rounded-lg bg-amber-500 text-white font-bold text-[10px] flex items-center gap-1">
-                                      <Check className="w-3 h-3" /> {existing.quantity}x
-                                    </span>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium text-[10px] flex items-center gap-1 hover:bg-amber-500 hover:text-white">
-                                      <Plus className="w-3 h-3" /> Add
-                                    </span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="truncate pr-1">
+                                    <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">{item.name}</p>
+                                    <p className="text-[10px] text-slate-400 font-mono">Base: {formatPKR(item.price)}</p>
+                                  </div>
+
+                                  {!hasVariants && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddItemToDeal(item.id)}
+                                      className={cn(
+                                        "px-2.5 py-1 rounded-lg font-medium text-[11px] flex items-center gap-1 transition-all cursor-pointer",
+                                        existingBase
+                                          ? "bg-amber-500 text-white font-bold shadow-sm"
+                                          : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-500 hover:text-white"
+                                      )}
+                                    >
+                                      {existingBase ? (
+                                        <>
+                                          <Check className="w-3 h-3" /> {existingBase.quantity}x
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Plus className="w-3 h-3" /> Add
+                                        </>
+                                      )}
+                                    </button>
                                   )}
                                 </div>
+
+                                {/* Variation / Size Option Chips */}
+                                {hasVariants && (
+                                  <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
+                                    <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 mb-1 flex items-center gap-1">
+                                      <Layers className="w-3 h-3" />
+                                      <span>Choose Size / Variation:</span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {variants.map((v: any) => {
+                                        const existingVar = selectedItems.find(
+                                          (i) => i.menu_item_id === item.id && i.special_instructions === v.name
+                                        );
+                                        const vPrice = v.price_override ?? v.price ?? item.price;
+                                        return (
+                                          <button
+                                            key={v.id || v.name}
+                                            type="button"
+                                            onClick={() => handleAddItemToDeal(item.id, v.name, vPrice)}
+                                            className={cn(
+                                              "px-2 py-1 rounded-lg text-[10px] font-medium border flex items-center gap-1 transition-all cursor-pointer",
+                                              existingVar
+                                                ? "bg-amber-500 text-white border-amber-600 font-bold shadow-sm"
+                                                : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                                            )}
+                                          >
+                                            <span>{v.name}</span>
+                                            <span className="font-mono text-[9px] opacity-80">
+                                              ({formatPKR(vPrice)})
+                                            </span>
+                                            {existingVar ? (
+                                              <span className="ml-0.5 bg-black/25 rounded px-1 text-[9px] font-bold">
+                                                {existingVar.quantity}x
+                                              </span>
+                                            ) : (
+                                              <Plus className="w-2.5 h-2.5 ml-0.5 opacity-70" />
+                                            )}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             );
                           })
@@ -531,43 +617,81 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                     <p className="text-[11px] text-brand-muted/70 mt-0.5">Click "+ Add Item to Deal" above to build your combo bundle.</p>
                   </div>
                 ) : (
-                  selectedItems.map((item) => (
-                    <div
-                      key={item.menu_item_id}
-                      className="flex items-center justify-between p-2 rounded-lg bg-brand-bg-card border border-brand-border/40 text-xs"
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        <span className="font-medium text-brand-slate truncate">{item.name}</span>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        {/* Quantity Counter */}
-                        <div className="flex items-center border border-brand-border rounded-md bg-brand-bg-surface">
+                  selectedItems.map((item, index) => {
+                    const catalogItem = catalogItems.find((c) => c.id === item.menu_item_id);
+                    const variants = catalogItem?.aiDetails?.variants || (catalogItem as any)?.variants || [];
+                    const hasVariants = variants.length > 0;
+
+                    return (
+                      <div
+                        key={`${item.menu_item_id}_${item.special_instructions || ''}_${index}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between p-2.5 rounded-xl bg-brand-bg-card border border-brand-border/40 text-xs gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          <Package className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span className="font-semibold text-brand-slate truncate">
+                            {catalogItem?.name || item.name?.replace(/\s*\([^)]+\)$/, '') || item.name}
+                          </span>
+
+                          {/* Variation / Size Dropdown or Badge */}
+                          {hasVariants ? (
+                            <select
+                              value={item.special_instructions || ''}
+                              onChange={(e) => handleVariantChange(index, e.target.value)}
+                              className="text-[10px] py-0.5 px-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold cursor-pointer focus:outline-none"
+                            >
+                              <option value="">Choose Size / Variant</option>
+                              {variants.map((v: any) => (
+                                <option key={v.id || v.name} value={v.name}>
+                                  {v.name} ({formatPKR(v.price_override ?? v.price ?? catalogItem?.price ?? 0)})
+                                </option>
+                              ))}
+                            </select>
+                          ) : item.special_instructions ? (
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
+                              {item.special_instructions}
+                            </span>
+                          ) : null}
+
+                          <span className="text-[10px] text-brand-muted font-mono shrink-0">
+                            {formatPKR(item.price || catalogItem?.price || 0)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0 self-end sm:self-auto">
+                          {/* Quantity Counter */}
+                          <div className="flex items-center border border-brand-border rounded-md bg-brand-bg-surface">
+                            <button
+                              type="button"
+                              onClick={() => handleQuantityChange(index, -1)}
+                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-l text-xs font-bold"
+                            >
+                              -
+                            </button>
+                            <span className="px-2.5 py-0.5 text-xs font-bold text-brand-slate min-w-[24px] text-center">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleQuantityChange(index, 1)}
+                              className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-r text-xs font-bold"
+                            >
+                              +
+                            </button>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() => handleQuantityChange(item.menu_item_id, -1)}
-                            className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-l text-xs font-bold"
+                            onClick={() => handleRemoveItem(index)}
+                            className="p-1 text-brand-muted hover:text-brand-rose-500 hover:bg-brand-rose-500/10 rounded transition-colors"
+                            title="Remove item"
                           >
-                            -
-                          </button>
-                          <span className="px-2 text-xs font-semibold text-brand-slate">{item.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleQuantityChange(item.menu_item_id, 1)}
-                            className="px-2 py-0.5 text-brand-slate hover:bg-brand-border/40 rounded-r text-xs font-bold"
-                          >
-                            +
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(item.menu_item_id)}
-                          className="text-brand-muted hover:text-brand-rose-500 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -852,6 +976,9 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                           className="text-[11px] px-2 py-1 rounded-lg bg-brand-bg-surface text-brand-slate border border-brand-border/60 font-medium"
                         >
                           {i.quantity}x {i.name || 'Item'}
+                          {i.special_instructions && !i.name?.includes(`(${i.special_instructions})`)
+                            ? ` (${i.special_instructions})`
+                            : ''}
                         </span>
                       ))}
                     </div>

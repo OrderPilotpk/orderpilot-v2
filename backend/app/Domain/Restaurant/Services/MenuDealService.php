@@ -15,7 +15,7 @@ class MenuDealService
     public function getDeals(string $businessId): array
     {
         $deals = MenuDeal::where('business_id', $businessId)
-            ->with(['items.menuItem'])
+            ->with(['items.menuItem.variants'])
             ->orderBy('group_name')
             ->orderBy('created_at', 'desc')
             ->get();
@@ -58,7 +58,7 @@ class MenuDealService
                 }
             }
 
-            return $this->formatDeal($deal->fresh(['items.menuItem']));
+            return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
         });
     }
 
@@ -99,7 +99,7 @@ class MenuDealService
                 }
             }
 
-            return $this->formatDeal($deal->fresh(['items.menuItem']));
+            return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
         });
     }
 
@@ -129,7 +129,7 @@ class MenuDealService
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
         $deal->update(['is_available' => !$deal->is_available]);
-        return $this->formatDeal($deal->fresh(['items.menuItem']));
+        return $this->formatDeal($deal->fresh(['items.menuItem.variants']));
     }
 
     /**
@@ -164,12 +164,30 @@ class MenuDealService
     public function formatDeal(MenuDeal $deal): array
     {
         $items = $deal->items->map(function (MenuDealItem $item) {
+            $baseName = (string) ($item->menuItem?->name ?? 'Menu Item');
+            $variantName = $item->special_instructions ? trim($item->special_instructions) : null;
+            $displayName = $variantName && !str_contains($baseName, "({$variantName})")
+                ? "{$baseName} ({$variantName})"
+                : $baseName;
+
+            $price = (float) ($item->menuItem?->price ?? 0);
+            if ($variantName && $item->menuItem) {
+                $rawVariants = $item->menuItem->variants ?? collect();
+                $matchedVariant = $rawVariants->first(fn($v) =>
+                    mb_strtolower($v->name) === mb_strtolower($variantName)
+                    || (string)$v->id === (string)$variantName
+                );
+                if ($matchedVariant) {
+                    $price = (float) ($matchedVariant->price_override ?? $matchedVariant->price ?? $price);
+                }
+            }
+
             return [
                 'id' => (string) $item->id,
                 'menu_item_id' => (string) $item->menu_item_id,
-                'name' => (string) ($item->menuItem?->name ?? 'Menu Item'),
+                'name' => $displayName,
                 'quantity' => (int) $item->quantity,
-                'price' => (float) ($item->menuItem?->price ?? 0),
+                'price' => $price,
                 'special_instructions' => $item->special_instructions,
             ];
         })->values()->all();

@@ -29,6 +29,12 @@ interface ParsedCSVRow {
   prepTimeMinutes: number;
 }
 
+export interface GroupedAddOn {
+  name: string;
+  price: number;
+  variations?: Array<{ id: string; name: string; price: number }>;
+}
+
 export interface GroupedMenuItem {
   name: string;
   category: string;
@@ -41,7 +47,7 @@ export interface GroupedMenuItem {
   servingSize: string;
   prepTimeMinutes: number;
   variants: Array<{ name: string; price_override: number; sort_order: number }>;
-  addOns: Array<{ name: string; price: number }>;
+  addOns: GroupedAddOn[];
 }
 
 export function isAddonCategory(cat: string): boolean {
@@ -58,25 +64,63 @@ export function isAddonCategory(cat: string): boolean {
 export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[] {
   const sizeSuffixRegex = /\s*[-–—:]\s*(small|medium|large|jumbo|half|full|regular|single|double|family|1\s*person|2\s*persons|\d+\s*pcs|\d+\s*inch)\s*$/i;
 
-  const collectedAddOns: Array<{ name: string; price: number }> = [];
-  const addOnNameSet = new Set<string>();
+  const addOnGroupMap = new Map<string, {
+    baseName: string;
+    prices: number[];
+    variations: Array<{ id: string; name: string; price: number }>;
+  }>();
+
   const mainRows: ParsedCSVRow[] = [];
 
   for (const r of rows) {
     if (isAddonCategory(r.category)) {
-      const cleanName = r.name.trim();
+      let cleanName = r.name.trim();
+      let variantName = r.servingSize ? r.servingSize.trim() : '';
+
+      const match = cleanName.match(sizeSuffixRegex);
+      if (match) {
+        const extractedSize = match[1].trim();
+        cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
+        if (!variantName || variantName === '1 Person' || /^\d+\s*pcs$/i.test(variantName)) {
+          variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
+        }
+      }
+
       const key = cleanName.toLowerCase();
-      if (cleanName && !addOnNameSet.has(key)) {
-        addOnNameSet.add(key);
-        collectedAddOns.push({
-          name: cleanName,
-          price: r.price || 0,
-        });
+      let addonGroup = addOnGroupMap.get(key);
+      if (!addonGroup) {
+        addonGroup = {
+          baseName: cleanName,
+          prices: [],
+          variations: [],
+        };
+        addOnGroupMap.set(key, addonGroup);
+      }
+
+      if (r.price) addonGroup.prices.push(r.price);
+
+      if (variantName && variantName.toLowerCase() !== cleanName.toLowerCase()) {
+        if (!addonGroup.variations.some((v) => v.name.toLowerCase() === variantName.toLowerCase())) {
+          addonGroup.variations.push({
+            id: `var_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+            name: variantName,
+            price: r.price || 0,
+          });
+        }
       }
     } else {
       mainRows.push(r);
     }
   }
+
+  const collectedAddOns: GroupedAddOn[] = Array.from(addOnGroupMap.values()).map((g) => {
+    const basePrice = g.prices.length > 0 ? Math.min(...g.prices) : 0;
+    return {
+      name: g.baseName,
+      price: basePrice,
+      variations: g.variations.length > 0 ? g.variations : undefined,
+    };
+  });
 
   const rowsToGroup = mainRows.length > 0 ? mainRows : rows;
   const isFallbackOnlyAddons = mainRows.length === 0;
@@ -397,6 +441,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               id: `add_${i + 1}`,
               name: a.name,
               price: a.price,
+              variations: a.variations && a.variations.length > 0 ? a.variations : undefined,
             })),
           },
         }))

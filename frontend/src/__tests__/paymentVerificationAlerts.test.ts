@@ -261,4 +261,41 @@ describe('Payment Verification Notification & Sound Alert Tests', () => {
     soundAlertService.triggerCustomerAttentionAlert();
     expect(attentionAlertSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('F. Mark all as read persists across order re-syncs', () => {
+    const order: Order = { ...baseOrder, id: 'ord_read_test', paymentMethod: 'cod', status: 'new' };
+
+    useNotificationStore.getState().syncNotificationsFromOrders([order]);
+    expect(useNotificationStore.getState().getUnreadCount()).toBe(1);
+
+    // User marks all as read
+    useNotificationStore.getState().markAllAsRead();
+    expect(useNotificationStore.getState().getUnreadCount()).toBe(0);
+
+    // Simulate page reload or order re-fetching from backend
+    useNotificationStore.getState().syncNotificationsFromOrders([order]);
+    expect(useNotificationStore.getState().getUnreadCount()).toBe(0);
+    expect(useNotificationStore.getState().notifications[0].read).toBe(true);
+  });
+
+  it('G. Clear All prevents previously cleared order events from resurrecting upon re-sync', () => {
+    const order: Order = { ...baseOrder, id: 'ord_clear_test', paymentMethod: 'cod', status: 'new' };
+
+    useNotificationStore.getState().syncNotificationsFromOrders([order]);
+    expect(useNotificationStore.getState().notifications.length).toBe(1);
+
+    // User clicks Clear All
+    useNotificationStore.getState().clearAll();
+    expect(useNotificationStore.getState().notifications.length).toBe(0);
+
+    // Simulate page reload: orders are fetched from backend again
+    useNotificationStore.getState().syncNotificationsFromOrders([order]);
+    expect(useNotificationStore.getState().notifications.length).toBe(0);
+
+    // A truly new order arrives
+    const newOrder: Order = { ...baseOrder, id: 'ord_brand_new', orderNumber: '#OP-0099', paymentMethod: 'cod', status: 'new' };
+    useNotificationStore.getState().syncNotificationsFromOrders([order, newOrder]);
+    expect(useNotificationStore.getState().notifications.length).toBe(1);
+    expect(useNotificationStore.getState().notifications[0].orderId).toBe('ord_brand_new');
+  });
 });

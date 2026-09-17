@@ -59,6 +59,15 @@
   border-radius: 9999px;
 }
 
+/* Ensure Sonner toasts remain fully interactive when Radix modals lock body pointer-events */
+[data-sonner-toaster] {
+  pointer-events: none !important;
+}
+[data-sonner-toast],
+[data-sonner-toast] * {
+  pointer-events: auto !important;
+}
+
 ::-webkit-scrollbar-thumb:hover {
   background: #94A3B8;
 }

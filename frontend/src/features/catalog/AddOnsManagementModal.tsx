@@ -1,8 +1,9 @@
-import { useState, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
 import { AddOnVariation } from '../../types';
 import { catalogApi } from '../../api/catalog.api';
 import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import {
   Dialog,
   DialogContent,
@@ -11,7 +12,7 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Sparkles, Pencil, Trash2, Search, X, Check, Loader2, AlertCircle, Plus, Layers, Undo2 } from 'lucide-react';
+import { Sparkles, Pencil, Trash2, Search, X, Check, Loader2, AlertCircle, Plus, Layers } from 'lucide-react';
 import { formatPKR } from '../../lib/utils';
 
 interface AddOnItem {
@@ -27,6 +28,78 @@ interface AddOnsManagementModalProps {
   onClose: () => void;
 }
 
+function DeleteToastCard({
+  addonName,
+  onUndo,
+  onClose,
+  durationSeconds = 10,
+}: {
+  addonName: string;
+  onUndo: () => void;
+  onClose: () => void;
+  durationSeconds?: number;
+}) {
+  const [secondsLeft, setSecondsLeft] = useState(durationSeconds);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          onClose();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [onClose]);
+
+  return (
+    <div
+      style={{ pointerEvents: 'auto' }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className="pointer-events-auto relative w-[370px] bg-white text-slate-900 border border-slate-200/90 shadow-xl rounded-2xl p-4 flex items-center justify-between gap-3 animate-in fade-in slide-in-from-bottom-4"
+    >
+      <button
+        type="button"
+        style={{ pointerEvents: 'auto' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        className="pointer-events-auto absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+        title="Dismiss and confirm"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
+
+      <div className="flex-1 min-w-0 pr-2">
+        <p className="text-sm font-semibold text-slate-900 tracking-tight">
+          Add-on &quot;{addonName}&quot; deleted
+        </p>
+        <p className="text-xs text-slate-500 mt-0.5">
+          You can undo this deletion within {secondsLeft} seconds.
+        </p>
+      </div>
+
+      <button
+        type="button"
+        style={{ pointerEvents: 'auto' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onUndo();
+        }}
+        className="pointer-events-auto px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition-all shrink-0 cursor-pointer active:scale-95 shadow-sm"
+      >
+        Undo ({secondsLeft}s)
+      </button>
+    </div>
+  );
+}
+
 export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModalProps) {
   const { items } = useCatalog();
   const queryClient = useQueryClient();
@@ -37,19 +110,11 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   const [editingAddOn, setEditingAddOn] = useState<AddOnItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Optimistic Instant Deletion & 10s Undo State
+  // Optimistic Instant Deletion State
   const [hiddenAddOnNames, setHiddenAddOnNames] = useState<Set<string>>(new Set());
-  const [undoNotice, setUndoNotice] = useState<{ addon: AddOnItem; secondsLeft: number } | null>(null);
-
-  const pendingDeleteRef = useRef<{
-    addon: AddOnItem;
-    timeoutId: NodeJS.Timeout;
-    intervalId: NodeJS.Timeout;
-  } | null>(null);
 
   // Custom Local Storage Add-ons State
   const [customAddOns, setCustomAddOns] = useState<AddOnItem[]>(() => {
@@ -70,42 +135,78 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
     }
   };
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  const showNotification = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3000);
   };
+
+  // Size suffix grouping regex
+  const sizeSuffixRegex = /\s*[\(\[-–—:]?\s*(small|medium|large|jumbo|xl|xxl|half|full|regular|single|double|family|1\s*person|2\s*persons|\d+\s*pcs|\d+\s*inch)[\)\]]?\s*$/i;
 
   // Derive aggregated Add-ons list from all menu items + custom add-ons
   const derivedAddOnsMap = new Map<string, AddOnItem>();
 
+  const processAddOnCandidate = (
+    rawAddOn: { id?: string; name: string; price: number; variations?: AddOnVariation[] },
+    isFromItem: boolean
+  ) => {
+    let cleanName = rawAddOn.name.trim();
+    let variantName = '';
+
+    const match = cleanName.match(sizeSuffixRegex);
+    if (match) {
+      const extractedSize = match[1].trim();
+      cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
+      variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
+    }
+
+    const key = cleanName.toLowerCase();
+    const existing = derivedAddOnsMap.get(key);
+
+    const incomingVariations: AddOnVariation[] = [];
+    if (rawAddOn.variations && rawAddOn.variations.length > 0) {
+      incomingVariations.push(...rawAddOn.variations);
+    } else if (variantName) {
+      incomingVariations.push({
+        id: `var_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+        name: variantName,
+        price: rawAddOn.price || 0,
+      });
+    }
+
+    if (existing) {
+      if (isFromItem) {
+        existing.itemCount = (existing.itemCount || 0) + 1;
+      }
+      if (!existing.price && rawAddOn.price) {
+        existing.price = rawAddOn.price;
+      }
+
+      const currentVars = existing.variations || [];
+      incomingVariations.forEach((iv) => {
+        if (!currentVars.some((cv) => cv.name.toLowerCase() === iv.name.toLowerCase())) {
+          currentVars.push(iv);
+        }
+      });
+      existing.variations = currentVars;
+    } else {
+      derivedAddOnsMap.set(key, {
+        id: rawAddOn.id || `add_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+        name: cleanName,
+        price: rawAddOn.price || 0,
+        variations: incomingVariations,
+        itemCount: isFromItem ? 1 : 0,
+      });
+    }
+  };
+
   // 1. Add custom stored add-ons
-  customAddOns.forEach((a) => {
-    const key = a.name.trim().toLowerCase();
-    derivedAddOnsMap.set(key, { ...a, itemCount: 0 });
-  });
+  customAddOns.forEach((a) => processAddOnCandidate(a, false));
 
   // 2. Aggregate add-ons attached to catalog items
   items.forEach((item) => {
     const itemAddOns = item.aiDetails?.addOns || [];
-    itemAddOns.forEach((a) => {
-      const key = a.name.trim().toLowerCase();
-      const existing = derivedAddOnsMap.get(key);
-      if (existing) {
-        existing.itemCount = (existing.itemCount || 0) + 1;
-        if (!existing.price && a.price) existing.price = a.price;
-        if ((!existing.variations || existing.variations.length === 0) && a.variations && a.variations.length > 0) {
-          existing.variations = a.variations;
-        }
-      } else {
-        derivedAddOnsMap.set(key, {
-          id: a.id || `add_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-          name: a.name.trim(),
-          price: a.price || 0,
-          variations: a.variations || [],
-          itemCount: 1,
-        });
-      }
-    });
+    itemAddOns.forEach((a) => processAddOnCandidate(a, true));
   });
 
   const allAddOns = Array.from(derivedAddOnsMap.values());
@@ -173,14 +274,6 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
     const targetName = addon.name.trim();
     const key = targetName.toLowerCase();
 
-    // If there is already a pending delete waiting, commit it immediately
-    if (pendingDeleteRef.current) {
-      clearTimeout(pendingDeleteRef.current.timeoutId);
-      clearInterval(pendingDeleteRef.current.intervalId);
-      commitPendingDelete(pendingDeleteRef.current.addon);
-      pendingDeleteRef.current = null;
-    }
-
     // 1. Optimistic instant removal from UI (0ms delay!)
     setHiddenAddOnNames((prev) => new Set(prev).add(key));
 
@@ -188,45 +281,48 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       resetForm();
     }
 
-    // 2. Start 10-second undo countdown timer
-    let secondsLeft = 10;
-    setUndoNotice({ addon, secondsLeft });
+    let isUndone = false;
+    let isCommitted = false;
 
-    const intervalId = setInterval(() => {
-      secondsLeft -= 1;
-      if (secondsLeft > 0) {
-        setUndoNotice({ addon, secondsLeft });
-      } else {
-        clearInterval(intervalId);
+    const executeCommit = () => {
+      if (!isUndone && !isCommitted) {
+        isCommitted = true;
+        commitPendingDelete(addon);
       }
-    }, 1000);
+    };
 
-    const timeoutId = setTimeout(async () => {
-      clearInterval(intervalId);
-      setUndoNotice(null);
-      pendingDeleteRef.current = null;
-      await commitPendingDelete(addon);
-    }, 10000);
-
-    pendingDeleteRef.current = { addon, timeoutId, intervalId };
-  };
-
-  const handleUndoDelete = () => {
-    if (pendingDeleteRef.current) {
-      clearTimeout(pendingDeleteRef.current.timeoutId);
-      clearInterval(pendingDeleteRef.current.intervalId);
-
-      const restoredKey = pendingDeleteRef.current.addon.name.trim().toLowerCase();
-      setHiddenAddOnNames((prev) => {
-        const next = new Set(prev);
-        next.delete(restoredKey);
-        return next;
-      });
-
-      showToast(`Restored add-on "${pendingDeleteRef.current.addon.name}".`);
-      pendingDeleteRef.current = null;
-      setUndoNotice(null);
-    }
+    // 2. Trigger toast with live 10-second countdown & Undo action
+    const toastId = toast.custom(
+      (t) => (
+        <DeleteToastCard
+          addonName={addon.name}
+          durationSeconds={10}
+          onUndo={() => {
+            isUndone = true;
+            setHiddenAddOnNames((prev) => {
+              const next = new Set(prev);
+              next.delete(key);
+              return next;
+            });
+            toast.dismiss(t);
+            toast.success(`Restored "${addon.name}"`, { duration: 2500 });
+          }}
+          onClose={() => {
+            toast.dismiss(t);
+            executeCommit();
+          }}
+        />
+      ),
+      {
+        duration: 10000,
+        onAutoClose: () => {
+          executeCommit();
+        },
+        onDismiss: () => {
+          executeCommit();
+        },
+      }
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -311,12 +407,12 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
           await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
         }
 
-        showToast(`Add-on updated to "${trimmedName}" (${formatPKR(parsedPrice)})`);
+        toast.success(`Add-on updated to "${trimmedName}" (${formatPKR(parsedPrice)})`);
       } else {
         // Create new add-on
         const updatedCustom = [...customAddOns, newAddonObj];
         saveCustomAddOns(updatedCustom);
-        showToast(`Added new add-on "${trimmedName}" (${formatPKR(parsedPrice)})`);
+        toast.success(`Added new add-on "${trimmedName}" (${formatPKR(parsedPrice)})`);
       }
 
       resetForm();
@@ -330,7 +426,15 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="max-w-4xl max-h-[90vh] overflow-y-auto"
+        onPointerDownOutside={(e) => {
+          e.preventDefault();
+        }}
+        onInteractOutside={(e) => {
+          e.preventDefault();
+        }}
+      >
         <DialogHeader className="pb-3 border-b border-brand-border">
           <DialogTitle className="text-lg font-bold text-brand-navy flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-emerald-600" />
@@ -340,34 +444,6 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             Create, edit, or remove extra dips, cheese slices, and variation options available across your restaurant menu.
           </p>
         </DialogHeader>
-
-        {/* 10-Second Undo Banner Toast */}
-        {undoNotice && (
-          <div className="p-3 rounded-xl bg-slate-900 text-white shadow-md border border-slate-800 text-xs font-semibold flex items-center justify-between animate-in fade-in slide-in-from-top-2">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-              <span>
-                Add-on <strong className="text-white">"{undoNotice.addon.name}"</strong> deleted.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleUndoDelete}
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Undo ({undoNotice.secondsLeft}s)</span>
-            </button>
-          </div>
-        )}
-
-        {/* Status Toast */}
-        {toast && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs font-semibold text-emerald-600 flex items-center justify-between animate-in fade-in">
-            <span>{toast}</span>
-            <X className="w-3.5 h-3.5 cursor-pointer" onClick={() => setToast(null)} />
-          </div>
-        )}
 
         {/* Error Notification */}
         {error && (
@@ -415,7 +491,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                 <Input
                   type="number"
                   min="0"
-                  step="5"
+                  step="any"
                   placeholder="e.g. 50"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
@@ -462,7 +538,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                           <Input
                             type="number"
                             min="0"
-                            step="5"
+                            step="any"
                             placeholder="Price"
                             value={v.price}
                             onChange={(e) => handleVariationChange(idx, 'price', e.target.value)}
@@ -581,15 +657,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                             variant="ghost"
                             size="sm"
                             onClick={() => handleDeleteClick(addon)}
-                            disabled={deletingId === addon.id}
                             className="h-8 w-8 p-0 text-brand-muted hover:text-rose-600 hover:bg-rose-500/10"
                             title="Delete Add-on"
                           >
-                            {deletingId === addon.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
-                            ) : (
-                              <Trash2 className="w-3.5 h-3.5" />
-                            )}
+                            <Trash2 className="w-3.5 h-3.5" />
                           </Button>
                         </div>
                       </div>

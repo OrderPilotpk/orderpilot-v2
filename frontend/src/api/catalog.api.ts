@@ -24,6 +24,7 @@ function formatMenuItem(i: any): MenuItem {
     id: String(a.id || `add_${Math.random()}`),
     name: a.name || '',
     price: Number(a.price ?? 0),
+    variations: Array.isArray(a.variations) ? a.variations : Array.isArray(a.options) ? a.options : undefined,
   }));
 
   // Server image_url is authoritative: null or empty string means no image

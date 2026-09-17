@@ -16,15 +16,28 @@ export interface AnalyticsOverview {
   channelSplit: { channel: string; percentage: number; color: string }[];
 }
 
+export interface AnalyticsFilterParams {
+  preset?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
 interface ApiResponse<T> {
   data: T;
   message?: string;
 }
 
 export const analyticsApi = {
-  getOverview: async (): Promise<AnalyticsOverview> => {
+  getOverview: async (params?: AnalyticsFilterParams): Promise<AnalyticsOverview> => {
     try {
-      const res = await apiClient<ApiResponse<AnalyticsOverview>>('/analytics/overview');
+      const searchParams = new URLSearchParams();
+      if (params?.preset) searchParams.set('preset', params.preset);
+      if (params?.startDate) searchParams.set('start_date', params.startDate);
+      if (params?.endDate) searchParams.set('end_date', params.endDate);
+
+      const qs = searchParams.toString();
+      const endpoint = qs ? `/analytics/overview?${qs}` : '/analytics/overview';
+      const res = await apiClient<ApiResponse<AnalyticsOverview>>(endpoint);
       return res.data;
     } catch {
       await new Promise((r) => setTimeout(r, 60));
