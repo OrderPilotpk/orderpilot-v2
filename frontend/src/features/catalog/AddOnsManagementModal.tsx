@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
 import { AddOnVariation } from '../../types';
 import { catalogApi } from '../../api/catalog.api';
@@ -11,9 +11,8 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { Sparkles, Pencil, Trash2, Search, X, Check, Loader2, AlertCircle, Plus, Layers } from 'lucide-react';
+import { Sparkles, Pencil, Trash2, Search, X, Check, Loader2, AlertCircle, Plus, Layers, Undo2 } from 'lucide-react';
 import { formatPKR } from '../../lib/utils';
-import { ConfirmModal } from '../../components/ui/confirm-modal';
 
 interface AddOnItem {
   id: string;
@@ -41,6 +40,16 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Optimistic Instant Deletion & 10s Undo State
+  const [hiddenAddOnNames, setHiddenAddOnNames] = useState<Set<string>>(new Set());
+  const [undoNotice, setUndoNotice] = useState<{ addon: AddOnItem; secondsLeft: number } | null>(null);
+
+  const pendingDeleteRef = useRef<{
+    addon: AddOnItem;
+    timeoutId: NodeJS.Timeout;
+    intervalId: NodeJS.Timeout;
+  } | null>(null);
 
   // Custom Local Storage Add-ons State
   const [customAddOns, setCustomAddOns] = useState<AddOnItem[]>(() => {
@@ -100,24 +109,12 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   });
 
   const allAddOns = Array.from(derivedAddOnsMap.values());
-  const filteredAddOns = allAddOns.filter((a) =>
-    a.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (a.variations || []).some((v) => v.name.toLowerCase().includes(searchQuery.toLowerCase()))
+  const filteredAddOns = allAddOns.filter(
+    (a) =>
+      !hiddenAddOnNames.has(a.name.trim().toLowerCase()) &&
+      (a.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (a.variations || []).some((v) => v.name.toLowerCase().includes(searchQuery.toLowerCase())))
   );
-
-  // Confirm Modal State
-  const [confirmModal, setConfirmModal] = useState<{
-    isOpen: boolean;
-    title: string;
-    description: string;
-    confirmText?: string;
-    onConfirm: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: async () => {},
-  });
 
   const resetForm = () => {
     setName('');
@@ -160,68 +157,76 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
     });
   };
 
+  const commitPendingDelete = async (addonToCommit: AddOnItem) => {
+    const targetName = addonToCommit.name.trim();
+
+    // Remove from local custom store
+    const updatedCustom = customAddOns.filter((a) => a.name.trim().toLowerCase() !== targetName.toLowerCase());
+    saveCustomAddOns(updatedCustom);
+
+    // Call fast 5ms backend SQL delete by name
+    await catalogApi.deleteAddOnByName(targetName);
+    await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+  };
+
   const handleDeleteClick = (addon: AddOnItem) => {
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete Add-on "${addon.name}"?`,
-      description: addon.itemCount && addon.itemCount > 0
-        ? `This add-on is attached to ${addon.itemCount} menu items. Deleting it will remove it from those menu items.`
-        : `Are you sure you want to remove the add-on "${addon.name}"?`,
-      confirmText: 'Delete Add-on',
-      onConfirm: async () => {
-        setDeletingId(addon.id);
-        setError(null);
-        try {
-          const targetName = addon.name.trim().toLowerCase();
+    const targetName = addon.name.trim();
+    const key = targetName.toLowerCase();
 
-          // 1. Remove from custom local storage
-          const updatedCustom = customAddOns.filter((a) => a.name.trim().toLowerCase() !== targetName);
-          saveCustomAddOns(updatedCustom);
+    // If there is already a pending delete waiting, commit it immediately
+    if (pendingDeleteRef.current) {
+      clearTimeout(pendingDeleteRef.current.timeoutId);
+      clearInterval(pendingDeleteRef.current.intervalId);
+      commitPendingDelete(pendingDeleteRef.current.addon);
+      pendingDeleteRef.current = null;
+    }
 
-          // 2. Remove from attached catalog items concurrently
-          const itemsWithThisAddon = items.filter((item) =>
-            (item.aiDetails?.addOns || []).some((a) => a.name.trim().toLowerCase() === targetName)
-          );
+    // 1. Optimistic instant removal from UI (0ms delay!)
+    setHiddenAddOnNames((prev) => new Set(prev).add(key));
 
-          if (itemsWithThisAddon.length > 0) {
-            await Promise.all(
-              itemsWithThisAddon.map((item) => {
-                const updatedAddons = (item.aiDetails?.addOns || []).filter(
-                  (a) => a.name.trim().toLowerCase() !== targetName
-                );
-                return catalogApi.updateMenuItem(item.id, {
-                  ...item,
-                  aiDetails: {
-                    aliases: item.aiDetails?.aliases || [item.name],
-                    ingredients: item.aiDetails?.ingredients || [],
-                    spiceLevel: item.aiDetails?.spiceLevel || 'mild',
-                    dietaryType: item.aiDetails?.dietaryType || 'halal',
-                    servingSize: item.aiDetails?.servingSize || '1 Person',
-                    prepTimeMinutes: item.aiDetails?.prepTimeMinutes || 15,
-                    variants: item.aiDetails?.variants || [],
-                    addOns: updatedAddons,
-                  },
-                });
-              })
-            );
+    if (editingAddOn?.name.trim().toLowerCase() === key) {
+      resetForm();
+    }
 
-            // Invalidate React Query store ONCE after all items updated
-            await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-          }
+    // 2. Start 10-second undo countdown timer
+    let secondsLeft = 10;
+    setUndoNotice({ addon, secondsLeft });
 
-          showToast(`Add-on "${addon.name}" deleted.`);
-          if (editingAddOn?.name.trim().toLowerCase() === targetName) {
-            resetForm();
-          }
-        } catch (err: any) {
-          console.error('Failed to delete add-on:', err);
-          setError(err?.message || 'Failed to delete add-on. Please try again.');
-        } finally {
-          setDeletingId(null);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-        }
-      },
-    });
+    const intervalId = setInterval(() => {
+      secondsLeft -= 1;
+      if (secondsLeft > 0) {
+        setUndoNotice({ addon, secondsLeft });
+      } else {
+        clearInterval(intervalId);
+      }
+    }, 1000);
+
+    const timeoutId = setTimeout(async () => {
+      clearInterval(intervalId);
+      setUndoNotice(null);
+      pendingDeleteRef.current = null;
+      await commitPendingDelete(addon);
+    }, 10000);
+
+    pendingDeleteRef.current = { addon, timeoutId, intervalId };
+  };
+
+  const handleUndoDelete = () => {
+    if (pendingDeleteRef.current) {
+      clearTimeout(pendingDeleteRef.current.timeoutId);
+      clearInterval(pendingDeleteRef.current.intervalId);
+
+      const restoredKey = pendingDeleteRef.current.addon.name.trim().toLowerCase();
+      setHiddenAddOnNames((prev) => {
+        const next = new Set(prev);
+        next.delete(restoredKey);
+        return next;
+      });
+
+      showToast(`Restored add-on "${pendingDeleteRef.current.addon.name}".`);
+      pendingDeleteRef.current = null;
+      setUndoNotice(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -335,6 +340,26 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             Create, edit, or remove extra dips, cheese slices, and variation options available across your restaurant menu.
           </p>
         </DialogHeader>
+
+        {/* 10-Second Undo Banner Toast */}
+        {undoNotice && (
+          <div className="p-3 rounded-xl bg-slate-900 text-white shadow-md border border-slate-800 text-xs font-semibold flex items-center justify-between animate-in fade-in slide-in-from-top-2">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+              <span>
+                Add-on <strong className="text-white">"{undoNotice.addon.name}"</strong> deleted.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleUndoDelete}
+              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Undo ({undoNotice.secondsLeft}s)</span>
+            </button>
+          </div>
+        )}
 
         {/* Status Toast */}
         {toast && (
@@ -595,17 +620,6 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             </div>
           </div>
         </div>
-
-        {/* Confirmation Modal */}
-        <ConfirmModal
-          isOpen={confirmModal.isOpen}
-          title={confirmModal.title}
-          description={confirmModal.description}
-          confirmText={confirmModal.confirmText}
-          onConfirm={confirmModal.onConfirm}
-          onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-          isLoading={deletingId !== null}
-        />
       </DialogContent>
     </Dialog>
   );

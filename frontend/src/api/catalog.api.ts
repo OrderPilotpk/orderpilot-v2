@@ -447,4 +447,15 @@ export const catalogApi = {
 
     return createdList;
   },
+
+  deleteAddOnByName: async (name: string): Promise<void> => {
+    try {
+      await apiClient('/restaurant/menu/add-ons/delete-by-name', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+    } catch (err) {
+      console.error('Failed to delete add-on by name on backend:', err);
+    }
+  },
 };

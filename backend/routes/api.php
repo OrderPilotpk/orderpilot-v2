@@ -122,6 +122,7 @@ Route::prefix('v1')->group(function () {
 
                 Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
                 Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
+                Route::post('menu/add-ons/delete-by-name', [RestaurantMenuController::class, 'deleteAddOnByName']);
                 Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
                 Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
                 Route::delete('menu/categories/{id}', [RestaurantMenuController::class, 'destroyCategory']);

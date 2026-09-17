@@ -265,4 +265,17 @@ class MenuService
     {
         return MenuItem::whereIn('id', $ids)->delete();
     }
+
+    public function deleteAddOnByName(string $name): int
+    {
+        $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+            ?? auth()->user()?->businesses()->first()?->id
+            ?? auth()->user()?->business_id
+            ?? \App\Models\Business::first()?->id;
+
+        $cleanName = trim($name);
+        return \App\Models\MenuItemAddOn::where('business_id', $businessId)
+            ->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])
+            ->delete();
+    }
 }

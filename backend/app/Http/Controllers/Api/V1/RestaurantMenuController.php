@@ -243,4 +243,18 @@ class RestaurantMenuController extends Controller
             'deleted_count' => $deletedCount,
         ]);
     }
+
+    public function deleteAddOnByName(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => 'required|string',
+        ]);
+
+        $deletedCount = $this->menuService->deleteAddOnByName($validated['name']);
+
+        return ApiResponse::success([
+            'message' => "Successfully deleted add-on '{$validated['name']}' from {$deletedCount} menu items.",
+            'deleted_count' => $deletedCount,
+        ]);
+    }
 }
