@@ -86,6 +86,12 @@ class AuthController extends Controller
                 'type' => $result['business']->type->value,
                 'currency' => $result['business']->currency,
                 'timezone' => $result['business']->timezone,
+                'features' => [
+                    'broadcast' => $result['business']->hasFeature('broadcast'),
+                    'analytics' => $result['business']->hasFeature('analytics'),
+                    'ai_bot' => $result['business']->hasFeature('ai_bot'),
+                    'whatsapp_gateway' => $result['business']->hasFeature('whatsapp_gateway'),
+                ],
             ] : null,
             'token' => $result['token'],
         ]);
@@ -111,6 +117,12 @@ class AuthController extends Controller
                 'type' => $b->type->value,
                 'role' => $b->pivot->role,
                 'currency' => $b->currency,
+                'features' => [
+                    'broadcast' => $b->hasFeature('broadcast'),
+                    'analytics' => $b->hasFeature('analytics'),
+                    'ai_bot' => $b->hasFeature('ai_bot'),
+                    'whatsapp_gateway' => $b->hasFeature('whatsapp_gateway'),
+                ],
             ]),
         ]);
     }

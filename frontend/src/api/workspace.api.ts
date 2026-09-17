@@ -48,6 +48,7 @@ export const workspaceApi = {
         aiActive: d.ai_active ?? true,
         allowHumanTakeover: d.allow_human_takeover ?? true,
         fallbackMessage: d.fallback_message || 'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.',
+        features: d.features || { broadcast: false },
       };
     } catch {
       return {

@@ -244,9 +244,13 @@ export function CapabilityGuard({
   requiredCapability: Capability;
   children: React.ReactElement;
 }) {
-  const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
+  const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
+  const vertical = currentWorkspace.vertical;
   const config = getVerticalConfig(vertical);
   if (!config.capabilities.includes(requiredCapability)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  if (requiredCapability === 'broadcast' && !currentWorkspace.features?.broadcast) {
     return <Navigate to="/dashboard" replace />;
   }
   return children;
@@ -398,7 +402,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'broadcast',
-        element: <BroadcastPage />,
+        element: (
+          <CapabilityGuard requiredCapability="broadcast">
+            <BroadcastPage />
+          </CapabilityGuard>
+        ),
       },
       {
         path: 'analytics',
@@ -491,7 +499,11 @@ export const router = createBrowserRouter([
           },
           {
             path: 'broadcast',
-            element: <BroadcastPage />,
+            element: (
+              <CapabilityGuard requiredCapability="broadcast">
+                <BroadcastPage />
+              </CapabilityGuard>
+            ),
           },
           {
             path: 'analytics',

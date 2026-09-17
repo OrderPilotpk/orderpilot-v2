@@ -416,6 +416,14 @@ class SuperAdminController extends Controller
                     'finalAccess' => $business->hasFeature('analytics'),
                     'overrideReason' => $business->getFeatureOverrideReason('analytics'),
                 ],
+                [
+                    'featureKey' => 'broadcast',
+                    'featureName' => 'WhatsApp Broadcast Campaigns',
+                    'planAccess' => false,
+                    'adminOverride' => $business->getFeatureOverride('broadcast'),
+                    'finalAccess' => $business->hasFeature('broadcast'),
+                    'overrideReason' => $business->getFeatureOverrideReason('broadcast'),
+                ],
             ],
             'metrics' => [
                 'customersCount' => max($customersCount, 1),

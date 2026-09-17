@@ -62,12 +62,17 @@ class Business extends Model
             return $override;
         }
 
-        // 2. Vertical capability or metadata capability fallback
+        // 2. Broadcast feature is hidden by default unless explicitly enabled by SuperAdmin override
+        if ($featureKey === 'broadcast') {
+            return false;
+        }
+
+        // 3. Vertical capability or metadata capability fallback
         if (in_array($featureKey, $this->capabilities(), true)) {
             return true;
         }
 
-        // 3. Subscription plan fallback
+        // 4. Subscription plan fallback
         $plan = $this->plan ?? ($this->metadata['plan'] ?? 'Pro');
         return match ($plan) {
             'Starter' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement']),

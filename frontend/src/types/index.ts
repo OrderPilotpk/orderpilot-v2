@@ -83,6 +83,7 @@ export interface Workspace {
   aiActive?: boolean;
   allowHumanTakeover?: boolean;
   fallbackMessage?: string;
+  features?: Record<string, boolean>;
 }
 
 export type OrderStatus = 'new' | 'pending' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';

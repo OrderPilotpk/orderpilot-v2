@@ -158,5 +158,62 @@ class SuperAdminTest extends TestCase
             'key' => 'platform_settings',
         ]);
     }
+
+    public function test_superadmin_can_toggle_broadcast_feature_override(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Broadcast Test Store',
+            'slug' => 'broadcast-test-store',
+            'type' => 'restaurant',
+            'phone' => '+923001122334',
+            'is_active' => true,
+        ]);
+
+        // 1. By default, broadcast is hidden and disabled
+        $this->assertFalse($business->hasFeature('broadcast'));
+
+        // 2. SuperAdmin checks feature_access in business detail
+        $detailRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/{$business->id}");
+
+        $detailRes->assertStatus(200);
+        $featureAccess = collect($detailRes->json('data.feature_access'));
+        $broadcastFeature = $featureAccess->firstWhere('featureKey', 'broadcast');
+
+        $this->assertNotNull($broadcastFeature);
+        $this->assertFalse($broadcastFeature['finalAccess']);
+        $this->assertFalse($broadcastFeature['planAccess']);
+
+        // 3. SuperAdmin enables broadcast via override
+        $enableRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/features", [
+                'feature_key' => 'broadcast',
+                'admin_override' => true,
+                'reason' => 'Trial marketing access',
+            ]);
+
+        $enableRes->assertStatus(200)
+            ->assertJsonPath('data.enabled', true)
+            ->assertJsonPath('data.override', true);
+
+        $business->refresh();
+        $this->assertTrue($business->hasFeature('broadcast'));
+
+        // 4. SuperAdmin disables broadcast back
+        $disableRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/features", [
+                'feature_key' => 'broadcast',
+                'admin_override' => false,
+                'reason' => 'Revoked',
+            ]);
+
+        $disableRes->assertStatus(200)
+            ->assertJsonPath('data.enabled', false)
+            ->assertJsonPath('data.override', false);
+
+        $business->refresh();
+        $this->assertFalse($business->hasFeature('broadcast'));
+    }
 }
 

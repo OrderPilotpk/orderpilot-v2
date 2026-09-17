@@ -50,6 +50,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
               name: activeBiz.name,
               vertical: activeBiz.type,
               currency: activeBiz.currency || 'PKR',
+              features: activeBiz.features || { broadcast: false },
             });
           }
         }

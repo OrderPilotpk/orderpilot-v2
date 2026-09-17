@@ -308,6 +308,12 @@ export function Sidebar() {
                   <div className="space-y-0.5">
                     {config.navItems
                       .filter((item) => item.section === 'growth' || item.section === 'ai')
+                      .filter((item) => {
+                        if (item.href === '/broadcast') {
+                          return Boolean(currentWorkspace.features?.broadcast);
+                        }
+                        return true;
+                      })
                       .map((item) => {
                         const Icon = iconMap[item.icon] || Brain;
                         return (

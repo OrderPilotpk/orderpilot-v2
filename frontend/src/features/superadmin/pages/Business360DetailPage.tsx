@@ -241,6 +241,7 @@ export function Business360DetailPage() {
       { featureKey: 'order_placement', featureName: 'Automated Order Placement', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
       { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', planAccess: false, adminOverride: false, finalAccess: false, overrideReason: '' },
       { featureKey: 'analytics', featureName: 'Advanced Business Analytics', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+      { featureKey: 'broadcast', featureName: 'WhatsApp Broadcast Campaigns', planAccess: false, adminOverride: false, finalAccess: false, overrideReason: '' },
     ];
   }, [apiDetail]);
 

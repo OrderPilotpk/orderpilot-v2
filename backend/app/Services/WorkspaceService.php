@@ -63,6 +63,12 @@ class WorkspaceService
             'currency' => $business->currency,
             'timezone' => $business->timezone,
             'capabilities' => $business->capabilities(),
+            'features' => [
+                'broadcast' => $business->hasFeature('broadcast'),
+                'analytics' => $business->hasFeature('analytics'),
+                'ai_bot' => $business->hasFeature('ai_bot'),
+                'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
+            ],
             'role' => $membership?->role->value ?? 'operator',
             'whatsapp_status' => $whatsapp?->status ?? 'disconnected',
             'address' => $metadata['address'] ?? 'Latifabad Unit 7, Hyderabad',

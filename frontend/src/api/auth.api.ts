@@ -17,6 +17,7 @@ interface LoginApiResponse {
       type: BusinessVertical;
       currency: string;
       timezone: string;
+      features?: Record<string, boolean>;
     } | null;
     token: string;
   };
@@ -40,6 +41,7 @@ interface MeApiResponse {
       type: BusinessVertical;
       role: string;
       currency: string;
+      features?: Record<string, boolean>;
     }>;
   };
 }
