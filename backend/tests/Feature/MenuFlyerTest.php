@@ -40,7 +40,7 @@ class MenuFlyerTest extends TestCase
 
     public function test_can_upload_menu_flyer()
     {
-        $file = UploadedFile::fake()->image('menu_flyer.jpg', 800, 600)->size(500);
+        $file = UploadedFile::fake()->create('menu_flyer.jpg', 500, 'image/jpeg');
 
         $response = $this->actingAs($this->user)
             ->withHeader('X-Business-Id', $this->business->id)
@@ -61,7 +61,7 @@ class MenuFlyerTest extends TestCase
 
     public function test_deleting_menu_flyer_removes_record_and_physical_file()
     {
-        $file = UploadedFile::fake()->image('menu_to_delete.png', 400, 400)->size(300);
+        $file = UploadedFile::fake()->create('menu_to_delete.png', 300, 'image/png');
 
         $uploadResponse = $this->actingAs($this->user)
             ->withHeader('X-Business-Id', $this->business->id)
@@ -117,7 +117,7 @@ class MenuFlyerTest extends TestCase
             ]);
         }
 
-        $file = UploadedFile::fake()->image('6th_flyer.jpg');
+        $file = UploadedFile::fake()->create('6th_flyer.jpg', 500, 'image/jpeg');
 
         $response = $this->actingAs($this->user)
             ->withHeader('X-Business-Id', $this->business->id)

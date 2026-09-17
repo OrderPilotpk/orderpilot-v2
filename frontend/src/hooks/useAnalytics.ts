@@ -19,6 +19,7 @@ export function useAnalytics(overrideFilter?: AnalyticsFilterParams) {
       effectiveFilter.endDate,
     ],
     queryFn: () => analyticsApi.getOverview(effectiveFilter),
+    refetchInterval: 3000,
   });
 
   return {

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
-import { SearchInput } from '../shared/SearchInput';
 import { HeaderDateFilter } from './HeaderDateFilter';
 import { NotificationPopover } from './NotificationPopover';
 import { NotificationsModal } from './NotificationsModal';
@@ -65,8 +64,8 @@ export function Topbar() {
   return (
     <>
       <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-brand-border px-4 sm:px-6 flex items-center justify-between gap-4">
-        {/* Left: Mobile Toggle & Search */}
-        <div className="flex items-center gap-3 flex-1 max-w-lg">
+        {/* Left: Mobile Toggle */}
+        <div className="flex items-center gap-3">
           <button
             onClick={toggleSidebar}
             className="p-2 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors lg:hidden shrink-0"
@@ -74,13 +73,6 @@ export function Topbar() {
           >
             <Menu className="w-5 h-5" />
           </button>
-
-          <div className="w-full">
-            <SearchInput
-              placeholder="Search orders, customers, menu items... (⌘K)"
-              shortcut="⌘K"
-            />
-          </div>
         </div>
 
         {/* Right: Date Filter, Synced WhatsApp Badge, Notifications, Avatar */}

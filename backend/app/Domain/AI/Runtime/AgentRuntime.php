@@ -28,7 +28,8 @@ class AgentRuntime
         string $systemInstruction,
         array $history,
         string $incomingText,
-        array $context
+        array $context,
+        ?array $allowedTools = null
     ): array {
         // 1. Build initial contents
         $contents = [];
@@ -69,7 +70,7 @@ class AgentRuntime
             'parts' => $userParts,
         ];
 
-        $tools = $this->toolRegistry->getGeminiDeclarations();
+        $tools = $this->toolRegistry->getGeminiDeclarations($allowedTools);
         $usedTools = [];
         $toolTraces = [];
         $finalReply = '';
@@ -85,7 +86,8 @@ class AgentRuntime
                 $response = $this->client->generateContent($contents, $tools, $systemInstruction);
                 $lastHttpStatus = $response['http_status'] ?? 200;
             } catch (\Throwable $e) {
-                Log::error("AgentRuntime Gemini generation failed on turn {$turns}: " . $e->getMessage());
+                $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
+                Log::error("AgentRuntime Gemini generation failed on turn {$turns}: {$sanitizedError}");
 
                 // If a mutation already succeeded in this run, do NOT fail or re-run mutations.
                 // Return authoritative, customer-safe response generated from the real Laravel tool result.
@@ -145,7 +147,7 @@ class AgentRuntime
                             'context' => ['business_id' => $context['business_id'] ?? null],
                         ]);
 
-                        $result = $this->toolRegistry->execute($toolName, $call['args'], $context);
+                        $result = $this->toolRegistry->execute($toolName, $call['args'], $context, $allowedTools);
                         $executedCalls[$callSignature] = $result;
                     }
 

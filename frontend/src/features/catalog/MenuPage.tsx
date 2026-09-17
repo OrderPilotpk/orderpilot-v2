@@ -29,14 +29,11 @@ import {
   FileText,
   FolderPlus,
   Loader2,
-  CheckCircle2,
-  X,
   Flame,
   ArrowLeft,
 } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
-
 import { ConfirmModal } from '../../components/ui/confirm-modal';
 
 export function MenuPage() {
@@ -187,9 +184,9 @@ export function MenuPage() {
 
       {/* Floating Bulk Action Bar */}
       {selectedItemIds.length > 0 && (
-        <div className="sticky top-4 z-30 p-3 px-5 rounded-2xl bg-brand-navy text-white shadow-xl flex items-center justify-between gap-4 border border-slate-700 animate-in fade-in slide-in-from-top-3">
+        <div className="sticky top-4 z-30 p-3 px-5 rounded-2xl bg-slate-900 text-white shadow-xl flex items-center justify-between gap-4 border border-slate-700 animate-in fade-in slide-in-from-top-3">
           <div className="flex items-center gap-3">
-            <span className="w-6 h-6 rounded-full bg-brand-primary/20 text-brand-primary flex items-center justify-center font-bold text-xs">
+            <span className="w-6 h-6 rounded-full bg-[#16A34A]/20 text-[#16A34A] flex items-center justify-center font-bold text-xs">
               {selectedItemIds.length}
             </span>
             <span className="text-xs font-semibold">
@@ -232,10 +229,12 @@ export function MenuPage() {
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Menu Catalog
           </h1>
-
+          <p className="text-sm text-slate-500 mt-1">
+            Manage your dishes, availability toggles, pricing, and WhatsApp AI ground-truth knowledge.
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
@@ -243,7 +242,7 @@ export function MenuPage() {
             <Button
               variant="outline"
               onClick={() => setActiveView('deals')}
-              className="gap-2 border-amber-300 bg-amber-50/60 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-sm"
+              className="gap-2 border-amber-300/80 bg-amber-50/70 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-xs rounded-xl"
             >
               <Flame className="w-4 h-4 text-amber-600 fill-amber-500 animate-pulse" />
               <span>Manage Deals</span>
@@ -252,28 +251,28 @@ export function MenuPage() {
             <Button
               variant="outline"
               onClick={() => setActiveView('menu')}
-              className="gap-2 border-slate-300 text-brand-navy hover:bg-slate-100 font-semibold"
+              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Menu Catalog</span>
             </Button>
           )}
 
-          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2">
-            <FolderPlus className="w-4 h-4 text-brand-primary" />
+          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
+            <FolderPlus className="w-4 h-4 text-[#16A34A]" />
             <span>Manage Categories</span>
           </Button>
 
           <Button
             variant="outline"
             onClick={() => setAddOnsModalOpen(true)}
-            className="gap-2 border-emerald-300 bg-emerald-50/60 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-sm"
+            className="gap-2 border-emerald-300/80 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-xs rounded-xl"
           >
-            <Sparkles className="w-4 h-4 text-emerald-600" />
+            <Sparkles className="w-4 h-4 text-[#16A34A]" />
             <span>Manage Add-ons</span>
           </Button>
 
-          <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2">
+          <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
             <Upload className="w-4 h-4" />
             <span>Import CSV</span>
           </Button>
@@ -282,17 +281,17 @@ export function MenuPage() {
             variant="outline"
             onClick={() => setShowFlyerSection(!showFlyerSection)}
             className={cn(
-              'gap-2 transition-all',
+              'gap-2 transition-all rounded-xl font-semibold',
               showFlyerSection
-                ? 'bg-brand-navy text-white border-brand-navy hover:bg-brand-navy/90 hover:text-white'
-                : 'border-brand-border text-brand-navy hover:bg-brand-bg'
+                ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
             )}
           >
             <FileText className="w-4 h-4" />
             <span>Upload Flyer</span>
           </Button>
 
-          <Button onClick={handleNew} className="gap-1.5 font-bold">
+          <Button onClick={handleNew} className="gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-4 h-4" />
             <span>Add Menu Item</span>
           </Button>
@@ -331,10 +330,10 @@ export function MenuPage() {
                       key={cat.id}
                       onClick={() => setSelectedCategory(cat.id)}
                       className={cn(
-                        'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                        'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border',
                         selectedCategory === cat.id
-                          ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                          : 'bg-white text-brand-muted border-brand-border hover:border-brand-border-dark hover:text-brand-slate'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
                       )}
                     >
                       {cat.name}
@@ -354,7 +353,7 @@ export function MenuPage() {
             </div>
 
             {/* Menu Items Table */}
-            <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+            <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-slate-50/50">
@@ -363,7 +362,7 @@ export function MenuPage() {
                         type="checkbox"
                         checked={allFilteredSelected}
                         onChange={toggleSelectAll}
-                        className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20 cursor-pointer"
+                        className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]/20 cursor-pointer"
                         title="Select All Items"
                       />
                     </TableHead>
@@ -378,34 +377,34 @@ export function MenuPage() {
                 <TableBody>
                   {isLoading ? (
                     Array.from({ length: 5 }).map((_, idx) => (
-                      <TableRow key={idx} className="animate-pulse border-b border-brand-border/40">
+                      <TableRow key={idx} className="animate-pulse border-b border-slate-100">
                         <TableCell className="pl-4">
                           <div className="w-4 h-4 rounded bg-slate-200" />
                         </TableCell>
                         <TableCell>
-                          <div className="w-12 h-12 rounded-lg bg-slate-200" />
+                          <div className="w-12 h-12 rounded-xl bg-slate-200" />
                         </TableCell>
                         <TableCell>
                           <div className="space-y-2">
-                            <div className="h-4 w-36 bg-slate-200 rounded" />
-                            <div className="h-3 w-48 bg-slate-150 bg-slate-200/50 rounded" />
+                            <div className="h-4 w-36 bg-slate-200 rounded-lg" />
+                            <div className="h-3 w-48 bg-slate-200/60 rounded-lg" />
                             <div className="flex items-center gap-1.5 mt-1">
-                              <div className="h-3 w-10 bg-slate-200 rounded" />
-                              <div className="h-4 w-14 bg-slate-200/60 rounded" />
-                              <div className="h-4 w-14 bg-slate-200/60 rounded" />
+                              <div className="h-3 w-10 bg-slate-200 rounded-lg" />
+                              <div className="h-4 w-14 bg-slate-200/60 rounded-lg" />
+                              <div className="h-4 w-14 bg-slate-200/60 rounded-lg" />
                             </div>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="h-4 w-20 bg-slate-200 rounded" />
+                          <div className="h-4 w-20 bg-slate-200 rounded-lg" />
                         </TableCell>
                         <TableCell>
-                          <div className="h-4 w-16 bg-slate-200 rounded" />
+                          <div className="h-4 w-16 bg-slate-200 rounded-lg" />
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <div className="w-9 h-5 rounded-full bg-slate-200" />
-                            <div className="h-3 w-14 bg-slate-200/60 rounded" />
+                            <div className="h-3 w-14 bg-slate-200/60 rounded-lg" />
                           </div>
                         </TableCell>
                         <TableCell className="text-right">
@@ -418,7 +417,7 @@ export function MenuPage() {
                     ))
                   ) : filteredItems.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-32 text-center text-brand-muted text-sm">
+                      <TableCell colSpan={7} className="h-32 text-center text-slate-400 text-sm">
                         No menu items found in this category.
                       </TableCell>
                     </TableRow>
@@ -432,7 +431,7 @@ export function MenuPage() {
                           key={item.id}
                           className={cn(
                             'transition-colors',
-                            isSelected ? 'bg-brand-primary/5 hover:bg-brand-primary/10' : 'hover:bg-brand-bg/50',
+                            isSelected ? 'bg-emerald-50/50 hover:bg-emerald-50' : 'hover:bg-slate-50/50',
                             isDeletingThis && 'opacity-40 pointer-events-none bg-rose-50/30'
                           )}
                         >
@@ -442,7 +441,7 @@ export function MenuPage() {
                               checked={isSelected}
                               onChange={() => toggleSelectItem(item.id)}
                               disabled={isDeletingThis || isBulkDeleting}
-                              className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20 cursor-pointer"
+                              className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]/20 cursor-pointer"
                             />
                           </TableCell>
 
@@ -451,10 +450,10 @@ export function MenuPage() {
                               <img
                                 src={item.imageUrl}
                                 alt={item.name}
-                                className="w-12 h-12 rounded-lg object-cover border border-brand-border"
+                                className="w-12 h-12 rounded-xl object-cover border border-slate-200"
                               />
                             ) : (
-                              <div className="w-12 h-12 rounded-lg bg-brand-bg border border-brand-border flex items-center justify-center text-brand-muted">
+                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
                                 <ImageIcon className="w-5 h-5" />
                               </div>
                             )}
@@ -462,30 +461,30 @@ export function MenuPage() {
 
                           <TableCell>
                             <div className="flex items-center gap-2">
-                              <h4 className="font-semibold text-brand-navy text-sm">
+                              <h4 className="font-semibold text-slate-900 text-sm">
                                 {item.name}
                               </h4>
                               {item.aiDetails && (
                                 <span
-                                  className="inline-flex items-center p-0.5 text-brand-primary"
+                                  className="inline-flex items-center p-0.5 text-[#16A34A]"
                                   title="AI Ground Truth Structured"
                                 >
                                   <Sparkles className="w-3.5 h-3.5" />
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-brand-muted line-clamp-1 mt-0.5">
+                            <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
                               {item.description}
                             </p>
                             {item.aiDetails?.aliases && item.aiDetails.aliases.length > 0 && (
                               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                                <span className="text-[10px] uppercase font-bold text-brand-muted">
+                                <span className="text-[10px] uppercase font-bold text-slate-400">
                                   Aliases:
                                 </span>
                                 {item.aiDetails.aliases.slice(0, 3).map((al, idx) => (
                                   <span
                                     key={idx}
-                                    className="px-1.5 py-0.2 rounded bg-brand-bg border border-brand-border text-[10px] text-brand-slate"
+                                    className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-medium text-slate-600"
                                   >
                                     {al}
                                   </span>
@@ -494,11 +493,11 @@ export function MenuPage() {
                             )}
                           </TableCell>
 
-                          <TableCell className="text-xs font-medium text-brand-slate">
+                          <TableCell className="text-xs font-medium text-slate-600">
                             {item.categoryName}
                           </TableCell>
 
-                          <TableCell className="font-bold text-sm text-brand-navy">
+                          <TableCell className="font-bold text-sm text-slate-900">
                             {formatPKR(item.price)}
                           </TableCell>
 
@@ -508,7 +507,7 @@ export function MenuPage() {
                                 checked={item.isAvailable}
                                 onChange={() => toggleAvailability(item.id)}
                               />
-                              <span className="text-xs text-brand-muted font-medium">
+                              <span className="text-xs text-slate-500 font-medium">
                                 {item.isAvailable ? 'Available' : 'Sold Out'}
                               </span>
                             </div>
@@ -519,7 +518,7 @@ export function MenuPage() {
                               <button
                                 onClick={() => handleEdit(item)}
                                 disabled={isDeletingThis || isBulkDeleting}
-                                className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors disabled:opacity-40"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors disabled:opacity-40"
                                 title="Edit Item"
                               >
                                 <Edit className="w-4 h-4" />
@@ -527,11 +526,11 @@ export function MenuPage() {
                               <button
                                 onClick={() => handleDeleteSingle(item)}
                                 disabled={isDeletingThis || isBulkDeleting}
-                                className="p-1.5 rounded-lg text-brand-muted hover:text-status-danger hover:bg-status-danger-bg transition-colors disabled:opacity-40"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-40"
                                 title="Delete Item"
                               >
                                 {isDeletingThis ? (
-                                  <Loader2 className="w-4 h-4 animate-spin text-status-danger" />
+                                  <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
                                 ) : (
                                   <Trash2 className="w-4 h-4" />
                                 )}

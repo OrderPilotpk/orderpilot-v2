@@ -67,90 +67,110 @@ export function Sidebar() {
       {/* Mobile Backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-40 bg-brand-navy/50 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       <aside
         className={cn(
-          'fixed top-0 bottom-0 left-0 z-50 w-64 bg-white border-r border-brand-border flex flex-col justify-between transition-transform duration-200 ease-in-out select-none',
+          'fixed top-0 bottom-0 left-0 z-50 w-64 bg-white border-r border-slate-200/80 flex flex-col justify-between transition-transform duration-200 ease-in-out select-none',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
         <div className="flex flex-col flex-1 min-h-0">
-          {/* Brand Header */}
-          <div className="h-16 px-4 flex items-center justify-between border-b border-brand-border shrink-0">
-            <div className="flex items-center gap-2.5">
-              <img
-                src="/brand/logo.png"
-                alt="OrderPilot"
-                className="h-8 w-auto object-contain"
-              />
-              <div>
-                <span className="font-bold text-base tracking-tight text-brand-navy block leading-none">
-                  OrderPilot
-                </span>
-                <span className="text-[11px] font-medium text-brand-muted mt-0.5 block">
-                  {isSuperAdminRoute ? 'Super Admin Mode' : 'Operations Core'}
-                </span>
+          {/* Brand & Workspace Top Header */}
+          {isSuperAdminRoute ? (
+            <>
+              <div className="h-16 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/brand/logo.png"
+                    alt="OrderPilot"
+                    className="h-8 w-auto object-contain"
+                  />
+                  <div>
+                    <span className="font-bold text-base tracking-tight text-slate-900 block leading-none">
+                      OrderPilot
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400 mt-0.5 block">
+                      Super Admin Mode
+                    </span>
+                  </div>
+                </div>
+                <button
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 lg:hidden"
+                  onClick={() => setSidebarOpen(false)}
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-            </div>
-            <button
-              className="p-1 rounded-lg text-brand-muted hover:bg-brand-bg lg:hidden"
-              onClick={() => setSidebarOpen(false)}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
 
-          {/* Active Mode Header Badge */}
-          <div className="p-3 shrink-0">
-            {isSuperAdminRoute ? (
-              <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-purple-50 border border-purple-200">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-purple-600 flex items-center justify-center text-white shrink-0 shadow-sm">
-                    <ShieldAlert className="w-4.5 h-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-brand-navy truncate leading-tight">
-                      Control Tower
-                    </p>
-                    <p className="text-[11px] font-semibold text-purple-700 truncate leading-tight mt-0.5">
-                      Platform Superadmin
-                    </p>
+              {/* Super Admin Mode Header Badge */}
+              <div className="p-3 shrink-0">
+                <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-purple-50 border border-purple-200">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-purple-600 flex items-center justify-center text-white shrink-0 shadow-xs">
+                      <ShieldAlert className="w-4.5 h-4.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate leading-tight">
+                        Control Tower
+                      </p>
+                      <p className="text-[11px] font-semibold text-purple-700 truncate leading-tight mt-0.5">
+                        Platform Superadmin
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="w-full flex items-center justify-between p-2.5 rounded-xl bg-brand-bg border border-brand-border">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-brand-primary-light flex items-center justify-center text-brand-primary shrink-0">
-                    <Store className="w-4 h-4" />
+            </>
+          ) : (
+            <div className="h-20 px-4 flex items-center justify-between border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                {currentWorkspace.logoUrl ? (
+                  <img
+                    src={currentWorkspace.logoUrl}
+                    alt={currentWorkspace.name}
+                    className="w-10 h-10 rounded-xl object-cover shrink-0 border border-emerald-100 shadow-xs"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-xs">
+                    <Store className="w-5 h-5 stroke-[2]" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-brand-navy truncate leading-tight">
-                      {currentWorkspace.name}
-                    </p>
-                    <p className="text-[11px] font-medium text-brand-primary truncate leading-tight mt-0.5">
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-sm text-slate-900 truncate leading-snug tracking-tight">
+                    {currentWorkspace.name}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] shrink-0" />
+                    <span className="text-[11px] font-semibold text-[#16A34A] truncate leading-none">
                       {config.badge}
-                    </p>
+                    </span>
                   </div>
                 </div>
               </div>
-            )}
-          </div>
+              <button
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden shrink-0 ml-1 transition-colors"
+                onClick={() => setSidebarOpen(false)}
+                title="Close Sidebar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          )}
 
           {/* Navigation Links */}
-          <div className="flex-1 overflow-y-auto px-3 py-1 space-y-4">
+          <div className="flex-1 overflow-y-auto px-3.5 py-4 space-y-6">
             {isSuperAdminRoute ? (
-              /* Dedicated Super Admin Mode Navigation (No Store Owner Tabs) */
+              /* Dedicated Super Admin Mode Navigation */
               <div className="space-y-4">
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-purple-700 uppercase tracking-wider">
+                  <p className="px-3 text-[11px] font-bold text-purple-700 uppercase tracking-wider mb-2">
                     Super Admin Controls
                   </p>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {[
                       { href: '/superadmin', label: 'Platform Overview', icon: ShieldAlert, exact: true },
                       { href: '/superadmin/tenants', label: 'Tenant Stores', icon: Building2 },
@@ -166,10 +186,10 @@ export function Sidebar() {
                           onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) =>
                             cn(
-                              'flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors',
+                              'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
                               isActive
-                                ? 'bg-purple-600 text-white shadow-sm'
-                                : 'text-brand-slate hover:bg-purple-50 hover:text-purple-700'
+                                ? 'bg-purple-600 text-white font-semibold shadow-xs'
+                                : 'text-slate-600 hover:bg-purple-50 hover:text-purple-700'
                             )
                           }
                         >
@@ -177,7 +197,7 @@ export function Sidebar() {
                             <div className="flex items-center gap-3">
                               <Icon
                                 className={cn(
-                                  'w-4 h-4',
+                                  'w-4.5 h-4.5 shrink-0 transition-colors',
                                   isActive ? 'text-white' : 'text-purple-600'
                                 )}
                               />
@@ -190,6 +210,19 @@ export function Sidebar() {
                   </div>
                 </div>
 
+                <div className="pt-3 border-t border-slate-100 space-y-1">
+                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                    Store View
+                  </p>
+                  <NavLink
+                    to="/dashboard"
+                    onClick={() => setSidebarOpen(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                  >
+                    <Store className="w-4.5 h-4.5 text-[#16A34A]" />
+                    <span>Switch to Store Workspace</span>
+                  </NavLink>
+                </div>
               </div>
             ) : (
 
@@ -197,7 +230,7 @@ export function Sidebar() {
               <>
                 {/* Group 1: Operations */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                     Operations
                   </p>
                   <div className="space-y-0.5">
@@ -210,12 +243,13 @@ export function Sidebar() {
                             key={item.href}
                             to={item.href}
                             end={item.href === '/dashboard'}
+                            onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors',
+                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
                                 isActive
-                                  ? 'bg-brand-primary text-white shadow-sm'
-                                  : 'text-brand-slate hover:bg-brand-bg hover:text-brand-navy'
+                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                               )
                             }
                           >
@@ -224,15 +258,15 @@ export function Sidebar() {
                                 <div className="flex items-center gap-3">
                                   <Icon
                                     className={cn(
-                                      'w-4 h-4',
-                                      isActive ? 'text-white' : 'text-brand-muted'
+                                      'w-4.5 h-4.5 shrink-0 transition-colors',
+                                      isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
                                     )}
                                   />
                                   <span>{item.label}</span>
                                 </div>
-                                {item.badge && !isActive && (
-                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-status-warning-bg text-status-warning-text">
-                                    {item.badge}
+                                {item.badge === 'Live' && !isActive && (
+                                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 border border-amber-200/60 leading-tight">
+                                    Live
                                   </span>
                                 )}
                               </>
@@ -245,7 +279,7 @@ export function Sidebar() {
 
                 {/* Group 2: Customers & Comms */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                     Customers & Comms
                   </p>
                   <div className="space-y-0.5">
@@ -257,12 +291,13 @@ export function Sidebar() {
                           <NavLink
                             key={item.href}
                             to={item.href}
+                            onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors',
+                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
                                 isActive
-                                  ? 'bg-brand-primary text-white shadow-sm'
-                                  : 'text-brand-slate hover:bg-brand-bg hover:text-brand-navy'
+                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                               )
                             }
                           >
@@ -271,21 +306,26 @@ export function Sidebar() {
                                 <div className="flex items-center gap-3">
                                   <Icon
                                     className={cn(
-                                      'w-4 h-4',
-                                      isActive ? 'text-white' : 'text-brand-muted'
+                                      'w-4.5 h-4.5 shrink-0 transition-colors',
+                                      isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
                                     )}
                                   />
                                   <span>{item.label}</span>
                                 </div>
                                 {item.label === 'WhatsApp' && (
                                   <div className="flex items-center gap-1.5">
-                                    <span className="w-2 h-2 rounded-full bg-status-success animate-pulse" />
                                     <span
                                       className={cn(
-                                        'text-[10px] font-semibold px-1.5 py-0.2 rounded-full',
+                                        'w-1.5 h-1.5 rounded-full',
+                                        isActive ? 'bg-white' : 'bg-emerald-500'
+                                      )}
+                                    />
+                                    <span
+                                      className={cn(
+                                        'text-[10px] font-semibold px-2 py-0.5 rounded-full',
                                         isActive
                                           ? 'bg-white/20 text-white'
-                                          : 'bg-brand-primary-light text-brand-primary-hover'
+                                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
                                       )}
                                     >
                                       12
@@ -302,7 +342,7 @@ export function Sidebar() {
 
                 {/* Group 3: Growth & Intelligence */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                     Growth & Intelligence
                   </p>
                   <div className="space-y-0.5">
@@ -320,12 +360,13 @@ export function Sidebar() {
                           <NavLink
                             key={item.href}
                             to={item.href}
+                            onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors',
+                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
                                 isActive
-                                  ? 'bg-brand-primary text-white shadow-sm'
-                                  : 'text-brand-slate hover:bg-brand-bg hover:text-brand-navy'
+                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                               )
                             }
                           >
@@ -333,8 +374,8 @@ export function Sidebar() {
                               <div className="flex items-center gap-3">
                                 <Icon
                                   className={cn(
-                                    'w-4 h-4',
-                                    isActive ? 'text-white' : 'text-brand-muted'
+                                    'w-4.5 h-4.5 shrink-0 transition-colors',
+                                    isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
                                   )}
                                 />
                                 <span>{item.label}</span>
@@ -348,7 +389,7 @@ export function Sidebar() {
 
                 {/* Group 4: System */}
                 <div className="space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  <p className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                     System
                   </p>
                   <div className="space-y-0.5">
@@ -360,12 +401,13 @@ export function Sidebar() {
                           <NavLink
                             key={item.href}
                             to={item.href}
+                            onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                               cn(
-                                'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors',
+                                'group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
                                 isActive
-                                  ? 'bg-brand-primary text-white shadow-sm'
-                                  : 'text-brand-slate hover:bg-brand-bg hover:text-brand-navy'
+                                  ? 'bg-[#16A34A] text-white font-semibold shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                               )
                             }
                           >
@@ -373,8 +415,8 @@ export function Sidebar() {
                               <div className="flex items-center gap-3">
                                 <Icon
                                   className={cn(
-                                    'w-4 h-4',
-                                    isActive ? 'text-white' : 'text-brand-muted'
+                                    'w-4.5 h-4.5 shrink-0 transition-colors',
+                                    isActive ? 'text-white stroke-[2]' : 'text-slate-400 group-hover:text-slate-600 stroke-[1.75]'
                                   )}
                                 />
                                 <span>{item.label}</span>
@@ -390,25 +432,39 @@ export function Sidebar() {
           </div>
         </div>
 
-        {/* User Profile Card */}
+        {/* Super Admin Switcher at Bottom of Store Sidebar */}
+        {!isSuperAdminRoute && currentUser?.is_superadmin && (
+          <div className="px-3.5 pt-2 shrink-0 bg-white border-t border-slate-100">
+            <NavLink
+              to="/superadmin"
+              onClick={() => setSidebarOpen(false)}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors border border-purple-200 shadow-xs"
+            >
+              <ShieldAlert className="w-4 h-4 text-purple-600" />
+              <span>Switch to Super Admin</span>
+            </NavLink>
+          </div>
+        )}
 
-        <div className="p-3 border-t border-brand-border shrink-0 bg-white">
-          <div className="flex items-center justify-between p-1.5 rounded-xl hover:bg-brand-bg transition-colors">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="relative">
-                <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center text-white text-xs font-bold">
+        {/* User Profile Card */}
+        <div className="p-3.5 border-t border-slate-100 shrink-0 bg-white">
+          <div className="flex items-center justify-between p-1 rounded-xl">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative shrink-0">
+                <div className="w-9 h-9 rounded-full bg-slate-900 flex items-center justify-center text-white text-xs font-bold shadow-xs">
                   {currentUser.name
                     .split(' ')
                     .map((n) => n[0])
+                    .slice(0, 2)
                     .join('')}
                 </div>
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-status-success ring-2 ring-white" />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#16A34A] ring-2 ring-white" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-brand-navy truncate leading-tight">
+                <p className="text-xs font-bold text-slate-900 truncate leading-snug">
                   {currentUser.name}
                 </p>
-                <p className="text-[11px] text-brand-muted truncate leading-tight mt-0.5">
+                <p className="text-[11px] font-medium text-slate-400 truncate leading-snug mt-0.5">
                   {currentUser?.is_superadmin ? 'Superadmin • Online' : 'Owner • Online'}
                 </p>
               </div>
@@ -418,9 +474,9 @@ export function Sidebar() {
               type="button"
               onClick={handleLogout}
               title="Log out"
-              className="p-1.5 rounded-lg text-brand-muted hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4.5 h-4.5 stroke-[1.75]" />
             </button>
           </div>
         </div>

@@ -15,7 +15,6 @@ import {
   FileText,
   ArrowRight,
   ArrowLeft,
-  AlertCircle,
 } from 'lucide-react';
 
 interface ProductCsvImportModalProps {
@@ -78,7 +77,7 @@ export function ProductCsvImportModal({
 }: ProductCsvImportModalProps) {
   const { bulkImportProducts } = useEcommerce();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
-  const [fileName, setFileName] = useState('UrbanCart_Products_Catalog.csv');
+  const [fileName] = useState('UrbanCart_Products_Catalog.csv');
   const [isImporting, setIsImporting] = useState(false);
 
   // Template download
@@ -112,8 +111,8 @@ export function ProductCsvImportModal({
         imageUrl: r.image_url,
         isActive: r.active,
         variants: [
-          { id: `v_csv_1`, name: 'Size', value: 'M', isAvailable: true },
-          { id: `v_csv_2`, name: 'Size', value: 'L', isAvailable: true },
+          { id: `v_csv_1`, name: 'Size', value: 'M', available: true },
+          { id: `v_csv_2`, name: 'Size', value: 'L', available: true },
         ],
         aiDetails: {
           aliases: [r.name.toLowerCase(), r.category.toLowerCase()],
@@ -132,27 +131,27 @@ export function ProductCsvImportModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="max-w-2xl p-0 overflow-hidden">
+      <DialogContent className="max-w-2xl p-0 overflow-hidden rounded-2xl">
         {/* Header */}
-        <DialogHeader className="p-6 pb-4 border-b border-brand-border bg-white">
+        <DialogHeader className="p-6 sm:p-8 pb-4 border-b border-slate-200/80 bg-white">
           <div className="flex items-center justify-between">
             <div>
-              <DialogTitle className="text-xl font-bold text-brand-navy">
+              <DialogTitle className="text-xl font-bold text-slate-900">
                 Import Products Catalog (CSV)
               </DialogTitle>
-              <p className="text-xs text-brand-muted mt-0.5">
+              <p className="text-xs text-slate-500 mt-1">
                 Bulk upload products, prices, SKUs, and inventory directly from a spreadsheet.
               </p>
             </div>
             {/* Step Counter */}
-            <div className="text-xs font-semibold px-2.5 py-1 rounded-full bg-brand-bg text-brand-navy border border-brand-border">
+            <div className="text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
               Step {step} of 4
             </div>
           </div>
         </DialogHeader>
 
         {/* Wizard Steps */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 sm:p-8 space-y-6">
           {/* STEP 1: Download Template */}
           {step === 1 && (
             <div className="space-y-4">
@@ -162,7 +161,7 @@ export function ProductCsvImportModal({
                   <p className="font-bold">Important CSV Format Requirements:</p>
                   <p>
                     Use standard columns:{' '}
-                    <code className="bg-blue-100 px-1 py-0.5 rounded text-blue-950 font-mono">
+                    <code className="bg-blue-100 px-1.5 py-0.5 rounded text-blue-950 font-mono">
                       name,category,description,price,sku,stock,image_url,active
                     </code>
                   </p>
@@ -172,27 +171,27 @@ export function ProductCsvImportModal({
                 </div>
               </div>
 
-              <div className="p-6 rounded-xl border border-dashed border-brand-border text-center space-y-3 bg-brand-bg/40">
-                <p className="text-xs text-brand-slate">
+              <div className="p-6 rounded-2xl border border-dashed border-slate-200 text-center space-y-3 bg-slate-50/50">
+                <p className="text-xs text-slate-600">
                   Download our formatted sample template with example apparel and retail items:
                 </p>
                 <Button
                   onClick={handleDownloadTemplate}
                   variant="outline"
-                  className="gap-2 text-xs font-semibold"
+                  className="gap-2 text-xs font-semibold rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
                 >
-                  <Download className="w-4 h-4 text-brand-primary" />
-                  Download CSV Template (.csv)
+                  <Download className="w-4 h-4 text-[#16A34A]" />
+                  <span>Download CSV Template (.csv)</span>
                 </Button>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" onClick={handleClose} className="text-xs">
+                <Button variant="outline" onClick={handleClose} className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs">
                   Cancel
                 </Button>
                 <Button
                   onClick={() => setStep(2)}
-                  className="text-xs bg-brand-primary hover:bg-brand-primary-hover text-white gap-1.5"
+                  className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs gap-1.5 shadow-xs font-semibold"
                 >
                   <span>Continue to Upload</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -206,20 +205,20 @@ export function ProductCsvImportModal({
             <div className="space-y-4">
               <div
                 onClick={() => setStep(3)}
-                className="p-8 rounded-xl border-2 border-dashed border-brand-primary/40 hover:border-brand-primary bg-brand-primary-light/10 text-center cursor-pointer transition-colors space-y-3"
+                className="p-8 rounded-2xl border-2 border-dashed border-emerald-300 hover:border-[#16A34A] bg-emerald-50/20 text-center cursor-pointer transition-colors space-y-3"
               >
-                <div className="w-12 h-12 rounded-full bg-white shadow-sm flex items-center justify-center mx-auto text-brand-primary">
+                <div className="w-12 h-12 rounded-full bg-white shadow-xs flex items-center justify-center mx-auto text-[#16A34A]">
                   <UploadCloud className="w-6 h-6" />
                 </div>
                 <div>
-                  <p className="text-sm font-bold text-brand-navy">
+                  <p className="text-sm font-bold text-slate-900">
                     Click to browse or drop your CSV file here
                   </p>
-                  <p className="text-xs text-brand-muted mt-1">
+                  <p className="text-xs text-slate-400 mt-1">
                     Supports .csv files up to 5MB (Max 500 rows per batch)
                   </p>
                 </div>
-                <div className="inline-block text-xs font-semibold px-3 py-1 rounded-md bg-white border border-brand-border text-brand-slate">
+                <div className="inline-block text-xs font-semibold px-3 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
                   Selected demo: {fileName}
                 </div>
               </div>
@@ -228,14 +227,14 @@ export function ProductCsvImportModal({
                 <Button
                   variant="outline"
                   onClick={() => setStep(1)}
-                  className="text-xs gap-1.5"
+                  className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </Button>
                 <Button
                   onClick={() => setStep(3)}
-                  className="text-xs bg-brand-primary hover:bg-brand-primary-hover text-white gap-1.5"
+                  className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs gap-1.5 shadow-xs font-semibold"
                 >
                   <span>Validate & Preview</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -249,24 +248,24 @@ export function ProductCsvImportModal({
             <div className="space-y-4">
               {/* Validation Summary */}
               <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 rounded-xl border border-brand-border bg-white text-center">
-                  <span className="text-[10px] uppercase font-bold text-brand-muted block">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-white text-center">
+                  <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                     Total Rows
                   </span>
-                  <span className="text-base font-bold text-brand-navy">
+                  <span className="text-base font-bold text-slate-900">
                     {sampleCSVRows.length}
                   </span>
                 </div>
-                <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-center">
-                  <span className="text-[10px] uppercase font-bold text-emerald-800 block">
+                <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-center">
+                  <span className="text-[10px] uppercase font-bold text-[#16A34A] block tracking-wider">
                     Valid Rows
                   </span>
-                  <span className="text-base font-bold text-emerald-700">
+                  <span className="text-base font-bold text-[#16A34A]">
                     {sampleCSVRows.filter((r) => r.isValid).length}
                   </span>
                 </div>
-                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-center">
-                  <span className="text-[10px] uppercase font-bold text-slate-600 block">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-center">
+                  <span className="text-[10px] uppercase font-bold text-slate-500 block tracking-wider">
                     Invalid Rows
                   </span>
                   <span className="text-base font-bold text-slate-700">0</span>
@@ -274,9 +273,9 @@ export function ProductCsvImportModal({
               </div>
 
               {/* Preview Table */}
-              <div className="border border-brand-border rounded-xl overflow-hidden max-h-48 overflow-y-auto">
+              <div className="border border-slate-200 rounded-xl overflow-hidden max-h-48 overflow-y-auto">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-brand-bg text-brand-muted uppercase text-[10px] font-bold border-b border-brand-border">
+                  <thead className="bg-slate-50 text-slate-400 uppercase text-[10px] font-bold border-b border-slate-200">
                     <tr>
                       <th className="p-2.5">Product</th>
                       <th className="p-2.5">Category</th>
@@ -288,17 +287,17 @@ export function ProductCsvImportModal({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {sampleCSVRows.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-brand-bg/30">
-                        <td className="p-2.5 font-semibold text-brand-navy">{row.name}</td>
-                        <td className="p-2.5 text-brand-slate">{row.category}</td>
-                        <td className="p-2.5 font-bold text-brand-navy">
+                      <tr key={idx} className="hover:bg-slate-50/50">
+                        <td className="p-2.5 font-semibold text-slate-900">{row.name}</td>
+                        <td className="p-2.5 text-slate-600">{row.category}</td>
+                        <td className="p-2.5 font-bold text-slate-900">
                           {formatPKR(row.price)}
                         </td>
-                        <td className="p-2.5 font-mono text-[11px] text-brand-muted">
+                        <td className="p-2.5 font-mono text-[11px] text-slate-400">
                           {row.sku}
                         </td>
-                        <td className="p-2.5 text-brand-slate">{row.stock}</td>
-                        <td className="p-2.5 text-right text-emerald-600 font-semibold flex items-center justify-end gap-1">
+                        <td className="p-2.5 text-slate-600">{row.stock}</td>
+                        <td className="p-2.5 text-right text-[#16A34A] font-semibold flex items-center justify-end gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Ready</span>
                         </td>
@@ -312,7 +311,7 @@ export function ProductCsvImportModal({
                 <Button
                   variant="outline"
                   onClick={() => setStep(2)}
-                  className="text-xs gap-1.5"
+                  className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs gap-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
@@ -320,7 +319,7 @@ export function ProductCsvImportModal({
                 <Button
                   onClick={handleStartImport}
                   disabled={isImporting}
-                  className="text-xs bg-brand-primary hover:bg-brand-primary-hover text-white font-bold px-5"
+                  className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold px-5 shadow-xs"
                 >
                   {isImporting ? 'Importing Products...' : `Import ${sampleCSVRows.length} Products`}
                 </Button>
@@ -331,20 +330,20 @@ export function ProductCsvImportModal({
           {/* STEP 4: Import Complete */}
           {step === 4 && (
             <div className="text-center py-6 space-y-4">
-              <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <div className="w-14 h-14 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-brand-navy">
+                <h3 className="text-lg font-bold text-slate-900">
                   Bulk Import Successful!
                 </h3>
-                <p className="text-xs text-brand-muted mt-1 max-w-sm mx-auto">
-                  {sampleCSVRows.length} new items have been imported to your UrbanCart catalog and synced with WhatsApp AI inventory queries.
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  {sampleCSVRows.length} new items have been imported to your store catalog and synced with WhatsApp AI inventory queries.
                 </p>
               </div>
               <Button
                 onClick={handleClose}
-                className="text-xs bg-brand-primary hover:bg-brand-primary-hover text-white font-bold px-6"
+                className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold px-6 shadow-xs"
               >
                 Done & View Products
               </Button>

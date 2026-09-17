@@ -45,6 +45,17 @@ class AddToCartTool implements AiToolInterface
                     ],
                     'description' => 'Optional list of add-on IDs (UUIDs) or add-on names from Search_Catalog for extra add-ons/toppings (e.g. extra cheese, raita, sauce).',
                 ],
+                'add_ons' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'name' => ['type' => 'STRING'],
+                            'quantity' => ['type' => 'INTEGER'],
+                        ],
+                    ],
+                    'description' => 'Optional list of add-ons with independent quantities (e.g. [{"name": "Naan", "quantity": 4}, {"name": "Dip Sauce", "quantity": 2}]).',
+                ],
                 'special_instructions' => [
                     'type' => 'STRING',
                     'description' => 'Optional customer notes or special preparation instructions.',
@@ -155,17 +166,28 @@ class AddToCartTool implements AiToolInterface
         }
 
         // 2. Resolve Add-ons
-        $rawAddOnIds = !empty($args['add_on_ids']) && is_array($args['add_on_ids']) ? $args['add_on_ids'] : [];
+        $rawAddOns = !empty($args['add_ons']) && is_array($args['add_ons'])
+            ? $args['add_ons']
+            : (!empty($args['add_on_ids']) && is_array($args['add_on_ids']) ? $args['add_on_ids'] : []);
+
         $resolvedAddOnIds = [];
         $resolvedAddOnNames = [];
 
-        if (!empty($rawAddOnIds)) {
-            foreach ($rawAddOnIds as $rawAddOnId) {
-                $rawAddOnId = trim((string) $rawAddOnId);
+        if (!empty($rawAddOns)) {
+            foreach ($rawAddOns as $rawAddOn) {
+                $rawAddOnId = is_array($rawAddOn) ? ($rawAddOn['name'] ?? $rawAddOn['id'] ?? '') : (string) $rawAddOn;
+                $rawAddOnId = trim($rawAddOnId);
                 if (empty($rawAddOnId)) continue;
 
-                $matchedAddOn = $menuItem->addOns->firstWhere('id', $rawAddOnId)
-                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($rawAddOnId));
+                $cleanId = trim($rawAddOnId);
+                if (preg_match('/^(\d+)\s*x?\s+([a-zA-Z\x{0600}-\x{06FF}].+)$/u', $cleanId, $m)) {
+                    $cleanId = trim($m[2]);
+                }
+
+                $matchedAddOn = $menuItem->addOns->firstWhere('id', $cleanId)
+                    ?? $menuItem->addOns->first(fn($a) => (string)$a->id === (string)$cleanId)
+                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($cleanId))
+                    ?? $menuItem->addOns->first(fn($a) => mb_stripos($a->name, $cleanId) !== false || mb_stripos($cleanId, $a->name) !== false);
 
                 if (!$matchedAddOn) {
                     $availableAddOns = $menuItem->addOns->isEmpty()
@@ -182,7 +204,11 @@ class AddToCartTool implements AiToolInterface
                     ];
                 }
 
-                $resolvedAddOnIds[] = (string) $matchedAddOn->id;
+                if (is_array($rawAddOn)) {
+                    $resolvedAddOnIds[] = array_merge($rawAddOn, ['id' => (string)$matchedAddOn->id, 'name' => $matchedAddOn->name]);
+                } else {
+                    $resolvedAddOnIds[] = (string) $matchedAddOn->id;
+                }
                 $resolvedAddOnNames[] = $matchedAddOn->name;
             }
         }

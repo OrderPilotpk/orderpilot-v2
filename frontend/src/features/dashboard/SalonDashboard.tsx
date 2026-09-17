@@ -1,10 +1,10 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSalon } from '../../hooks/useSalon';
 import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
+import { KPIStatCard } from '../../components/shared/KPIStatCard';
 import { formatPKR } from '../../lib/utils';
 import {
   CalendarDays,
@@ -16,61 +16,8 @@ import {
   ArrowUpRight,
   MessageSquare,
   CheckCircle2,
-  AlertCircle,
-  Plus,
-  Phone,
   UserCheck,
 } from 'lucide-react';
-
-interface KPIStatCardProps {
-  title: string;
-  value: string | number;
-  change: string;
-  changeType: 'positive' | 'negative' | 'neutral';
-  subtitle: string;
-  icon: any;
-  iconColor: string;
-}
-
-function KPIStatCard({
-  title,
-  value,
-  change,
-  changeType,
-  subtitle,
-  icon: Icon,
-  iconColor,
-}: KPIStatCardProps) {
-  return (
-    <Card className="p-5 relative overflow-hidden transition-all duration-150 hover:shadow-subtle">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-brand-muted">
-          {title}
-        </span>
-        <div className={`p-2 rounded-xl bg-brand-bg ${iconColor}`}>
-          <Icon className="w-5 h-5" />
-        </div>
-      </div>
-      <div className="mt-3 flex items-baseline gap-2">
-        <span className="text-2xl sm:text-3xl font-bold tracking-tight text-brand-navy">
-          {value}
-        </span>
-        <span
-          className={`inline-flex items-center text-xs font-semibold ${
-            changeType === 'positive'
-              ? 'text-status-success-text'
-              : changeType === 'negative'
-              ? 'text-status-danger-text'
-              : 'text-brand-muted'
-          }`}
-        >
-          {change}
-        </span>
-      </div>
-      <p className="text-xs text-brand-muted mt-1">{subtitle}</p>
-    </Card>
-  );
-}
 
 export function SalonDashboard() {
   const navigate = useNavigate();
@@ -96,20 +43,20 @@ export function SalonDashboard() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               {currentWorkspace.name}
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-status-success-bg text-status-success-text text-xs font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-success animate-ping" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping" />
               WhatsApp Booking AI Active
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             {currentWorkspace.area}, {currentWorkspace.city} • Live chair occupancy & WhatsApp appointment stream.
           </p>
         </div>
@@ -118,14 +65,14 @@ export function SalonDashboard() {
           <Button
             onClick={() => navigate('/bookings')}
             variant="outline"
-            className="text-xs font-semibold gap-1.5"
+            className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold gap-1.5"
           >
-            <CalendarDays className="w-4 h-4 text-brand-primary" />
+            <CalendarDays className="w-4 h-4 text-[#16A34A]" />
             <span>View All Bookings</span>
           </Button>
           <Button
             onClick={() => navigate('/services')}
-            className="text-xs font-bold gap-1.5"
+            className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold gap-1.5 shadow-xs"
           >
             <Scissors className="w-4 h-4" />
             <span>Manage Services</span>
@@ -134,7 +81,7 @@ export function SalonDashboard() {
       </div>
 
       {/* 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <KPIStatCard
           title="Bookings Today"
           value={todayBookings.length}
@@ -142,7 +89,7 @@ export function SalonDashboard() {
           changeType="positive"
           subtitle="6 slots scheduled"
           icon={CalendarDays}
-          iconColor="text-brand-primary"
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Revenue Today"
@@ -151,7 +98,7 @@ export function SalonDashboard() {
           changeType="positive"
           subtitle="Grooming & Treatments"
           icon={DollarSign}
-          iconColor="text-emerald-600"
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Customers Today"
@@ -179,51 +126,51 @@ export function SalonDashboard() {
         <div className="lg:col-span-8 space-y-6">
           {/* Next Booking Highlight Card */}
           {nextBooking && (
-            <Card className="p-5 border-l-4 border-l-brand-primary bg-gradient-to-r from-emerald-50/40 via-white to-white">
+            <Card className="p-6 rounded-2xl border border-slate-200/80 bg-gradient-to-r from-emerald-50/40 via-white to-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-brand-primary-light text-brand-primary-hover">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
                       Next Up in Studio
                     </span>
-                    <span className="text-xs text-brand-muted font-mono">
+                    <span className="text-xs text-slate-400 font-mono">
                       {nextBooking.bookingNumber}
                     </span>
                   </div>
-                  <h3 className="text-lg font-bold text-brand-navy">
+                  <h3 className="text-lg font-bold text-slate-900">
                     {nextBooking.time} — {nextBooking.customerName}
                   </h3>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-brand-slate">
-                    <span className="font-semibold text-brand-navy flex items-center gap-1">
-                      <Scissors className="w-3.5 h-3.5 text-brand-primary" />
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                    <span className="font-semibold text-slate-900 flex items-center gap-1">
+                      <Scissors className="w-3.5 h-3.5 text-[#16A34A]" />
                       {nextBooking.serviceName}
                     </span>
-                    <span>•</span>
+                    <span className="text-slate-300">•</span>
                     <span className="flex items-center gap-1">
-                      <UserCheck className="w-3.5 h-3.5 text-brand-muted" />
-                      Staff: <strong className="font-semibold text-brand-navy">{nextBooking.staffName}</strong>
+                      <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+                      Staff: <strong className="font-semibold text-slate-900">{nextBooking.staffName}</strong>
                     </span>
-                    <span>•</span>
-                    <span className="font-bold text-brand-navy">
+                    <span className="text-slate-300">•</span>
+                    <span className="font-bold text-slate-900">
                       {formatPKR(nextBooking.price)}
                     </span>
                   </div>
                   {nextBooking.notes && (
-                    <p className="text-xs text-brand-muted italic mt-1">
+                    <p className="text-xs text-slate-400 italic mt-1">
                       Note: "{nextBooking.notes}"
                     </p>
                   )}
                 </div>
 
                 <div className="flex sm:flex-col items-center sm:items-end gap-2 shrink-0">
-                  <span className="capitalize text-xs font-semibold px-2.5 py-1 rounded-full bg-status-success-bg text-status-success-text">
+                  <span className="capitalize text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
                     {nextBooking.status.replace('_', ' ')}
                   </span>
                   <div className="flex items-center gap-2">
                     <Button
                       size="sm"
                       onClick={() => handleQuickAdvance(nextBooking.id, nextBooking.status)}
-                      className="text-xs font-semibold"
+                      className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold"
                     >
                       {nextBooking.status === 'pending'
                         ? 'Confirm Booking'
@@ -235,7 +182,7 @@ export function SalonDashboard() {
                       size="sm"
                       variant="outline"
                       onClick={() => openBookingDetail(nextBooking.id)}
-                      className="text-xs"
+                      className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs"
                     >
                       Details
                     </Button>
@@ -246,14 +193,14 @@ export function SalonDashboard() {
           )}
 
           {/* Today's Schedule Table Card */}
-          <Card className="overflow-hidden">
-            <CardHeader className="p-4 border-b border-brand-border bg-white flex flex-row items-center justify-between">
+          <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+            <CardHeader className="p-6 border-b border-slate-100 bg-white flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-                  <CalendarDays className="w-4 h-4 text-brand-primary" />
+                <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <CalendarDays className="w-4 h-4 text-[#16A34A]" />
                   Today's Appointment Schedule ({todayBookings.length})
                 </CardTitle>
-                <p className="text-xs text-brand-muted mt-0.5">
+                <p className="text-xs text-slate-400 mt-0.5">
                   Sequential timeline of clients scheduled at {currentWorkspace.name} today.
                 </p>
               </div>
@@ -261,7 +208,7 @@ export function SalonDashboard() {
                 variant="ghost"
                 size="sm"
                 onClick={() => navigate('/bookings')}
-                className="text-xs text-brand-primary hover:text-brand-primary-hover gap-1"
+                className="text-xs text-[#16A34A] hover:text-[#15803D] hover:bg-emerald-50 gap-1 rounded-lg"
               >
                 <span>Full Bookings</span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -269,33 +216,33 @@ export function SalonDashboard() {
             </CardHeader>
 
             <CardContent className="p-0">
-              <div className="divide-y divide-brand-border/70 overflow-x-auto">
+              <div className="divide-y divide-slate-100 overflow-x-auto">
                 {todayBookings.map((b) => (
                   <div
                     key={b.id}
                     onClick={() => openBookingDetail(b.id)}
-                    className="p-3.5 hover:bg-brand-bg/60 transition-colors flex items-center justify-between gap-4 cursor-pointer"
+                    className="p-4 hover:bg-slate-50/70 transition-colors flex items-center justify-between gap-4 cursor-pointer"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-14 text-center shrink-0">
-                        <span className="font-bold text-xs text-brand-navy block">
+                        <span className="font-bold text-xs text-slate-900 block">
                           {b.time}
                         </span>
-                        <span className="text-[10px] text-brand-muted block">
+                        <span className="text-[10px] text-slate-400 block">
                           {b.durationMinutes}m
                         </span>
                       </div>
 
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <h4 className="font-semibold text-xs text-brand-navy truncate">
+                          <h4 className="font-semibold text-xs text-slate-900 truncate">
                             {b.customerName}
                           </h4>
-                          <span className="text-[10px] text-brand-muted truncate">
+                          <span className="text-[10px] text-slate-400 truncate">
                             {b.customerPhone}
                           </span>
                         </div>
-                        <p className="text-xs text-brand-slate truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {b.serviceName}
                         </p>
                       </div>
@@ -303,23 +250,23 @@ export function SalonDashboard() {
 
                     <div className="flex items-center gap-4 shrink-0 text-right">
                       <div>
-                        <span className="font-bold text-xs text-brand-navy block">
+                        <span className="font-bold text-xs text-slate-900 block">
                           {formatPKR(b.price)}
                         </span>
-                        <span className="text-[10px] text-brand-muted block">
+                        <span className="text-[10px] text-slate-400 block">
                           {b.staffName}
                         </span>
                       </div>
 
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${
+                        className={`text-[10px] font-bold px-2.5 py-1 rounded-full capitalize ${
                           b.status === 'completed'
-                            ? 'bg-status-success-bg text-status-success-text'
+                            ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
                             : b.status === 'in_progress'
-                            ? 'bg-purple-100 text-purple-800'
+                            ? 'bg-purple-50 text-purple-700 border border-purple-200'
                             : b.status === 'confirmed'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-blue-100 text-blue-800'
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200'
                         }`}
                       >
                         {b.status.replace('_', ' ')}
@@ -334,74 +281,74 @@ export function SalonDashboard() {
 
         {/* Right Column (4 cols): AI WhatsApp Activity */}
         <div className="lg:col-span-4 space-y-6">
-          <Card className="p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-brand-border">
+          <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-brand-primary" />
-                <CardTitle className="text-xs font-bold uppercase tracking-wider text-brand-navy">
+                <Sparkles className="w-4 h-4 text-[#16A34A]" />
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
                   AI Booking Stream
                 </CardTitle>
               </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
+              <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
                 Live
               </span>
             </div>
 
-            <p className="text-xs text-brand-muted leading-relaxed">
+            <p className="text-xs text-slate-500 leading-relaxed">
               Real-time WhatsApp conversations handled by OrderPilot AI for {currentWorkspace.name}.
             </p>
 
-            <div className="space-y-2.5 pt-1">
-              <div className="p-2.5 rounded-xl bg-brand-bg/70 border border-brand-border space-y-1 text-xs">
+            <div className="space-y-3 pt-1">
+              <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-brand-navy">Hamza Khan</span>
-                  <span className="text-[10px] text-brand-muted">5m ago</span>
+                  <span className="font-bold text-slate-900">Hamza Khan</span>
+                  <span className="text-[10px] text-slate-400">5m ago</span>
                 </div>
-                <p className="text-brand-slate text-[11px] leading-snug">
+                <p className="text-slate-600 text-[11px] leading-snug">
                   "Kya Kashif Ali 4:30 PM pe free hain combo cut ke liye?"
                 </p>
-                <span className="text-[10px] font-semibold text-brand-primary flex items-center gap-1 mt-1">
+                <span className="text-[10px] font-semibold text-[#16A34A] flex items-center gap-1 mt-1">
                   <CheckCircle2 className="w-3 h-3" />
                   AI confirmed appointment & slot locked
                 </span>
               </div>
 
-              <div className="p-2.5 rounded-xl bg-brand-bg/70 border border-brand-border space-y-1 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-brand-navy">Danial Sheikh</span>
-                  <span className="text-[10px] text-brand-muted">18m ago</span>
+                  <span className="font-bold text-slate-900">Danial Sheikh</span>
+                  <span className="text-[10px] text-slate-400">18m ago</span>
                 </div>
-                <p className="text-brand-slate text-[11px] leading-snug">
+                <p className="text-slate-600 text-[11px] leading-snug">
                   "Haircut ke sath charcoal detox wash ka package rate kya hai?"
                 </p>
-                <span className="text-[10px] font-semibold text-brand-primary flex items-center gap-1 mt-1">
+                <span className="text-[10px] font-semibold text-[#16A34A] flex items-center gap-1 mt-1">
                   <CheckCircle2 className="w-3 h-3" />
                   AI quoted PKR 850 combo deal
                 </span>
               </div>
 
-              <div className="p-2.5 rounded-xl bg-brand-bg/70 border border-brand-border space-y-1 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-brand-navy">Kamran Akram</span>
-                  <span className="text-[10px] text-brand-muted">42m ago</span>
+                  <span className="font-bold text-slate-900">Kamran Akram</span>
+                  <span className="text-[10px] text-slate-400">42m ago</span>
                 </div>
-                <p className="text-brand-slate text-[11px] leading-snug">
+                <p className="text-slate-600 text-[11px] leading-snug">
                   "Traffic jam hai Saddar me, appointment kal shift kardein."
                 </p>
-                <span className="text-[10px] font-semibold text-status-warning-text flex items-center gap-1 mt-1">
+                <span className="text-[10px] font-semibold text-amber-600 flex items-center gap-1 mt-1">
                   <CheckCircle2 className="w-3 h-3" />
                   AI processed cancellation politely
                 </span>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-brand-border">
+            <div className="pt-3 border-t border-slate-100">
               <Button
                 variant="outline"
                 onClick={() => navigate('/inbox')}
-                className="w-full text-xs font-semibold gap-1.5"
+                className="w-full rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold gap-1.5"
               >
-                <MessageSquare className="w-3.5 h-3.5 text-brand-primary" />
+                <MessageSquare className="w-3.5 h-3.5 text-[#16A34A]" />
                 <span>Open WhatsApp Inbox</span>
               </Button>
             </div>

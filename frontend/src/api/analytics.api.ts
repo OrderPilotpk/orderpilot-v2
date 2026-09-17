@@ -1,10 +1,39 @@
 import { apiClient } from './http';
 
+export interface MetricComparison {
+  count?: number;
+  amount?: number;
+  change_pct: number;
+  is_positive: boolean;
+}
+
+export interface MetricComparisonCamel {
+  count?: number;
+  amount?: number;
+  changePct: number;
+  isPositive: boolean;
+}
+
 export interface AnalyticsOverview {
+  orders_today?: MetricComparison;
+  revenue_today?: MetricComparison;
+  customers_today?: MetricComparison;
+  pending_orders_count?: number;
+
+  ordersTodayData?: MetricComparisonCamel;
+  revenueTodayData?: MetricComparisonCamel;
+  customersTodayData?: MetricComparisonCamel;
+  pendingOrdersCount?: number;
+
   revenueToday: number;
   revenueYesterday: number;
   revenueChangePct: number;
   ordersToday: number;
+  ordersYesterday?: number;
+  ordersChangePct?: number;
+  customersToday?: number;
+  customersYesterday?: number;
+  customersChangePct?: number;
   activeOrders: number;
   deliveredToday?: number;
   totalConversations?: number;
@@ -42,10 +71,23 @@ export const analyticsApi = {
     } catch {
       await new Promise((r) => setTimeout(r, 60));
       return {
+        orders_today: { count: 0, change_pct: 0, is_positive: true },
+        revenue_today: { amount: 0, change_pct: 0, is_positive: true },
+        customers_today: { count: 0, change_pct: 0, is_positive: true },
+        pending_orders_count: 0,
+        ordersTodayData: { count: 0, changePct: 0, isPositive: true },
+        revenueTodayData: { amount: 0, changePct: 0, isPositive: true },
+        customersTodayData: { count: 0, changePct: 0, isPositive: true },
+        pendingOrdersCount: 0,
         revenueToday: 0,
         revenueYesterday: 0,
         revenueChangePct: 0,
         ordersToday: 0,
+        ordersYesterday: 0,
+        ordersChangePct: 0,
+        customersToday: 0,
+        customersYesterday: 0,
+        customersChangePct: 0,
         activeOrders: 0,
         deliveredToday: 0,
         totalConversations: 0,

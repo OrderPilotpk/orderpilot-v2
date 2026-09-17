@@ -53,6 +53,13 @@ export interface PaymentSettings {
   instructions?: string | null;
 }
 
+export interface BusinessHour {
+  day_of_week: number;
+  open_time: string;
+  close_time: string;
+  is_closed: boolean;
+}
+
 export interface Workspace {
   id: string;
   name: string;
@@ -66,6 +73,7 @@ export interface Workspace {
   whatsappConnected: boolean;
   currency: string;
   timezone: string;
+  logoUrl?: string | null;
   prepTimeMinutes?: number;
   deliveryFee?: number;
   minOrder?: number;
@@ -73,6 +81,7 @@ export interface Workspace {
   description?: string;
   openingTime?: string;
   closingTime?: string;
+  hours?: BusinessHour[];
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;
   aiInstructions?: string;

@@ -10,7 +10,6 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { FolderPlus, Pencil, Trash2, Search, Tag, X, Check, Loader2, AlertCircle } from 'lucide-react';
 import { MenuCategory } from '../../types';
-
 import { ConfirmModal } from '../../components/ui/confirm-modal';
 
 interface CategoryFormModalProps {
@@ -196,18 +195,18 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="max-w-4xl p-0 overflow-hidden sm:rounded-2xl border-brand-border">
+      <DialogContent className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-slate-200/80 shadow-2xl">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-brand-border bg-slate-50/50 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-brand-primary/10 flex items-center justify-center text-brand-primary">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-100 flex items-center justify-center">
               <FolderPlus className="w-5 h-5" />
             </div>
             <div>
-              <DialogTitle className="text-lg font-bold text-brand-navy">
+              <DialogTitle className="text-lg font-bold text-slate-900">
                 Category Management
               </DialogTitle>
-              <p className="text-xs text-brand-muted">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Add new categories or view, edit, and bulk-delete menu categories.
               </p>
             </div>
@@ -215,36 +214,36 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
         </div>
 
         {notification && (
-          <div className="bg-brand-primary/10 border-b border-brand-primary/20 px-6 py-2 text-xs font-semibold text-brand-primary flex items-center gap-2">
-            <Check className="w-4 h-4 text-brand-primary" />
+          <div className="bg-emerald-50 border-b border-emerald-200/60 px-6 py-2.5 text-xs font-semibold text-[#16A34A] flex items-center gap-2">
+            <Check className="w-4 h-4 text-[#16A34A]" />
             <span>{notification}</span>
           </div>
         )}
 
         {/* Body Grid: Left = Form, Right = Category List */}
-        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-brand-border bg-white min-h-[420px]">
+        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100 bg-white min-h-[420px]">
           {/* Left Column: Add/Edit Form */}
           <div className="md:col-span-5 p-6 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-brand-slate">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
                   {editingCategory ? 'Edit Category' : 'Add New Category'}
                 </span>
                 {editingCategory && (
                   <button
                     type="button"
                     onClick={resetForm}
-                    className="text-xs font-medium text-brand-primary hover:underline flex items-center gap-1"
+                    className="text-xs font-medium text-[#16A34A] hover:underline flex items-center gap-1"
                   >
-                    <X className="w-3 h-3" /> Cancel Edit
+                    <X className="w-3.5 h-3.5" /> Cancel Edit
                   </button>
                 )}
               </div>
 
               <form id="category-form" onSubmit={handleSubmit} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate block">
-                    Category Name *
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Category Name <span className="text-rose-500">*</span>
                   </label>
                   <Input
                     value={name}
@@ -255,7 +254,9 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                     placeholder="e.g. Charcoal BBQ, Beverages, Karahi"
                     required
                     autoFocus
-                    className={error ? 'border-rose-500 focus:ring-rose-500/20' : ''}
+                    className={`w-full text-xs h-11 px-3.5 rounded-xl border-slate-200 ${
+                      error ? 'border-rose-500 focus:ring-rose-500/20' : ''
+                    }`}
                   />
                   {error && (
                     <p className="text-xs font-semibold text-rose-600 flex items-center gap-1 mt-1">
@@ -266,7 +267,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate block">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Description (Optional)
                   </label>
                   <textarea
@@ -274,21 +275,27 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Short description for this menu category..."
-                    className="w-full text-xs p-3 rounded-lg border border-brand-border focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/15 outline-none font-sans resize-none"
+                    className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none font-sans resize-none"
                   />
                 </div>
               </form>
             </div>
 
-            <div className="pt-4 mt-6 border-t border-brand-border flex items-center justify-end gap-2">
-              <Button type="button" variant="outline" onClick={handleClose} disabled={isSubmitting}>
+            <div className="pt-4 mt-6 border-t border-slate-100 flex items-center justify-end gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleClose}
+                disabled={isSubmitting}
+                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
+              >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 form="category-form"
                 disabled={isSubmitting || !name.trim()}
-                className="font-bold flex items-center gap-1.5 bg-brand-primary hover:bg-brand-primary/90 text-white"
+                className="font-semibold flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-10 px-4 text-xs shadow-xs"
               >
                 {isSubmitting ? (
                   <>
@@ -309,11 +316,11 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
           </div>
 
           {/* Right Column: Existing Categories List */}
-          <div className="md:col-span-7 p-6 bg-slate-50/40 flex flex-col">
+          <div className="md:col-span-7 p-6 bg-slate-50/50 flex flex-col">
             <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-brand-slate flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-brand-primary" />
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-[#16A34A]" />
                   Created Categories ({customCategories.length})
                 </h4>
               </div>
@@ -325,12 +332,12 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                     variant="outline"
                     onClick={handleBulkDelete}
                     disabled={isBulkDeleting}
-                    className="h-7 text-xs px-2.5 bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 font-semibold gap-1"
+                    className="h-8 text-xs px-3 rounded-xl bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 font-semibold gap-1"
                   >
                     {isBulkDeleting ? (
-                      <Loader2 className="w-3 h-3 animate-spin text-rose-600" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
                     ) : (
-                      <Trash2 className="w-3 h-3 text-rose-600" />
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                     )}
                     <span>Delete ({selectedCatIds.length})</span>
                   </Button>
@@ -338,14 +345,14 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
 
                 {/* Search filter input */}
                 {customCategories.length > 3 && (
-                  <div className="relative w-36">
-                    <Search className="w-3 h-3 text-brand-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <div className="relative w-40">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search..."
-                      className="w-full pl-7 pr-2 py-1 text-xs rounded-md border border-brand-border bg-white focus:border-brand-primary outline-none"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] outline-none"
                     />
                   </div>
                 )}
@@ -353,18 +360,18 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
             </div>
 
             {filteredCategories.length > 0 && (
-              <div className="flex items-center justify-between py-1 px-1 mb-1 text-[11px] text-brand-muted font-medium border-b border-brand-border/40">
+              <div className="flex items-center justify-between py-2 px-1 mb-2 text-xs text-slate-500 font-medium border-b border-slate-200/60">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={selectedCatIds.length === filteredCategories.length && filteredCategories.length > 0}
                     onChange={toggleSelectAll}
-                    className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
+                    className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]"
                   />
                   <span>Select All</span>
                 </label>
                 {selectedCatIds.length > 0 && (
-                  <span>{selectedCatIds.length} selected</span>
+                  <span className="font-semibold text-slate-700">{selectedCatIds.length} selected</span>
                 )}
               </div>
             )}
@@ -372,14 +379,14 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
             {/* Categories List */}
             <div className="flex-1 overflow-y-auto max-h-[340px] pr-1 space-y-2.5">
               {filteredCategories.length === 0 ? (
-                <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-brand-border/60 rounded-xl bg-white/60">
-                  <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-brand-muted mb-2">
+                <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-white">
+                  <div className="w-10 h-10 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 mb-2">
                     <Tag className="w-5 h-5" />
                   </div>
-                  <p className="text-xs font-semibold text-brand-navy">
+                  <p className="text-xs font-semibold text-slate-900">
                     {searchQuery ? 'No matching categories' : 'No Categories Created Yet'}
                   </p>
-                  <p className="text-[11px] text-brand-muted mt-1 max-w-[220px]">
+                  <p className="text-xs text-slate-400 mt-1 max-w-[220px]">
                     {searchQuery
                       ? 'Try adjusting your search query.'
                       : 'Use the form on the left to add your first menu category.'}
@@ -394,27 +401,27 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                   return (
                     <div
                       key={cat.id}
-                      className={`p-3 rounded-xl border transition-all duration-150 flex items-center justify-between gap-3 bg-white ${
+                      className={`p-3.5 rounded-2xl border transition-all duration-150 flex items-center justify-between gap-3 bg-white ${
                         isDeleting ? 'opacity-40 pointer-events-none bg-rose-50/50' : ''
                       } ${
                         isEditing
-                          ? 'border-brand-primary shadow-sm ring-1 ring-brand-primary/20'
-                          : 'border-brand-border/80 hover:border-brand-primary/40'
+                          ? 'border-[#16A34A] shadow-xs ring-1 ring-[#16A34A]/20'
+                          : 'border-slate-200/80 hover:border-slate-300 shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         <input
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => toggleSelectCat(cat.id)}
-                          className="rounded border-brand-border text-brand-primary focus:ring-brand-primary/20 shrink-0"
+                          className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] shrink-0"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="font-semibold text-xs text-brand-navy truncate">
+                            <span className="font-semibold text-xs text-slate-900 truncate">
                               {cat.name}
                             </span>
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-brand-slate shrink-0">
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
                               {cat.itemCount} {cat.itemCount === 1 ? 'item' : 'items'}
                             </span>
                           </div>
@@ -427,7 +434,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                           type="button"
                           onClick={() => handleEditClick(cat)}
                           title="Edit category"
-                          className="p-1.5 rounded-lg text-brand-muted hover:text-brand-primary hover:bg-brand-primary/10 transition-colors"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -436,7 +443,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
                           onClick={() => handleDeleteClick(cat.id, cat.name)}
                           disabled={isDeleting || isBulkDeleting}
                           title="Delete category"
-                          className="p-1.5 rounded-lg text-brand-muted hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
                         >
                           {isDeleting ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
@@ -468,4 +475,3 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
     </Dialog>
   );
 }
-

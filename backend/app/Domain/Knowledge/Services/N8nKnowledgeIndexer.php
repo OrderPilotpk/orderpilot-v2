@@ -97,10 +97,10 @@ class N8nKnowledgeIndexer implements KnowledgeIndexer
             $count++;
         }
 
-        $source->update(['status' => 'completed']);
+        $source->update(['status' => 'ready']);
 
         return [
-            'status' => 'completed',
+            'status' => 'ready',
             'source_id' => $source->id,
             'chunks_indexed' => $count,
             'indexer' => 'embedded_rag',

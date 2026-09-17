@@ -41,18 +41,18 @@ class PaymentMethodResolver
             return null;
         }
 
-        // EasyPaisa aliases: easypaisa, easy paisa, easypesa, easy pesa, easypaysa, easy paysa
-        if (preg_match('/\b(easy\s*p(ai|ay|e|ey|ee)?sa|easyp(ai|ay|e|ey|ee)?sa)\b/i', $normalized)) {
+        // EasyPaisa aliases: easypaisa, easy paisa, easypesa, easy pesa, easypaysa, easy paysa, esypsa, easypsa, esypaisa, esypesa, ezpaisa, ez paisa
+        if (preg_match('/\b(e(asy|sy|z|zy)?\s*p(ai|ay|e|ey|ee)?sa|e(asy|sy|z|zy)?\s*psa|easyp(ai|ay|e|ey|ee)?sa|easy\s*p(ai|ay|e|ey|ee)?sa|esypsa|easypsa|esypesa|esypaisa|ezpaisa)\b/i', $normalized)) {
             return 'easypaisa';
         }
 
-        // JazzCash aliases: jazzcash, jazz cash, jazcash, jaz cash
-        if (preg_match('/\b(jazz\s*cash|jaz\s*cash|jazzcash)\b/i', $normalized)) {
+        // JazzCash aliases: jazzcash, jazz cash, jazcash, jaz cash, jazz, jc
+        if (preg_match('/\b(jazz\s*cash|jaz\s*cash|jazzcash|jazcash|jazz|jc)\b/i', $normalized)) {
             return 'jazzcash';
         }
 
-        // Bank Transfer aliases: bank transfer, online transfer, bank account, bank
-        if (preg_match('/\b(bank\s*transfer|bank\s*account|online\s*transfer|bank)\b/i', $normalized)) {
+        // Bank Transfer aliases: bank transfer, online transfer, bank account, bank, ibft, transfer
+        if (preg_match('/\b(bank\s*transfer|bank\s*account|online\s*transfer|bank|ibft|transfer)\b/i', $normalized)) {
             return 'bank_transfer';
         }
 

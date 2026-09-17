@@ -25,7 +25,7 @@ export function TenantsManagementPage() {
   const [search, setSearch] = useState('');
   const [verticalFilter, setVerticalFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [page, setPage] = useState(1);
+  const [page] = useState(1);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   const { data: response, isLoading, refetch } = useSuperAdminBusinesses({
@@ -85,28 +85,28 @@ export function TenantsManagementPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Tenant Stores Directory
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary-hover">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {businesses.length} Stores Listed
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Activate or suspend stores, toggle AI bot replies, or impersonate store accounts for support.
           </p>
         </div>
       </div>
 
       {actionMessage && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-          <Check className="w-4 h-4 text-emerald-600" />
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200/80 text-[#16A34A] text-xs font-semibold flex items-center gap-2">
+          <Check className="w-4 h-4 text-[#16A34A]" />
           {actionMessage}
         </div>
       )}
 
       {/* Filter Ribbon & Search */}
-      <Card className="p-4 flex flex-col md:flex-row items-center gap-3">
+      <Card className="p-4 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col md:flex-row items-center gap-3">
         <div className="flex-1 w-full">
           <SearchInput
             value={search}
@@ -119,19 +119,21 @@ export function TenantsManagementPage() {
           <select
             value={verticalFilter}
             onChange={(e) => setVerticalFilter(e.target.value)}
-            className="px-3 py-2 text-xs font-medium bg-brand-bg rounded-xl border border-brand-border text-brand-navy focus:outline-none"
+            className="px-3.5 py-2 text-xs font-medium bg-white rounded-xl border border-slate-200 text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none h-10"
           >
             <option value="">All Verticals</option>
             <option value="restaurant">Restaurant</option>
             <option value="ecommerce">Ecommerce</option>
             <option value="clinic">Clinic</option>
             <option value="salon">Salon</option>
+            <option value="agency">Agency</option>
+            <option value="other">Other</option>
           </select>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 text-xs font-medium bg-brand-bg rounded-xl border border-brand-border text-brand-navy focus:outline-none"
+            className="px-3.5 py-2 text-xs font-medium bg-white rounded-xl border border-slate-200 text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none h-10"
           >
             <option value="">All Statuses</option>
             <option value="active">Active Only</option>
@@ -141,130 +143,132 @@ export function TenantsManagementPage() {
       </Card>
 
       {/* Businesses Directory Table */}
-      <Card className="p-5 space-y-4">
+      <Card className="p-6 sm:p-7 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-5 overflow-hidden">
         {isLoading ? (
           <div className="flex items-center justify-center py-12">
-            <Loader2 className="w-6 h-6 animate-spin text-brand-primary" />
+            <Loader2 className="w-6 h-6 animate-spin text-[#16A34A]" />
           </div>
         ) : businesses.length === 0 ? (
           <div className="text-center py-12 space-y-2">
-            <Building2 className="w-8 h-8 text-brand-muted mx-auto" />
-            <p className="text-sm font-semibold text-brand-navy">No tenant stores found</p>
-            <p className="text-xs text-brand-muted">Try clearing search query or changing category filters.</p>
+            <Building2 className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm font-semibold text-slate-900">No tenant stores found</p>
+            <p className="text-xs text-slate-400">Try clearing search query or changing category filters.</p>
           </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Store / Business</TableHead>
-                <TableHead>Owner / Contact</TableHead>
-                <TableHead>WhatsApp Connection</TableHead>
-                <TableHead>Orders & LTV</TableHead>
-                <TableHead>Status & AI</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {businesses.map((b) => (
-                <TableRow key={b.id}>
-                  <TableCell>
-                    <div className="font-bold text-brand-navy">{b.name}</div>
-                    <span className="text-[11px] capitalize font-medium text-brand-muted">{b.type} vertical</span>
-                  </TableCell>
-
-                  <TableCell>
-                    <div className="font-semibold text-brand-navy">{b.owner?.name || 'N/A'}</div>
-                    <div className="text-[11px] text-brand-muted">{b.owner?.email || b.phone || 'No email'}</div>
-                  </TableCell>
-
-                  <TableCell>
-                    <div className="flex items-center gap-1.5">
-                      <Radio
-                        className={`w-3.5 h-3.5 ${
-                          b.whatsapp?.status === 'connected' ? 'text-status-success' : 'text-brand-muted'
-                        }`}
-                      />
-                      <span className="font-medium text-brand-navy capitalize">{b.whatsapp?.status || 'disconnected'}</span>
-                    </div>
-                    <div className="text-[11px] text-brand-muted">{b.whatsapp?.phone || b.phone || 'Not connected'}</div>
-                  </TableCell>
-
-                  <TableCell>
-                    <div className="font-bold text-brand-navy">{b.stats?.orders_count || 0} orders</div>
-                    <div className="text-[11px] text-status-success-text font-semibold">
-                      PKR {(b.stats?.revenue || 0).toLocaleString()}
-                    </div>
-                  </TableCell>
-
-                  <TableCell>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          b.is_active
-                            ? 'bg-status-success-bg text-status-success-text border border-status-success/20'
-                            : 'bg-status-danger-bg text-status-danger-text border border-status-danger/20'
-                        }`}
-                      >
-                        {b.is_active ? 'Active' : 'Suspended'}
-                      </span>
-
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          b.ai_enabled
-                            ? 'bg-brand-primary-light text-brand-primary-hover'
-                            : 'bg-brand-bg text-brand-muted border border-brand-border'
-                        }`}
-                      >
-                        {b.ai_enabled ? 'AI On' : 'AI Off'}
-                      </span>
-                    </div>
-                  </TableCell>
-
-                  <TableCell className="text-right space-x-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleToggleAi(b.id)}
-                      disabled={isTogglingAi}
-                      title="Toggle AI Bot Auto-Replies"
-                      className="text-xs font-semibold text-brand-primary bg-brand-primary-light hover:bg-brand-primary/10"
-                    >
-                      <Bot className="w-3.5 h-3.5 mr-1" />
-                      AI Bot
-                    </Button>
-
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleToggleStatus(b.id)}
-                      disabled={isTogglingStatus}
-                      title={b.is_active ? 'Suspend Store' : 'Activate Store'}
-                      className={
-                        b.is_active
-                          ? 'text-xs font-semibold text-status-danger-text bg-status-danger-bg hover:bg-red-100'
-                          : 'text-xs font-semibold text-status-success-text bg-status-success-bg hover:bg-emerald-100'
-                      }
-                    >
-                      <Power className="w-3.5 h-3.5 mr-1" />
-                      {b.is_active ? 'Suspend' : 'Activate'}
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleImpersonate(b.id)}
-                      disabled={isImpersonating}
-                      title="Impersonate Store View"
-                      className="text-xs font-semibold"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 mr-1 text-brand-primary" />
-                      Login As
-                    </Button>
-                  </TableCell>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6">Store / Business</TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6">Owner / Contact</TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6">WhatsApp Connection</TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6">Orders & LTV</TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6">Status & AI</TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase text-slate-400 py-3.5 px-6 text-right">Actions</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody className="divide-y divide-slate-100">
+                {businesses.map((b) => (
+                  <TableRow key={b.id} className="hover:bg-slate-50/70 transition-colors">
+                    <TableCell className="py-4 px-6">
+                      <div className="font-bold text-slate-900">{b.name}</div>
+                      <span className="text-[11px] capitalize font-medium text-slate-400">{b.type} vertical</span>
+                    </TableCell>
+
+                    <TableCell className="py-4 px-6">
+                      <div className="font-semibold text-slate-900">{b.owner?.name || 'N/A'}</div>
+                      <div className="text-[11px] text-slate-400">{b.owner?.email || b.phone || 'No email'}</div>
+                    </TableCell>
+
+                    <TableCell className="py-4 px-6">
+                      <div className="flex items-center gap-1.5">
+                        <Radio
+                          className={`w-3.5 h-3.5 ${
+                            b.whatsapp?.status === 'connected' ? 'text-[#16A34A]' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="font-medium text-slate-900 capitalize">{b.whatsapp?.status || 'disconnected'}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">{b.whatsapp?.phone || b.phone || 'Not connected'}</div>
+                    </TableCell>
+
+                    <TableCell className="py-4 px-6">
+                      <div className="font-bold text-slate-900">{b.stats?.orders_count || 0} orders</div>
+                      <div className="text-[11px] text-[#16A34A] font-semibold">
+                        PKR {(b.stats?.revenue || 0).toLocaleString()}
+                      </div>
+                    </TableCell>
+
+                    <TableCell className="py-4 px-6">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            b.is_active
+                              ? 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
+                              : 'bg-rose-50 text-rose-700 border-rose-200/80'
+                          }`}
+                        >
+                          {b.is_active ? 'Active' : 'Suspended'}
+                        </span>
+
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            b.ai_enabled
+                              ? 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
+                              : 'bg-slate-50 text-slate-600 border-slate-200/80'
+                          }`}
+                        >
+                          {b.ai_enabled ? 'AI On' : 'AI Off'}
+                        </span>
+                      </div>
+                    </TableCell>
+
+                    <TableCell className="py-4 px-6 text-right space-x-1.5 whitespace-nowrap">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleToggleAi(b.id)}
+                        disabled={isTogglingAi}
+                        title="Toggle AI Bot Auto-Replies"
+                        className="text-xs font-semibold text-[#16A34A] bg-emerald-50 hover:bg-emerald-100 rounded-xl h-8 px-3"
+                      >
+                        <Bot className="w-3.5 h-3.5 mr-1" />
+                        AI Bot
+                      </Button>
+
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleToggleStatus(b.id)}
+                        disabled={isTogglingStatus}
+                        title={b.is_active ? 'Suspend Store' : 'Activate Store'}
+                        className={`text-xs font-semibold rounded-xl h-8 px-3 ${
+                          b.is_active
+                            ? 'text-rose-700 bg-rose-50 hover:bg-rose-100'
+                            : 'text-[#16A34A] bg-emerald-50 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <Power className="w-3.5 h-3.5 mr-1" />
+                        {b.is_active ? 'Suspend' : 'Activate'}
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleImpersonate(b.id)}
+                        disabled={isImpersonating}
+                        title="Impersonate Store View"
+                        className="text-xs font-semibold rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 h-8 px-3"
+                      >
+                        <UserCheck className="w-3.5 h-3.5 mr-1 text-[#16A34A]" />
+                        Login As
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </Card>
     </div>

@@ -140,15 +140,16 @@ class GeminiLlmClient
                         continue;
                     }
 
-                    $sanitizedBody = preg_replace('/key=[A-Za-z0-9_-]+/', 'key=REDACTED', $body);
+                    $sanitizedBody = \App\Services\SensitiveDataRedactor::redact($body);
                     Log::error("Gemini API error [{$httpStatus}] on {$activeModel}: {$sanitizedBody}");
                     $lastException = new \RuntimeException("Gemini API request failed with status {$httpStatus}: {$sanitizedBody}");
                     break;
                 } catch (\Illuminate\Http\Client\ConnectionException $e) {
-                    $lastException = $e;
+                    $sanitizedMsg = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
+                    $lastException = new \RuntimeException("Gemini API connection error: {$sanitizedMsg}", 0, $e);
                     if ($attempt < $maxRetriesPerModel) {
                         $delayMs = (int) (pow(2, $attempt - 1) * 300 + rand(50, 150));
-                        Log::warning("Gemini API connection exception on {$activeModel}. Retrying attempt {$attempt}/{$maxRetriesPerModel} after {$delayMs}ms: " . $e->getMessage());
+                        Log::warning("Gemini API connection exception on {$activeModel}. Retrying attempt {$attempt}/{$maxRetriesPerModel} after {$delayMs}ms: {$sanitizedMsg}");
                         usleep($delayMs * 1000);
                         continue;
                     }

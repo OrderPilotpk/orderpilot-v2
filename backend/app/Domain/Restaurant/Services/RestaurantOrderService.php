@@ -188,6 +188,7 @@ class RestaurantOrderService
             'status' => $order->status,
             'payment_method' => $order->payment_method,
             'payment_status' => $order->payment_status,
+            'delivery_address' => $order->delivery_address,
             'requires_receipt' => $order->payment_status === 'awaiting_receipt',
             'fulfillment_type' => $order->fulfillment_type,
             'currency' => $order->business?->currency ?? 'PKR',

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useEcommerce } from '../../hooks/useEcommerce';
 import { useUIStore } from '../../store/ui.store';
-import { Product, ProductVariant } from '../../types';
+import { Product } from '../../types';
 import { SearchInput } from '../../components/shared/SearchInput';
 import {
   Table,
@@ -20,9 +20,7 @@ import {
   ShoppingBag,
   Edit2,
   Trash2,
-  Tag,
   Sparkles,
-  Package,
 } from 'lucide-react';
 import { ProductFormModal } from './ProductFormModal';
 import { ProductCsvImportModal } from './ProductCsvImportModal';
@@ -81,19 +79,19 @@ export function ProductsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-brand-border">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Products Catalog
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {products.length} Products
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Manage your store catalog, pricing, variants, and AI knowledge for WhatsApp inquiries.
           </p>
         </div>
@@ -103,9 +101,9 @@ export function ProductsPage() {
           <Button
             variant="outline"
             onClick={() => setProductCSVImportModalOpen(true)}
-            className="text-xs h-9 gap-1.5 font-semibold text-brand-navy border-brand-border hover:bg-brand-bg"
+            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
           >
-            <Upload className="w-3.5 h-3.5 text-brand-muted" />
+            <Upload className="w-3.5 h-3.5 text-slate-400" />
             <span>Import CSV</span>
           </Button>
 
@@ -114,7 +112,7 @@ export function ProductsPage() {
               setEditingProduct(null);
               setAddProductModalOpen(true);
             }}
-            className="text-xs h-9 gap-1.5 font-semibold bg-brand-primary hover:bg-brand-primary-hover text-white shadow-sm"
+            className="text-xs h-11 px-4 gap-1.5 font-semibold rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Product</span>
@@ -125,15 +123,15 @@ export function ProductsPage() {
       {/* Filter Controls Ribbon */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full">
           {categoryList.map((cat) => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
                 selectedCategory === cat
-                  ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                  : 'bg-white text-brand-slate border-brand-border hover:bg-brand-bg'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               {cat}
@@ -146,7 +144,7 @@ export function ProductsPage() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
-            className="h-10 px-3 rounded-xl border border-brand-border text-xs bg-white text-brand-slate outline-none focus:border-brand-primary"
+            className="h-11 px-3 rounded-xl border border-slate-200 text-xs bg-white text-slate-700 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
           >
             <option value="all">All Status</option>
             <option value="active">Active Only</option>
@@ -164,45 +162,44 @@ export function ProductsPage() {
       </div>
 
       {/* Products Table */}
-      <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead className="w-[80px]">Image</TableHead>
-              <TableHead>Product</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead>Price (PKR)</TableHead>
-              <TableHead>Stock</TableHead>
-              <TableHead>WhatsApp AI</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="w-[100px] text-right">Actions</TableHead>
+            <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
+              <TableHead className="w-[80px] text-[11px] font-bold uppercase tracking-wider text-slate-400">Image</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Product</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Category</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Price (PKR)</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Stock</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">WhatsApp AI</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Status</TableHead>
+              <TableHead className="w-[100px] text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredProducts.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-36 text-center text-brand-muted text-sm">
+                <TableCell colSpan={8} className="h-36 text-center text-slate-400 text-sm">
                   No products found matching the criteria.
                 </TableCell>
               </TableRow>
             ) : (
               filteredProducts.map((prod) => (
-                <TableRow key={prod.id} className="hover:bg-brand-bg/40">
+                <TableRow key={prod.id} className="hover:bg-slate-50/60 border-b border-slate-100">
                   {/* Image */}
                   <TableCell>
-                    <div className="w-12 h-12 rounded-lg bg-slate-100 border border-brand-border overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200/80 overflow-hidden flex items-center justify-center shrink-0">
                       {prod.imageUrl ? (
                         <img
                           src={prod.imageUrl}
                           alt={prod.name}
                           className="w-full h-full object-cover"
                           onError={(e) => {
-                            // Fallback on error
                             (e.currentTarget as HTMLElement).style.display = 'none';
                           }}
                         />
                       ) : (
-                        <ShoppingBag className="w-5 h-5 text-brand-muted" />
+                        <ShoppingBag className="w-5 h-5 text-slate-400" />
                       )}
                     </div>
                   </TableCell>
@@ -210,25 +207,25 @@ export function ProductsPage() {
                   {/* Product Details & Variants */}
                   <TableCell>
                     <div>
-                      <p className="font-bold text-xs text-brand-navy">{prod.name}</p>
+                      <p className="font-bold text-xs text-slate-900">{prod.name}</p>
                       {prod.sku && (
-                        <span className="text-[10px] text-brand-muted font-mono block">
+                        <span className="text-[10px] text-slate-400 font-mono block">
                           SKU: {prod.sku}
                         </span>
                       )}
                       {prod.variants && prod.variants.length > 0 && (
                         <div className="flex items-center gap-1 mt-1 flex-wrap">
-                          <span className="text-[10px] font-semibold text-brand-muted">Variants:</span>
+                          <span className="text-[10px] font-semibold text-slate-400">Variants:</span>
                           {prod.variants.slice(0, 3).map((v) => (
                             <span
                               key={v.id}
-                              className="text-[10px] bg-brand-bg px-1.5 py-0.5 rounded border border-slate-200 text-brand-slate"
+                              className="text-[10px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 text-slate-700 font-medium"
                             >
                               {v.value}
                             </span>
                           ))}
                           {prod.variants.length > 3 && (
-                            <span className="text-[10px] text-brand-muted">
+                            <span className="text-[10px] text-slate-400">
                               +{prod.variants.length - 3} more
                             </span>
                           )}
@@ -238,18 +235,18 @@ export function ProductsPage() {
                   </TableCell>
 
                   {/* Category */}
-                  <TableCell className="text-xs text-brand-slate">
+                  <TableCell className="text-xs text-slate-600">
                     {prod.category}
                   </TableCell>
 
                   {/* Price */}
                   <TableCell>
                     <div>
-                      <span className="font-bold text-xs text-brand-navy">
+                      <span className="font-bold text-xs text-slate-900">
                         {formatPKR(prod.price)}
                       </span>
                       {prod.compareAtPrice && prod.compareAtPrice > prod.price && (
-                        <span className="block text-[10px] text-brand-muted line-through">
+                        <span className="block text-[10px] text-slate-400 line-through">
                           {formatPKR(prod.compareAtPrice)}
                         </span>
                       )}
@@ -259,12 +256,12 @@ export function ProductsPage() {
                   {/* Stock */}
                   <TableCell>
                     <span
-                      className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
+                      className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
                         (prod.stock ?? 0) > 10
-                          ? 'bg-emerald-50 text-emerald-700'
+                          ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
                           : (prod.stock ?? 0) > 0
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-rose-50 text-rose-700'
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200'
                       }`}
                     >
                       {prod.stock !== undefined ? `${prod.stock} in stock` : 'Unlimited'}
@@ -274,12 +271,12 @@ export function ProductsPage() {
                   {/* AI Knowledge Tag */}
                   <TableCell>
                     {prod.aiDetails?.aliases && prod.aiDetails.aliases.length > 0 ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#16A34A] bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/60">
                         <Sparkles className="w-2.5 h-2.5" />
                         {prod.aiDetails.aliases.length} Aliases
                       </span>
                     ) : (
-                      <span className="text-[10px] text-brand-muted">Standard</span>
+                      <span className="text-[10px] text-slate-400">Standard</span>
                     )}
                   </TableCell>
 
@@ -290,7 +287,7 @@ export function ProductsPage() {
                         checked={prod.isActive}
                         onCheckedChange={() => handleToggleActive(prod.id, prod.isActive)}
                       />
-                      <span className="text-[11px] font-medium text-brand-muted">
+                      <span className="text-[11px] font-medium text-slate-500">
                         {prod.isActive ? 'Active' : 'Inactive'}
                       </span>
                     </div>
@@ -303,7 +300,7 @@ export function ProductsPage() {
                         size="sm"
                         variant="outline"
                         onClick={() => handleEditProduct(prod)}
-                        className="h-8 w-8 p-0 text-brand-slate"
+                        className="h-8 w-8 p-0 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50"
                         title="Edit Product"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -316,7 +313,7 @@ export function ProductsPage() {
                             await deleteProduct(prod.id);
                           }
                         }}
-                        className="h-8 w-8 p-0 text-rose-500 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200"
+                        className="h-8 w-8 p-0 rounded-lg border-rose-200 text-rose-600 hover:bg-rose-50"
                         title="Delete Product"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

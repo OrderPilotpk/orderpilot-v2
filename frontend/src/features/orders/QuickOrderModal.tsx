@@ -11,7 +11,7 @@ import {
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { formatPKR } from '../../lib/utils';
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2, UtensilsCrossed } from 'lucide-react';
 
 export function QuickOrderModal() {
   const { isQuickOrderModalOpen, setQuickOrderModalOpen } = useUIStore();
@@ -89,36 +89,40 @@ export function QuickOrderModal() {
 
   return (
     <Dialog open={isQuickOrderModalOpen} onOpenChange={setQuickOrderModalOpen}>
-      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl">
         <DialogHeader>
-          <DialogTitle>Create New Manual Order</DialogTitle>
+          <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <UtensilsCrossed className="w-5 h-5 text-[#16A34A]" />
+            Create New Manual Order
+          </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+        <form onSubmit={handleSubmit} className="space-y-4 mt-3">
+          <div className="grid grid-cols-2 gap-3.5">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Customer Name
               </label>
               <Input
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="e.g. Asad Ali"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border-slate-200"
                 required
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Phone Number
               </label>
               <div className="relative flex items-center">
-                <span className="absolute left-2.5 text-xs font-bold text-brand-muted pointer-events-none">
+                <span className="absolute left-3 text-xs font-bold text-slate-400 pointer-events-none">
                   +92
                 </span>
                 <Input
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="pl-11 text-xs"
+                  className="pl-11 text-xs h-11 rounded-xl border-slate-200"
                   placeholder="300 1234567"
                   required
                 />
@@ -126,46 +130,48 @@ export function QuickOrderModal() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+          <div className="grid grid-cols-2 gap-3.5">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Area
               </label>
               <Input
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
                 placeholder="Latifabad Unit 7"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border-slate-200"
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Street / House
               </label>
               <Input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="House 12, Street 4"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border-slate-200"
               />
             </div>
           </div>
 
           {/* Item Selector */}
-          <div className="space-y-2 pt-2 border-t border-brand-border">
-            <label className="text-xs font-semibold uppercase text-brand-slate block">
+          <div className="space-y-2 pt-3 border-t border-slate-100">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
               Select Menu Items
             </label>
-            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-1 bg-brand-bg rounded-lg border border-brand-border">
+            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-1.5 bg-slate-50 rounded-xl border border-slate-200">
               {menuItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => handleAddItem(item.id)}
-                  className="p-2 text-left text-xs bg-white rounded border border-brand-border hover:border-brand-primary transition-colors flex flex-col justify-between"
+                  className="p-2.5 text-left text-xs bg-white rounded-lg border border-slate-200/80 hover:border-[#16A34A] transition-colors flex flex-col justify-between shadow-2xs"
                 >
-                  <span className="font-semibold text-brand-navy truncate">
+                  <span className="font-semibold text-slate-900 truncate">
                     {item.name}
                   </span>
-                  <span className="text-[11px] text-brand-primary font-bold">
+                  <span className="text-[11px] text-[#16A34A] font-bold mt-1">
                     {formatPKR(item.price)}
                   </span>
                 </button>
@@ -175,8 +181,8 @@ export function QuickOrderModal() {
 
           {/* Selected Items Basket */}
           {selectedItems.length > 0 && (
-            <div className="space-y-1.5 p-3 rounded-lg border border-brand-border bg-white text-xs">
-              <span className="font-bold text-brand-navy block mb-1">
+            <div className="space-y-2 p-4 rounded-2xl border border-slate-200/80 bg-white text-xs shadow-xs">
+              <span className="font-bold text-slate-900 block mb-1">
                 Order Basket
               </span>
               {selectedItems.map((sel) => {
@@ -185,19 +191,19 @@ export function QuickOrderModal() {
                 return (
                   <div
                     key={sel.id}
-                    className="flex items-center justify-between text-xs py-1 border-b border-brand-border/40 last:border-0"
+                    className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 last:border-0"
                   >
-                    <span>
+                    <span className="text-slate-700">
                       {sel.quantity}× {item.name}
                     </span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-brand-navy">
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-semibold text-slate-900">
                         {formatPKR(item.price * sel.quantity)}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleRemoveItem(sel.id)}
-                        className="text-status-danger hover:opacity-80 p-0.5"
+                        className="text-rose-500 hover:text-rose-700 p-0.5"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -206,25 +212,26 @@ export function QuickOrderModal() {
                 );
               })}
 
-              <div className="pt-2 border-t border-brand-border flex items-center justify-between font-bold text-brand-navy text-sm">
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between font-bold text-slate-900 text-sm">
                 <span>Total Bill (inc. Delivery):</span>
-                <span className="text-brand-primary">{formatPKR(total)}</span>
+                <span className="text-[#16A34A]">{formatPKR(total)}</span>
               </div>
             </div>
           )}
 
-          <div className="pt-2 flex justify-end gap-2">
+          <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100">
             <Button
               type="button"
               variant="outline"
               onClick={() => setQuickOrderModalOpen(false)}
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={selectedItems.length === 0}
-              className="font-bold"
+              className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-4 text-xs shadow-xs"
             >
               Place Order ({formatPKR(total)})
             </Button>

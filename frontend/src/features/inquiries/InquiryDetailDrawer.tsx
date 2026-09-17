@@ -49,12 +49,12 @@ export function InquiryDetailDrawer() {
     setTimeout(() => setNoteSavedFeedback(false), 2500);
   };
 
-  const statusStyles: Record<InquiryStatus, { bg: string; text: string; label: string }> = {
-    new: { bg: 'bg-blue-100', text: 'text-blue-800', label: 'New Inquiry' },
-    contacted: { bg: 'bg-amber-100', text: 'text-amber-800', label: 'Contacted' },
-    qualified: { bg: 'bg-emerald-100', text: 'text-emerald-800', label: 'Qualified' },
-    closed: { bg: 'bg-purple-100', text: 'text-purple-800', label: 'Closed / Won' },
-    lost: { bg: 'bg-rose-100', text: 'text-rose-800', label: 'Lost' },
+  const statusStyles: Record<InquiryStatus, { bg: string; text: string; border: string; label: string }> = {
+    new: { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200/80', label: 'New Inquiry' },
+    contacted: { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200/80', label: 'Contacted' },
+    qualified: { bg: 'bg-emerald-50', text: 'text-[#16A34A]', border: 'border-emerald-200/80', label: 'Qualified' },
+    closed: { bg: 'bg-purple-50', text: 'text-purple-700', border: 'border-purple-200/80', label: 'Closed / Won' },
+    lost: { bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200/80', label: 'Lost' },
   };
 
   const currentStatus = statusStyles[inquiry.status] || statusStyles.new;
@@ -63,38 +63,38 @@ export function InquiryDetailDrawer() {
     <Sheet open={inquiryDetailOpen} onOpenChange={(open) => !open && closeInquiryDetail()}>
       <SheetContent side="right" className="overflow-y-auto w-full sm:max-w-lg p-0">
         {/* Header */}
-        <div className="p-6 border-b border-brand-border bg-brand-bg/40">
+        <div className="p-6 border-b border-slate-100 bg-slate-50/50">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-bold text-brand-navy">
+              <span className="font-mono text-sm font-bold text-[#16A34A]">
                 {inquiry.inquiryNumber}
               </span>
-              <span className="text-xs text-brand-muted">•</span>
-              <span className="text-xs text-brand-muted capitalize">
+              <span className="text-xs text-slate-400">•</span>
+              <span className="text-xs text-slate-500 capitalize">
                 Via {inquiry.source}
               </span>
             </div>
 
-            <span className={`text-xs font-bold px-3 py-1 rounded-full ${currentStatus.bg} ${currentStatus.text}`}>
+            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border capitalize ${currentStatus.bg} ${currentStatus.text} ${currentStatus.border}`}>
               {currentStatus.label}
             </span>
           </div>
 
-          <h2 className="text-xl font-bold text-brand-navy">
+          <h2 className="text-xl font-bold text-slate-900">
             {inquiry.serviceName}
           </h2>
-          <p className="text-xs text-brand-muted mt-1">
+          <p className="text-xs text-slate-500 mt-1">
             Client requirement intake & operational follow-up
           </p>
         </div>
 
         {/* Action Bar (Lifecycle Buttons) */}
-        <div className="p-4 bg-brand-bg/60 border-b border-brand-border flex flex-wrap items-center gap-2">
+        <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center gap-2">
           {inquiry.status === 'new' && (
             <Button
               size="sm"
               onClick={() => handleStatusChange('contacted')}
-              className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold gap-1.5"
+              className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
             >
               <Phone className="w-3.5 h-3.5" />
               <span>Mark Contacted</span>
@@ -105,7 +105,7 @@ export function InquiryDetailDrawer() {
             <Button
               size="sm"
               onClick={() => handleStatusChange('qualified')}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5"
+              className="bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Mark Qualified</span>
@@ -116,7 +116,7 @@ export function InquiryDetailDrawer() {
             <Button
               size="sm"
               onClick={() => handleStatusChange('closed')}
-              className="bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold gap-1.5"
+              className="bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold gap-1.5 rounded-xl h-9 px-3.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Close Inquiry (Won)</span>
@@ -128,7 +128,7 @@ export function InquiryDetailDrawer() {
               size="sm"
               variant="outline"
               onClick={() => handleStatusChange('lost')}
-              className="text-xs border-rose-200 text-rose-700 hover:bg-rose-50 font-medium gap-1.5"
+              className="text-xs border-rose-200 text-rose-700 hover:bg-rose-50 font-medium gap-1.5 rounded-xl h-9 px-3.5"
             >
               <XCircle className="w-3.5 h-3.5" />
               <span>Mark Lost</span>
@@ -140,7 +140,7 @@ export function InquiryDetailDrawer() {
               size="sm"
               variant="outline"
               onClick={() => handleStatusChange('new')}
-              className="text-xs border-brand-border text-brand-navy hover:bg-brand-bg font-medium gap-1.5"
+              className="text-xs border-slate-200 text-slate-700 hover:bg-slate-50 font-medium gap-1.5 rounded-xl h-9 px-3.5"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reopen Inquiry</span>
@@ -151,29 +151,29 @@ export function InquiryDetailDrawer() {
         {/* Content Body */}
         <div className="p-6 space-y-6">
           {/* Customer & Contact Info */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-brand-muted">
+          <div className="space-y-2.5">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Client Information
             </h3>
-            <div className="p-4 rounded-xl border border-brand-border bg-white space-y-2.5">
+            <div className="p-5 rounded-2xl border border-slate-200/80 bg-white space-y-3 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <User className="w-4 h-4 text-brand-primary" />
-                  <span className="text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-2.5">
+                  <User className="w-4 h-4 text-[#16A34A]" />
+                  <span className="text-sm font-bold text-slate-900">
                     {inquiry.customerName}
                   </span>
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-brand-border/60 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <div className="flex items-center gap-1.5 text-brand-muted">
-                  <Phone className="w-3.5 h-3.5 text-brand-primary" />
-                  <span className="font-medium text-brand-navy">{inquiry.customerPhone}</span>
+              <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="flex items-center gap-2 text-slate-500">
+                  <Phone className="w-3.5 h-3.5 text-[#16A34A]" />
+                  <span className="font-medium text-slate-800">{inquiry.customerPhone}</span>
                 </div>
                 {inquiry.customerEmail && (
-                  <div className="flex items-center gap-1.5 text-brand-muted">
-                    <Mail className="w-3.5 h-3.5 text-brand-primary" />
-                    <span className="font-medium text-brand-navy truncate">{inquiry.customerEmail}</span>
+                  <div className="flex items-center gap-2 text-slate-500">
+                    <Mail className="w-3.5 h-3.5 text-[#16A34A]" />
+                    <span className="font-medium text-slate-800 truncate">{inquiry.customerEmail}</span>
                   </div>
                 )}
               </div>
@@ -181,52 +181,52 @@ export function InquiryDetailDrawer() {
           </div>
 
           {/* Requirement Summary */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-brand-muted">
+          <div className="space-y-2.5">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
               Requirement / Message Summary
             </h3>
-            <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/30 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-brand-navy">
-                <Briefcase className="w-4 h-4 text-brand-primary" />
+            <div className="p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                <Briefcase className="w-4 h-4 text-[#16A34A]" />
                 <span>Requested Service: {inquiry.serviceName}</span>
               </div>
-              <p className="text-xs text-brand-slate leading-relaxed bg-white p-3 rounded-lg border border-brand-border/60">
+              <p className="text-xs text-slate-600 leading-relaxed bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-xs">
                 "{inquiry.messageSummary}"
               </p>
             </div>
           </div>
 
           {/* Timestamps */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3.5 rounded-xl border border-brand-border bg-white">
-              <span className="text-[10px] font-bold text-brand-muted uppercase">Created</span>
-              <p className="text-xs font-bold text-brand-navy mt-0.5">{inquiry.createdAt}</p>
+          <div className="grid grid-cols-2 gap-3.5">
+            <div className="p-4 rounded-2xl border border-slate-200/80 bg-white">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Created</span>
+              <p className="text-xs font-bold text-slate-900 mt-1">{inquiry.createdAt}</p>
             </div>
-            <div className="p-3.5 rounded-xl border border-brand-border bg-white">
-              <span className="text-[10px] font-bold text-brand-muted uppercase">Last Contact</span>
-              <p className="text-xs font-bold text-brand-navy mt-0.5">{inquiry.lastContactDate}</p>
+            <div className="p-4 rounded-2xl border border-slate-200/80 bg-white">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Last Contact</span>
+              <p className="text-xs font-bold text-slate-900 mt-1">{inquiry.lastContactDate}</p>
             </div>
           </div>
 
           {/* Internal Operational Notes */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-brand-muted">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Internal Operational Note
               </h3>
               {noteSavedFeedback && (
-                <span className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" /> Saved
+                <span className="text-[11px] text-[#16A34A] font-semibold flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Saved
                 </span>
               )}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <textarea
                 rows={3}
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 placeholder="Add operational notes about service scope, visit timings, or client follow-ups..."
-                className="w-full text-xs p-3 rounded-xl border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none resize-none"
+                className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none resize-none"
               />
               <div className="flex justify-end">
                 <Button
@@ -234,9 +234,9 @@ export function InquiryDetailDrawer() {
                   variant="outline"
                   onClick={handleSaveNotes}
                   disabled={isSavingNote}
-                  className="text-xs font-semibold text-brand-navy border-brand-border gap-1"
+                  className="text-xs font-semibold text-slate-700 border-slate-200 hover:bg-slate-50 gap-1.5 rounded-xl h-9 px-3.5"
                 >
-                  <Save className="w-3.5 h-3.5 text-brand-primary" />
+                  <Save className="w-3.5 h-3.5 text-[#16A34A]" />
                   <span>{isSavingNote ? 'Saving...' : 'Save Note'}</span>
                 </Button>
               </div>

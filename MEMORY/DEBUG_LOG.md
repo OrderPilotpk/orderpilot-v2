@@ -24,6 +24,138 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-18] Entry ID: ERR-020 | Component: @w-ai / @w-backend
+- **Problem / Verbatim Error**:
+  ```
+  ErrorException: Undefined array key "current_time_formatted" in NativeChatbotEngine.php:174
+  ```
+  ProcessConversationMessage failed in background queue whenever NativeChatbotEngine attempted prompt building before calling AgentRuntime.
+- **Root Cause**: `BusinessOperatingHoursService::resolve()` was canonicalized to return `current_local_time`, `today_open_time`, and `today_close_time`, but `NativeChatbotEngine.php`, `RestaurantAiProfile.php`, and `AiProfileResolver.php` were still reading old keys (`current_time_formatted`, `opening_formatted`, `closing_formatted`).
+- **Old vs Canonical Keys**:
+  - `current_time_formatted` → `current_local_time`
+  - `opening_formatted` → `today_open_time`
+  - `closing_formatted` → `today_close_time`
+- **Exact Fix**:
+  1. Updated `NativeChatbotEngine.php` to resolve `current_local_time`, `today_open_time`, and `today_close_time` with null-safe handling on closed days (`is_closed_today` safely formatted as `'Closed Today'`).
+  2. Updated `RestaurantAiProfile.php` and `AiProfileResolver.php` universal profile to read `today_open_time` and `today_close_time` with null-safe fallback.
+  3. Added NativeChatbotEngine runtime execution regression tests in `BusinessOperatingHoursCanonicalTest.php` for open and closed days.
+- **Files Changed**:
+  - `backend/app/Domain/AI/Services/NativeChatbotEngine.php`
+  - `backend/app/Domain/AI/Profiles/RestaurantAiProfile.php`
+  - `backend/app/Domain/AI/Profiles/AiProfileResolver.php`
+  - `backend/tests/Feature/BusinessOperatingHoursCanonicalTest.php`
+  - `MEMORY/DEBUG_LOG.md`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `BusinessOperatingHoursCanonicalTest` (7 tests, 36 assertions) passed 100%, asserting no undefined key errors, correct injection of 9:00 AM / 10:00 PM and local time, and crash-free closed-day handling.
+- **Anti-Pattern / Rule Learned**: When refactoring service output contracts, always grep and align all consumer profiles/engines and write end-to-end runtime tests executing caller classes directly.
+
+### [2026-09-18] Entry ID: ERR-019 | Component: @w-ai / @w-backend / @w-security
+- **Leak Vector**: AI/network exceptions and Gemini HTTP errors containing raw URLs with `?key=<GEMINI_API_KEY>` or headers with Bearer tokens could be persisted in `ai_runs.error_message`, `Message.metadata.raw_error`, application logs, or System Alerts in Inbox.
+- **Root Cause**: Raw exception messages from HTTP client/cURL or LLM clients were logged and persisted directly into database models and System Alerts without passing through a sanitization boundary.
+- **Exact Fix**:
+  1. Created `App\Services\SensitiveDataRedactor` central sanitizer helper with `redact(?string $text)`, `redactException(Throwable $e)`, and `redactArray(array $data)` redacting query parameters (`key`, `api_key`, `apikey`, `token`, `access_token`, `auth`, `authorization`, `secret`, `password`), Authorization headers (`Bearer <token>`, `Basic <token>`), and Google API keys (`AIza...`).
+  2. Applied `SensitiveDataRedactor` at boundaries:
+     - `GeminiLlmClient.php`: Sanitizes exception messages and error response bodies before throwing or logging.
+     - `AgentRuntime.php`: Sanitizes turn error log output.
+     - `NativeChatbotEngine.php`: Sanitizes `logAiRun` payload, runtime trace logs, and returned error payloads.
+     - `ProcessConversationMessage.php`: Sanitizes `$errorMsg` before logging critical errors, creating System Alert messages, and storing `Message.metadata.raw_error`.
+  3. Ensured normal non-secret error text remains readable and intact.
+- **Files Changed**:
+  - `backend/app/Services/SensitiveDataRedactor.php`
+  - `backend/app/Domain/AI/Clients/GeminiLlmClient.php`
+  - `backend/app/Domain/AI/Runtime/AgentRuntime.php`
+  - `backend/app/Domain/AI/Services/NativeChatbotEngine.php`
+  - `backend/app/Jobs/ProcessConversationMessage.php`
+  - `backend/tests/Feature/SensitiveDataRedactorTest.php`
+  - `MEMORY/DECISIONS.md`
+  - `MEMORY/DEBUG_LOG.md`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `SensitiveDataRedactorTest` (4 tests, 18 assertions) passed 100%, verifying query params, Bearer tokens, and simulated Gemini exceptions are redacted from `ai_runs`, System Alerts, and logs while normal error messages remain clear.
+- **Anti-Pattern / Rule Learned**: Never log or persist raw external API exceptions directly. Always pass through `SensitiveDataRedactor` at the boundary before writing to DB or logs.
+
+### [2026-09-18] Entry ID: ERR-016 | Component: @w-ai
+- **Problem**: When `ai_response_length = short`, the AI bot would bundle multiple checkout and conversation stages in a single reply (e.g. customer says "1 malai boti tou kro" and bot acknowledges item + suggests add-ons + states bill/subtotal + asks delivery address all in one turn), making the reply feel long and unnatural.
+- **Root Cause**: The short response prompt only constrained sentence count without explicitly restricting conversation stage progression per turn.
+- **Minimal Fix**:
+  1. Updated `NativeChatbotEngine.php` short response length instruction to enforce: "ONE STEP AT A TIME: After completing the customer's requested action, ask at most ONE next-step question. Do not advance multiple order stages in one reply (e.g. do not combine upsell/add-on questions, address questions, bill totals, and payment questions in the same message)."
+  2. Updated `RestaurantAiProfile.php` Section 2 to align with one-step progression (ask about add-ons first, then address/bill in subsequent turns).
+  3. Preserved balanced/default mode completely unchanged.
+- **Files Changed**:
+  - `backend/app/Domain/AI/Services/NativeChatbotEngine.php`
+  - `backend/app/Domain/AI/Profiles/RestaurantAiProfile.php`
+  - `backend/tests/Feature/ShortResponseModePromptTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `ShortResponseModePromptTest` (2 tests, 8 assertions) passed 100%, asserting short mode contains the strict one-step progression rule while balanced mode remains intact.
+- **Anti-Pattern / Rule Learned**: Short conversational modes must enforce turn-by-turn workflow progression ("1 action ack + max 1 next question") in addition to sentence length limits to prevent multi-stage bundling.
+
+### [2026-09-18] Entry ID: ERR-015 | Component: @w-ai / @w-backend
+- **Problem**: In an active order flow where a customer had already provided a delivery address (e.g. "house 465/c qasimabad me deliver hoga"), the bot later asked for the address again ("aap ka delivery area/address kya hai?") instead of referencing the saved address and calculating the bill directly.
+- **Root Cause**: `RestaurantAiProfile` instructions lacked an explicit anti-reask rule for known addresses, and `Get_Cart` / `Get_Current_Order` payloads did not explicitly highlight `saved_delivery_address` and `has_saved_delivery_address: true` with a clear directive to prevent asking again.
+- **Minimal Fix**:
+  1. Updated `RestaurantCartService::formatForAi` and `recalculateTotals` to resolve saved address across customer notes/address and conversation metadata, returning `saved_delivery_address`, `customer_delivery_address`, `has_saved_delivery_address: true`, and an explicit `delivery_instruction`: "Delivery address/area is ALREADY KNOWN & SAVED: '...' DO NOT ask the customer for their delivery area/address again."
+  2. Updated `GetCurrentOrderTool.php` to return `saved_delivery_address` and `has_delivery_address: true`.
+  3. Updated `RestaurantAiProfile.php` Section 3 with strict saved-address grounding rule: If `Get_Cart` or `Get_Current_Order` returns a saved address, NEVER re-ask for the address; proceed with that saved location.
+  4. Added accessors/mutators in `Customer.php` to map `address` and `area` attributes seamlessly.
+- **Files Changed**:
+  - `backend/app/Domain/Restaurant/Services/RestaurantCartService.php`
+  - `backend/app/Domain/AI/Tools/GetCurrentOrderTool.php`
+  - `backend/app/Domain/AI/Profiles/RestaurantAiProfile.php`
+  - `backend/app/Domain/Restaurant/Services/RestaurantOrderService.php`
+  - `backend/app/Models/Customer.php`
+  - `backend/tests/Feature/DeliveryAddressGroundingTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `DeliveryAddressGroundingTest` (2 tests, 14 assertions) passed 100%, verifying `Get_Cart` and `Get_Current_Order` surface saved address, prevent re-asking, and compute zone delivery fees accurately.
+- **Anti-Pattern / Rule Learned**: Any customer state known by the backend (address, location, contact) must be explicitly flagged with `has_saved_*` flags and explicit instructions in tool output payloads so LLMs do not redundantly re-prompt customers.
+
+### [2026-09-18] Entry ID: ERR-014 | Component: @w-ai / @w-backend
+- **Problem**: When a customer ordered an item (e.g. 1x Chicken Malai Boti @ 720) and followed up with add-ons having independent quantities (e.g. "4 naan or 2 dip sauce bhi krdo"), the cart contract only accepted `add_on_ids: ["Naan", "Dip Sauce"]` with implied quantity=1. It had no mechanism to record independent add-on quantities (4x Naan @ 30, 2x Dip Sauce @ 50) and follow-up `Add_To_Cart` would duplicate the parent item in the cart.
+- **Root Cause**: `CartItem.add_ons_snapshot` only stored single-item prices without a `quantity` key, and `RestaurantCartService` lacked an authoritative domain method to update/attach add-ons with independent quantities onto an existing parent item without duplicating parent rows.
+- **Minimal Fix**:
+  1. Updated `RestaurantCartService::addItem` and `updateQuantity` to support add-on quantities in `add_ons_snapshot` (`[{id, name, price, quantity}]`), authoritatively calculating add-on totals (`sum(price * quantity)`) and line totals `(unit_price * quantity) + addon_total`.
+  2. Implemented `RestaurantCartService::updateItemAddOns(Cart $cart, ?string $target, array $addOnsInput): Cart` to locate existing cart item by ID/name/configuration, validate add-on availability and configuration against parent `MenuItem`, update add-on snapshot with independent quantities, and recalculate totals.
+  3. Created `UpdateCartAddonsTool.php` (`Update_Cart_Addons`), registered in `AiToolRegistry` via `AppServiceProvider.php`, and exposed in `RestaurantAiProfile.php`.
+  4. Updated `AddToCartTool.php` to accept structured `add_ons` with quantities while preserving backward compatibility for legacy `add_on_ids`.
+  5. Updated `RestaurantCartService::formatForAi` to output clean formatted quantity strings (e.g. "4x Naan (+Rs 120)").
+- **Files Changed**:
+  - `backend/app/Domain/Restaurant/Services/RestaurantCartService.php`
+  - `backend/app/Domain/AI/Tools/UpdateCartAddonsTool.php`
+  - `backend/app/Domain/AI/Tools/AddToCartTool.php`
+  - `backend/app/Providers/AppServiceProvider.php`
+  - `backend/app/Domain/AI/Profiles/RestaurantAiProfile.php`
+  - `backend/tests/Feature/CartAddOnQuantityTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `CartAddOnQuantityTest` (2 tests, 25 assertions) passed 100%, verifying 1x Chicken Malai Boti + 4x Naan @ 30 + 2x Dip Sauce @ 50 yields exactly 1 parent item line, parent quantity 1, Naan qty 4, Dip Sauce qty 2, addon total 220, subtotal 940, with legacy `add_on_ids` tests also 100% passing.
+- **Anti-Pattern / Rule Learned**: Cart snapshots must store explicit `quantity` per attached sub-item/add-on, and conversational bots must have dedicated update tools to attach options to existing cart items without mutating or duplicating the parent item.
+
+### [2026-09-18] Entry ID: ERR-013 | Component: @w-ai / @w-backend
+- **Problem**: When a customer asked for configured add-ons by name (e.g. "4 naan or 2 dip sauce bhi krdo" for Chicken Malai Boti), `Search_Catalog` returned empty because Naan and Dip Sauce were not standalone menu items, causing the AI bot to hallucinate "hamare menu mein Naan aur Dip Sauce available nahi hain".
+- **Root Cause**: `CatalogSearchService::search` only queried `MenuItem` name, description, and aliases without checking `MenuItemAddOn` relationships or searching add-ons by name.
+- **Minimal Fix**:
+  1. Updated `CatalogSearchService.php` search query to include `orWhereHas('addOns', ...)` matching.
+  2. Implemented `CatalogSearchService::searchAddOns` to directly search `MenuItemAddOn` by name, returning add-on facts along with `parent_item_id` and `parent_item_name`.
+  3. Updated `SearchCatalogTool.php` to return both `items` and structured `matching_add_ons`.
+- **Files Changed**:
+  - `backend/app/Domain/Restaurant/Services/CatalogSearchService.php`
+  - `backend/app/Domain/AI/Tools/SearchCatalogTool.php`
+  - `backend/tests/Feature/CatalogAddOnSearchTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `CatalogAddOnSearchTest` (3 tests, 23 assertions) passed 100%, verifying "Naan" and "Dip Sauce" resolve to Chicken Malai Boti as grounded add-on matches while normal item search remains 100% intact.
+- **Anti-Pattern / Rule Learned**: Catalog searches must resolve sub-entity relationships (add-ons, variants) and return parent linkage metadata rather than restricting queries solely to top-level entity names.
+
+### [2026-09-18] Entry ID: ARCH-001 | Component: @w-ai / @w-backend
+- **Problem**: Multi-vertical platform leaked restaurant prompt rules (menu, deals, cart, delivery fees, order status, after-hours) and exposed restaurant transactional tools to non-restaurant businesses (Salon, Clinic, Ecommerce).
+- **Architecture Root Cause**: `NativeChatbotEngine` was monolithically coupled to restaurant prompt rules, and `AgentRuntime` globally exposed all registered `AiToolRegistry` tools to Gemini function calling declarations regardless of business vertical.
+- **New Boundary**:
+  1. Created vertical AI profile layer in `App\Domain\AI\Profiles\` (`AiProfileInterface`, `RestaurantAiProfile`, `AiProfileResolver`).
+  2. `NativeChatbotEngine` remains the universal orchestrator handling business identity, tone/persona, length, languages, owner custom instructions, general anti-hallucination, and execution logging.
+  3. `RestaurantAiProfile` encapsulates restaurant-specific allowed tools (`Create_Order`, `Get_Current_Order`, `Get_Cart`, `Add_To_Cart`, etc.) and restaurant prompt instructions.
+  4. Non-restaurant businesses resolve to universal profile exposing only safe tools (`Business_Info`, `Search_Knowledge`).
+  5. `AiToolRegistry` and `AgentRuntime` enforce allowed tool filtering for both Gemini declarations and runtime execution.
+- **Files Changed**:
+  - `backend/app/Domain/AI/Profiles/AiProfileInterface.php`
+  - `backend/app/Domain/AI/Profiles/RestaurantAiProfile.php`
+  - `backend/app/Domain/AI/Profiles/AiProfileResolver.php`
+  - `backend/app/Domain/AI/Tools/AiToolRegistry.php`
+  - `backend/app/Domain/AI/Runtime/AgentRuntime.php`
+  - `backend/app/Domain/AI/Services/NativeChatbotEngine.php`
+  - `backend/tests/Feature/AiVerticalProfileArchitectureTest.php`
+- **Targeted Test Result [SUCCESS]**: `AiVerticalProfileArchitectureTest` (3 tests, 38 assertions) and full targeted AI suite (8 tests, 73 assertions) passed 100%.
+- **Anti-Pattern / Rule Learned**: Never hardcode vertical-specific domain instructions and transactional tools into the universal chatbot engine; route tool declarations and domain prompt sections through vertical profile resolvers.
+
 ### [2026-09-17] Entry ID: ERR-013 | Component: @w-backend / @w-frontend
 - **Symptom / Verbatim Error**: `SQLSTATE[HY000]: General error: 1 no such table: faqs (Connection: sqlite, SQL: select * from "faqs" where "business_id" = 41aef1eb-89b6-4be5-830e-3fe5869f7d5e)` causing `/admin/businesses/41aef1eb-89b6-4be5-830e-3fe5869f7d5e` to return HTTP 500 error and display hanging loading spinner / "Business Not Found".
 - **Root Cause**: `SuperAdminController.php` attempted `DB::table('faqs')`, but the actual database tables are `knowledge_faqs` and `knowledge_sources`.
@@ -43,6 +175,63 @@
   4. Added clean loading spinners (`RefreshCw className="animate-spin"`) and error state cards so zero mock data flashes before or during real API data loading.
   5. Verified backend feature tests (`SuperAdminTest`: 5 passed, 31 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
 - **Anti-Pattern / Rule Learned**: Never initialize component local state with mock fallback objects (`MOCK_...`). Use empty initial states or explicit `isLoading` guards to prevent flash of dummy data before real API data arrives.
+
+### [2026-09-17] Entry ID: ERR-012 | Component: @w-backend
+- **Problem**: Customer typed payment method typo/alias "esypsa". AI semantically understood it as EasyPaisa and replied with account details, but `PaymentMethodResolver` returned `null`, causing order creation to fail and leaving no `RestaurantOrder` in DB when customer sent payment receipt.
+- **Root Cause**: `PaymentMethodResolver::resolve` regex strictly required prefixes `easy...` or `easyp...`, rejecting common Roman Urdu / WhatsApp phonetic variations like `esypsa`, `easypsa`, `esypaisa`, `esypesa`, `ezpaisa`.
+- **Minimal Fix**: Extended `PaymentMethodResolver.php` regular expressions with comprehensive alias patterns `\b(e(asy|sy|z|zy)?\s*p(ai|ay|e|ey|ee)?sa|e(asy|sy|z|zy)?\s*psa|easyp(ai|ay|e|ey|ee)?sa|easy\s*p(ai|ay|e|ey|ee)?sa|esypsa|easypsa|esypesa|esypaisa|ezpaisa)\b/i`.
+- **Files Changed**:
+  - `backend/app/Domain/Restaurant/Services/PaymentMethodResolver.php`
+  - `backend/tests/Feature/PaymentMethodAliasOrderTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `PaymentMethodAliasOrderTest` (1 test, 14 assertions) passed 100%, asserting "esypsa" normalizes to "easypaisa" and creates `RestaurantOrder` with status `new`, `payment_status` = `awaiting_receipt`.
+- **Anti-Pattern / Rule Learned**: All payment resolver regexes must accommodate common Pakistani Roman Urdu phonetics/typos (`esypsa`, `esypaisa`, `ezpaisa`) to prevent conversational state and database order state divergence.
+
+### [2026-09-17] Entry ID: FEAT-036 | Component: @w-ai / @w-backend
+- **Problem**: Customer inquired if their order/payment was confirmed (e.g. order OP-0018: status=confirmed, payment_status=paid, total=3370, payment_method=easypaisa), but the AI bot replied "payment verify nahi hui" without inspecting the database.
+- **Root Cause**: AI lacked an authoritative read-only tool to inspect active order and payment verification status from DB, leading it to guess or hallucinate based on conversational history.
+- **Fix**:
+  1. Implemented read-only native AI tool `GetCurrentOrderTool.php` (`Get_Current_Order`) scoped by `business_id` and conversation/customer context to return exact order facts (`order_number`, `status`, `payment_status`, `total`, `payment_method`, `delivery_address`, `has_payment_receipt`).
+  2. Registered `GetCurrentOrderTool` in `AiToolRegistry` via `AppServiceProvider.php`.
+  3. Added minimal grounding instruction to `NativeChatbotEngine.php`: "Order/payment status questions must use Get_Current_Order and must never be answered from memory/history."
+- **Files Changed**:
+  - `backend/app/Domain/AI/Tools/GetCurrentOrderTool.php`
+  - `backend/app/Providers/AppServiceProvider.php`
+  - `backend/app/Domain/AI/Services/NativeChatbotEngine.php`
+  - `backend/tests/Feature/GetCurrentOrderToolTest.php`
+- **Test Result [SUCCESS]**: Targeted PHPUnit test `GetCurrentOrderToolTest` (2 tests, 11 assertions) passed 100%, verifying exact DB truth retrieval for confirmed/paid orders and zero mutation.
+- **Anti-Pattern / Rule Learned**: For order and payment verification queries, never rely on LLM memory or dialogue history; always provide and enforce an authoritative read-only DB inspection tool.
+
+### [2026-09-17] Entry ID: FEAT-035 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Align Orders Kanban cards pixel-for-pixel with user screenshot reference (green Order ID, clock icon with time, customer + location row, soft gray items container, payment + status pill row, receipt row with checkmark, green WhatsApp brand icon + label, and bold PKR total amount).
+- **Resolution [SUCCESS]**:
+  1. Updated `OrdersKanban.tsx` (`OrderCardContent`):
+     - **Top Meta**: Bold emerald green Order ID (`text-emerald-600 font-bold text-xs`) and muted time elapsed with `Clock` icon (`w-3 h-3 text-slate-400 font-normal text-[11px]`).
+     - **Customer & Location**: Customer name (`text-xs sm:text-[13px] font-bold text-slate-900`) and location with `MapPin` icon (`text-[11px] text-slate-400`).
+     - **Items Box**: Soft gray container (`p-2.5 rounded-xl bg-slate-50 border border-slate-100/90 text-xs text-slate-600 leading-relaxed`) displaying all order items with natural wrapping.
+     - **Payment & Status Chips**:
+       - Row 1: Payment method (`bg-slate-100 text-slate-700 font-bold text-[11px] px-2 py-0.5 rounded-md uppercase`) + Status pill (`Awaiting Receipt` with blue dot in sky pill, `Paid` with green dot in emerald pill, `Unpaid (COD)` in amber pill, `Payment Verification` with amber dot).
+       - Row 2: Receipt status pill (`Receipt: Yes` with `CheckCircle2` in emerald pill, `Receipt: No` in slate pill).
+     - **Footer Action & Total**: Green WhatsApp logo (`WhatsAppIcon`) + "WhatsApp" label in `text-emerald-600 font-semibold text-xs` on the left, bold total amount (`text-xs sm:text-[13px] font-bold text-slate-900`) on the right.
+     - **Empty Column State**: Centered dashed container with `FileText` outline icon (`w-6 h-6 text-slate-300`) and "No orders" label.
+  2. Verified complete TypeScript compilation (`npx tsc --noEmit` -> 0 errors) and all 13 test suites (92 tests passed).
+- **Anti-Pattern / Rule Learned**: Match all component sub-elements (status dots, receipt checkmark, brand SVGs, chip wrappers) directly to visual reference specifications.
+
+### [2026-09-17] Entry ID: FEAT-034 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Visual inconsistency across non-restaurant verticals (Salon, Clinic, Ecommerce, Agency, Other, SuperAdmin) and sub-pages/modals/drawers after initial Settings page design-system rollout.
+- **Root Cause**: Earlier design updates focused on Restaurant core pages and Settings. Other vertical pages (AgencyDashboard, OtherDashboard, Inquiries, Appointments, Bookings, Services, SuperAdmin, Modals & Drawers) retained older styling tokens, irregular card borders, legacy brand navy accents, and inconsistent table structures.
+- **Resolution [SUCCESS]**:
+  1. Systematically inspected and updated all vertical pages to adhere to the approved Settings page visual reference:
+     - **Salon Vertical**: `SalonDashboard.tsx`, `SalonAnalytics.tsx`, `BookingsPage.tsx`, `ServicesPage.tsx`, `ServiceModal.tsx`, `BookingDetailDrawer.tsx`.
+     - **Clinic Vertical**: `ClinicDashboard.tsx`, `ClinicAnalytics.tsx`, `AppointmentsPage.tsx`, `ClinicServicesPage.tsx`, `ClinicAppointmentDetailDrawer.tsx`.
+     - **Ecommerce Vertical**: `EcommerceOrdersPage.tsx`, `EcommerceAnalytics.tsx`, `ProductsPage.tsx`, `ProductFormModal.tsx`, `ProductCsvImportModal.tsx`, `EcommerceOrderDetailDrawer.tsx`.
+     - **Agency Vertical**: `AgencyDashboard.tsx`, `AgencyAnalytics.tsx`, `AgencyServicesPage.tsx`.
+     - **Other / Services Vertical**: `OtherDashboard.tsx`, `OtherAnalytics.tsx`, `OtherServicesPage.tsx`.
+     - **Inquiries Flow**: `InquiriesPage.tsx`, `InquiryDetailDrawer.tsx`.
+     - **SuperAdmin Suite**: `SuperAdminDashboard.tsx`, `TenantsManagementPage.tsx`, `GatewayMonitorPage.tsx`, `AiUsagePage.tsx`.
+     - **Restaurant Modals & Drawers**: `OrderDetailDrawer.tsx`, `CustomerDetailDrawer.tsx`, `QuickOrderModal.tsx`, `AddOnsManagementModal.tsx`, `MenuItemForm.tsx`, `ManageDealGroupsModal.tsx`, `CSVImportDialog.tsx`, `CategoryFormModal.tsx`, `MenuFlyerUploader.tsx`.
+  2. Standardized typography hierarchy (`text-2xl sm:text-3xl font-bold tracking-tight text-slate-900`, `text-[11px] font-bold uppercase tracking-wider text-slate-500`), container cards (`rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]`), inputs/buttons (`rounded-xl`, `#16A34A` primary brand green, `#15803D` hover), tables (`bg-slate-50/70 text-slate-400 text-[11px] uppercase tracking-wider border-b border-slate-200/80`), and pill groups.
+  3. Verified complete TypeScript compilation (`npx tsc --noEmit` -> 0 errors) and all 13 test suites (92 tests passed).
+- **Anti-Pattern / Rule Learned**: When establishing an approved reference page (Settings), propagate tokens uniformly across all verticals and modals/drawers to eliminate UI drift.
 
 ### [2026-09-16] Entry ID: FEAT-024 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**: N/A (Feature Request: Made `/admin/businesses/{id}?tab=...` completely dynamic across all 8 tabs with 0 mock data).
@@ -652,6 +841,7 @@
   4. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
 - **Anti-Pattern / Rule Learned**: `gemini-3.1-flash-lite` is active on `v1beta` endpoints and provides low latency for conversational AI turns.
 
+<<<<<<< HEAD
 ### [2026-09-17] Entry ID: FEAT-025 | Component: @w-frontend / @w-backend
 - **Symptom / Verbatim Error**: `/admin/settings` was using local mock state (`DEFAULT_PLATFORM_SETTINGS`) and did not store changes to database.
 - **Root Cause**: Platform settings lacked database persistence and GET/POST API endpoints in `SuperAdminController.php`.
@@ -711,3 +901,354 @@
 
 
 
+=======
+### [2026-09-17] Entry ID: FEAT-026 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Dashboard Top Header & 4 KPI Cards Overhaul).
+- **Root Cause**: Top banner replaced by greeting header ("Assalam-o-Alaikum, [Name]! 👋") and 4 real-time KPI cards matching design (Orders Today, Revenue Today, Customers Today, Pending Orders).
+- **Resolution [SUCCESS]**:
+  1. Removed top toast/hero banner.
+  2. Implemented greeting header: `Assalam-o-Alaikum, {firstName}! 👋` with subtitle `"Here's what's happening with your business today."`.
+  3. Built 4 KPI cards matching screenshot design:
+### [2026-09-17] Entry ID: FEAT-027 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Real-Time Dynamic Dashboard KPI Metrics & Comparison Calculation vs Yesterday).
+- **Root Cause**: Backend `AnalyticsController.php` lacked timezone-aware start/end of day boundaries, used system time instead of business timezone (`Asia/Karachi`), and lacked explicit vs-yesterday comparison calculations for orders and unique customers. Frontend had fallback hardcoded percentage values.
+- **Resolution [SUCCESS]**:
+  1. Updated `AnalyticsController.php` to resolve business timezone (`$business->timezone ?: 'Asia/Karachi'`) and calculate UTC bounds for today (`00:00:00` to `23:59:59`) and yesterday (`00:00:00` to `23:59:59`).
+  2. Implemented dynamic calculations for:
+     - `orders_today` vs `orders_yesterday` (non-cancelled).
+     - `revenue_today` vs `revenue_yesterday` (sum of totals).
+     - `customers_today` vs `customers_yesterday` (unique customer IDs from orders and updated conversations).
+     - `pending_orders_count` (orders in `pending`, `new`, `preparing`, `confirmed` status).
+     - Exact percentage changes (`yesterday == 0 && today > 0 -> +100%`, `yesterday == 0 && today == 0 -> 0%`, otherwise `round(((today - yesterday) / yesterday) * 100, 1)`).
+### [2026-09-17] Entry ID: FEAT-028 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: UI/UX & Mobile-Responsive Dashboard Fixes).
+- **Root Cause**: Top search bar consumed horizontal header space, and dashboard KPI cards stacked in single column with text overflow/wrapping on narrow mobile screens (360px - 414px).
+- **Resolution [SUCCESS]**:
+  1. Removed `SearchInput` completely from `Topbar.tsx` while preserving hamburger menu toggle and right-side action badges.
+  2. Updated KPI grid in `RestaurantDashboard.tsx` to 2-in-a-row mobile grid: `grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4`.
+  3. Styled cards for compact mobile display:
+     - Card padding: `p-3 sm:p-5 rounded-2xl min-w-0`.
+     - Icon box: `w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl p-1 sm:p-2` with `w-3.5 h-3.5 sm:w-5 sm:h-5` icon SVG.
+     - Title: `text-xs sm:text-sm font-medium text-slate-500 truncate`.
+     - Value: `text-xl sm:text-2xl font-bold tracking-tight text-slate-900`.
+     - Currency label: `text-[10px] sm:text-xs font-semibold text-slate-400`.
+     - Footer comparison badges: `flex flex-wrap items-center gap-1 sm:gap-1.5 mt-2` with `text-[10px] sm:text-xs whitespace-nowrap` text and pill badge.
+     - Pending orders link: `text-xs sm:text-sm font-medium text-emerald-600 truncate`.
+  4. Verified Vitest suite (13/13 files, 92/92 tests passing) and TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+### [2026-09-17] Entry ID: FEAT-029 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Redesign "Recent Orders" component to structured table layout and update "Live WhatsApp Activity" logs for dynamic Staff takeover & AI handler display).
+- **Root Cause**: Recent Orders used stacked card layout instead of structured table row design, and Live WhatsApp Activity used generic labels instead of dynamic "Staff handled..." / "Staff took over..." and "AI handled..." indicators.
+- **Resolution [SUCCESS]**:
+  1. Redesigned Recent Orders section in `RestaurantDashboard.tsx`:
+     - Header: Bold `Recent Orders` (`text-lg sm:text-xl text-slate-900`), subtitle `Live incoming orders from all active sales channels` (`text-sm text-slate-400`), and `View all >` action link with `ChevronRight` navigating to `/orders`.
+     - Columns: `ORDER ID`, `CUSTOMER`, `AMOUNT`, `STATUS`, `TIME` in uppercase subtle gray (`text-xs font-semibold text-slate-400 tracking-wider pb-3 border-b border-slate-100`).
+     - Rows:
+       * `ORDER ID`: `#ORD-XXXX` in bold emerald `font-semibold text-emerald-700 whitespace-nowrap`.
+       * `CUSTOMER`: Top line customer full name (`font-semibold text-slate-800`), bottom line area/location (`text-xs text-slate-400`).
+       * `AMOUNT`: `PKR X,XXX` in `font-bold text-slate-900 whitespace-nowrap`.
+       * `STATUS`: Pill badges with specific colors for `new`, `confirmed`, `preparing`, `ready`, `completed`/`delivered`, and `cancelled`.
+       * `TIME`: Relative time in `text-xs text-slate-400 whitespace-nowrap text-right`.
+     - Responsive container: `<div className="overflow-x-auto w-full -mx-4 sm:mx-0 px-4 sm:px-0"><div className="min-w-[540px]">` with `whitespace-nowrap` on all cells.
+  2. Updated Live WhatsApp Activity stream:
+     - Staff handled / Takeover: Title `"Staff handled conversation with [Customer Name]"` or `"Staff took over conversation with [Customer Name]"` (Always "Staff", never "human"), icon `UserCheck` inside `bg-blue-50 text-blue-600 p-2 rounded-xl`.
+     - AI handled: Title `"AI handled conversation with [Customer Name]"`, icon `Bot` inside `bg-emerald-50 text-emerald-600 p-2 rounded-xl`.
+  3. Verified clean TypeScript compilation (`npx tsc --noEmit`: 0 errors) and Vitest suite (13/13 test files, 92/92 tests passing).
+- **Anti-Pattern / Rule Learned**: Use dedicated table rows with responsive horizontal scroll containers (`min-w-[540px]`) and `whitespace-nowrap` for high-density order lists, and cleanly distinguish Staff vs AI handling in live operational activity feeds.
+
+### [2026-09-17] Entry ID: FEAT-030 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Mobile sidebar auto-close on nav click, Sidebar top identity deduplication with business logo/name/mode, and Persistent Business Logo upload in Settings).
+- **Root Cause**:
+  1. Store navigation links in `Sidebar.tsx` lacked `onClick={() => setSidebarOpen(false)}` mobile close triggers.
+  2. Sidebar rendered redundant duplication: "OrderPilot / Operations Core" header plus a separate duplicate business card below it.
+  3. Workspace lacked backend business logo persistence and upload endpoints.
+- **Resolution [SUCCESS]**:
+  1. Updated `Sidebar.tsx`:
+     - Added `onClick={() => setSidebarOpen(false)}` to all business navigation links across Operations, Customers & Comms, Growth & Intelligence, and System.
+     - Unified top header area for business workspaces: renders current business logo (`currentWorkspace.logoUrl`) or Store icon fallback, current business name (`currentWorkspace.name`), vertical mode badge (`config.badge`), and mobile close X.
+     - Removed redundant separate business card container below header.
+  2. Implemented Business Logo Upload in Backend:
+     - Added `POST /api/v1/workspace/logo` in `WorkspaceController.php` with image file validation (PNG, JPG, JPEG, WEBP, SVG max 2MB), saving to `public/business-logos/` disk via `Str::uuid()`.
+     - Added `logo_url` field to `WorkspaceService.php` (`getCurrentWorkspace` and `updateWorkspace`) metadata JSON persistence.
+     - Added `test_can_upload_business_logo` in `WorkspaceTest.php` (PASS, 3/3 tests, 20 assertions).
+  3. Integrated Frontend Logo Management:
+     - Added `logoUrl` to `Workspace` type interface in `types/index.ts` and `defaultWorkspace` in `workspace.store.ts`.
+     - Added `uploadLogo(file: File)` in `workspace.api.ts` mapping `logoUrl` across `getWorkspace` and `updateWorkspace`.
+     - Added Business Logo upload card in `SettingsPage.tsx` under Business Profile tab with live image preview, upload button with spinner, remove logo option, and real-time `setWorkspace(updatedWorkspace)` synchronization.
+  4. Verified all frontend tests passing (`npm test -- --run`: 13/13 test files, 92/92 tests), zero TypeScript compilation errors (`npx tsc --noEmit`), and backend test suite passing.
+- **Anti-Pattern / Rule Learned**: In multi-vertical workspaces, unify the top branding header directly with the active business logo and vertical badge to remove redundant secondary cards, and immediately update global workspace stores upon file upload for instant sidebar reactivity.
+
+### [2026-09-17] Entry ID: FEAT-031 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Apply clean, balanced UI language from design reference across Sidebar, Content Area, Settings Page, Tabs, and Inputs while keeping brand green `#16A34A` as primary accent).
+- **Root Cause**: Need unified spacing system, refined sidebar category headers, balanced nav items with `#16A34A` active states, segmented pill tabs, rounded-2xl containers, and clean form inputs.
+- **Resolution [SUCCESS]**:
+  1. Updated `Sidebar.tsx`:
+     - Top business identity block with emerald-tinted icon box / logo, business name, and `• Restaurant Mode` subtext.
+     - Uppercase section headers (`OPERATIONS`, `CUSTOMERS & COMMS`, `GROWTH & INTELLIGENCE`, `SYSTEM`) with clean gray typography and balanced margin spacing.
+     - Nav item spacing and styling: `px-3 py-2.5 rounded-xl`, active state with `bg-[#16A34A] text-white font-semibold shadow-xs`, `Live` badge on Orders, and `12` counter with active pulse dot on WhatsApp.
+     - User profile footer at bottom: circular avatar with active online green dot (`#16A34A`), bold user name, `Owner • Online` subtext, and clean logout icon button.
+  2. Updated `SettingsPage.tsx`:
+     - Page Header with clear hierarchy and subtitle.
+     - Segmented pill tabs bar with `bg-slate-100/90 p-1 rounded-xl` container and white active pill.
+     - Refined card containers with `rounded-2xl border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] p-6 sm:p-8 space-y-6`.
+     - Business Logo container with preview wrapper, format requirements, and outline `Upload Logo` button.
+     - 2-column grid inputs with uppercase subtle gray labels (`text-[11px] font-bold text-slate-500 uppercase tracking-wider`), rounded-xl inputs with `#16A34A` focus ring, disabled email styling with helper text, full-width address input, and `Discard` + `Save Changes` (`bg-[#16A34A]`) buttons.
+     - Unified WhatsApp, Payments, AI Preferences, and Account tabs with identical visual tokens.
+  3. Verified 100% green builds:
+     - TypeScript compiler check: `npx tsc --noEmit` (0 errors).
+     - Frontend test suite: `npm test -- --run` (13/13 test files, 92/92 tests passed).
+     - Backend test suite: `php artisan test` (111 tests passed, 564 assertions).
+- **Anti-Pattern / Rule Learned**: Maintain strict visual consistency by keeping radius tokens (`rounded-xl` / `rounded-2xl`), uppercase label typography, and brand accent `#16A34A` unified across all layout cards and navigation elements.
+
+### [2026-09-17] Entry ID: FEAT-033 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Propagate approved Settings page design-system tokens and visual language across all existing authenticated workspace pages).
+- **Root Cause**: Only Settings had the updated spacing, typography, card styling, borders, radii, content width, and overall visual balance. Other pages (Dashboard, Orders, Menu, Customers, WhatsApp, Broadcast, Analytics, Knowledge) still used older spacing or inconsistent styling.
+- **Resolution [SUCCESS]**:
+  1. Updated base UI primitives:
+     - `card.tsx`: Base styling updated to `rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]`.
+     - `input.tsx` & `SearchInput.tsx`: Updated to `h-11 rounded-xl border border-slate-200 text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs`.
+     - `button.tsx`: Rounded-xl buttons, primary `bg-[#16A34A] hover:bg-[#15803D]`, outline `border-slate-200 text-slate-700 hover:bg-slate-50`.
+     - `table.tsx`: Uppercase subtle gray header `bg-slate-50/70 border-slate-200/80 text-slate-400 font-bold text-[11px] uppercase tracking-wider`.
+     - `KPIStatCard.tsx`: Standardized card border, typography, and `#16A34A` icon accents.
+  2. Aligned authenticated workspace pages:
+     - **Overview / Dashboard** (`RestaurantDashboard.tsx`, `EcommerceDashboard.tsx`): Header hierarchy, KPI cards, table styling, and WhatsApp activity log cards.
+     - **Orders** (`OrdersPage.tsx`, `OrdersTable.tsx`, `OrdersKanban.tsx`): Header, sync badge, segmented view toggle (`bg-slate-100/90 rounded-xl`), search bar, status filter pills, table cell contrast, and kanban card wrappers.
+     - **Menu** (`MenuPage.tsx`): Header hierarchy, action buttons, category filter pills, search input, and table wrapper.
+     - **Customers** (`CustomersPage.tsx`): Header hierarchy, profile count badge, tag filter buttons, search input, and table container.
+     - **WhatsApp Inbox** (`WhatsAppInbox.tsx`): Panel header, conversation list items with `#16A34A` active indicator, chat header, action buttons, and composer border.
+     - **Broadcast** (`BroadcastPage.tsx`): Header hierarchy, campaign composer card, audience selectors, phone preview wrapper, and past campaigns table.
+     - **Analytics** (`RestaurantAnalytics.tsx`): Header hierarchy, KPI cards, trend chart cards, split cards, and tooltip styling.
+     - **Knowledge** (`KnowledgePage.tsx`): Header hierarchy, Business Info card, Delivery Zones card, Website Knowledge card, Document/PDF card, FAQs card, and Custom AI Instructions card.
+  3. Verified 100% green builds:
+     - TypeScript compiler check: `npx tsc --noEmit` (0 errors).
+     - Vitest test suite: `vitest run --run` (13/13 test files, 92/92 tests passed).
+### [2026-09-15] Entry ID: PROD-002 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Newly connected WhatsApp Coexistence numbers (`+923201490388`) failed to trigger AI responses when customers sent inbound WhatsApp messages ("hello").
+- **Root Cause**:
+  1. SDK Race Condition: Meta Embedded Signup iframe emitted `postMessage` (`FINISH`) before `window.FB.login` callback returned `response.authResponse.code`. `checkAndSubmit()` fired immediately without `authCode`, setting `isSubmitting = true`. When `FB.login` callback fired 100ms later with `code`, it was blocked by `if (isSubmitting) return;`.
+  2. Because `code` was dropped, `MetaConnectController.php` received `code: null` and fell back to `META_SYSTEM_USER_TOKEN`.
+  3. The system user token did not have permission over the client's newly created WABA ID, causing `POST /{waba_id}/subscribed_apps` to fail.
+  4. Because `subscribed_apps` failed, Meta never routed inbound WhatsApp webhooks to the server.
+- **Resolution [SUCCESS]**:
+  1. Updated `useMetaEmbeddedSignup.ts` with `scheduleSubmission()` helper that waits up to 1500ms for BOTH `wabaId`/`phoneNumberId` AND `authCode` to settle before submitting to backend.
+  2. Updated `MetaConnectController.php` to log explicit `subscribed_apps` HTTP response status and payload.
+  3. Updated `WhatsAppConnectionController.php` and `MetaWebhookController.php` to resolve `display_phone_number` and broadcast `WhatsAppConnectionUpdated` WebSocket events.
+  4. Verified 100% backend test suite (`MetaCloudGatewayTest`: 4/4 passed) and clean TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: In Meta Embedded Signup integration, never submit credentials to the backend until both `FB.login` auth code callback AND `postMessage` `waba_id`/`phone_number_id` have both settled.
+
+### [2026-09-15] Entry ID: ERR-013 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**:
+  1. "Connect via Meta Embedded Signup" blue button showed a spinning loader continuously and was stuck loading.
+  2. Active Phone displayed a disconnected Meta resource ID (`901167139757704`) under "WhatsApp Connection & Coexistence" status card while status was `Not Connected`.
+  3. User reported inability to receive messages on the connected phone.
+- **Root Cause**:
+  1. `useMetaEmbeddedSignup.ts` called `setIsConnecting(true)` on click, but when user cancelled or closed Meta SDK auth popup, `scheduleSubmission()` returned without calling `setIsConnecting(false)`, leaving `isConnecting` `true` indefinitely.
+  2. `WhatsAppConnectionController.php` and `whatsapp.api.ts` fell back to `$conn->meta_phone_number_id` as the display phone number when `display_phone_number` was null. `meta_phone_number_id` is an internal Graph API resource ID (e.g. `901167139757704`), not a phone number.
+  3. `WhatsAppService::disconnect()` cleared `display_phone_number` and `phone_number_id`, but retained `meta_waba_id` and `meta_phone_number_id` in the database, causing the UI to render `901167139757704` even though the session was disconnected.
+  5. Meta Embedded Signup popup for Business Manager accounts originates from `https://business.facebook.com`. The strict origin check (`event.origin !== 'https://www.facebook.com'`) rejected postMessage `FINISH` events when clicking Finish. Furthermore, `cleanup()` ran prematurely inside `FB.login` callback, removing the window message listener before the user clicked [Finish] inside the modal iframe.
+- **Resolution [SUCCESS]**:
+  1. Updated `useMetaEmbeddedSignup.ts` to clear event listeners and reset `setIsConnecting(false)` on window cancellation, missing credentials, or safety timeout (60s).
+  2. Updated origin check in `useMetaEmbeddedSignup.ts` to accept all Meta origins (`event.origin.includes('facebook.com') || event.origin.includes('fbsbx.com')`) and parse `waba_id`/`phone_number_id` from all postMessage payload structures.
+  3. Retained window message listener active until `executeSubmission` completes or times out so the `FINISH` event is caught cleanly.
+  4. Added a manual credentials entry section (`⚙️ Enter WABA & Phone ID manually`) in `SettingsPage.tsx` allowing instant manual connection via WABA & Phone Number IDs.
+  5. Updated `WhatsAppConnectionController.php` and `whatsapp.api.ts` so `phone` and `display_phone_number` never fallback to `meta_phone_number_id`.
+  6. Updated `WhatsAppService::disconnect()` to clear `meta_waba_id`, `meta_phone_number_id`, `meta_access_token`, `coex_enabled`, and `coex_status` on session disconnect.
+  7. Removed un-scoped connection fallback in `MetaWebhookController.php`, enforcing that webhooks only match active, connected records (`status != 'disconnected'`).
+  8. Cleared all stale Meta test WABA credentials from the database connection table.
+  9. Updated `SettingsPage.tsx` to display `Active Phone: Not linked` when disconnected and hide WABA / Phone Number ID cards when status is not `connected`.
+  10. Verified 100% backend test suite (`WhatsAppConnectionTest`, `MetaCloudGatewayTest`: all passing) and 100% TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Allow all valid Meta domain origins (`*.facebook.com`, `*.fbsbx.com`) when listening to Embedded Signup `postMessage` events, and keep window event listeners attached until onboarding submission finishes.
+
+### [2026-09-15] Entry ID: ERR-014 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: Connection showed connected status (`WABA 1791025724807136`), but inbound customer messages received no AI WhatsApp replies. Meta Graph API returned `400 Unsupported post request / Object ID does not exist or missing permissions`.
+- **Root Cause**: `scheduleSubmission()` ran immediately when postMessage `FINISH` arrived, before `window.FB.login` callback attached `response.authResponse.code`. `MetaConnectController` received `code: null`, fell back to `META_SYSTEM_USER_TOKEN` (which belonged to another Meta Developer App/Business), causing `POST /{waba_id}/subscribed_apps` to fail with missing permissions (Code 100 Subcode 33). Because `subscribed_apps` failed, Meta did not route inbound webhooks to the server.
+- **Resolution [SUCCESS]**:
+  1. Updated `scheduleSubmission()` in `useMetaEmbeddedSignup.ts` with a 1200ms delay to allow `window.FB.login` callback to attach `authCode` before executing submission.
+  2. Extended manual credentials entry in `SettingsPage.tsx` with an optional **Meta Access Token** input field allowing direct submission of permanent user tokens.
+  3. Verified 100% backend unit test suite (`MetaCloudGatewayTest`: 4/4 passing) and 100% frontend type checking (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Always buffer Embedded Signup submission by 1200ms to guarantee `FB.login` auth code is attached, ensuring the exchanged token belongs to the client's new WABA ID.
+
+### [2026-09-15] Entry ID: ERR-015 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: AI bot replied "Maazrat ke saath, main aapka voice note nahi sun sakta. Aap please text message mein likh kar bata dein..." when customers sent voice messages over Meta Cloud API transport.
+- **Root Cause**: `MetaWebhookController.php` did not download audio media binary contents from Meta Graph API when `msgType === 'audio'`. `$canonicalEvent['payload']` lacked `audio.base64`, so `NativeChatbotEngine` received `audio_base64 = null` and Gemini executed text-only fallback without inline audio data.
+- **Resolution [SUCCESS]**:
+  1. Added `downloadMedia(string $mediaId, ?string $token)` method to `MetaCloudGateway.php` performing 2-step Meta Graph API media lookup (`GET /{media_id}` -> `GET {download_url}`).
+  2. Updated `MetaWebhookController.php` to download audio binary contents and attach `audio => ['base64' => ..., 'mimeType' => ...]` to canonical event payload.
+  3. Added `test_meta_inbound_audio_webhook_downloads_and_saves_voice_file()` to `MetaCloudGatewayTest.php`. Verified 100% backend feature test suite passing (18/18 test files, 89 assertions).
+- **Anti-Pattern / Rule Learned**: For Meta Cloud API webhooks with media types (`audio`/`voice`), execute a 2-step media download lookup using `downloadMedia` before dispatching canonical event payloads to `GatewayEventProcessor`.
+
+### [2026-09-15] Entry ID: ERR-016 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: AI chatbot sent fallback technical error message: `Gemini API request failed with status 404: models/gemini-1.5-pro is not found for API version v1beta...`
+- **Root Cause**:
+  1. `backend/.env` had lowercase `gemini_API_KEY=...` instead of uppercase `GEMINI_API_KEY=...`.
+  2. Candidate fallback model array contained deprecated/unsupported model names (`gemini-2.5-flash`, `gemini-1.5-flash`, `gemini-1.5-pro`) on Gemini `v1beta` endpoint.
+- **Resolution [SUCCESS]**:
+  1. Queried live Google ModelService API (`GET /v1beta/models`) to inspect active supported models (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.7-flash`, `gemini-flash-latest`).
+  2. Set `GEMINI_MODEL=gemini-3.5-flash` in `backend/.env` and updated candidate fallback models array in `GeminiLlmClient.php` (`['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.7-flash', 'gemini-flash-latest']`).
+  3. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
+- **Anti-Pattern / Rule Learned**: Verify active supported models directly against Google's `GET /v1beta/models` endpoint before configuring candidate model fallback arrays in `GeminiLlmClient.php`.
+
+### [2026-09-15] Entry ID: FEAT-024 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: N/A (User requested switching primary LLM model to `gemini-3.1-flash-lite`).
+- **Root Cause**: `gemini-3.1-flash-lite` offers high performance and ultra-low latency.
+- **Resolution [SUCCESS]**:
+  1. Tested `gemini-3.1-flash-lite` live against Google Gemini API returning `status 200`.
+  2. Set `GEMINI_MODEL=gemini-3.1-flash-lite` in `backend/.env`.
+  3. Updated `GeminiLlmClient.php` candidate models list to prioritize `gemini-3.1-flash-lite` followed by `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.6-flash`, and `gemini-flash-lite-latest`.
+  4. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
+- **Anti-Pattern / Rule Learned**: `gemini-3.1-flash-lite` is active on `v1beta` endpoints and provides low latency for conversational AI turns.
+
+### [2026-09-17] Entry ID: FEAT-026 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Dashboard Top Header & 4 KPI Cards Overhaul).
+- **Root Cause**: Top banner replaced by greeting header ("Assalam-o-Alaikum, [Name]! 👋") and 4 real-time KPI cards matching design (Orders Today, Revenue Today, Customers Today, Pending Orders).
+- **Resolution [SUCCESS]**:
+  1. Removed top toast/hero banner.
+  2. Implemented greeting header: `Assalam-o-Alaikum, {firstName}! 👋` with subtitle `"Here's what's happening with your business today."`.
+  3. Built 4 KPI cards matching screenshot design:
+### [2026-09-17] Entry ID: FEAT-027 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Real-Time Dynamic Dashboard KPI Metrics & Comparison Calculation vs Yesterday).
+- **Root Cause**: Backend `AnalyticsController.php` lacked timezone-aware start/end of day boundaries, used system time instead of business timezone (`Asia/Karachi`), and lacked explicit vs-yesterday comparison calculations for orders and unique customers. Frontend had fallback hardcoded percentage values.
+- **Resolution [SUCCESS]**:
+  1. Updated `AnalyticsController.php` to resolve business timezone (`$business->timezone ?: 'Asia/Karachi'`) and calculate UTC bounds for today (`00:00:00` to `23:59:59`) and yesterday (`00:00:00` to `23:59:59`).
+  2. Implemented dynamic calculations for:
+     - `orders_today` vs `orders_yesterday` (non-cancelled).
+     - `revenue_today` vs `revenue_yesterday` (sum of totals).
+     - `customers_today` vs `customers_yesterday` (unique customer IDs from orders and updated conversations).
+     - `pending_orders_count` (orders in `pending`, `new`, `preparing`, `confirmed` status).
+     - Exact percentage changes (`yesterday == 0 && today > 0 -> +100%`, `yesterday == 0 && today == 0 -> 0%`, otherwise `round(((today - yesterday) / yesterday) * 100, 1)`).
+### [2026-09-17] Entry ID: FEAT-028 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: UI/UX & Mobile-Responsive Dashboard Fixes).
+- **Root Cause**: Top search bar consumed horizontal header space, and dashboard KPI cards stacked in single column with text overflow/wrapping on narrow mobile screens (360px - 414px).
+- **Resolution [SUCCESS]**:
+  1. Removed `SearchInput` completely from `Topbar.tsx` while preserving hamburger menu toggle and right-side action badges.
+  2. Updated KPI grid in `RestaurantDashboard.tsx` to 2-in-a-row mobile grid: `grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4`.
+  3. Styled cards for compact mobile display:
+     - Card padding: `p-3 sm:p-5 rounded-2xl min-w-0`.
+     - Icon box: `w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl p-1 sm:p-2` with `w-3.5 h-3.5 sm:w-5 sm:h-5` icon SVG.
+     - Title: `text-xs sm:text-sm font-medium text-slate-500 truncate`.
+     - Value: `text-xl sm:text-2xl font-bold tracking-tight text-slate-900`.
+     - Currency label: `text-[10px] sm:text-xs font-semibold text-slate-400`.
+     - Footer comparison badges: `flex flex-wrap items-center gap-1 sm:gap-1.5 mt-2` with `text-[10px] sm:text-xs whitespace-nowrap` text and pill badge.
+     - Pending orders link: `text-xs sm:text-sm font-medium text-emerald-600 truncate`.
+  4. Verified Vitest suite (13/13 files, 92/92 tests passing) and TypeScript compilation (`npx tsc --noEmit`: 0 errors).
+### [2026-09-17] Entry ID: FEAT-029 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Redesign "Recent Orders" component to structured table layout and update "Live WhatsApp Activity" logs for dynamic Staff takeover & AI handler display).
+- **Root Cause**: Recent Orders used stacked card layout instead of structured table row design, and Live WhatsApp Activity used generic labels instead of dynamic "Staff handled..." / "Staff took over..." and "AI handled..." indicators.
+- **Resolution [SUCCESS]**:
+  1. Redesigned Recent Orders section in `RestaurantDashboard.tsx`:
+     - Header: Bold `Recent Orders` (`text-lg sm:text-xl text-slate-900`), subtitle `Live incoming orders from all active sales channels` (`text-sm text-slate-400`), and `View all >` action link with `ChevronRight` navigating to `/orders`.
+     - Columns: `ORDER ID`, `CUSTOMER`, `AMOUNT`, `STATUS`, `TIME` in uppercase subtle gray (`text-xs font-semibold text-slate-400 tracking-wider pb-3 border-b border-slate-100`).
+     - Rows:
+       * `ORDER ID`: `#ORD-XXXX` in bold emerald `font-semibold text-emerald-700 whitespace-nowrap`.
+       * `CUSTOMER`: Top line customer full name (`font-semibold text-slate-800`), bottom line area/location (`text-xs text-slate-400`).
+       * `AMOUNT`: `PKR X,XXX` in `font-bold text-slate-900 whitespace-nowrap`.
+       * `STATUS`: Pill badges with specific colors for `new`, `confirmed`, `preparing`, `ready`, `completed`/`delivered`, and `cancelled`.
+       * `TIME`: Relative time in `text-xs text-slate-400 whitespace-nowrap text-right`.
+     - Responsive container: `<div className="overflow-x-auto w-full -mx-4 sm:mx-0 px-4 sm:px-0"><div className="min-w-[540px]">` with `whitespace-nowrap` on all cells.
+  2. Updated Live WhatsApp Activity stream:
+     - Staff handled / Takeover: Title `"Staff handled conversation with [Customer Name]"` or `"Staff took over conversation with [Customer Name]"` (Always "Staff", never "human"), icon `UserCheck` inside `bg-blue-50 text-blue-600 p-2 rounded-xl`.
+     - AI handled: Title `"AI handled conversation with [Customer Name]"`, icon `Bot` inside `bg-emerald-50 text-emerald-600 p-2 rounded-xl`.
+  3. Verified clean TypeScript compilation (`npx tsc --noEmit`: 0 errors) and Vitest suite (13/13 test files, 92/92 tests passing).
+- **Anti-Pattern / Rule Learned**: Use dedicated table rows with responsive horizontal scroll containers (`min-w-[540px]`) and `whitespace-nowrap` for high-density order lists, and cleanly distinguish Staff vs AI handling in live operational activity feeds.
+
+### [2026-09-17] Entry ID: FEAT-030 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Mobile sidebar auto-close on nav click, Sidebar top identity deduplication with business logo/name/mode, and Persistent Business Logo upload in Settings).
+- **Root Cause**:
+  1. Store navigation links in `Sidebar.tsx` lacked `onClick={() => setSidebarOpen(false)}` mobile close triggers.
+  2. Sidebar rendered redundant duplication: "OrderPilot / Operations Core" header plus a separate duplicate business card below it.
+  3. Workspace lacked backend business logo persistence and upload endpoints.
+- **Resolution [SUCCESS]**:
+  1. Updated `Sidebar.tsx`:
+     - Added `onClick={() => setSidebarOpen(false)}` to all business navigation links across Operations, Customers & Comms, Growth & Intelligence, and System.
+     - Unified top header area for business workspaces: renders current business logo (`currentWorkspace.logoUrl`) or Store icon fallback, current business name (`currentWorkspace.name`), vertical mode badge (`config.badge`), and mobile close X.
+     - Removed redundant separate business card container below header.
+  2. Implemented Business Logo Upload in Backend:
+     - Added `POST /api/v1/workspace/logo` in `WorkspaceController.php` with image file validation (PNG, JPG, JPEG, WEBP, SVG max 2MB), saving to `public/business-logos/` disk via `Str::uuid()`.
+     - Added `logo_url` field to `WorkspaceService.php` (`getCurrentWorkspace` and `updateWorkspace`) metadata JSON persistence.
+     - Added `test_can_upload_business_logo` in `WorkspaceTest.php` (PASS, 3/3 tests, 20 assertions).
+  3. Integrated Frontend Logo Management:
+     - Added `logoUrl` to `Workspace` type interface in `types/index.ts` and `defaultWorkspace` in `workspace.store.ts`.
+     - Added `uploadLogo(file: File)` in `workspace.api.ts` mapping `logoUrl` across `getWorkspace` and `updateWorkspace`.
+     - Added Business Logo upload card in `SettingsPage.tsx` under Business Profile tab with live image preview, upload button with spinner, remove logo option, and real-time `setWorkspace(updatedWorkspace)` synchronization.
+  4. Verified all frontend tests passing (`npm test -- --run`: 13/13 test files, 92/92 tests), zero TypeScript compilation errors (`npx tsc --noEmit`), and backend test suite passing.
+- **Anti-Pattern / Rule Learned**: In multi-vertical workspaces, unify the top branding header directly with the active business logo and vertical badge to remove redundant secondary cards, and immediately update global workspace stores upon file upload for instant sidebar reactivity.
+
+### [2026-09-17] Entry ID: FEAT-031 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Apply clean, balanced UI language from design reference across Sidebar, Content Area, Settings Page, Tabs, and Inputs while keeping brand green `#16A34A` as primary accent).
+- **Root Cause**: Need unified spacing system, refined sidebar category headers, balanced nav items with `#16A34A` active states, segmented pill tabs, rounded-2xl containers, and clean form inputs.
+- **Resolution [SUCCESS]**:
+  1. Updated `Sidebar.tsx`:
+     - Top business identity block with emerald-tinted icon box / logo, business name, and `• Restaurant Mode` subtext.
+     - Uppercase section headers (`OPERATIONS`, `CUSTOMERS & COMMS`, `GROWTH & INTELLIGENCE`, `SYSTEM`) with clean gray typography and balanced margin spacing.
+     - Nav item spacing and styling: `px-3 py-2.5 rounded-xl`, active state with `bg-[#16A34A] text-white font-semibold shadow-xs`, `Live` badge on Orders, and `12` counter with active pulse dot on WhatsApp.
+     - User profile footer at bottom: circular avatar with active online green dot (`#16A34A`), bold user name, `Owner • Online` subtext, and clean logout icon button.
+  2. Updated `SettingsPage.tsx`:
+     - Page Header with clear hierarchy and subtitle.
+     - Segmented pill tabs bar with `bg-slate-100/90 p-1 rounded-xl` container and white active pill.
+     - Refined card containers with `rounded-2xl border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] p-6 sm:p-8 space-y-6`.
+     - Business Logo container with preview wrapper, format requirements, and outline `Upload Logo` button.
+     - 2-column grid inputs with uppercase subtle gray labels (`text-[11px] font-bold text-slate-500 uppercase tracking-wider`), rounded-xl inputs with `#16A34A` focus ring, disabled email styling with helper text, full-width address input, and `Discard` + `Save Changes` (`bg-[#16A34A]`) buttons.
+     - Unified WhatsApp, Payments, AI Preferences, and Account tabs with identical visual tokens.
+  3. Verified 100% green builds:
+     - TypeScript compiler check: `npx tsc --noEmit` (0 errors).
+     - Frontend test suite: `npm test -- --run` (13/13 test files, 92/92 tests passed).
+     - Backend test suite: `php artisan test` (111 tests passed, 564 assertions).
+- **Anti-Pattern / Rule Learned**: Maintain strict visual consistency by keeping radius tokens (`rounded-xl` / `rounded-2xl`), uppercase label typography, and brand accent `#16A34A` unified across all layout cards and navigation elements.
+
+### [2026-09-17] Entry ID: FEAT-033 | Component: @w-frontend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Propagate approved Settings page design-system tokens and visual language across all existing authenticated workspace pages).
+- **Root Cause**: Only Settings had the updated spacing, typography, card styling, borders, radii, content width, and overall visual balance. Other pages (Dashboard, Orders, Menu, Customers, WhatsApp, Broadcast, Analytics, Knowledge) still used older spacing or inconsistent styling.
+- **Resolution [SUCCESS]**:
+  1. Updated base UI primitives:
+     - `card.tsx`: Base styling updated to `rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]`.
+     - `input.tsx` & `SearchInput.tsx`: Updated to `h-11 rounded-xl border border-slate-200 text-slate-900 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs`.
+     - `button.tsx`: Rounded-xl buttons, primary `bg-[#16A34A] hover:bg-[#15803D]`, outline `border-slate-200 text-slate-700 hover:bg-slate-50`.
+     - `table.tsx`: Uppercase subtle gray header `bg-slate-50/70 border-slate-200/80 text-slate-400 font-bold text-[11px] uppercase tracking-wider`.
+     - `KPIStatCard.tsx`: Standardized card border, typography, and `#16A34A` icon accents.
+  2. Aligned authenticated workspace pages:
+     - **Overview / Dashboard** (`RestaurantDashboard.tsx`, `EcommerceDashboard.tsx`): Header hierarchy, KPI cards, table styling, and WhatsApp activity log cards.
+     - **Orders** (`OrdersPage.tsx`, `OrdersTable.tsx`, `OrdersKanban.tsx`): Header, sync badge, segmented view toggle (`bg-slate-100/90 rounded-xl`), search bar, status filter pills, table cell contrast, and kanban card wrappers.
+     - **Menu** (`MenuPage.tsx`): Header hierarchy, action buttons, category filter pills, search input, and table wrapper.
+     - **Customers** (`CustomersPage.tsx`): Header hierarchy, profile count badge, tag filter buttons, search input, and table container.
+     - **WhatsApp Inbox** (`WhatsAppInbox.tsx`): Panel header, conversation list items with `#16A34A` active indicator, chat header, action buttons, and composer border.
+     - **Broadcast** (`BroadcastPage.tsx`): Header hierarchy, campaign composer card, audience selectors, phone preview wrapper, and past campaigns table.
+     - **Analytics** (`RestaurantAnalytics.tsx`): Header hierarchy, KPI cards, trend chart cards, split cards, and tooltip styling.
+     - **Knowledge** (`KnowledgePage.tsx`): Header hierarchy, Business Info card, Delivery Zones card, Website Knowledge card, Document/PDF card, FAQs card, and Custom AI Instructions card.
+  3. Verified 100% green builds:
+     - TypeScript compiler check: `npx tsc --noEmit` (0 errors).
+     - Vitest test suite: `vitest run --run` (13/13 test files, 92/92 tests passed).
+     - Production build: `npm run build` (0 errors, 45.00s build time).
+- **Anti-Pattern / Rule Learned**: Propagate core design tokens at the component primitive level (`card`, `input`, `button`, `table`) to eliminate ad-hoc styling and guarantee universal visual harmony across all sub-pages.
+
+### [2026-09-18] Entry ID: ERR-017 | Component: @w-backend / @w-ai
+- **Symptom / Verbatim Error**: Restaurant AI instructions contained concrete hardcoded delivery area names and rates (e.g. Latifabad -> PKR 100, Qasimabad -> PKR 150, Auto Bhan -> PKR 120, Bismillah Extension -> PKR 120), causing the model to hallucinate or quote dummy area examples not configured for the active business.
+- **Root Cause**: Hardcoded delivery examples in `RestaurantAiProfile.php` and an unused dummy `$defaultZones` array in `BusinessInfoTool.php` seeded hallucinations into prompt instructions instead of enforcing dynamic grounding strictly on live configured zones and default delivery fee fallback.
+- **Resolution [SUCCESS]**:
+  1. Removed all hardcoded delivery area names/rates (`Latifabad`, `Qasimabad`, `Auto Bhan`, `Bismillah Extension`, `PKR 100/120/150`) from `RestaurantAiProfile.php` instructions across Section 4 (anti-hallucination), Section 5 (order breakdown), and area rate enquiry rules.
+  2. Genericized prompt instructions:
+     - Check customer delivery area against configured delivery zones first.
+     - If a configured zone matches, use the exact backend-provided zone fee.
+     - If no configured zone matches, fallback to the business's configured default delivery fee (`PKR {$deliveryFee}`).
+     - Prohibit inventing areas, zones, or rates, and instruct that tool/backend output is authoritative.
+  3. Cleaned unused dummy `$defaultZones` array in `BusinessInfoTool.php`.
+  4. Preserved authoritative `RestaurantCartService::resolveDeliveryFee` logic (zone match -> zone fee, no match/fallback -> `delivery_fee` default).
+  5. Created `DeliveryZoneGenericPromptTest.php` to verify no hardcoded dummy areas/rates exist in generated prompt, generic rules & fallback fee are present, and backend resolver zone matching + fallback behavior remains intact.
+  6. Verified all 22 tests (166 assertions) pass across feature AI/Cart test suites (`php artisan test`).
+- **Anti-Pattern / Rule Learned**: Never include concrete, hardcoded entity names or rate examples in generic AI prompt templates. Use generic rules that instruct the LLM to ground strictly on dynamically injected tenant data and authoritative tool responses with explicit default fallbacks.
+
+### [2026-09-18] Entry ID: ERR-018 | Component: @w-backend / @w-frontend / @w-ai
+- **Symptom / Verbatim Error**: Operating hours were evaluated and editable across multiple conflicting sources: `NativeChatbotEngine` evaluated `metadata.opening_time`/`closing_time`, `BusinessInfoTool` returned `business_hours`, and both Settings and Knowledge Ground Truth UI presented editable hours inputs, risking state divergence and RAG hallucination overrides.
+- **Root Cause**: Lack of a single canonical operating-hours resolver in backend and duplicate editing surfaces in frontend UI.
+- **Resolution [SUCCESS]**:
+  1. Created `BusinessOperatingHoursService.php` as the single canonical operating hours resolver:
+     - `business_hours` table is canonical (evaluates timezone, day of week, open/close times, closed days, and overnight intervals e.g. 18:00 -> 02:00).
+     - Metadata `opening_time`/`closing_time` preserved strictly as backward-compatibility fallback when zero `business_hours` rows exist.
+  2. Integrated `BusinessOperatingHoursService` across `NativeChatbotEngine.php` and `BusinessInfoTool.php`, aligning store open/closed status and timing payloads.
+  3. Grounded AI prompt instructions in `RestaurantAiProfile.php` and `AiProfileResolver.php` with rule: structured `Business_Info` hours are canonical and cannot be overridden by unstructured RAG/website/FAQ content.
+  4. Updated Frontend UI:
+     - Settings / Business Profile (`/settings?tab=profile`) is the sole editing surface for business hours.
+     - Knowledge → Business Ground Truth is now a read-only mirror of operating hours with a direct pencil navigation button to `/settings?tab=profile`.
+     - Knowledge modal edit inputs for opening/closing time removed; `handleSaveBizInfo` does not submit timing fields.
+     - Added `hours` to `Workspace` type and `workspace.api.ts` mapping.
+  5. Created and verified backend test suite `BusinessOperatingHoursCanonicalTest.php` (5 tests, 25 assertions) and frontend test suite `knowledgeBusinessHours.test.ts` (3 tests).
+- **Anti-Pattern / Rule Learned**: Maintain one single canonical source of truth for temporal business state (`business_hours`), evaluate via a shared service, enforce single-surface editing in UI, and instruct LLMs that structured tool data outranks unstructured RAG retrieval.
+>>>>>>> local/orderpilot-integration-work

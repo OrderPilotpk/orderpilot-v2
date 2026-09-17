@@ -98,17 +98,17 @@ export function EcommerceDashboard() {
   return (
     <div className="space-y-6">
       {/* Welcome & Store Identity Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-brand-border">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200/80">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               {currentWorkspace.name}
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/60">
               Ecommerce Hub
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             {currentWorkspace.area}, {currentWorkspace.city} • WhatsApp AI Automated Sales & Dispatch
           </p>
         </div>
@@ -116,7 +116,7 @@ export function EcommerceDashboard() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <Button
             onClick={() => setAddProductModalOpen(true)}
-            className="text-xs h-9 gap-1.5 font-semibold bg-brand-primary hover:bg-brand-primary-hover text-white shadow-sm"
+            className="text-xs h-9 gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Product</span>
@@ -124,9 +124,9 @@ export function EcommerceDashboard() {
           <Button
             variant="outline"
             onClick={() => navigate('/orders')}
-            className="text-xs h-9 gap-1.5 font-semibold text-brand-navy border-brand-border hover:bg-brand-bg"
+            className="text-xs h-9 gap-1.5 font-semibold text-slate-700 border-slate-200 hover:bg-slate-50"
           >
-            <Package className="w-3.5 h-3.5 text-brand-primary" />
+            <Package className="w-3.5 h-3.5 text-[#16A34A]" />
             <span>View All Orders</span>
           </Button>
         </div>

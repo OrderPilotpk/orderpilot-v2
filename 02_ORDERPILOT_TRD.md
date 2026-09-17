@@ -704,6 +704,7 @@ Search function requirements:
 - Max result count
 - Return source IDs + snippets + similarity
 - Never return another tenant's row
+- Operating Hours Authority: Structured `business_hours` in backend database is the canonical source of truth for operating status and timings. RAG / Search_Knowledge may contain descriptive or historical details but must NOT override structured `business_hours`.
 
 ---
 

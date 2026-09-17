@@ -3,9 +3,14 @@
 namespace App\Domain\AI\Tools;
 
 use App\Models\Business;
+use App\Services\BusinessOperatingHoursService;
 
 class BusinessInfoTool implements AiToolInterface
 {
+    public function __construct(
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService()
+    ) {}
+
     public function getName(): string
     {
         return 'Business_Info';
@@ -34,35 +39,8 @@ class BusinessInfoTool implements AiToolInterface
         }
 
         $metadata = $business->metadata ?? [];
-        $daysMap = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-        $hours = $business->hours->map(function ($h) use ($daysMap) {
-            $dayName = is_numeric($h->day_of_week) ? ($daysMap[(int) $h->day_of_week] ?? $h->day_of_week) : $h->day_of_week;
-            return [
-                'day' => $dayName,
-                'open' => $h->open_time,
-                'close' => $h->close_time,
-                'is_closed' => (bool) $h->is_closed,
-            ];
-        })->values()->all();
-
-        $defaultZones = [
-            [
-                'name' => 'Latifabad (Units 1-12)',
-                'fee' => 100,
-                'min_order' => 500,
-            ],
-            [
-                'name' => 'Qasimabad & Wadhu Wah',
-                'fee' => 150,
-                'min_order' => 700,
-            ],
-            [
-                'name' => 'Auto Bhan & Saddar',
-                'fee' => 120,
-                'min_order' => 500,
-            ],
-        ];
+        $operatingStatus = $this->operatingHoursService->resolve($business);
+        $hours = $operatingStatus['weekly_schedule'] ?? [];
 
         $paymentSettings = $metadata['payment_settings'] ?? null;
         $enabledMethods = [];
@@ -116,8 +94,14 @@ class BusinessInfoTool implements AiToolInterface
             'whatsapp_phone' => (string) ($metadata['whatsapp_phone'] ?? $business->phone),
             'email' => (string) ($metadata['email'] ?? 'contact@orderpilot.pk'),
             'description' => $metadata['description'] ?? null,
-            'opening_time' => $this->format12Hour($metadata['opening_time'] ?? null, '10:00 AM'),
-            'closing_time' => $this->format12Hour($metadata['closing_time'] ?? null, '10:00 PM'),
+            'opening_time' => $operatingStatus['today_open_time'] ?? $this->format12Hour($metadata['opening_time'] ?? null, '10:00 AM'),
+            'closing_time' => $operatingStatus['today_close_time'] ?? $this->format12Hour($metadata['closing_time'] ?? null, '10:00 PM'),
+            'is_open' => (bool) $operatingStatus['is_open'],
+            'is_closed_today' => (bool) $operatingStatus['is_closed_today'],
+            'today_open_time' => $operatingStatus['today_open_time'],
+            'today_close_time' => $operatingStatus['today_close_time'],
+            'operating_status' => $operatingStatus['status_text'],
+            'operating_hours_source' => $operatingStatus['source'],
             'currency' => (string) $business->currency,
             'default_delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0.00),
             'delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0.00),

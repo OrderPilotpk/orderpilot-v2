@@ -38,6 +38,7 @@ const defaultWorkspace: Workspace = {
   prepTimeMinutes: 20,
   deliveryFee: 150,
   minOrder: 500,
+  logoUrl: null,
   features: {
     broadcast: false,
   },

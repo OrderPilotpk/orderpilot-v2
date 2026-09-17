@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { workspaceApi } from '../../api/workspace.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -27,6 +28,8 @@ import {
   Smartphone,
   Building2,
   Receipt,
+  Upload,
+  Trash2,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -35,6 +38,8 @@ import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
 
 export function SettingsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') || 'profile';
   const queryClient = useQueryClient();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
   const {
@@ -62,6 +67,11 @@ export function SettingsPage() {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Logo upload state
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const [logoUploadSuccess, setLogoUploadSuccess] = useState(false);
 
   // Manual Meta Connection states
   const [showManualMeta, setShowManualMeta] = useState(false);
@@ -114,6 +124,52 @@ export function SettingsPage() {
     soundAlertService.setEnabled(enabled);
   };
 
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setLogoUploadError('Please select a valid image file (PNG, JPG, WEBP, or SVG).');
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      setLogoUploadError('Logo image size must not exceed 2 MB.');
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    setLogoUploadError(null);
+    try {
+      const { logoUrl, workspace: updatedWorkspace } = await workspaceApi.uploadLogo(file);
+      setWorkspace(updatedWorkspace);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      setLogoUploadSuccess(true);
+      setTimeout(() => setLogoUploadSuccess(false), 2500);
+    } catch (err: any) {
+      setLogoUploadError(err.message || 'Failed to upload logo.');
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    setIsUploadingLogo(true);
+    setLogoUploadError(null);
+    try {
+      const updated = await workspaceApi.updateWorkspace({ logoUrl: null });
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      setLogoUploadSuccess(true);
+      setTimeout(() => setLogoUploadSuccess(false), 2500);
+    } catch (err: any) {
+      setLogoUploadError(err.message || 'Failed to remove logo.');
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  };
+
   useEffect(() => {
     if (settings) {
       setBusinessName(settings.name || currentWorkspace.name);
@@ -128,6 +184,10 @@ export function SettingsPage() {
       setClosingTime(settings.closingTime || '22:00');
       setDeliveryFee(settings.deliveryFee ?? 150);
       setMinOrder(settings.minOrder ?? 500);
+
+      if (settings.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
+        setWorkspace({ logoUrl: settings.logoUrl });
+      }
 
       if (settings.paymentSettings) {
         setCodEnabled(settings.paymentSettings.cod_enabled ?? true);
@@ -285,24 +345,24 @@ export function SettingsPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Settings
           </h1>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Manage your store details, WhatsApp connection, and AI preferences.
           </p>
         </div>
 
         {savedSuccess && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold">
-            <Check className="w-4 h-4" />
+          <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-xs">
+            <Check className="w-4 h-4 text-[#16A34A]" />
             <span>Settings Saved</span>
           </div>
         )}
       </div>
 
-      <Tabs defaultValue="profile" className="w-full">
-        <TabsList className="grid grid-cols-5 max-w-xl">
+      <Tabs value={activeTab} onValueChange={(val) => setSearchParams({ tab: val })} className="w-full">
+        <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
@@ -310,44 +370,141 @@ export function SettingsPage() {
           <TabsTrigger value="account">Account</TabsTrigger>
         </TabsList>
 
-        {/* 1. BUSINESS PROFILE (Section 77) */}
+        {/* 1. BUSINESS PROFILE */}
         <TabsContent value="profile" className="pt-4">
-          <Card className="p-6 space-y-5">
-            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
-              <Store className="w-5 h-5 text-brand-primary" />
-              <CardTitle>Business Profile</CardTitle>
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                <Store className="w-4.5 h-4.5 stroke-[2]" />
+              </div>
+              <CardTitle className="text-base font-bold text-slate-900">Business Profile</CardTitle>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Business Logo Upload Card */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="relative shrink-0">
+                  {currentWorkspace.logoUrl ? (
+                    <img
+                      src={currentWorkspace.logoUrl}
+                      alt={currentWorkspace.name}
+                      className="w-16 h-16 rounded-2xl object-cover border border-emerald-200/80 shadow-xs bg-white"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-[#16A34A] shadow-xs">
+                      <Store className="w-8 h-8 stroke-[1.75]" />
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Business Logo
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Displayed in the sidebar, order tickets, and customer communications.
+                  </p>
+                  <p className="text-[11px] font-medium text-slate-400 mt-0.5 uppercase tracking-wide">
+                    PNG, JPG, WEBP OR SVG (MAX 2MB)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-stretch sm:self-auto shrink-0">
+                <input
+                  type="file"
+                  id="business-logo-input"
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
+                  className="hidden"
+                  onChange={handleLogoUpload}
+                  disabled={isUploadingLogo}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isUploadingLogo}
+                  onClick={() => document.getElementById('business-logo-input')?.click()}
+                  className="text-xs font-semibold gap-2 flex-1 sm:flex-initial border-slate-200 bg-white text-slate-700 hover:bg-slate-50 rounded-xl px-4 py-2 shadow-xs"
+                >
+                  {isUploadingLogo ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Uploading...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5 text-[#16A34A]" />
+                      <span>{currentWorkspace.logoUrl ? 'Change Logo' : 'Upload Logo'}</span>
+                    </>
+                  )}
+                </Button>
+
+                {currentWorkspace.logoUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isUploadingLogo}
+                    onClick={handleRemoveLogo}
+                    className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2.5 rounded-xl"
+                    title="Remove Logo"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {logoUploadError && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{logoUploadError}</span>
+              </div>
+            )}
+
+            {logoUploadSuccess && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-[#16A34A]" />
+                <span>Business logo updated successfully!</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Business Name
                 </label>
                 <Input
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Phone Number
                 </label>
-                <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <Input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   WhatsApp Number
                 </label>
                 <Input
                   value={whatsappPhone}
                   onChange={(e) => setWhatsappPhone(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Email Address
                 </label>
                 <Input
@@ -355,56 +512,65 @@ export function SettingsPage() {
                   value={email}
                   disabled
                   readOnly
-                  className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed select-none shadow-xs"
                 />
-                <span className="text-[11px] text-brand-muted block">
+                <span className="text-[11px] text-slate-400 block mt-1">
                   Account email cannot be modified after registration.
                 </span>
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Address
                 </label>
                 <Input
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   City
                 </label>
-                <Input value={city} onChange={(e) => setCity(e.target.value)} />
+                <Input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Area / Neighborhood
                 </label>
-                <Input value={area} onChange={(e) => setArea(e.target.value)} />
+                <Input
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                />
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Description
                 </label>
                 <textarea
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="w-full text-xs p-3 rounded-xl border border-brand-border outline-none focus:border-brand-primary"
+                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Opening Time
                   </label>
                   {openingTime && (
-                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
                       {format12HourTime(openingTime)}
                     </span>
                   )}
@@ -413,16 +579,17 @@ export function SettingsPage() {
                   type="time"
                   value={openingTime}
                   onChange={(e) => setOpeningTime(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Closing Time
                   </label>
                   {closingTime && (
-                    <span className="text-[10px] font-bold text-brand-primary bg-brand-primary/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-bold text-[#16A34A] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/50">
                       {format12HourTime(closingTime)}
                     </span>
                   )}
@@ -431,45 +598,48 @@ export function SettingsPage() {
                   type="time"
                   value={closingTime}
                   onChange={(e) => setClosingTime(e.target.value)}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Delivery Fee (PKR)
                 </label>
                 <Input
                   type="number"
                   value={deliveryFee}
                   onChange={(e) => setDeliveryFee(Number(e.target.value))}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                   Minimum Order Amount (PKR)
                 </label>
                 <Input
                   type="number"
                   value={minOrder}
                   onChange={(e) => setMinOrder(Number(e.target.value))}
+                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
             </div>
 
             {/* Real-Time Audio Voice Alerts */}
-            <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/50 space-y-3.5">
+            <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3.5">
               <div className="flex items-center justify-between gap-4">
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 font-semibold text-xs text-brand-navy">
+                  <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-slate-900">
                     {soundAlertsEnabled ? (
-                      <Volume2 className="w-4 h-4 text-brand-primary shrink-0" />
+                      <Volume2 className="w-4.5 h-4.5 text-[#16A34A] shrink-0" />
                     ) : (
-                      <VolumeX className="w-4 h-4 text-brand-muted shrink-0" />
+                      <VolumeX className="w-4.5 h-4.5 text-slate-400 shrink-0" />
                     )}
                     <span>Real-Time Order & Customer Voice Audio Alerts</span>
                   </div>
-                  <p className="text-[11px] text-brand-muted">
+                  <p className="text-xs text-slate-500">
                     Play spoken voice alerts when new WhatsApp orders arrive ("New order received!") or when a customer requires human assistance ("Customer needs attention!").
                   </p>
                 </div>
@@ -480,26 +650,26 @@ export function SettingsPage() {
               </div>
 
               {soundAlertsEnabled && (
-                <div className="pt-2.5 border-t border-brand-border/60 flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-medium text-brand-slate mr-1">Preview Voice Sounds:</span>
+                <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-600 mr-1">Preview Voice Sounds:</span>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerNewOrderAlert()}
-                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-brand-primary-light/30 text-brand-navy flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <span>🔊 Test "New Order" Sound</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
-                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-amber-100/50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <span>💳 Test "Payment Verification" Sound</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => soundAlertService.triggerCustomerAttentionAlert()}
-                    className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-white border border-brand-border hover:bg-amber-50 text-brand-navy flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <span>📢 Test "Attention" Sound</span>
                   </button>
@@ -507,23 +677,53 @@ export function SettingsPage() {
               )}
             </div>
 
-            <div className="pt-3 border-t border-brand-border flex justify-end">
-              <Button onClick={handleSave} className="font-bold text-xs">
-                Save Changes
+            {/* Bottom Actions */}
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (settings) {
+                    setBusinessName(settings.name || currentWorkspace.name);
+                    setPhone(settings.phone || currentWorkspace.phone || '');
+                    setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
+                    setAddress(settings.address || currentWorkspace.address);
+                    setArea(settings.area || currentWorkspace.area);
+                    setCity(settings.city || currentWorkspace.city);
+                  }
+                }}
+                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                Discard
+              </button>
+              <Button
+                onClick={handleSave}
+                disabled={isSaving}
+                className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
+              >
+                {isSaving ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <span>Save Changes</span>
+                )}
               </Button>
             </div>
           </Card>
         </TabsContent>
 
-        {/* 2. WHATSAPP (Section 78) */}
+        {/* 2. WHATSAPP */}
         <TabsContent value="whatsapp" className="pt-4 space-y-6">
-          <Card className="p-6 space-y-6">
-            <div className="flex items-center justify-between pb-4 border-b border-brand-border">
-              <div className="flex items-center gap-2.5">
-                <MessageSquare className="w-5 h-5 text-brand-primary" />
-                <CardTitle>WhatsApp Connection & Coexistence</CardTitle>
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                  <MessageSquare className="w-4.5 h-4.5 stroke-[2]" />
+                </div>
+                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection & Coexistence</CardTitle>
               </div>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-brand-primary/10 text-brand-primary">
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
                 Dual Transport Engine
               </span>
             </div>
@@ -536,17 +736,17 @@ export function SettingsPage() {
               {(connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
                 <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
                   connection.transport === 'meta_cloud' && connection.status === 'connected'
-                    ? 'border-blue-500 bg-blue-50/40 shadow-sm'
-                    : 'border-brand-border bg-white hover:border-blue-400'
+                    ? 'border-blue-500 bg-blue-50/40 shadow-xs'
+                    : 'border-slate-200/80 bg-white hover:border-blue-400'
                 }`}>
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
                           f
                         </div>
                         <div>
-                          <h4 className="text-sm font-bold text-brand-navy">Meta Cloud API (Coexistence)</h4>
+                          <h4 className="text-sm font-bold text-slate-900">Meta Cloud API (Coexistence)</h4>
                           <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
                             Official Meta Onboarding
                           </span>
@@ -558,7 +758,7 @@ export function SettingsPage() {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-brand-muted leading-relaxed">
+                    <p className="text-xs text-slate-500 leading-relaxed">
                       Connected with <strong>Meta Graph API Coexistence</strong>. Using your physical WhatsApp Business App on your phone while OrderPilot AI handles auto-replies simultaneously.
                     </p>
                   </div>
@@ -569,7 +769,7 @@ export function SettingsPage() {
                         <Button
                           onClick={() => launchMetaSignup()}
                           disabled={isMetaConnecting}
-                          className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center justify-center gap-2 py-2.5"
+                          className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
                         >
                           {isMetaConnecting ? (
                             <Loader2 className="w-4 h-4 animate-spin" />
@@ -590,39 +790,39 @@ export function SettingsPage() {
                         </div>
 
                         {showManualMeta && (
-                          <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-3 text-xs">
+                          <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-3 text-xs">
                             <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
                                 Meta WABA ID
                               </label>
                               <Input
                                 placeholder="e.g. 1513176547271129"
                                 value={manualWabaId}
                                 onChange={(e) => setManualWabaId(e.target.value)}
-                                className="bg-white text-xs h-9"
+                                className="bg-white text-xs h-10 rounded-xl"
                               />
                             </div>
                             <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
                                 Phone Number ID
                               </label>
                               <Input
                                 placeholder="e.g. 901167139757704"
                                 value={manualPhoneId}
                                 onChange={(e) => setManualPhoneId(e.target.value)}
-                                className="bg-white text-xs h-9"
+                                className="bg-white text-xs h-10 rounded-xl"
                               />
                             </div>
                             <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-brand-slate block">
-                                Meta Access Token <span className="normal-case font-normal text-brand-muted">(Optional / Permanent User Token)</span>
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                                Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent User Token)</span>
                               </label>
                               <Input
                                 type="password"
                                 placeholder="EAA..."
                                 value={manualAccessToken}
                                 onChange={(e) => setManualAccessToken(e.target.value)}
-                                className="bg-white text-xs h-9 font-mono"
+                                className="bg-white text-xs h-10 font-mono rounded-xl"
                               />
                             </div>
                             <Button
@@ -637,7 +837,7 @@ export function SettingsPage() {
                                 }
                               }}
                               disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
-                              className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2 shadow-xs"
+                              className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2.5 shadow-xs rounded-xl"
                             >
                               {isMetaConnecting ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -651,7 +851,7 @@ export function SettingsPage() {
                     )}
 
                     {metaError && (
-                      <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-[11px] text-red-700 font-medium">
+                      <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium">
                         ⚠️ {metaError}
                       </div>
                     )}
@@ -663,29 +863,29 @@ export function SettingsPage() {
               {(connection.status !== 'connected' || connection.transport === 'baileys') && (
                 <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
                   connection.transport === 'baileys' && connection.status === 'connected'
-                    ? 'border-emerald-500 bg-emerald-50/40 shadow-sm'
-                    : 'border-brand-border bg-white hover:border-emerald-400'
+                    ? 'border-[#16A34A] bg-emerald-50/40 shadow-xs'
+                    : 'border-slate-200/80 bg-white hover:border-[#16A34A]'
                 }`}>
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-xl bg-[#16A34A] text-white flex items-center justify-center font-bold text-sm shadow-xs">
                           <QrCode className="w-5 h-5" />
                         </div>
                         <div>
-                          <h4 className="text-sm font-bold text-brand-navy">Baileys Web Gateway</h4>
-                          <span className="text-[10px] font-semibold text-emerald-700 uppercase tracking-wider block">
+                          <h4 className="text-sm font-bold text-slate-900">Baileys Web Gateway</h4>
+                          <span className="text-[10px] font-semibold text-[#16A34A] uppercase tracking-wider block">
                             Direct QR Scan
                           </span>
                         </div>
                       </div>
                       {connection.transport === 'baileys' && connection.status === 'connected' && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#15803D] text-[11px] font-bold">
                           Active Connection
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-brand-muted leading-relaxed">
+                    <p className="text-xs text-slate-500 leading-relaxed">
                       Connected by scanning a QR code with WhatsApp on your mobile device. Recommended for numbers not registered on Meta Developer account.
                     </p>
                   </div>
@@ -700,7 +900,7 @@ export function SettingsPage() {
                         }
                       }}
                       disabled={isConnecting}
-                      className="w-full text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-2 py-2.5"
+                      className="w-full text-xs font-bold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
                     >
                       {isConnecting ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -717,19 +917,19 @@ export function SettingsPage() {
             </div>
 
             {/* Active Status Display Box */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-brand-border">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-slate-100">
               <div className="md:col-span-7 space-y-4">
-                <div className={`p-4 rounded-xl border space-y-1.5 ${
+                <div className={`p-4 rounded-2xl border space-y-1.5 ${
                   connection.status === 'connected'
-                    ? 'bg-status-success-bg border-status-success/20 text-status-success-text'
+                    ? 'bg-emerald-50 border-emerald-200/80 text-[#15803D]'
                     : connection.status === 'qr_ready'
                     ? 'bg-blue-50 border-blue-200 text-blue-900'
                     : connection.status === 'connecting' || connection.status === 'reconnecting'
                     ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : 'bg-brand-bg border-brand-border text-brand-slate'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
                 }`}>
                   <div className="flex items-center gap-2 font-bold text-sm">
-                    {connection.status === 'connected' && <CheckCircle2 className="w-4 h-4 text-status-success-text" />}
+                    {connection.status === 'connected' && <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />}
                     {(connection.status === 'connecting' || connection.status === 'reconnecting') && (
                       <Loader2 className="w-4 h-4 animate-spin text-amber-700" />
                     )}
@@ -763,37 +963,37 @@ export function SettingsPage() {
                 </div>
 
                 {(errorMessage || metaError) && (
-                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
+                  <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                     <span>WhatsApp connection error: {errorMessage || metaError}</span>
                   </div>
                 )}
 
-                <div className="space-y-2 text-xs text-brand-slate">
-                  <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
-                    <span className="text-brand-muted">Active Phone:</span>
-                    <span className="font-semibold text-brand-navy">
+                <div className="space-y-2 text-xs text-slate-700">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
+                    <span className="text-slate-500">Active Phone:</span>
+                    <span className="font-semibold text-slate-900">
                       {connection.status === 'connected' ? (connection.phone || 'Linked') : 'Not linked'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
-                    <span className="text-brand-muted">Provider Transport:</span>
-                    <span className="font-semibold text-brand-navy">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
+                    <span className="text-slate-500">Provider Transport:</span>
+                    <span className="font-semibold text-slate-900">
                       {connection.transport === 'meta_cloud' ? 'Meta Cloud API Coexistence (v21.0)' : 'Baileys Web Socket Gateway'}
                     </span>
                   </div>
                   {connection.status === 'connected' && connection.metaWabaId && (
-                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
-                      <span className="text-brand-muted">Meta WABA ID:</span>
-                      <span className="font-mono text-[11px] font-semibold text-brand-navy">
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-slate-500">Meta WABA ID:</span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-900">
                         {connection.metaWabaId}
                       </span>
                     </div>
                   )}
                   {connection.status === 'connected' && connection.metaPhoneNumberId && (
-                    <div className="flex items-center justify-between p-2.5 rounded-lg border border-brand-border bg-white">
-                      <span className="text-brand-muted">Phone Number ID:</span>
-                      <span className="font-mono text-[11px] font-semibold text-brand-navy">
+                    <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
+                      <span className="text-slate-500">Phone Number ID:</span>
+                      <span className="font-mono text-[11px] font-semibold text-slate-900">
                         {connection.metaPhoneNumberId}
                       </span>
                     </div>
@@ -806,7 +1006,7 @@ export function SettingsPage() {
                       variant="outline"
                       onClick={() => handleDisconnectWhatsApp()}
                       disabled={isDisconnecting}
-                      className="text-xs font-semibold border-red-200 text-red-700 hover:bg-red-50"
+                      className="text-xs font-semibold border-red-200 text-red-700 hover:bg-red-50 rounded-xl"
                     >
                       {isDisconnecting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                       Disconnect WhatsApp
@@ -816,14 +1016,14 @@ export function SettingsPage() {
               </div>
 
               {/* QR / Status Display Box */}
-              <div className="md:col-span-5 flex flex-col items-center justify-center p-6 bg-brand-bg rounded-xl border border-brand-border text-center min-h-[220px]">
+              <div className="md:col-span-5 flex flex-col items-center justify-center p-6 bg-slate-50/70 rounded-2xl border border-slate-200/80 text-center min-h-[220px]">
                 {connection.status === 'connected' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
-                    <div className="w-16 h-16 rounded-full bg-status-success-bg flex items-center justify-center text-status-success-text">
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#16A34A] shadow-xs">
                       <CheckCircle2 className="w-9 h-9" />
                     </div>
-                    <span className="text-xs font-bold text-brand-navy">WhatsApp Connected</span>
-                    <span className="text-[11px] text-brand-muted">
+                    <span className="text-sm font-bold text-slate-900">WhatsApp Connected</span>
+                    <span className="text-xs text-slate-500">
                       {connection.transport === 'meta_cloud'
                         ? 'Connected via Meta Cloud API Coexistence'
                         : 'Connected via Baileys Web Gateway'}
@@ -831,31 +1031,31 @@ export function SettingsPage() {
                   </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
-                    <Loader2 className="w-10 h-10 text-brand-primary animate-spin" />
-                    <span className="text-xs font-bold text-brand-navy">Initializing Session...</span>
-                    <span className="text-[11px] text-brand-muted">Please wait a moment</span>
+                    <Loader2 className="w-10 h-10 text-[#16A34A] animate-spin" />
+                    <span className="text-sm font-bold text-slate-900">Initializing Session...</span>
+                    <span className="text-xs text-slate-500">Please wait a moment</span>
                   </div>
                 ) : connection.status === 'qr_ready' && connection.qrCode ? (
                   <div className="flex flex-col items-center">
-                    <div className="w-44 h-44 bg-white p-2 rounded-xl border border-brand-border shadow-sm flex items-center justify-center mb-3">
+                    <div className="w-48 h-48 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
                       <img
                         src={connection.qrCode}
                         alt="WhatsApp QR Code"
                         className="w-full h-full object-contain"
                       />
                     </div>
-                    <span className="text-xs font-bold text-brand-navy">Scan with WhatsApp</span>
-                    <span className="text-[11px] text-brand-muted mt-0.5">
+                    <span className="text-xs font-bold text-slate-900">Scan with WhatsApp</span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">
                       Settings &gt; Linked Devices &gt; Link a Device
                     </span>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center">
-                    <div className="w-32 h-32 bg-white p-2.5 rounded-xl border border-brand-border shadow-sm flex items-center justify-center mb-3">
+                    <div className="w-32 h-32 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
                       <ShieldCheck className="w-full h-full text-blue-500/80" />
                     </div>
-                    <span className="text-xs font-bold text-brand-navy">Dual Connection Engine</span>
-                    <span className="text-[11px] text-brand-muted mt-0.5">
+                    <span className="text-xs font-bold text-slate-900">Dual Connection Engine</span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">
                       Select Meta Embedded Signup or Baileys QR scan above
                     </span>
                   </div>
@@ -867,27 +1067,29 @@ export function SettingsPage() {
 
         {/* 3. PAYMENTS */}
         <TabsContent value="payments" className="pt-4">
-          <Card className="p-6 space-y-6">
-            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
-              <CreditCard className="w-5 h-5 text-brand-primary" />
-              <CardTitle>Payment Methods & Configuration</CardTitle>
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                <CreditCard className="w-4.5 h-4.5 stroke-[2]" />
+              </div>
+              <CardTitle className="text-base font-bold text-slate-900">Payment Methods & Configuration</CardTitle>
             </div>
 
-            <p className="text-xs text-brand-muted">
+            <p className="text-xs text-slate-500">
               Configure accepted payment methods and account details. The WhatsApp AI bot will only mention enabled payment options to customers when discussing payment and order confirmation.
             </p>
 
             <div className="space-y-4">
               {/* 1. Cash on Delivery */}
-              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-xs border border-emerald-200">
-                      <Banknote className="w-4 h-4" />
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#16A34A] flex items-center justify-center font-bold text-xs border border-emerald-200 shadow-xs">
+                      <Banknote className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-brand-navy">Cash on Delivery (COD)</h4>
-                      <p className="text-[11px] text-brand-muted">Accept physical cash payment from customer upon delivery</p>
+                      <h4 className="text-xs font-bold text-slate-900">Cash on Delivery (COD)</h4>
+                      <p className="text-[11px] text-slate-500">Accept physical cash payment from customer upon delivery</p>
                     </div>
                   </div>
                   <Switch checked={codEnabled} onCheckedChange={setCodEnabled} />
@@ -895,40 +1097,42 @@ export function SettingsPage() {
               </div>
 
               {/* 2. JazzCash */}
-              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs border border-red-200">
-                      <Smartphone className="w-4 h-4" />
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center font-bold text-xs border border-red-200 shadow-xs">
+                      <Smartphone className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-brand-navy">JazzCash</h4>
-                      <p className="text-[11px] text-brand-muted">Accept mobile wallet payments via JazzCash</p>
+                      <h4 className="text-xs font-bold text-slate-900">JazzCash</h4>
+                      <p className="text-[11px] text-slate-500">Accept mobile wallet payments via JazzCash</p>
                     </div>
                   </div>
                   <Switch checked={jazzCashEnabled} onCheckedChange={setJazzCashEnabled} />
                 </div>
 
                 {jazzCashEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         Account Title
                       </label>
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={jazzCashTitle}
                         onChange={(e) => setJazzCashTitle(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         JazzCash Mobile Number
                       </label>
                       <Input
                         placeholder="e.g. 03001234567"
                         value={jazzCashNumber}
                         onChange={(e) => setJazzCashNumber(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
                   </div>
@@ -936,40 +1140,42 @@ export function SettingsPage() {
               </div>
 
               {/* 3. EasyPaisa */}
-              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-green-50 text-green-600 flex items-center justify-center font-bold text-xs border border-green-200">
-                      <Smartphone className="w-4 h-4" />
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-green-50 text-green-600 flex items-center justify-center font-bold text-xs border border-green-200 shadow-xs">
+                      <Smartphone className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-brand-navy">EasyPaisa</h4>
-                      <p className="text-[11px] text-brand-muted">Accept mobile wallet payments via EasyPaisa</p>
+                      <h4 className="text-xs font-bold text-slate-900">EasyPaisa</h4>
+                      <p className="text-[11px] text-slate-500">Accept mobile wallet payments via EasyPaisa</p>
                     </div>
                   </div>
                   <Switch checked={easyPaisaEnabled} onCheckedChange={setEasyPaisaEnabled} />
                 </div>
 
                 {easyPaisaEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         Account Title
                       </label>
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={easyPaisaTitle}
                         onChange={(e) => setEasyPaisaTitle(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         EasyPaisa Mobile Number
                       </label>
                       <Input
                         placeholder="e.g. 03331234567"
                         value={easyPaisaNumber}
                         onChange={(e) => setEasyPaisaNumber(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
                   </div>
@@ -977,60 +1183,64 @@ export function SettingsPage() {
               </div>
 
               {/* 4. Bank Transfer */}
-              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/40 space-y-3">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs border border-blue-200">
-                      <Building2 className="w-4 h-4" />
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs border border-blue-200 shadow-xs">
+                      <Building2 className="w-4.5 h-4.5" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-brand-navy">Bank Account Transfer</h4>
-                      <p className="text-[11px] text-brand-muted">Direct online IBFT / bank account transfer</p>
+                      <h4 className="text-xs font-bold text-slate-900">Bank Account Transfer</h4>
+                      <p className="text-[11px] text-slate-500">Direct online IBFT / bank account transfer</p>
                     </div>
                   </div>
                   <Switch checked={bankTransferEnabled} onCheckedChange={setBankTransferEnabled} />
                 </div>
 
                 {bankTransferEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-brand-border/60">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         Bank Name
                       </label>
                       <Input
                         placeholder="e.g. Meezan Bank / HBL"
                         value={bankName}
                         onChange={(e) => setBankName(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         Account Title
                       </label>
                       <Input
                         placeholder="e.g. The Karachi Spice Grill"
                         value={bankTitle}
                         onChange={(e) => setBankTitle(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         Account Number
                       </label>
                       <Input
                         placeholder="e.g. 01010101010101"
                         value={bankNumber}
                         onChange={(e) => setBankNumber(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-brand-slate uppercase tracking-wider">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                         IBAN (Optional)
                       </label>
                       <Input
                         placeholder="e.g. PK00MEZN0000000101010101"
                         value={bankIban}
                         onChange={(e) => setBankIban(e.target.value)}
+                        className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
                   </div>
@@ -1039,14 +1249,14 @@ export function SettingsPage() {
 
               {/* General Payment Policies */}
               <div className="pt-2 space-y-4">
-                <div className="p-4 rounded-xl border border-brand-border bg-white space-y-3">
+                <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-white space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 font-bold text-xs text-brand-navy">
-                        <Receipt className="w-4 h-4 text-brand-primary" />
+                      <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-slate-900">
+                        <Receipt className="w-4 h-4 text-[#16A34A]" />
                         <span>Require Payment Receipt / Screenshot</span>
                       </div>
-                      <p className="text-[11px] text-brand-muted">
+                      <p className="text-xs text-slate-500">
                         Instruct AI bot to ask customers for a payment screenshot/receipt after digital transfers
                       </p>
                     </div>
@@ -1058,7 +1268,7 @@ export function SettingsPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase text-brand-slate block">
+                  <label className="text-[11px] font-bold uppercase text-slate-500 block">
                     Payment Instructions for Customers
                   </label>
                   <textarea
@@ -1066,17 +1276,17 @@ export function SettingsPage() {
                     value={paymentInstructions}
                     onChange={(e) => setPaymentInstructions(e.target.value)}
                     placeholder="e.g. Payment karne ke baad receipt/screenshot WhatsApp par bhej dein."
-                    className="w-full text-xs p-3 rounded-lg border border-brand-border outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary"
+                    className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                   />
-                  <p className="text-[11px] text-brand-muted">
+                  <p className="text-[11px] text-slate-400">
                     This note will be communicated by the bot when providing online payment account details.
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-brand-border flex justify-end">
-              <Button onClick={handleSave} disabled={isSaving} className="font-bold text-xs">
+            <div className="pt-4 border-t border-slate-100 flex justify-end">
+              <Button onClick={handleSave} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save Payment Settings
               </Button>
@@ -1084,30 +1294,32 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 4. AI PREFERENCES (Section 79) */}
+        {/* 4. AI PREFERENCES */}
         <TabsContent value="ai" className="pt-4">
-          <Card className="p-6 space-y-6">
-            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
-              <Bot className="w-5 h-5 text-brand-primary" />
-              <CardTitle>AI Preferences</CardTitle>
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                <Bot className="w-4.5 h-4.5 stroke-[2]" />
+              </div>
+              <CardTitle className="text-base font-bold text-slate-900">AI Preferences</CardTitle>
             </div>
 
             <div className="space-y-5">
               {/* Reply Style */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase text-brand-slate block">
+                <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Reply Style
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {(['professional', 'friendly', 'casual', 'enthusiastic'] as const).map((style) => (
                     <button
                       key={style}
                       type="button"
                       onClick={() => setAiReplyStyle(style)}
-                      className={`p-3 rounded-xl border text-left transition-all ${
+                      className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiReplyStyle === style
-                          ? 'border-brand-primary bg-brand-primary-light/40 text-brand-navy font-bold shadow-subtle'
-                          : 'border-brand-border bg-white text-brand-slate hover:bg-brand-bg'
+                          ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <span className="text-xs capitalize block">{style}</span>
@@ -1118,23 +1330,23 @@ export function SettingsPage() {
 
               {/* Response Length */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase text-brand-slate block">
+                <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Response Length
                 </label>
-                <div className="grid grid-cols-2 gap-2.5 max-w-md">
+                <div className="grid grid-cols-2 gap-3 max-w-md">
                   {(['short', 'balanced'] as const).map((len) => (
                     <button
                       key={len}
                       type="button"
                       onClick={() => setAiResponseLength(len)}
-                      className={`p-3 rounded-xl border text-left transition-all ${
+                      className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiResponseLength === len
-                          ? 'border-brand-primary bg-brand-primary-light/40 text-brand-navy font-bold shadow-subtle'
-                          : 'border-brand-border bg-white text-brand-slate hover:bg-brand-bg'
+                          ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <span className="text-xs capitalize block">{len}</span>
-                      <span className="text-[11px] text-brand-muted font-normal block mt-0.5">
+                      <span className="text-[11px] text-slate-500 font-normal block mt-0.5">
                         {len === 'short' ? 'Quick, concise answers' : 'Natural, balanced responses'}
                       </span>
                     </button>
@@ -1144,68 +1356,68 @@ export function SettingsPage() {
 
               {/* Language Checkboxes */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase text-brand-slate block">
+                <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Language Handling
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-brand-border bg-white cursor-pointer hover:bg-brand-bg">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
                     <input
                       type="checkbox"
                       checked={aiLanguages.english}
                       onChange={(e) =>
                         setAiLanguages({ ...aiLanguages, english: e.target.checked })
                       }
-                      className="rounded border-brand-border text-brand-primary focus:ring-brand-primary h-4 w-4"
+                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
-                    <span className="text-xs font-medium text-brand-navy">English</span>
+                    <span className="text-xs font-semibold text-slate-900">English</span>
                   </label>
 
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-brand-border bg-white cursor-pointer hover:bg-brand-bg">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
                     <input
                       type="checkbox"
                       checked={aiLanguages.urdu}
                       onChange={(e) =>
                         setAiLanguages({ ...aiLanguages, urdu: e.target.checked })
                       }
-                      className="rounded border-brand-border text-brand-primary focus:ring-brand-primary h-4 w-4"
+                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
-                    <span className="text-xs font-medium text-brand-navy">Urdu (اردو)</span>
+                    <span className="text-xs font-semibold text-slate-900">Urdu (اردو)</span>
                   </label>
 
-                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-brand-border bg-white cursor-pointer hover:bg-brand-bg">
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
                     <input
                       type="checkbox"
                       checked={aiLanguages.romanUrdu}
                       onChange={(e) =>
                         setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked })
                       }
-                      className="rounded border-brand-border text-brand-primary focus:ring-brand-primary h-4 w-4"
+                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
-                    <span className="text-xs font-medium text-brand-navy">Roman Urdu</span>
+                    <span className="text-xs font-semibold text-slate-900">Roman Urdu</span>
                   </label>
                 </div>
               </div>
 
               {/* AI Handling & Human Handoff Toggles */}
-              <div className="p-4 rounded-xl border border-brand-border bg-brand-bg/50 space-y-4">
+              <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <span className="font-semibold text-xs text-brand-navy block">
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
                       AI Active
                     </span>
-                    <span className="text-[11px] text-brand-muted">
+                    <span className="text-xs text-slate-500">
                       OrderPilot AI automatically responds to customer inquiries on WhatsApp.
                     </span>
                   </div>
                   <Switch checked={aiActive} onCheckedChange={setAiActive} />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-brand-border/60">
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
                   <div>
-                    <span className="font-semibold text-xs text-brand-navy block">
+                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
                       Allow Human Takeover
                     </span>
-                    <span className="text-[11px] text-brand-muted">
+                    <span className="text-xs text-slate-500">
                       Allows staff operators to take over chats and pause automated AI replies.
                     </span>
                   </div>
@@ -1215,62 +1427,65 @@ export function SettingsPage() {
 
               {/* Fallback Message */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase text-brand-slate block">
+                <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Fallback Message
                 </label>
                 <textarea
                   rows={2}
                   value={fallbackMessage}
                   onChange={(e) => setFallbackMessage(e.target.value)}
-                  className="w-full text-xs p-3 rounded-lg border border-brand-border outline-none focus:border-brand-primary focus:ring-1 focus:ring-brand-primary"
+                  className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
             </div>
 
-            <div className="pt-3 border-t border-brand-border flex justify-end">
-              <Button onClick={handleSave} className="font-bold text-xs">
+            <div className="pt-4 border-t border-slate-100 flex justify-end">
+              <Button onClick={handleSave} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 Save AI Preferences
               </Button>
             </div>
           </Card>
         </TabsContent>
 
-        {/* 4. ACCOUNT */}
+        {/* 5. ACCOUNT */}
         <TabsContent value="account" className="pt-4">
-          <Card className="p-6 space-y-6">
-            <div className="flex items-center gap-2.5 pb-4 border-b border-brand-border">
-              <User className="w-5 h-5 text-brand-primary" />
-              <CardTitle>Account Details</CardTitle>
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                <User className="w-4.5 h-4.5 stroke-[2]" />
+              </div>
+              <CardTitle className="text-base font-bold text-slate-900">Account Details</CardTitle>
             </div>
 
             {accountSuccess && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold">
-                <Check className="w-4 h-4" />
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-xs">
+                <Check className="w-4 h-4 text-[#16A34A]" />
                 <span>Account Updated Successfully</span>
               </div>
             )}
 
             {accountError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
+              <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                 <span>{accountError}</span>
               </div>
             )}
 
             <form onSubmit={handleSaveAccount} className="space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Full Name
                   </label>
                   <Input
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
+                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Email Address
                   </label>
                   <Input
@@ -1278,36 +1493,36 @@ export function SettingsPage() {
                     value={accountEmail}
                     disabled
                     readOnly
-                    className="bg-brand-bg text-brand-slate cursor-not-allowed select-none"
+                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed select-none shadow-xs"
                   />
-                  <span className="text-[11px] text-brand-muted block">
+                  <span className="text-[11px] text-slate-400 block mt-1">
                     Account email cannot be modified after registration.
                   </span>
                 </div>
 
                 <div className="space-y-1.5 sm:col-span-2">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Role & Permissions
                   </label>
                   <Input
                     value="Owner / Administrator (Full Access)"
                     disabled
-                    className="bg-brand-bg text-brand-slate cursor-not-allowed"
+                    className="h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-500 text-sm cursor-not-allowed shadow-xs"
                   />
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-brand-border space-y-4">
+              <div className="pt-4 border-t border-slate-100 space-y-4">
                 <div className="flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-brand-navy" />
-                  <h4 className="text-xs font-bold uppercase text-brand-navy tracking-wider">
+                  <KeyRound className="w-4 h-4 text-slate-700" />
+                  <h4 className="text-xs font-bold uppercase text-slate-900 tracking-wider">
                     Change Password
                   </h4>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs text-brand-slate font-medium">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       Current Password
                     </label>
                     <Input
@@ -1315,11 +1530,12 @@ export function SettingsPage() {
                       placeholder="••••••••"
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs text-brand-slate font-medium">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       New Password
                     </label>
                     <Input
@@ -1327,11 +1543,12 @@ export function SettingsPage() {
                       placeholder="••••••••"
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
+                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs text-brand-slate font-medium">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                       Confirm New Password
                     </label>
                     <Input
@@ -1339,13 +1556,14 @@ export function SettingsPage() {
                       placeholder="••••••••"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-brand-border flex justify-end">
-                <Button type="submit" className="font-bold text-xs">
+              <div className="pt-4 border-t border-slate-100 flex justify-end">
+                <Button type="submit" className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                   Update Account
                 </Button>
               </div>
@@ -1356,3 +1574,5 @@ export function SettingsPage() {
     </div>
   );
 }
+
+

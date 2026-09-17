@@ -62,6 +62,7 @@ class WorkspaceService
             'closing_time' => $metadata['closing_time'] ?? '22:00',
             'currency' => $business->currency,
             'timezone' => $business->timezone,
+            'logo_url' => $metadata['logo_url'] ?? null,
             'capabilities' => $business->capabilities(),
             'features' => [
                 'broadcast' => $business->hasFeature('broadcast'),
@@ -152,6 +153,7 @@ class WorkspaceService
         if (array_key_exists('ai_active', $data)) $updatedMeta['ai_active'] = (bool) $data['ai_active'];
         if (array_key_exists('allow_human_takeover', $data)) $updatedMeta['allow_human_takeover'] = (bool) $data['allow_human_takeover'];
         if (array_key_exists('fallback_message', $data)) $updatedMeta['fallback_message'] = $data['fallback_message'];
+        if (array_key_exists('logo_url', $data)) $updatedMeta['logo_url'] = $data['logo_url'];
 
         $business->update(['metadata' => $updatedMeta]);
 

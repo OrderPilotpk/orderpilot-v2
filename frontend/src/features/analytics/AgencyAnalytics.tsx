@@ -11,7 +11,6 @@ import {
   TrendingUp,
   Bot,
   Briefcase,
-  UserCheck,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -61,30 +60,30 @@ export function AgencyAnalytics() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Agency Analytics
             </h1>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
-              <Briefcase className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
+              <Briefcase className="w-3.5 h-3.5" />
               Inquiry Insights
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Client inquiry flow, lead qualification, and WhatsApp AI intake performance for {currentWorkspace.name}.
           </p>
         </div>
 
         {/* Timeframe Filter Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-brand-bg rounded-xl border border-brand-border self-start sm:self-auto">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100/80 rounded-xl border border-slate-200/80 self-start sm:self-auto">
           {(['today', '7days', '30days'] as const).map((tf) => (
             <button
               key={tf}
               onClick={() => setTimeframe(tf)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all ${
                 timeframe === tf
-                  ? 'bg-white text-brand-navy shadow-xs'
-                  : 'text-brand-muted hover:text-brand-navy'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {tf === '7days' ? 'Last 7 Days' : tf === '30days' ? 'Last 30 Days' : 'Today'}
@@ -112,7 +111,7 @@ export function AgencyAnalytics() {
           changeType="positive"
           subtitle="Active clients"
           icon={Users}
-          iconColor="text-brand-navy"
+          iconColor="text-slate-800"
         />
 
         <KPIStatCard
@@ -122,7 +121,7 @@ export function AgencyAnalytics() {
           changeType="positive"
           subtitle="Ready for scope & proposal"
           icon={CheckCircle2}
-          iconColor="text-brand-primary"
+          iconColor="text-[#16A34A]"
         />
 
         <KPIStatCard
@@ -139,40 +138,41 @@ export function AgencyAnalytics() {
       {/* 2. Charts: Inquiries Over Time & Most Requested Services */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Inquiries Volume Trend */}
-        <Card className="border-brand-border">
-          <CardHeader className="py-4 px-5 border-b border-brand-border flex flex-row items-center justify-between">
+        <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+          <CardHeader className="py-4 px-6 border-b border-slate-100 flex flex-row items-center justify-between">
             <div>
-              <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-brand-primary" />
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#16A34A]" />
                 Inquiries Over Time
               </CardTitle>
-              <p className="text-xs text-brand-muted mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Total client inquiries and qualified lead progression
               </p>
             </div>
           </CardHeader>
-          <CardContent className="p-5">
+          <CardContent className="p-6">
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={timelineData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                  <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#6B7280' }} />
-                  <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#6B7280' }} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                  <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#64748B' }} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
-                      borderRadius: '8px',
-                      border: '1px solid #E5E7EB',
+                      borderRadius: '12px',
+                      border: '1px solid #E2E8F0',
                       fontSize: '12px',
+                      boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                     }}
                   />
                   <Line
                     type="monotone"
                     dataKey="count"
                     name="Total Inquiries"
-                    stroke="#081D2A"
+                    stroke="#0F172A"
                     strokeWidth={2.5}
-                    dot={{ r: 4, fill: '#081D2A' }}
+                    dot={{ r: 4, fill: '#0F172A' }}
                     activeDot={{ r: 6 }}
                   />
                   <Line
@@ -191,34 +191,35 @@ export function AgencyAnalytics() {
         </Card>
 
         {/* Most Requested Services */}
-        <Card className="border-brand-border">
-          <CardHeader className="py-4 px-5 border-b border-brand-border flex flex-row items-center justify-between">
+        <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+          <CardHeader className="py-4 px-6 border-b border-slate-100 flex flex-row items-center justify-between">
             <div>
-              <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-                <Briefcase className="w-4 h-4 text-brand-primary" />
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-[#16A34A]" />
                 Most Requested Services
               </CardTitle>
-              <p className="text-xs text-brand-muted mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Breakdown of client inquiry demand by service type
               </p>
             </div>
           </CardHeader>
-          <CardContent className="p-5">
+          <CardContent className="p-6">
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={topServicesData} layout="vertical" margin={{ top: 10, right: 20, left: 20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E5E7EB" />
-                  <XAxis type="number" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#6B7280' }} />
-                  <YAxis dataKey="name" type="category" width={110} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#081D2A', fontWeight: 600 }} />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
+                  <XAxis type="number" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#64748B' }} />
+                  <YAxis dataKey="name" type="category" width={120} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#0F172A', fontWeight: 600 }} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
-                      borderRadius: '8px',
-                      border: '1px solid #E5E7EB',
+                      borderRadius: '12px',
+                      border: '1px solid #E2E8F0',
                       fontSize: '12px',
+                      boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                     }}
                   />
-                  <Bar dataKey="count" name="Inquiries" fill="#16A34A" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="count" name="Inquiries" fill="#16A34A" radius={[0, 6, 6, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -227,20 +228,20 @@ export function AgencyAnalytics() {
       </div>
 
       {/* 3. WhatsApp AI Automation Efficiency */}
-      <Card className="border-brand-border">
-        <CardHeader className="py-4 px-5 border-b border-brand-border">
+      <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
+        <CardHeader className="py-4 px-6 border-b border-slate-100">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Bot className="w-4 h-4 text-brand-primary" />
-              <CardTitle className="text-sm font-bold text-brand-navy">
+              <Bot className="w-4 h-4 text-[#16A34A]" />
+              <CardTitle className="text-base font-bold text-slate-900">
                 WhatsApp AI Lead Qualification Performance
               </CardTitle>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-status-success-bg text-status-success-text">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {analytics?.aiConversations || 46} AI Chats
             </span>
           </div>
-          <p className="text-xs text-brand-muted mt-0.5">
+          <p className="text-xs text-slate-500 mt-0.5">
             Autonomous question answering, requirements extraction, and intake creation vs team takeover.
           </p>
         </CardHeader>
@@ -263,9 +264,10 @@ export function AgencyAnalytics() {
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
-                      borderRadius: '8px',
-                      border: '1px solid #E5E7EB',
+                      borderRadius: '12px',
+                      border: '1px solid #E2E8F0',
                       fontSize: '12px',
+                      boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                     }}
                   />
                 </PieChart>
@@ -273,27 +275,27 @@ export function AgencyAnalytics() {
             </div>
 
             <div className="space-y-4 md:col-span-2">
-              <div className="p-4 rounded-xl border border-brand-border bg-white flex items-center justify-between">
+              <div className="p-4 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div className="w-3 h-3 rounded-full bg-brand-primary" />
+                  <div className="w-3 h-3 rounded-full bg-[#16A34A]" />
                   <div>
-                    <p className="text-xs font-bold text-brand-navy">AI Handled Autonomously</p>
-                    <p className="text-[11px] text-brand-muted">
+                    <p className="text-xs font-bold text-slate-900">AI Handled Autonomously</p>
+                    <p className="text-[11px] text-slate-500">
                       Clients whose requirements were fully captured & structured without human intervention
                     </p>
                   </div>
                 </div>
-                <span className="text-base font-bold text-brand-primary">
+                <span className="text-base font-bold text-[#16A34A]">
                   {analytics?.aiHandledPct || 88}%
                 </span>
               </div>
 
-              <div className="p-4 rounded-xl border border-brand-border bg-white flex items-center justify-between">
+              <div className="p-4 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="w-3 h-3 rounded-full bg-amber-500" />
                   <div>
-                    <p className="text-xs font-bold text-brand-navy">Team Takeover</p>
-                    <p className="text-[11px] text-brand-muted">
+                    <p className="text-xs font-bold text-slate-900">Team Takeover</p>
+                    <p className="text-[11px] text-slate-500">
                       Complex inquiries where team stepped in to answer custom technical inquiries
                     </p>
                   </div>
