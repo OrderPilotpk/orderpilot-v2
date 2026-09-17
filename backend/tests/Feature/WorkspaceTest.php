@@ -81,4 +81,47 @@ class WorkspaceTest extends TestCase
             'currency' => 'USD',
         ]);
     }
+
+    public function test_can_upload_business_logo(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Logo Burger',
+            'slug' => 'logo-burger',
+            'type' => 'restaurant',
+            'currency' => 'PKR',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+        $file = \Illuminate\Http\UploadedFile::fake()->create('store_logo.png', 100, 'image/png');
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->postJson('/api/v1/workspace/logo', [
+                'logo' => $file,
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.workspace.name', 'Logo Burger')
+            ->assertJsonStructure([
+                'data' => [
+                    'logo_url',
+                    'workspace' => [
+                        'id',
+                        'logo_url',
+                    ],
+                ],
+            ]);
+
+        $this->assertNotNull($response->json('data.logo_url'));
+        $this->assertStringContainsString('business-logos/logo_', $response->json('data.logo_url'));
+    }
 }
