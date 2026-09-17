@@ -77,10 +77,10 @@ function getStoreSlug(searchParams: URLSearchParams): string {
     }
   }
 
-  return "karachi-spice-grill"
+  return "abdul-wajid-khans-business-m6DZ8"
 }
 
-function withTenantQuery(pathname: string, searchParams: URLSearchParams, currentSlug: string = "karachi-spice-grill") {
+function withTenantQuery(pathname: string, searchParams: URLSearchParams, currentSlug: string = "abdul-wajid-khans-business-m6DZ8") {
   const params = new URLSearchParams(searchParams)
   if (!params.get("restaurant") && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
     params.set("restaurant", currentSlug)
