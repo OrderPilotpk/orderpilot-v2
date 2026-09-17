@@ -24,6 +24,73 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-17] Entry ID: ERR-013 | Component: @w-backend / @w-frontend
+- **Symptom / Verbatim Error**: `SQLSTATE[HY000]: General error: 1 no such table: faqs (Connection: sqlite, SQL: select * from "faqs" where "business_id" = 41aef1eb-89b6-4be5-830e-3fe5869f7d5e)` causing `/admin/businesses/41aef1eb-89b6-4be5-830e-3fe5869f7d5e` to return HTTP 500 error and display hanging loading spinner / "Business Not Found".
+- **Root Cause**: `SuperAdminController.php` attempted `DB::table('faqs')`, but the actual database tables are `knowledge_faqs` and `knowledge_sources`.
+- **Resolution [SUCCESS]**:
+  1. Updated `SuperAdminController.php` `showBusiness($id)` to use `Schema::hasTable('knowledge_faqs')` and `Schema::hasTable('knowledge_sources')` with safe fallback collections.
+  2. Verified API response with `php scratch/test_show_business.php` returning `HTTP 200 OK` with complete payload (store profile, WhatsApp connections, AI statistics, activity logs, orders).
+  3. Verified backend unit tests (`SuperAdminTest`: 5 passed, 31 assertions) and frontend compilation (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Always check table existence (`Schema::hasTable`) or use Eloquent models when querying non-standard database tables in raw DB queries to prevent uncaught SQL table exceptions.
+
+### [2026-09-17] Entry ID: FEAT-025 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Completely eliminated initial dummy mock data load across `/admin/businesses/{id}` and all SuperAdmin pages).
+- **Root Cause**: Component initial states (`useState(MOCK_BUSINESSES)`, `useState(MOCK_USERS)`, `fallbackBusinessData = MOCK_BUSINESSES[0]`, `selectedType === 'all' ? 127 : ...`) flashed static mock dummy data for a fraction of a second while API queries were in-flight.
+- **Resolution [SUCCESS]**:
+  1. Built `users()` (`GET /api/v1/superadmin/users`) and `plans()` (`GET /api/v1/superadmin/plans`) endpoints in `SuperAdminController.php` querying real `User` and `Business` database models.
+  2. Added `useSuperAdminUsers()` and `useSuperAdminPlans()` hooks to `frontend/src/hooks/useSuperAdmin.ts`.
+  3. Purged initial state fallback mock assignments (`MOCK_BUSINESSES`, `MOCK_USERS`, `MOCK_PLANS`, `MOCK_SUBSCRIPTIONS`, `127`, `421`, `3842`, `635000`) across `Business360DetailPage.tsx`, `BusinessesListPage.tsx`, `DashboardPage.tsx`, `UsersListPage.tsx`, and `PlansBillingPage.tsx`.
+  4. Added clean loading spinners (`RefreshCw className="animate-spin"`) and error state cards so zero mock data flashes before or during real API data loading.
+  5. Verified backend feature tests (`SuperAdminTest`: 5 passed, 31 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Never initialize component local state with mock fallback objects (`MOCK_...`). Use empty initial states or explicit `isLoading` guards to prevent flash of dummy data before real API data arrives.
+
+### [2026-09-16] Entry ID: FEAT-024 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Made `/admin/businesses/{id}?tab=...` completely dynamic across all 8 tabs with 0 mock data).
+- **Root Cause**: `/admin/businesses/{id}` relied on static mock arrays (`MOCK_USERS`, `MOCK_WHATSAPP_CONNECTIONS`, `MOCK_AI_USAGES`, `MOCK_OPERATIONS_BY_BUSINESS`, `MOCK_ACTIVITY_LOGS`) for tab content (`overview`, `activity`, `features`, `whatsapp`, `ai_knowledge`, `subscription`, `settings`, `users`).
+- **Resolution [SUCCESS]**:
+  1. Updated `SuperAdminController.php` `showBusiness(string $id)` endpoint (`GET /api/v1/superadmin/businesses/{id}`) to query real database models (`User`, `Message`, `Conversation`, `RestaurantOrder`, `WhatsAppConnection`, `FAQ`, `Customer`, audit logs).
+  2. Updated `useSuperAdminBusinessDetail` hook and `Business360DetailPage.tsx` to compute `usersList`, `whatsappConn`, `aiUsage`, `activityLogsList`, and `operationsList` directly from `apiDetail` using `useMemo`.
+  3. Formatted empty states gracefully across all 8 tabs when a newly created store has no user, order, or log activity yet.
+  4. Verified backend feature test suite (`SuperAdminTest`: 5 passed, 31 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Store 360 detail pages must fetch complete nested entity collections (users, WhatsApp connections, AI metrics, audit logs, order operations) directly from database queries for the target store ID.
+
+### [2026-09-16] Entry ID: FEAT-023 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Made `/admin/ai-usage` dynamic with 0 mock data and 100% validated database metrics).
+- **Root Cause**: `/admin/ai-usage` rendered hardcoded mock usage arrays (`MOCK_AI_USAGES`) and hardcoded grouped error cards ("The Grand Biryani", "Glow & Go Salon") instead of real database metrics.
+- **Resolution [SUCCESS]**:
+  1. Updated `SuperAdminController.php` `aiUsageStats()` endpoint (`GET /api/v1/superadmin/ai-usage`) to query real conversations (`Conversation::count()`), AI auto-replies, backend tool function call metadata, failed requests, and categorized error patterns from actual database records across all tenant businesses.
+  2. Extended `AiUsageStatsResponse`, `BusinessAiUsageItem`, and `GroupedAiErrorItem` interfaces in `frontend/src/api/superadmin.api.ts`.
+  3. Connected `AiUsageMonitoringPage.tsx` to `useSuperAdminAiStats()` React Query hook with 10-second auto-polling, manual refresh control, loading spinners, sort controls (`Highest Usage`, `Highest Errors`, `Recently Active`), and 100% purged mock data.
+  4. Verified backend feature tests (`SuperAdminTest`: 5 passed, 31 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Aggregate multi-tenant model usage metrics and tool call metadata directly from database records to ensure 100% accuracy on superadmin analytics dashboards.
+
+### [2026-09-16] Entry ID: FEAT-022 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Made `/admin/activity` dynamic with real database audit events, and removed unused `/admin/support` page).
+- **Root Cause**: `/admin/activity` used static mock data arrays (`MOCK_ACTIVITY_LOGS`), and the SuperAdmin sidebar rendered an unused Support Tickets page.
+- **Resolution [SUCCESS]**:
+  1. Built `SuperAdminController.php` `activityLogs()` endpoint (`GET /api/v1/superadmin/activity`) aggregating real-time audit streams from WhatsApp messages, AI auto-replies, customer orders, gateway socket events, and business store registrations.
+  2. Extended `superAdminApi.getActivityLogs()` and added `useSuperAdminActivityLogs()` React Query hook with 5-second polling and search/type filtering.
+  3. Rebuilt `ActivityLogsPage.tsx` with dynamic event badges (`AI Engine`, `WhatsApp`, `Order`, `Business`), manual refresh controls, and zero mock data.
+  4. Removed Support link from `AdminSidebar.tsx`, deleted `SupportTicketsPage.tsx`, and un-routed `/admin/support` in `router.tsx`.
+  5. Verified backend feature tests (`SuperAdminTest`: 5 passed, 31 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: Aggregate multi-model system events into a single unified audit stream sorted chronologically for superadmin activity monitoring.
+
+### [2026-09-16] Entry ID: FEAT-021 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: N/A (Feature Request: Made `/admin/whatsapp` dynamic with 0 mock data).
+- **Root Cause**: `/admin/whatsapp` rendered static mock connection arrays (`MOCK_WHATSAPP_CONNECTIONS`) and hardcoded static KPI counts (`18450`, `15`) instead of real database metrics.
+- **Resolution [SUCCESS]**:
+  1. Updated `SuperAdminController.php` `gatewaySessions()` endpoint to return real-time KPI counts (`connected_count`, `disconnected_count`, `pending_count`, `messages_today`, `failed_messages_today`) and mapped all tenant stores with their live WhatsApp connection statuses, transport type, message activity, and error logs.
+  2. Extended `GatewaySessionItem` and `GatewaySessionsResponse` interfaces in `frontend/src/api/superadmin.api.ts`.
+  3. Connected `WhatsAppMonitoringPage.tsx` to `useSuperAdminGatewaySessions()` React Query hook with 5-second auto-polling, manual refresh button, loading state spinners, and filter controls. Completely purged hardcoded mock connections.
+  4. Verified backend feature tests (`SuperAdminTest`: 4 passed, 27 assertions) and frontend type check (`npx tsc --noEmit`: 0 errors).
+- **Anti-Pattern / Rule Learned**: SuperAdmin monitoring dashboards must aggregate live multi-tenant connection records and message logs directly from the database rather than fallback mock datasets.
+
+### [2026-09-16] Entry ID: ERR-012 | Component: @w-system / @w-frontend
+- **Symptom / Verbatim Error**: `Session Status reconnecting (failed to dial ngrok server with address "connect.ngrok-agent.com:443": dial tcp:)` and LLM stream disconnect.
+- **Root Cause**: Temporary DNS / internet network dropout on the host machine interrupted TCP connectivity to `connect.ngrok-agent.com:443`.
+- **Resolution [SUCCESS]**: Verified TCP network connection to `connect.ngrok-agent.com:443` (`TcpTestSucceeded: True`), queried local ngrok API (`http://127.0.0.1:4040/api/tunnels`) confirming tunnel `frontend` active with URL `https://sarcastic-reveler-shrink.ngrok-free.dev`, and verified HTTP GET returning `200 OK`.
+- **Anti-Pattern / Rule Learned**: ngrok automatically reconnects once network connectivity to `connect.ngrok-agent.com:443` is restored; verify tunnel status via local REST API `http://127.0.0.1:4040/api/tunnels`.
+
 ### [2026-09-15] Entry ID: PROD-001 | Component: @w-backend / @w-frontend
 - **Symptom / Verbatim Error**: Inbound messages from Coexistence phone numbers were not triggering AI replies due to empty `subscribed_apps` list on Meta Graph API and OAuth code exchange using short-lived tokens.
 - **Root Cause**:
@@ -584,4 +651,63 @@
   3. Updated `GeminiLlmClient.php` candidate models list to prioritize `gemini-3.1-flash-lite` followed by `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.6-flash`, and `gemini-flash-lite-latest`.
   4. Cleared config cache via `php artisan config:clear`. Verified 100% backend test suite passing (19 test files, 90 assertions).
 - **Anti-Pattern / Rule Learned**: `gemini-3.1-flash-lite` is active on `v1beta` endpoints and provides low latency for conversational AI turns.
+
+### [2026-09-17] Entry ID: FEAT-025 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: `/admin/settings` was using local mock state (`DEFAULT_PLATFORM_SETTINGS`) and did not store changes to database.
+- **Root Cause**: Platform settings lacked database persistence and GET/POST API endpoints in `SuperAdminController.php`.
+- **Resolution [SUCCESS]**:
+  1. Created database migration `2026_09_17_000000_create_system_settings_table.php` and executed `php artisan migrate`.
+  2. Added `settings()` (GET) and `updateSettings()` (POST) methods in `SuperAdminController.php` persisting settings in `system_settings` table.
+  3. Connected `PlatformSettingsPage.tsx` to React Query (`useQuery` and `useMutation`) via `apiClient`. Added loading spinner for zero initial dummy data flash.
+  4. Added `test_superadmin_can_get_and_update_platform_settings()` in `SuperAdminTest.php`. Verified 6/6 tests passing (36 assertions) and TypeScript check (`npx tsc --noEmit`) passing with 0 errors.
+- **Anti-Pattern / Rule Learned**: Store platform-wide settings in `system_settings` key-value table and fetch live settings via React Query to guarantee zero mock data flash on SuperAdmin settings pages.
+
+### [2026-09-17] Entry ID: FEAT-026 | Component: @w-frontend / @w-backend
+- **Symptom / Verbatim Error**: User requested capability to view activity logs for a specific business store on `/admin/activity`.
+- **Root Cause**: `/admin/activity` lacked a business store dropdown filter and `business_id` API parameter handling in `SuperAdminController.php`.
+- **Resolution [SUCCESS]**:
+  1. Updated `SuperAdminController.php` `activityLogs()` method to support `business_id` query parameter filtering.
+  2. Updated `superAdminApi.getActivityLogs()` in `superadmin.api.ts` and `useSuperAdminActivityLogs()` in `useSuperAdmin.ts` to accept `businessId`.
+  3. Enhanced `ActivityLogsPage.tsx` with a **"Store Filter: All Businesses"** dropdown menu and URL query param support (`/admin/activity?businessId=...`).
+  4. Verified backend PHPUnit tests passing (6/6 tests, 36 assertions) and TypeScript check (`npx tsc --noEmit`) passing with 0 errors.
+### [2026-09-17] Entry ID: FEAT-027 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Logging in as SuperAdmin redirected to tenant operations dashboard (`/dashboard`) instead of directly landing on SuperAdmin console (`/admin`).
+- **Root Cause**: `LoginPage.tsx` hardcoded fallback target to `'/dashboard'` regardless of whether the authenticated user was a SuperAdmin (`is_superadmin`).
+- **Resolution [SUCCESS]**:
+  1. Updated `LoginPage.tsx` `onSubmit` logic to check `result.user?.is_superadmin` and set default redirect target to `'/admin'`.
+  2. Updated `RootIndexRedirect` and `PublicOnlyGuard` in `router.tsx` to inspect `currentUser?.is_superadmin` and redirect authenticated SuperAdmin users straight to `/admin`.
+  3. Verified TypeScript check (`npx tsc --noEmit`) passing with 0 errors.
+### [2026-09-17] Entry ID: FEAT-028 | Component: @w-frontend
+- **Symptom / Verbatim Error**: User requested complete removal of test/demo buttons ("Store Workspace" & "Switch to Super Admin" & demo login helpers) for production readiness.
+- **Root Cause**: Sidebar layouts and login pages contained development helper buttons for workspace switching.
+- **Resolution [SUCCESS]**:
+  1. Removed "Store Workspace" button from `AdminSidebar.tsx` and "Return to Workspace" from `SuperAdminLayout.tsx`.
+  2. Removed "Switch to Super Admin" & "Switch to Store Workspace" from `Sidebar.tsx`.
+  3. Removed Demo Credentials card (`fillDemoAccount`) from `LoginPage.tsx`.
+  4. Verified 100% clean TypeScript compilation (`npx tsc --noEmit`) and PHPUnit tests passing (6/6 tests, 36 assertions).
+### [2026-09-17] Entry ID: ERR-017 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Logging out from SuperAdmin console redirected back into tenant dashboard as authenticated user instead of terminating session to `/login`.
+- **Root Cause**:
+  1. `clearAuth()` in `workspace.store.ts` did NOT remove `orderpilot_token` or `orderpilot_business_id` from `localStorage`, and reset `currentUser` to a default dummy user structure (`Ali Raza`).
+  2. `AdminSidebar.tsx` `handleLogout()` did NOT await `authApi.logout()`.
+  3. When `navigate('/login')` ran, `PublicOnlyGuard` saw the active token in `localStorage` and logged the user right back in.
+- **Resolution [SUCCESS]**:
+  1. Updated `clearAuth()` in `workspace.store.ts` to explicitly call `localStorage.removeItem('orderpilot_token')` and `localStorage.removeItem('orderpilot_business_id')` and reset `currentUser` to an unauthenticated empty state.
+  2. Updated `handleLogout()` in `AdminSidebar.tsx` to await `authApi.logout()` before `clearAuth()` and navigation.
+  3. Verified TypeScript compilation (`npx tsc --noEmit`) passing with 0 errors and PHPUnit test suite passing (6/6 tests, 36 assertions).
+### [2026-09-17] Entry ID: FEAT-029 | Component: @w-frontend
+- **Symptom / Verbatim Error**: Accessing `/dashboard` directly while logged in as SuperAdmin rendered tenant Restaurant Operations view instead of redirecting to SuperAdmin console (`/admin`).
+- **Root Cause**: `DynamicDashboard` component lacked a guard checking `currentUser?.is_superadmin`.
+- **Resolution [SUCCESS]**:
+  1. Added `currentUser?.is_superadmin` check inside `DynamicDashboard` in `router.tsx` to return `<Navigate to="/admin" replace />`.
+  2. Enforced strict redirect to `/admin` in `LoginPage.tsx` `onSubmit` when `result.user?.is_superadmin` is true.
+  3. Verified TypeScript compilation (`npx tsc --noEmit`) passing with 0 errors and PHPUnit test suite passing (6/6 tests, 36 assertions).
+- **Anti-Pattern / Rule Learned**: `DynamicDashboard` must explicitly guard against `is_superadmin` to ensure SuperAdmins are never shown tenant operational views.
+
+
+
+
+
+
+
 

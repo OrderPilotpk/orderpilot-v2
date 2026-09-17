@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Loader2, Eye, EyeOff, Check, X } from 'lucide-react';
 import { signupSchema, SignupFormData } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -10,26 +10,67 @@ import { Card } from '../../components/ui/card';
 import { authApi } from '../../api/auth.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
+// ─── Password Strength Helpers ────────────────────────────────────────────────
+
+const PASSWORD_CRITERIA = [
+  { id: 'length',    label: 'At least 8 characters',        test: (p: string) => p.length >= 8 },
+  { id: 'uppercase', label: 'One uppercase letter (A-Z)',    test: (p: string) => /[A-Z]/.test(p) },
+  { id: 'number',    label: 'One number (0-9)',              test: (p: string) => /[0-9]/.test(p) },
+  { id: 'special',   label: 'One special character (!@#…)',  test: (p: string) => /[^A-Za-z0-9]/.test(p) },
+];
+
+type StrengthLevel = 0 | 1 | 2 | 3 | 4;
+
+const STRENGTH_META: Record<StrengthLevel, { label: string; color: string; barColor: string }> = {
+  0: { label: '',          color: 'text-brand-muted',   barColor: 'bg-brand-border' },
+  1: { label: 'Weak',      color: 'text-red-500',       barColor: 'bg-red-500'      },
+  2: { label: 'Fair',      color: 'text-amber-500',     barColor: 'bg-amber-400'    },
+  3: { label: 'Good',      color: 'text-emerald-500',   barColor: 'bg-emerald-400'  },
+  4: { label: 'Strong 🔒', color: 'text-emerald-600',   barColor: 'bg-emerald-500'  },
+};
+
+function usePasswordStrength(password: string) {
+  return useMemo(() => {
+    if (!password) return { score: 0 as StrengthLevel, passed: [] };
+    const passed = PASSWORD_CRITERIA.filter(c => c.test(password)).map(c => c.id);
+    return { score: passed.length as StrengthLevel, passed };
+  }, [password]);
+}
+
 export function SignupPage() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
-  const { setUser, setWorkspace } = useWorkspaceStore();
+  const { currentUser, setUser, setWorkspace } = useWorkspaceStore();
 
   const {
     register,
     handleSubmit,
+    watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
     defaultValues: {
-      name: '',
-      email: '',
-      phone: '',
+      name: currentUser?.name || '',
+      email: currentUser?.email || '',
+      phone: currentUser?.phone ? currentUser.phone.replace(/^\+92\s?/, '') : '',
       password: '',
       agreeTerms: true,
     },
   });
+
+  useEffect(() => {
+    if (currentUser?.name) setValue('name', currentUser.name);
+    if (currentUser?.email) setValue('email', currentUser.email);
+    if (currentUser?.phone) {
+      setValue('phone', currentUser.phone.replace(/^\+92\s?/, ''));
+    }
+  }, [currentUser, setValue]);
+
+  const passwordValue = watch('password', '');
+  const { score, passed } = usePasswordStrength(passwordValue);
+  const strengthMeta = STRENGTH_META[score];
 
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
@@ -41,6 +82,17 @@ export function SignupPage() {
         if (digits.startsWith('0')) digits = digits.substring(1);
         cleanPhone = digits ? `+92${digits}` : undefined;
       }
+
+      if (authApi.isAuthenticated()) {
+        const updated = await authApi.updateProfile({
+          name: data.name.trim(),
+          phone: cleanPhone,
+        });
+        setUser({ name: updated.name, phone: updated.phone });
+        navigate('/onboarding');
+        return;
+      }
+
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
@@ -62,7 +114,7 @@ export function SignupPage() {
 
       navigate('/onboarding');
     } catch (err: any) {
-      setApiError(err.message || 'Registration failed. Email may already be in use.');
+      setApiError(err.message || 'Registration failed. Please check your details and try again.');
     }
   };
 
@@ -168,6 +220,43 @@ export function SignupPage() {
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+
+              {/* ── Password Strength Meter ─────────────────────────── */}
+              {passwordValue.length > 0 && (
+                <div className="mt-2 space-y-2">
+                  {/* Segmented bar */}
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4].map((seg) => (
+                      <div
+                        key={seg}
+                        className={[
+                          'h-1.5 flex-1 rounded-full transition-all duration-300',
+                          score >= seg ? strengthMeta.barColor : 'bg-brand-border',
+                        ].join(' ')}
+                      />
+                    ))}
+                    <span className={`text-xs font-semibold ml-1 min-w-[48px] text-right transition-colors duration-200 ${strengthMeta.color}`}>
+                      {strengthMeta.label}
+                    </span>
+                  </div>
+
+                  {/* Criteria checklist */}
+                  <ul className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    {PASSWORD_CRITERIA.map((c) => {
+                      const ok = passed.includes(c.id);
+                      return (
+                        <li key={c.id} className={`flex items-center gap-1.5 text-[11px] font-medium transition-colors duration-200 ${ok ? 'text-emerald-600' : 'text-brand-muted'}`}>
+                          {ok
+                            ? <Check className="w-3 h-3 shrink-0 text-emerald-500" />
+                            : <X    className="w-3 h-3 shrink-0 text-brand-border" />}
+                          {c.label}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               {errors.password && (
                 <p className="text-xs text-status-danger">{errors.password.message}</p>
               )}

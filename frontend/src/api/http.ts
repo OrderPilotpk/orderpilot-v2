@@ -39,7 +39,29 @@ export async function apiClient<T>(
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ message: response.statusText }));
-    throw new Error(errorData.message || `Request failed with status ${response.status}`);
+    
+    // Support both API response envelope { error: { message, details } } and standard Laravel { message, errors }
+    const errObj = errorData?.error || errorData;
+    let message = errObj?.message || errorData?.message;
+
+    const details = errObj?.details || errorData?.errors;
+    if (details && typeof details === 'object') {
+      const fieldKeys = Object.keys(details);
+      if (fieldKeys.length > 0) {
+        const firstErrorList = details[fieldKeys[0]];
+        if (Array.isArray(firstErrorList) && firstErrorList.length > 0) {
+          message = firstErrorList[0];
+        } else if (typeof firstErrorList === 'string') {
+          message = firstErrorList;
+        }
+      }
+    }
+
+    if (!message || message === 'The given data was invalid.') {
+      message = `Request failed (${response.status}). Please check your inputs and try again.`;
+    }
+
+    throw new Error(message);
   }
 
   return response.json();

@@ -56,6 +56,12 @@ Route::prefix('v1')->group(function () {
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
+            Route::get('activity', [SuperAdminController::class, 'activityLogs']);
+            Route::post('businesses/{id}/features', [SuperAdminController::class, 'updateFeatureOverride']);
+            Route::get('users', [SuperAdminController::class, 'users']);
+            Route::get('plans', [SuperAdminController::class, 'plans']);
+            Route::get('settings', [SuperAdminController::class, 'settings']);
+            Route::post('settings', [SuperAdminController::class, 'updateSettings']);
         });
 
         // Tenant-Scoped Workspace Routes

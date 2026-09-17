@@ -1,16 +1,16 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Users, Eye, KeyRound, ShieldAlert, ExternalLink } from 'lucide-react';
+import { Users, Eye, KeyRound, ShieldAlert, ExternalLink, RefreshCw } from 'lucide-react';
 import { AdminHeader } from '../components/AdminHeader';
 import { FilterBar } from '../components/FilterBar';
 import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { UserDetailModal } from '../modals/UserDetailModal';
-import { MOCK_USERS, User, UserRole, UserStatus } from '../mock/mockAdminData';
+import { User, UserRole, UserStatus } from '../mock/mockAdminData';
+import { useSuperAdminUsers } from '../../../hooks/useSuperAdmin';
 
 export function UsersListPage() {
   const navigate = useNavigate();
-  const [users, setUsers] = useState<User[]>(MOCK_USERS);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
@@ -18,24 +18,36 @@ export function UsersListPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
 
-  const filteredUsers = useMemo(() => {
-    return users.filter((u) => {
-      const q = searchQuery.toLowerCase().trim();
-      if (q) {
-        const matches =
-          u.name.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q) ||
-          u.phone.toLowerCase().includes(q) ||
-          (u.businessName && u.businessName.toLowerCase().includes(q));
-        if (!matches) return false;
-      }
+  // Real API Query
+  const { data: apiResponse, isLoading } = useSuperAdminUsers({ search: searchQuery || undefined });
 
+  const usersList: User[] = useMemo(() => {
+    if (apiResponse?.users && Array.isArray(apiResponse.users)) {
+      return apiResponse.users.map((u: any) => ({
+        id: u.id,
+        businessId: u.businessId || undefined,
+        businessName: u.businessName || 'Platform Admin',
+        name: u.name,
+        email: u.email,
+        phone: u.phone || 'N/A',
+        role: u.role || 'Staff',
+        status: u.status || 'active',
+        joinedAt: u.joinedAt || 'Recent',
+        lastActiveAt: u.lastLoginAt || 'Recently',
+        lastLoginAt: u.lastLoginAt || 'Recently',
+        activityCount: 0,
+      }));
+    }
+    return [];
+  }, [apiResponse]);
+
+  const filteredUsers = useMemo(() => {
+    return usersList.filter((u) => {
       if (selectedRole !== 'all' && u.role !== selectedRole) return false;
       if (selectedStatus !== 'all' && u.status !== selectedStatus) return false;
-
       return true;
     });
-  }, [users, searchQuery, selectedRole, selectedStatus]);
+  }, [usersList, selectedRole, selectedStatus]);
 
   const isFiltered = searchQuery !== '' || selectedRole !== 'all' || selectedStatus !== 'all';
 
@@ -46,9 +58,6 @@ export function UsersListPage() {
   };
 
   const handleToggleUserStatus = (userId: string, newStatus: UserStatus) => {
-    setUsers((prev) =>
-      prev.map((u) => (u.id === userId ? { ...u, status: newStatus } : u))
-    );
     if (selectedUserDetail && selectedUserDetail.id === userId) {
       setSelectedUserDetail({ ...selectedUserDetail, status: newStatus });
     }

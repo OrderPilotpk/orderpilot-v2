@@ -53,9 +53,13 @@ export function Sidebar() {
   const isSuperAdminRoute = location.pathname.startsWith('/superadmin');
 
   const handleLogout = async () => {
-    await authApi.logout();
     clearAuth();
     navigate('/login', { replace: true });
+    try {
+      await authApi.logout();
+    } catch {
+      // Ignore background logout network errors
+    }
   };
 
   return (
@@ -186,21 +190,9 @@ export function Sidebar() {
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-brand-border/60 space-y-1">
-                  <p className="px-3 text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
-                    Store View
-                  </p>
-                  <NavLink
-                    to="/dashboard"
-                    onClick={() => setSidebarOpen(false)}
-                    className="flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-brand-slate hover:bg-brand-bg hover:text-brand-navy transition-colors"
-                  >
-                    <Store className="w-4 h-4 text-brand-primary" />
-                    <span>Switch to Store Workspace</span>
-                  </NavLink>
-                </div>
               </div>
             ) : (
+
               /* Store Owner Navigation */
               <>
                 {/* Group 1: Operations */}
@@ -392,21 +384,8 @@ export function Sidebar() {
           </div>
         </div>
 
-        {/* Super Admin Switcher at Bottom of Store Sidebar */}
-        {!isSuperAdminRoute && currentUser?.is_superadmin && (
-          <div className="px-3 pt-2 shrink-0 bg-white border-t border-brand-border/60">
-            <NavLink
-              to="/admin"
-              onClick={() => setSidebarOpen(false)}
-              className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 transition-colors border border-purple-200 shadow-xs"
-            >
-              <ShieldAlert className="w-4 h-4 text-purple-600" />
-              <span>Switch to Super Admin</span>
-            </NavLink>
-          </div>
-        )}
-
         {/* User Profile Card */}
+
         <div className="p-3 border-t border-brand-border shrink-0 bg-white">
           <div className="flex items-center justify-between p-1.5 rounded-xl hover:bg-brand-bg transition-colors">
             <div className="flex items-center gap-2.5 min-w-0">

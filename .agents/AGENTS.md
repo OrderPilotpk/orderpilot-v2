@@ -67,3 +67,26 @@ As defined in `00_README.md` & `02_ORDERPILOT_TRD.md`:
 - **Architectural Decision Record**: [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md)
 - **CLI Memory Helper**: `node MEMORY/mempalace_helper.js` or `python MEMORY/mempalace_helper.py`
 
+---
+
+## ✂️ PONYTAIL PROTOCOL (LAZY SENIOR DEVELOPER - MANDATORY)
+
+> **Core Philosophy**: The best code is the code you never wrote. Write only what the task requires — minimal, clean, safe, and readable.
+
+### The 7-Step Decision Ladder
+Before writing any code or introducing a change, evaluate from top to bottom and **stop at the first holding rung**:
+
+1. **YAGNI (Does this need to exist?):** If speculative or unnecessary, skip it completely.
+2. **Codebase Reuse:** Is there an existing helper, util, type, or component in this codebase? Reuse it.
+3. **Standard Library:** Can built-in stdlib functions solve it? Use them.
+4. **Native Platform Feature:** Can browser `<input>`, native HTML5/CSS, or database constraints handle it?
+5. **Installed Dependency:** Can an already-installed package handle it? Never add new dependencies when a few lines or installed libraries suffice.
+6. **One Line:** Can it be solved cleanly in one line? Keep it to one line.
+7. **Minimum Code That Works:** Only write custom code as the absolute last resort, keeping diffs as small as possible.
+
+### Non-Negotiable Invariants
+- **Root-Cause Fixes Only:** Fix bugs once at the single entry point/shared guard rather than patching multiple call sites.
+- **No Over-Engineering:** No single-use interfaces, unused wrappers, or speculative boilerplate.
+- **Security & Safety Non-Negotiable:** Input validation, error handling, database integrity, and security must NEVER be compromised.
+
+

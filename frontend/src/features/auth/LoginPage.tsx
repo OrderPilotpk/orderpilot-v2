@@ -31,12 +31,8 @@ export function LoginPage() {
     },
   });
 
-  const fillDemoAccount = () => {
-    setValue('email', 'owner@karachispice.com');
-    setValue('password', 'Password123!');
-  };
-
   const onSubmit = async (data: LoginFormData) => {
+
     setApiError(null);
     try {
       const result = await authApi.login(data.email.trim(), data.password);
@@ -49,12 +45,21 @@ export function LoginPage() {
           currency: result.business.currency,
         });
       }
-      const from = (location.state as any)?.from || '/dashboard';
-      navigate(from, { replace: true });
+      if (result.user?.is_superadmin) {
+        navigate('/admin', { replace: true });
+      } else {
+        const fromState = (location.state as any)?.from;
+        const target = (fromState && fromState !== '/dashboard' && !fromState.startsWith('/admin'))
+          ? fromState
+          : '/dashboard';
+        navigate(target, { replace: true });
+      }
     } catch (err: any) {
       setApiError(err.message || 'Login failed. Please check your credentials.');
     }
   };
+
+
 
   return (
     <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
@@ -86,28 +91,8 @@ export function LoginPage() {
             </div>
           )}
 
-          {/* Demo Account Helper */}
-          <div className="mb-5 p-3.5 bg-brand-surface rounded-xl border border-brand-border flex items-center justify-between text-xs">
-            <div>
-              <p className="font-semibold text-brand-navy flex items-center gap-1.5">
-                <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Demo Credentials
-              </p>
-              <p className="text-brand-muted font-mono mt-0.5">owner@karachispice.com</p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={fillDemoAccount}
-              className="text-xs h-8 px-3 font-semibold border-brand-primary/30 text-brand-primary hover:bg-brand-primary/10 transition-all flex items-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-brand-primary" />
-              <span>Fill Demo</span>
-            </Button>
-          </div>
-
           {/* Form */}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1.5 text-left">
               <label

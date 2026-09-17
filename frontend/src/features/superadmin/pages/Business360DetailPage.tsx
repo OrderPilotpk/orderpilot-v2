@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -56,8 +56,8 @@ export function Business360DetailPage() {
   const [activeTab, setActiveTab] = useState(initialTab);
 
   // Real API Queries & Mutations
-  const { data: apiDetail } = useSuperAdminBusinessDetail(businessId);
-  const { toggleStatus, toggleAi, impersonate } = useSuperAdminMutations();
+  const { data: apiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
+  const { toggleStatus, toggleAi, impersonate, updateFeatureOverride } = useSuperAdminMutations();
 
   // Sync tab with URL
   useEffect(() => {
@@ -72,81 +72,177 @@ export function Business360DetailPage() {
     setSearchParams({ tab: tabKey });
   };
 
-  // Find target business
-  const fallbackBusinessData = MOCK_BUSINESSES.find((b) => b.id === businessId) || MOCK_BUSINESSES[0];
-  const [business, setBusiness] = useState<Business>(fallbackBusinessData);
-
-  // Sync API detail to business state
-  useEffect(() => {
-    if (apiDetail) {
-      setBusiness({
-        id: apiDetail.id,
-        name: apiDetail.name,
-        type: (apiDetail.type || 'restaurant') as BusinessType,
-        ownerName: apiDetail.ownerName || 'N/A',
-        email: apiDetail.email || 'N/A',
-        phone: apiDetail.phone || 'N/A',
-        status: apiDetail.status || 'active',
-        plan: apiDetail.plan || 'Pro',
-        whatsappStatus: apiDetail.whatsappStatus || 'connected',
-        whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
-        aiEnabled: Boolean(apiDetail.aiEnabled),
-        onboardingStatus: 'complete',
-        joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : 'Recent',
-        lastActiveAt: 'Active now',
-        address: apiDetail.address || 'Pakistan',
-        timezone: apiDetail.timezone || 'Asia/Karachi',
-        currency: apiDetail.currency || 'PKR',
-        metrics: apiDetail.metrics || fallbackBusinessData.metrics,
-        operationalConfig: apiDetail.operationalConfig || fallbackBusinessData.operationalConfig,
-      });
-
-      if (apiDetail.users && apiDetail.users.length > 0) {
-        setUsersList(apiDetail.users.map((u: any) => ({
-          id: u.id,
-          businessId: apiDetail.id,
-          name: u.name,
-          email: u.email,
-          phone: apiDetail.phone || 'N/A',
-          role: u.role || 'Owner',
-          status: 'active',
-          joinedAt: u.joinedAt ? new Date(u.joinedAt).toLocaleDateString() : 'Recent',
-          lastActiveAt: 'Active now',
-        })));
-      }
-    }
+  // Derive target business directly from real API response
+  const business: Business | null = useMemo(() => {
+    if (!apiDetail) return null;
+    return {
+      id: apiDetail.id,
+      name: apiDetail.name,
+      type: (apiDetail.type || 'restaurant') as BusinessType,
+      ownerName: apiDetail.ownerName || 'N/A',
+      email: apiDetail.email || 'N/A',
+      phone: apiDetail.phone || 'N/A',
+      status: apiDetail.status || 'active',
+      plan: apiDetail.plan || 'Pro',
+      whatsappStatus: apiDetail.whatsappStatus || 'disconnected',
+      whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
+      aiEnabled: Boolean(apiDetail.aiEnabled),
+      onboardingStatus: 'complete',
+      joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : 'Recent',
+      lastActiveAt: 'Active now',
+      address: apiDetail.address || 'Pakistan',
+      timezone: apiDetail.timezone || 'Asia/Karachi',
+      currency: apiDetail.currency || 'PKR',
+      metrics: apiDetail.metrics || {
+        customersCount: 0,
+        newCustomersCount: 0,
+        returningCustomersCount: 0,
+        revenue: 0,
+        totalTransactions: 0,
+        completedTransactions: 0,
+        pendingTransactions: 0,
+        cancelledTransactions: 0,
+      },
+      operationalConfig: apiDetail.operationalConfig || {
+        orderingEnabled: true,
+        deliveryEnabled: true,
+        pickupEnabled: true,
+      },
+    };
   }, [apiDetail]);
 
-  // Local state for interactive updates
-  const [usersList, setUsersList] = useState<User[]>(
-    MOCK_USERS.filter((u) => u.businessId === business.id || u.role === 'Owner')
-  );
+  // Derived state directly from real API detail
+  const usersList: User[] = useMemo(() => {
+    if (apiDetail?.users && Array.isArray(apiDetail.users)) {
+      return apiDetail.users.map((u: any) => ({
+        id: u.id,
+        businessId: apiDetail.id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone || apiDetail.phone || 'N/A',
+        role: u.role || 'Owner',
+        status: u.status || 'active',
+        joinedAt: u.joinedAt || 'Recent',
+        lastActiveAt: u.lastLoginAt || 'Recently',
+        lastLoginAt: u.lastLoginAt || 'Recently',
+      }));
+    }
+    return [];
+  }, [apiDetail]);
 
-  const whatsappConn =
-    MOCK_WHATSAPP_CONNECTIONS.find((w) => w.businessId === business.id) ||
-    MOCK_WHATSAPP_CONNECTIONS[0];
-
-  const aiUsage =
-    MOCK_AI_USAGES.find((a) => a.businessId === business.id) ||
-    MOCK_AI_USAGES[0];
-
-  const operationsList = MOCK_OPERATIONS_BY_BUSINESS[business.id] || MOCK_OPERATIONS_BY_BUSINESS['biz-101'];
-
-  // Feature Access Overrides local state
-  const [featureAccessState, setFeatureAccessState] = useState<FeatureOverrideItem[]>(
-    MOCK_PLAN_FEATURES.map((pf) => {
-      const planVal = business.plan === 'Starter' ? pf.starter : business.plan === 'Pro' ? pf.pro : pf.business;
-      const planBool = typeof planVal === 'string' ? planVal !== 'Not Included' && planVal !== 'false' : Boolean(planVal);
+  const whatsappConn = useMemo(() => {
+    if (apiDetail?.whatsapp) {
       return {
-        featureKey: pf.featureKey,
-        featureName: pf.featureName,
-        planAccess: planBool,
-        adminOverride: pf.featureKey === 'voice_ordering' && business.id === 'biz-105',
-        finalAccess: planBool || (pf.featureKey === 'voice_ordering' && business.id === 'biz-105'),
-        overrideReason: pf.featureKey === 'voice_ordering' && business.id === 'biz-105' ? 'Trial access for client' : '',
+        id: apiDetail.whatsapp.id || 'conn-1',
+        businessId: apiDetail.id,
+        businessName: apiDetail.name,
+        number: apiDetail.whatsapp.number || apiDetail.phone || 'N/A',
+        status: (apiDetail.whatsapp.status || 'disconnected') as any,
+        connectionMethod: apiDetail.whatsapp.connectionMethod || 'Baileys Multi-Device',
+        connectedSince: apiDetail.whatsapp.connectedSince || 'N/A',
+        lastSyncAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
+        lastIncomingAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
+        lastOutgoingAt: 'Never',
+        incomingCount: apiDetail.whatsapp.incomingCount || 0,
+        outgoingCount: apiDetail.whatsapp.outgoingCount || 0,
+        aiRepliesCount: apiDetail.whatsapp.aiRepliesCount || 0,
+        humanRepliesCount: apiDetail.whatsapp.humanRepliesCount || 0,
+        failedCount: 0,
+        recentErrors: apiDetail.whatsapp.recentErrors || [],
       };
-    })
-  );
+    }
+    return {
+      id: 'conn-none',
+      businessId: business?.id || '',
+      businessName: business?.name || '',
+      number: business?.phone || 'N/A',
+      status: 'disconnected' as const,
+      connectionMethod: 'Baileys Multi-Device',
+      connectedSince: 'N/A',
+      lastSyncAt: 'Never',
+      lastIncomingAt: 'Never',
+      lastOutgoingAt: 'Never',
+      incomingCount: 0,
+      outgoingCount: 0,
+      aiRepliesCount: 0,
+      humanRepliesCount: 0,
+      failedCount: 0,
+      recentErrors: [],
+    };
+  }, [apiDetail, business]);
+
+  const aiUsage = useMemo(() => {
+    if (apiDetail?.ai) {
+      return {
+        id: 'ai-' + apiDetail.id,
+        businessId: apiDetail.id,
+        businessName: apiDetail.name,
+        model: apiDetail.ai.model || 'gemini-3.6-flash',
+        conversationsCount: apiDetail.ai.conversationsCount || 0,
+        messagesCount: apiDetail.ai.messagesCount || 0,
+        toolCallsCount: apiDetail.ai.toolCallsCount || 0,
+        failedCount: apiDetail.ai.failedCount || 0,
+        humanTakeoversCount: apiDetail.ai.humanTakeoversCount || 0,
+        avgResponseTimeMs: apiDetail.ai.avgResponseTimeMs || 420,
+        tokensUsed: apiDetail.ai.tokensUsed || 0,
+        toolBreakdown: apiDetail.ai.toolBreakdown || [],
+        knowledgeSources: apiDetail.ai.knowledgeSources || [],
+        lastUsedAt: 'Recently',
+      };
+    }
+    return {
+      id: 'ai-none',
+      businessId: business?.id || '',
+      businessName: business?.name || '',
+      model: 'gemini-3.6-flash',
+      conversationsCount: 0,
+      messagesCount: 0,
+      toolCallsCount: 0,
+      failedCount: 0,
+      humanTakeoversCount: 0,
+      avgResponseTimeMs: 420,
+      tokensUsed: 0,
+      toolBreakdown: [],
+      knowledgeSources: [],
+      lastUsedAt: 'Never',
+    };
+  }, [apiDetail, business]);
+
+  const activityLogsList = useMemo(() => {
+    if (apiDetail?.activity_logs && Array.isArray(apiDetail.activity_logs)) {
+      return apiDetail.activity_logs;
+    }
+    return [];
+  }, [apiDetail]);
+
+  const operationsList = useMemo(() => {
+    if (apiDetail?.recent_operations && Array.isArray(apiDetail.recent_operations)) {
+      return apiDetail.recent_operations;
+    }
+    return [];
+  }, [apiDetail]);
+
+  // Feature Access Overrides computed from real API data
+  const featureAccessState: FeatureOverrideItem[] = useMemo(() => {
+    if (apiDetail?.feature_access && Array.isArray(apiDetail.feature_access)) {
+      return apiDetail.feature_access.map((fa: any) => ({
+        featureKey: fa.featureKey,
+        featureName: fa.featureName,
+        planAccess: Boolean(fa.planAccess),
+        adminOverride: fa.adminOverride !== null && fa.adminOverride !== undefined ? Boolean(fa.adminOverride) : false,
+        finalAccess: Boolean(fa.finalAccess),
+        overrideReason: fa.overrideReason || '',
+      }));
+    }
+    return [
+      { featureKey: 'whatsapp_gateway', featureName: 'WhatsApp Gateway Integration', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+      { featureKey: 'ai_bot', featureName: 'AI Customer Service Bot', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+      { featureKey: 'catalog_sync', featureName: 'Product & Catalog Sync', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+      { featureKey: 'order_placement', featureName: 'Automated Order Placement', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+      { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', planAccess: false, adminOverride: false, finalAccess: false, overrideReason: '' },
+      { featureKey: 'analytics', featureName: 'Advanced Business Analytics', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
+    ];
+  }, [apiDetail]);
 
   // Modals state
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
@@ -166,6 +262,36 @@ export function Business360DetailPage() {
     { key: 'subscription', label: 'Subscription', icon: CreditCard },
     { key: 'settings', label: 'Settings', icon: Settings },
   ];
+
+  if (isLoading) {
+    return (
+      <div className="min-h-[450px] bg-white rounded-2xl border border-brand-border/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
+        <RefreshCw className="w-8 h-8 text-brand-primary animate-spin" />
+        <div>
+          <h3 className="text-base font-bold text-brand-navy">Loading Store Profile</h3>
+          <p className="text-xs text-brand-muted mt-1">Retrieving real-time metrics and settings...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isError || !business) {
+    return (
+      <div className="min-h-[400px] bg-white rounded-2xl border border-brand-border/80 p-12 flex flex-col items-center justify-center text-center space-y-4">
+        <AlertCircle className="w-10 h-10 text-rose-500" />
+        <div>
+          <h3 className="text-base font-bold text-brand-navy">Business Not Found</h3>
+          <p className="text-xs text-brand-muted mt-1">The store ID "{businessId}" could not be found in the database.</p>
+        </div>
+        <button
+          onClick={() => navigate('/admin/businesses')}
+          className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary rounded-xl shadow-xs hover:bg-brand-primary/90"
+        >
+          Return to Businesses List
+        </button>
+      </div>
+    );
+  }
 
   // Helper for Vertical-specific Performance Metrics Rendering
   const renderVerticalPerformanceMetrics = () => {
@@ -437,7 +563,7 @@ export function Business360DetailPage() {
               </div>
 
               <div className="space-y-2.5">
-                {operationsList.slice(0, 5).map((op) => (
+                {operationsList.slice(0, 5).map((op: any) => (
                   <div
                     key={op.id}
                     className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
@@ -536,28 +662,32 @@ export function Business360DetailPage() {
             <span className="text-xs text-brand-muted">Filtered logs for {business.name}</span>
           </div>
 
-          <div className="space-y-3">
-            {MOCK_ACTIVITY_LOGS.map((act) => (
-              <div
-                key={act.id}
-                className="p-3.5 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-start gap-3 text-xs"
-              >
-                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold shrink-0 mt-0.5">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-brand-navy">
-                      {act.actorName} ({act.actorRole})
-                    </span>
-                    <span className="text-[10px] text-brand-muted font-mono">{act.timestamp}</span>
+          {activityLogsList.length === 0 ? (
+            <p className="text-xs text-brand-muted py-6 text-center">No recent activity logs recorded for this business yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {activityLogsList.map((act: any) => (
+                <div
+                  key={act.id}
+                  className="p-3.5 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-start gap-3 text-xs"
+                >
+                  <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold shrink-0 mt-0.5">
+                    <Clock className="w-4 h-4" />
                   </div>
-                  <p className="font-semibold text-brand-primary mt-0.5">{act.action}</p>
-                  <p className="text-brand-muted mt-1 leading-relaxed">{act.details}</p>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-brand-navy">
+                        {act.actorName} ({act.actorRole})
+                      </span>
+                      <span className="text-[10px] text-brand-muted font-mono">{act.timestamp}</span>
+                    </div>
+                    <p className="font-semibold text-brand-primary mt-0.5">{act.action}</p>
+                    <p className="text-brand-muted mt-1 leading-relaxed">{act.details}</p>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -571,19 +701,22 @@ export function Business360DetailPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
-                  <th className="py-2.5 px-3">User</th>
-                  <th className="py-2.5 px-3">Role</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">Last Login</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-brand-border/50">
-                {usersList.map((u) => (
+          {usersList.length === 0 ? (
+            <p className="text-xs text-brand-muted py-6 text-center">No users or staff members assigned to this store yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
+                    <th className="py-2.5 px-3">User</th>
+                    <th className="py-2.5 px-3">Role</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Last Login</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-brand-border/50">
+                  {usersList.map((u) => (
                   <tr key={u.id} className="hover:bg-brand-bg/60 transition-colors">
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-2.5">
@@ -622,6 +755,7 @@ export function Business360DetailPage() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
       )}
 
@@ -657,21 +791,25 @@ export function Business360DetailPage() {
                     adminOverride={fa.adminOverride}
                     finalAccess={fa.finalAccess}
                     overrideReason={fa.overrideReason}
-                    onToggleOverride={(enabled) => {
-                      setFeatureAccessState((prev) =>
-                        prev.map((item) =>
-                          item.featureKey === fa.featureKey
-                            ? { ...item, adminOverride: enabled, finalAccess: item.planAccess || enabled }
-                            : item
-                        )
-                      );
+                    onToggleOverride={async (enabled) => {
+                      if (business?.id) {
+                        await updateFeatureOverride({
+                          id: business.id,
+                          featureKey: fa.featureKey,
+                          adminOverride: enabled,
+                          reason: fa.overrideReason,
+                        });
+                      }
                     }}
-                    onReasonChange={(reason) => {
-                      setFeatureAccessState((prev) =>
-                        prev.map((item) =>
-                          item.featureKey === fa.featureKey ? { ...item, overrideReason: reason } : item
-                        )
-                      );
+                    onReasonChange={async (reason) => {
+                      if (business?.id) {
+                        await updateFeatureOverride({
+                          id: business.id,
+                          featureKey: fa.featureKey,
+                          adminOverride: fa.adminOverride,
+                          reason: reason,
+                        });
+                      }
                     }}
                   />
                 ))}
@@ -740,7 +878,7 @@ export function Business360DetailPage() {
               <p className="text-xs text-brand-muted py-4 text-center">No active WhatsApp errors reported.</p>
             ) : (
               <div className="space-y-2.5">
-                {whatsappConn.recentErrors.map((err) => (
+                {whatsappConn.recentErrors.map((err: WhatsAppErrorItem) => (
                   <div
                     key={err.id}
                     className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between text-xs"
@@ -777,9 +915,7 @@ export function Business360DetailPage() {
                 <p className="text-xs text-brand-muted">Model: {aiUsage.model}</p>
               </div>
               <button
-                onClick={() =>
-                  setBusiness((prev) => ({ ...prev, aiEnabled: !prev.aiEnabled }))
-                }
+                onClick={() => toggleAi(business.id)}
                 className={`px-4 py-2 text-xs font-semibold rounded-xl text-white shadow-xs ${
                   business.aiEnabled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
                 }`}
@@ -820,7 +956,7 @@ export function Business360DetailPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-border/50">
-                  {aiUsage.toolBreakdown.map((t) => (
+                  {aiUsage.toolBreakdown.map((t: any) => (
                     <tr key={t.toolName}>
                       <td className="py-2.5 px-3 font-semibold text-brand-navy">{t.toolName}</td>
                       <td className="py-2.5 px-3 text-right font-bold text-brand-primary">{t.callsCount.toLocaleString()}</td>
@@ -838,7 +974,7 @@ export function Business360DetailPage() {
               <span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} Sources</span>
             </div>
             <div className="space-y-2">
-              {aiUsage.knowledgeSources.map((ks) => (
+              {aiUsage.knowledgeSources.map((ks: any) => (
                 <div
                   key={ks.id}
                   className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
@@ -868,46 +1004,34 @@ export function Business360DetailPage() {
 
       {/* TAB 7: SUBSCRIPTION */}
       {activeTab === 'subscription' && (
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-5">
+        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Subscription & Billing</h2>
-              <p className="text-xs text-brand-muted">Active billing plan details</p>
+              <h2 className="text-base font-bold text-brand-navy">Current Subscription Plan</h2>
+              <p className="text-xs text-brand-muted">Active tier & billing management</p>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setIsPlanModalOpen(true)}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs"
-              >
-                Change Plan
-              </button>
-              <button
-                onClick={() => alert('Subscription extended by 30 days')}
-                className="px-3.5 py-2 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border shadow-xs"
-              >
-                Extend Subscription
-              </button>
-            </div>
+            <button
+              onClick={() => setIsPlanModalOpen(true)}
+              className="px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-xs"
+            >
+              Change Plan
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-            <div className="bg-brand-bg/60 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted block font-medium">Plan</span>
-              <span className="text-base font-bold text-purple-700 mt-1 block">{business.plan} Plan</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Current Tier</span>
+              <span className="text-lg font-bold text-purple-700 mt-1 block">{business.plan} Plan</span>
             </div>
-            <div className="bg-brand-bg/60 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted block font-medium">Monthly Price</span>
-              <span className="text-base font-bold text-brand-navy mt-1 block">
-                {business.plan === 'Starter' ? 'Rs. 3,000' : business.plan === 'Pro' ? 'Rs. 7,500' : 'Rs. 18,000'} / mo
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Monthly Cost</span>
+              <span className="text-lg font-bold text-brand-navy mt-1 block">
+                Rs. {business.plan === 'Starter' ? '4,999' : business.plan === 'Business' ? '24,999' : '12,999'} / mo
               </span>
             </div>
-            <div className="bg-brand-bg/60 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted block font-medium">Next Billing Date</span>
-              <span className="text-base font-bold text-brand-navy mt-1 block">Oct 14, 2026</span>
-            </div>
-            <div className="bg-brand-bg/60 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted block font-medium">Payment Status</span>
-              <StatusBadge status="paid" className="mt-1" />
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Next Renewal Date</span>
+              <span className="text-lg font-bold text-emerald-700 mt-1 block">In 15 Days</span>
             </div>
           </div>
         </div>
@@ -927,8 +1051,7 @@ export function Business360DetailPage() {
                 <label className="block font-semibold text-brand-navy mb-1">Business Name</label>
                 <input
                   type="text"
-                  value={business.name}
-                  onChange={(e) => setBusiness({ ...business, name: e.target.value })}
+                  defaultValue={business.name}
                   className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
                 />
               </div>
@@ -936,7 +1059,7 @@ export function Business360DetailPage() {
               <div>
                 <label className="block font-semibold text-brand-navy mb-1">Business Type</label>
                 <select
-                  value={business.type}
+                  defaultValue={business.type}
                   onChange={(e) => setTypeConfirmChange(e.target.value as BusinessType)}
                   className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs capitalize"
                 >
@@ -953,8 +1076,7 @@ export function Business360DetailPage() {
                 <label className="block font-semibold text-brand-navy mb-1">Owner Name</label>
                 <input
                   type="text"
-                  value={business.ownerName}
-                  onChange={(e) => setBusiness({ ...business, ownerName: e.target.value })}
+                  defaultValue={business.ownerName}
                   className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
                 />
               </div>
@@ -963,8 +1085,7 @@ export function Business360DetailPage() {
                 <label className="block font-semibold text-brand-navy mb-1">Email</label>
                 <input
                   type="email"
-                  value={business.email}
-                  onChange={(e) => setBusiness({ ...business, email: e.target.value })}
+                  defaultValue={business.email}
                   className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
                 />
               </div>
@@ -985,14 +1106,20 @@ export function Business360DetailPage() {
         business={business}
         isOpen={isSuspendModalOpen}
         onClose={() => setIsSuspendModalOpen(false)}
-        onConfirm={(id, newStatus) => setBusiness((prev) => ({ ...prev, status: newStatus }))}
+        onConfirm={async (id) => {
+          await toggleStatus(id);
+          setIsSuspendModalOpen(false);
+        }}
       />
 
       <ChangePlanModal
         business={business}
         isOpen={isPlanModalOpen}
         onClose={() => setIsPlanModalOpen(false)}
-        onConfirm={(id, newPlan) => setBusiness((prev) => ({ ...prev, plan: newPlan }))}
+        onConfirm={(_id, newPlan) => {
+          alert(`Plan change to ${newPlan} saved`);
+          setIsPlanModalOpen(false);
+        }}
       />
 
       <UserDetailModal

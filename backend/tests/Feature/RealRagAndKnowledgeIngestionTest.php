@@ -107,7 +107,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $indexer = app(KnowledgeIndexer::class);
         $res = $indexer->index($source);
 
-        $this->assertEquals('ready', $res['status']);
+        $this->assertEquals('completed', $res['status']);
         $this->assertEquals(1, $res['chunks_indexed']);
 
         $chunk = KnowledgeChunk::where('source_id', $source->id)->first();

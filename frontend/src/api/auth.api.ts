@@ -73,6 +73,7 @@ export const authApi = {
         id: user.id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
         role: 'owner' as const,
         avatarUrl: user.avatar_url || '',
       },
@@ -101,6 +102,7 @@ export const authApi = {
         id: user.id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
         role: 'owner' as const,
         avatarUrl: user.avatar_url || '',
         is_superadmin: Boolean(user.is_superadmin),
@@ -137,6 +139,7 @@ export const authApi = {
         id: user.id,
         name: user.name,
         email: user.email,
+        phone: user.phone,
         role: (businesses[0]?.role || 'owner') as any,
         avatarUrl: user.avatar_url || '',
         is_superadmin: Boolean(user.is_superadmin),
@@ -156,7 +159,7 @@ export const authApi = {
     }
   },
 
-  updateProfile: async (data: { name?: string; email?: string; current_password?: string; new_password?: string }) => {
+  updateProfile: async (data: { name?: string; email?: string; phone?: string; current_password?: string; new_password?: string }) => {
     const res = await apiClient<any>('/auth/me', {
       method: 'PATCH',
       body: JSON.stringify(data),

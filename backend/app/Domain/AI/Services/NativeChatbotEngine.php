@@ -296,7 +296,25 @@ PROMPT;
         $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
         $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
 
-        if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath)) {
+        // 1. Enforce Voice Order Processing feature block
+        if (!empty($audioBase64) || !empty($voiceFilePath)) {
+            if (!$business->hasFeature('voice_ordering')) {
+                $audioBase64 = null;
+                $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Voice Order Processing feature is DISABLED for this business. If the customer sent a voice note / audio message, respond: 'Maazrat! Voice note order processing is disabled for this store. Please send your order as a typed text message.' and DO NOT process audio.";
+            }
+        }
+
+        // 2. Enforce Automated Order Placement feature block
+        if (!$business->hasFeature('order_placement')) {
+            $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Automated Order Placement feature is DISABLED for this business. You CANNOT create or confirm orders. If the customer attempts to place an order, respond: 'Maazrat! Automated ordering is currently unavailable for this store. A staff agent will take your order shortly.' and DO NOT call cart or order tools.";
+        }
+
+        // 3. Enforce Catalog Sync feature block
+        if (!$business->hasFeature('catalog_sync')) {
+            $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Product & Catalog Sync feature is DISABLED for this business. Do NOT query menu or catalog tools.";
+        }
+
+        if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
                 $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
             } catch (\Throwable $e) {

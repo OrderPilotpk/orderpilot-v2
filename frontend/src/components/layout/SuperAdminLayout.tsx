@@ -23,9 +23,13 @@ export function SuperAdminLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleLogout = async () => {
-    await authApi.logout();
     clearAuth();
     navigate('/login', { replace: true });
+    try {
+      await authApi.logout();
+    } catch {
+      // Ignore background logout network errors
+    }
   };
 
   const navItems = [
@@ -64,17 +68,8 @@ export function SuperAdminLayout() {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/dashboard')}
-              className="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-white bg-white/10 hover:bg-white/20 rounded-lg transition-colors border border-white/10"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Return to Workspace
-            </button>
-
-            <div className="h-4 w-px bg-white/20 hidden sm:block" />
-
             <div className="flex items-center gap-2">
+
               <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center text-xs font-bold text-white shadow-inner">
                 {currentUser?.name?.charAt(0) || 'A'}
               </div>

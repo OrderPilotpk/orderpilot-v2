@@ -50,6 +50,31 @@ export function useSuperAdminAiStats() {
   });
 }
 
+export function useSuperAdminActivityLogs(params?: { search?: string; type?: string; businessId?: string }) {
+  return useQuery({
+    queryKey: ['superadmin-activity-logs', params],
+    queryFn: () => superAdminApi.getActivityLogs(params),
+    refetchInterval: 5000,
+  });
+}
+
+
+export function useSuperAdminUsers(params?: { search?: string }) {
+  return useQuery({
+    queryKey: ['superadmin-users', params],
+    queryFn: () => superAdminApi.getUsers(params),
+    refetchInterval: 10000,
+  });
+}
+
+export function useSuperAdminPlans() {
+  return useQuery({
+    queryKey: ['superadmin-plans'],
+    queryFn: superAdminApi.getPlans,
+    refetchInterval: 10000,
+  });
+}
+
 export function useSuperAdminMutations() {
   const queryClient = useQueryClient();
 
@@ -73,6 +98,14 @@ export function useSuperAdminMutations() {
     mutationFn: (id: string) => superAdminApi.impersonateStore(id),
   });
 
+  const featureOverrideMutation = useMutation({
+    mutationFn: (params: { id: string; featureKey: string; adminOverride: boolean | null; reason?: string }) =>
+      superAdminApi.updateFeatureOverride(params),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', variables.id] });
+    },
+  });
+
   return {
     toggleStatus: toggleStatusMutation.mutateAsync,
     isTogglingStatus: toggleStatusMutation.isPending,
@@ -80,5 +113,7 @@ export function useSuperAdminMutations() {
     isTogglingAi: toggleAiMutation.isPending,
     impersonate: impersonateMutation.mutateAsync,
     isImpersonating: impersonateMutation.isPending,
+    updateFeatureOverride: featureOverrideMutation.mutateAsync,
+    isUpdatingOverride: featureOverrideMutation.isPending,
   };
 }

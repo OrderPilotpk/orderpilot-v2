@@ -14,21 +14,22 @@ interface WorkspaceState {
 }
 
 const defaultUser: User = {
-  id: 'usr_1',
-  name: 'Ali Raza',
-  email: 'ali@burgerhousehyd.pk',
+  id: '',
+  name: '',
+  email: '',
   role: 'owner',
   avatarUrl: '',
+  is_superadmin: false,
 };
 
 const defaultWorkspace: Workspace = {
-  id: 'ws_burger_house',
-  name: 'The Karachi Spice Grill',
-  slug: 'karachi-spice-grill',
+  id: '',
+  name: '',
+  slug: '',
   vertical: 'restaurant',
-  city: 'Karachi',
-  area: 'Clifton',
-  address: 'Commercial Area, Clifton, Karachi',
+  city: '',
+  area: '',
+  address: '',
   phone: '',
   whatsappPhone: '',
   whatsappConnected: false,
@@ -55,11 +56,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     set((state) => ({
       currentUser: { ...state.currentUser, ...updates },
     })),
-  clearAuth: () =>
+  clearAuth: () => {
+    localStorage.removeItem('orderpilot_token');
+    localStorage.removeItem('orderpilot_business_id');
     set(() => ({
       currentWorkspace: defaultWorkspace,
       currentUser: defaultUser,
-    })),
+    }));
+  },
+
   setVertical: (vertical) =>
     set((state) => {
       let workspaceUpdates: Partial<Workspace> = { vertical };

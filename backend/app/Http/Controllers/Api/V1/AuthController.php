@@ -8,6 +8,7 @@ use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
@@ -20,12 +21,15 @@ class AuthController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
-            'password' => 'required|string|min:8',
-            'phone' => 'nullable|string|max:30',
+            'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
+            'phone' => 'nullable|string|max:30|unique:users,phone',
             'business_name' => 'nullable|string|max:255',
             'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
             'currency' => 'nullable|string|size:3',
             'timezone' => 'nullable|string|max:50',
+        ], [
+            'email.unique' => 'This email address is already registered. Please log in or use another email.',
+            'phone.unique' => 'This WhatsApp phone number is already registered. Please log in or use another number.',
         ]);
 
         $result = $this->authService->signup($validated);
@@ -117,9 +121,9 @@ class AuthController extends Controller
 
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
-            'phone' => 'nullable|string|max:30',
+            'phone' => ['nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($user->id)],
             'current_password' => 'required_with:new_password|string',
-            'new_password' => 'nullable|string|min:8',
+            'new_password' => ['nullable', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
         ]);
 
         if (!empty($validated['new_password'])) {
@@ -166,7 +170,7 @@ class AuthController extends Controller
         $validated = $request->validate([
             'email' => 'required|email',
             'token' => 'required|string',
-            'password' => 'required|string|min:8',
+            'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
         ]);
 
         $success = $this->authService->resetPassword(

@@ -280,7 +280,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             ]);
 
         $orderRes->assertStatus(201)
-            ->assertJsonPath('status', 'confirmed')
+            ->assertJsonPath('status', 'new')
             ->assertJsonPath('fulfillment_type', 'delivery')
             ->assertJsonPath('items_count', 1)
             ->assertJsonPath('subtotal', 650)

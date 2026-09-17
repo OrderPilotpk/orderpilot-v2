@@ -50,7 +50,7 @@ export function DashboardPage() {
   const [growthTimeframe, setGrowthTimeframe] = useState<'7d' | '14d' | '30d'>('30d');
 
   // Real API Queries
-  const { data: overviewData } = useSuperAdminOverview();
+  const { data: overviewData, isLoading: isOverviewLoading } = useSuperAdminOverview();
   const { data: healthData } = useSuperAdminHealth();
 
   const apiKpis = overviewData?.kpis;
@@ -58,13 +58,7 @@ export function DashboardPage() {
   const apiGrowthTrend = (overviewData as any)?.growth_trend;
   const apiPlatformActivity = (overviewData as any)?.platform_activity;
 
-  // Filter businesses by selected business type
-  const filteredBusinesses = useMemo(() => {
-    if (selectedType === 'all') return MOCK_BUSINESSES;
-    return MOCK_BUSINESSES.filter((b) => b.type === selectedType);
-  }, [selectedType]);
-
-  // Real recent businesses from backend or fallback to local set
+  // Real recent businesses from backend
   const displayRecentBusinesses = useMemo(() => {
     if (overviewData?.recent_businesses && overviewData.recent_businesses.length > 0) {
       return overviewData.recent_businesses.map((b: any) => ({
@@ -73,28 +67,28 @@ export function DashboardPage() {
         type: (b.type || 'restaurant') as BusinessType,
         ownerName: b.owner_name || 'N/A',
         plan: 'Pro',
-        whatsappStatus: (b.whatsapp_status || 'connected') as any,
+        whatsappStatus: (b.whatsapp_status || 'disconnected') as any,
         status: b.is_active ? ('active' as const) : ('suspended' as const),
         joinedAt: b.created_at ? new Date(b.created_at).toLocaleDateString() : 'Recent',
       }));
     }
-    return filteredBusinesses.slice(0, 6);
-  }, [overviewData, filteredBusinesses]);
+    return [];
+  }, [overviewData]);
 
-  // Dynamic KPI Aggregations (Merging Real API data with UI fallback)
-  const totalBusinessesCount = apiKpis?.total_businesses ?? (selectedType === 'all' ? 127 : filteredBusinesses.length * 10);
-  const activeCount = apiKpis?.active_businesses ?? (selectedType === 'all' ? 112 : Math.round(totalBusinessesCount * 0.88));
-  const trialCount = selectedType === 'all' ? 8 : Math.round(totalBusinessesCount * 0.06);
-  const suspendedCount = apiKpis?.suspended_businesses ?? (selectedType === 'all' ? 4 : Math.round(totalBusinessesCount * 0.03));
-  const expiredCount = selectedType === 'all' ? 3 : Math.round(totalBusinessesCount * 0.03);
+  // Dynamic KPI Aggregations (Strictly real API data)
+  const totalBusinessesCount = apiKpis?.total_businesses ?? 0;
+  const activeCount = apiKpis?.active_businesses ?? 0;
+  const trialCount = 0;
+  const suspendedCount = apiKpis?.suspended_businesses ?? 0;
+  const expiredCount = 0;
 
-  const totalUsersCount = apiKpis?.total_users ?? (selectedType === 'all' ? 421 : filteredBusinesses.length * 35);
-  const totalTransactionsCount = apiKpis?.total_orders ?? (selectedType === 'all' ? 3842 : filteredBusinesses.reduce((acc, b) => acc + b.metrics.totalTransactions, 0));
-  const monthlyRevenue = apiKpis?.total_revenue ?? (selectedType === 'all' ? 635000 : filteredBusinesses.length * 52000);
-  const whatsappConnectedCount = apiKpis?.whatsapp_connected ?? (selectedType === 'all' ? 103 : Math.round(totalBusinessesCount * 0.81));
-  const aiConversationsCount = apiKpis?.ai_conversations ?? (selectedType === 'all' ? 14820 : filteredBusinesses.reduce((acc, b) => acc + b.metrics.customersCount * 4, 0));
+  const totalUsersCount = apiKpis?.total_users ?? 0;
+  const totalTransactionsCount = apiKpis?.total_orders ?? 0;
+  const monthlyRevenue = apiKpis?.total_revenue ?? 0;
+  const whatsappConnectedCount = apiKpis?.whatsapp_connected ?? 0;
+  const aiConversationsCount = apiKpis?.ai_conversations ?? 0;
 
-  // Growth Line Chart Data (Dynamic API stream or fallback)
+  // Growth Line Chart Data (Dynamic API stream)
   const growthData = useMemo(() => {
     if (apiGrowthTrend && apiGrowthTrend.length > 0) {
       const daysCount = growthTimeframe === '7d' ? 7 : growthTimeframe === '14d' ? 14 : 30;
@@ -103,37 +97,7 @@ export function DashboardPage() {
         businesses: item.businesses,
       }));
     }
-    if (growthTimeframe === '7d') {
-      return [
-        { date: 'Sep 09', businesses: 120 },
-        { date: 'Sep 10', businesses: 122 },
-        { date: 'Sep 11', businesses: 123 },
-        { date: 'Sep 12', businesses: 124 },
-        { date: 'Sep 13', businesses: 125 },
-        { date: 'Sep 14', businesses: 126 },
-        { date: 'Sep 15', businesses: 127 },
-      ];
-    }
-    if (growthTimeframe === '14d') {
-      return [
-        { date: 'Sep 02', businesses: 112 },
-        { date: 'Sep 04', businesses: 115 },
-        { date: 'Sep 06', businesses: 118 },
-        { date: 'Sep 08', businesses: 120 },
-        { date: 'Sep 10', businesses: 122 },
-        { date: 'Sep 12', businesses: 124 },
-        { date: 'Sep 15', businesses: 127 },
-      ];
-    }
-    return [
-      { date: 'Aug 16', businesses: 94 },
-      { date: 'Aug 21', businesses: 101 },
-      { date: 'Aug 26', businesses: 108 },
-      { date: 'Aug 31', businesses: 114 },
-      { date: 'Sep 05', businesses: 119 },
-      { date: 'Sep 10', businesses: 122 },
-      { date: 'Sep 15', businesses: 127 },
-    ];
+    return [];
   }, [apiGrowthTrend, growthTimeframe]);
 
   // Businesses by Type Donut Chart Data (Dynamic API Data with Fallback)

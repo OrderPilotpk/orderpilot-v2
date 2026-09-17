@@ -36,8 +36,54 @@ class Business extends Model
         ];
     }
 
+    public function getFeatureOverride(string $featureKey): ?bool
+    {
+        $overrides = $this->metadata['feature_overrides'] ?? [];
+        if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
+            return $overrides[$featureKey]['enabled'] ?? null;
+        }
+        return isset($overrides[$featureKey]) ? (bool) $overrides[$featureKey] : null;
+    }
+
+    public function getFeatureOverrideReason(string $featureKey): string
+    {
+        $overrides = $this->metadata['feature_overrides'] ?? [];
+        if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
+            return (string) ($overrides[$featureKey]['reason'] ?? '');
+        }
+        return '';
+    }
+
+    public function hasFeature(string $featureKey): bool
+    {
+        // 1. Explicit Admin Override has highest precedence
+        $override = $this->getFeatureOverride($featureKey);
+        if ($override !== null) {
+            return $override;
+        }
+
+        // 2. Vertical capability or metadata capability fallback
+        if (in_array($featureKey, $this->capabilities(), true)) {
+            return true;
+        }
+
+        // 3. Subscription plan fallback
+        $plan = $this->plan ?? ($this->metadata['plan'] ?? 'Pro');
+        return match ($plan) {
+            'Starter' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement']),
+            'Pro' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics']),
+            'Business' => true,
+            default => true,
+        };
+    }
+
     public function isAiEnabled(): bool
     {
+        // If AI bot feature is disabled via admin override, force disable AI
+        if (!$this->hasFeature('ai_bot')) {
+            return false;
+        }
+
         if (isset($this->metadata['ai_active'])) {
             return (bool) $this->metadata['ai_active'];
         }
@@ -109,6 +155,6 @@ class Business extends Model
 
     public function hasCapability(string $capability): bool
     {
-        return in_array($capability, $this->capabilities(), true);
+        return $this->hasFeature($capability);
     }
 }

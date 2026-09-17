@@ -40,9 +40,6 @@ const WhatsAppMonitoringPage = lazy(() =>
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
-const SupportTicketsPage = lazy(() =>
-  import('../features/superadmin/pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage }))
-);
 const ActivityLogsPage = lazy(() =>
   import('../features/superadmin/pages/ActivityLogsPage').then((m) => ({ default: m.ActivityLogsPage }))
 );
@@ -193,6 +190,10 @@ const verticalModules: Partial<Record<BusinessVertical, VerticalModuleDefinition
 
 // Dynamic Vertical Resolvers with Suspense fallback
 function DynamicDashboard() {
+  const currentUser = useWorkspaceStore((s) => s.currentUser);
+  if (currentUser?.is_superadmin) {
+    return <Navigate to="/admin" replace />;
+  }
   const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
   const DashboardComponent = verticalModules[vertical]?.dashboard || RestaurantDashboard;
   return (
@@ -201,6 +202,7 @@ function DynamicDashboard() {
     </Suspense>
   );
 }
+
 
 function DynamicOrders() {
   const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
@@ -250,12 +252,28 @@ export function CapabilityGuard({
   return children;
 }
 
+function RootIndexRedirect() {
+  const currentUser = useWorkspaceStore((s) => s.currentUser);
+  if (currentUser?.is_superadmin) {
+    return <Navigate to="/admin" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
+}
+
 export function PublicOnlyGuard({ children }: { children: React.ReactElement }) {
   if (authApi.isAuthenticated()) {
-    return <Navigate to="/dashboard" replace />;
+    const currentUser = useWorkspaceStore.getState().currentUser;
+    if (currentUser?.is_superadmin) {
+      return <Navigate to="/admin" replace />;
+    }
+    const currentWorkspace = useWorkspaceStore.getState().currentWorkspace;
+    if (currentWorkspace?.whatsappConnected) {
+      return <Navigate to="/dashboard" replace />;
+    }
   }
   return children;
 }
+
 
 export const router = createBrowserRouter([
   // Auth routes
@@ -299,12 +317,13 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <Navigate to="/dashboard" replace />,
+        element: <RootIndexRedirect />,
       },
       {
         path: 'dashboard',
         element: <DynamicDashboard />,
       },
+
       // Operations (Orders: Restaurant Kanban or Ecommerce Table)
       {
         path: 'orders',
@@ -564,14 +583,6 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageMonitoringPage />
-          </Suspense>
-        ),
-      },
-      {
-        path: 'support',
-        element: (
-          <Suspense fallback={<RouteLoadingFallback />}>
-            <SupportTicketsPage />
           </Suspense>
         ),
       },

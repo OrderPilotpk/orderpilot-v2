@@ -10,6 +10,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: 'owner' | 'manager' | 'operator';
   avatarUrl?: string;
   is_superadmin?: boolean;

@@ -60,27 +60,81 @@ export interface SystemHealthResponse {
 
 export interface GatewaySessionItem {
   id: string;
+  businessId: string;
   business_id: string;
+  businessName: string;
   business_name: string;
+  businessType: string;
+  business_type?: string;
+  number: string;
   phone?: string;
-  status: string;
+  status: 'connected' | 'disconnected' | 'setup_pending';
+  connectionMethod: string;
+  connectedSince: string;
+  lastSyncAt: string;
+  lastIncomingAt: string;
+  lastOutgoingAt: string;
+  incomingCount: number;
+  outgoingCount: number;
+  aiRepliesCount: number;
+  humanRepliesCount: number;
+  failedCount: number;
   last_ping_at?: string;
+  recentErrors?: Array<{
+    id: string;
+    timestamp: string;
+    type?: 'session_disconnected' | 'failed_message' | 'media_download_failed' | 'invalid_recipient';
+    message: string;
+    details: string;
+  }>;
 }
 
 export interface GatewaySessionsResponse {
   total_connections: number;
   connected_count: number;
   disconnected_count: number;
+  pending_count: number;
+  messages_today: number;
+  failed_messages_today: number;
   sessions: GatewaySessionItem[];
+}
+
+export interface BusinessAiUsageItem {
+  id: string;
+  businessId: string;
+  businessName: string;
+  businessType: string;
+  aiEnabled: boolean;
+  model: string;
+  conversationsCount: number;
+  messagesCount: number;
+  toolCallsCount: number;
+  failedCount: number;
+  avgResponseTimeMs: number;
+  lastUsedAt: string;
+}
+
+export interface GroupedAiErrorItem {
+  category: string;
+  count: number;
+  desc: string;
+  businessId?: string;
+  businessName?: string;
 }
 
 export interface AiUsageStatsResponse {
   active_model: string;
   fallback_models: string[];
+  total_conversations: number;
   total_ai_messages: number;
   today_ai_messages: number;
+  total_tool_calls: number;
+  total_failures: number;
+  avg_response_time_ms: number;
   daily_quota_limit: string;
   status: string;
+  businesses: BusinessAiUsageItem[];
+  grouped_errors: GroupedAiErrorItem[];
 }
 
 interface ApiResponse<T> {
@@ -145,6 +199,21 @@ export const superAdminApi = {
     return res.data;
   },
 
+  updateFeatureOverride: async (params: { id: string; featureKey: string; adminOverride: boolean | null; reason?: string }) => {
+    const res = await apiClient<ApiResponse<any>>(
+      `/superadmin/businesses/${params.id}/features`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          feature_key: params.featureKey,
+          admin_override: params.adminOverride,
+          reason: params.reason || '',
+        }),
+      }
+    );
+    return res.data;
+  },
+
   getSystemHealth: async () => {
     const res = await apiClient<ApiResponse<SystemHealthResponse>>('/superadmin/system-health');
     return res.data;
@@ -159,4 +228,43 @@ export const superAdminApi = {
     const res = await apiClient<ApiResponse<AiUsageStatsResponse>>('/superadmin/ai-usage');
     return res.data;
   },
+
+  getActivityLogs: async (params?: { search?: string; type?: string; businessId?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.search) query.append('search', params.search);
+    if (params?.type && params.type !== 'all') query.append('type', params.type);
+    if (params?.businessId && params.businessId !== 'all') query.append('business_id', params.businessId);
+
+    const url = `/superadmin/activity?${query.toString()}`;
+    const res = await apiClient<ApiResponse<{ total: number; activities: any[] }>>(url);
+    return res.data;
+  },
+
+  getUsers: async (params?: { search?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.search) query.append('search', params.search);
+
+    const url = `/superadmin/users?${query.toString()}`;
+    const res = await apiClient<ApiResponse<{ total: number; users: any[] }>>(url);
+    return res.data;
+  },
+
+  getPlans: async () => {
+    const res = await apiClient<{ success: boolean; data: { plans: any[]; subscriptions: any[] } }>('/superadmin/plans');
+    return res.data;
+  },
+
+  getPlatformSettings: async () => {
+    const res = await apiClient<{ success: boolean; data: any }>('/superadmin/settings');
+    return res.data;
+  },
+
+  updatePlatformSettings: async (settings: any) => {
+    const res = await apiClient<{ success: boolean; data: any }>('/superadmin/settings', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    });
+    return res.data;
+  },
 };
+

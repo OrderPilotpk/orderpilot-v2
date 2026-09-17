@@ -74,6 +74,7 @@ class SuperAdminTest extends TestCase
             'is_active' => false,
         ]);
 
+
         // Toggle AI to false
         $toggleAiRes = $this->actingAs($admin)
             ->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-ai");
@@ -81,4 +82,81 @@ class SuperAdminTest extends TestCase
         $toggleAiRes->assertStatus(200)
             ->assertJsonPath('data.ai_enabled', false);
     }
+
+    public function test_superadmin_can_retrieve_gateway_sessions_with_real_metrics(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Session Test Store',
+            'slug' => 'session-test-store',
+            'type' => 'restaurant',
+            'phone' => '+923009998877',
+            'is_active' => true,
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/gateway-sessions');
+
+        $response->assertStatus(200)
+            ->assertJsonStructure([
+                'data' => [
+                    'total_connections',
+                    'connected_count',
+                    'disconnected_count',
+                    'pending_count',
+                    'messages_today',
+                    'failed_messages_today',
+                    'sessions',
+                ],
+            ]);
+    }
+
+    public function test_superadmin_can_retrieve_real_activity_logs(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $response = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/activity');
+
+        $response->assertStatus(200)
+            ->assertJsonStructure([
+                'data' => [
+                    'total',
+                    'activities',
+                ],
+            ]);
+    }
+
+    public function test_superadmin_can_get_and_update_platform_settings(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // GET settings
+        $getRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/settings');
+
+        $getRes->assertStatus(200)
+            ->assertJsonPath('data.general.platformName', 'OrderPilot');
+
+        // POST settings update
+        $updateRes = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/settings', [
+                'general' => [
+                    'platformName' => 'OrderPilot Pro Enterprise',
+                    'supportEmail' => 'admin@orderpilot.ai',
+                    'defaultCurrency' => 'PKR',
+                    'defaultTimezone' => 'Asia/Karachi',
+                    'allowPublicSignups' => true,
+                    'maintenanceMode' => false,
+                ],
+            ]);
+
+        $updateRes->assertStatus(200)
+            ->assertJsonPath('data.settings.general.platformName', 'OrderPilot Pro Enterprise');
+
+        $this->assertDatabaseHas('system_settings', [
+            'key' => 'platform_settings',
+        ]);
+    }
 }
+

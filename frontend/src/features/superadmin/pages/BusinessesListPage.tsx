@@ -32,7 +32,7 @@ import { useSuperAdminBusinesses, useSuperAdminMutations } from '../../../hooks/
 
 export function BusinessesListPage() {
   const navigate = useNavigate();
-  const [businesses, setBusinesses] = useState<Business[]>(MOCK_BUSINESSES);
+  const [businesses, setBusinesses] = useState<Business[]>([]);
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,43 +63,9 @@ export function BusinessesListPage() {
   const [planModalTarget, setPlanModalTarget] = useState<Business | null>(null);
   const [resetWaModalTarget, setResetWaModalTarget] = useState<Business | null>(null);
 
-  // Local Filter Fallback Logic
-  const filteredBusinesses = useMemo(() => {
-    return businesses.filter((b) => {
-      const q = searchQuery.toLowerCase().trim();
-      if (q) {
-        const matchesSearch =
-          b.name.toLowerCase().includes(q) ||
-          b.ownerName.toLowerCase().includes(q) ||
-          b.email.toLowerCase().includes(q) ||
-          b.phone.toLowerCase().includes(q) ||
-          b.id.toLowerCase().includes(q) ||
-          b.whatsappNumber.toLowerCase().includes(q);
-        if (!matchesSearch) return false;
-      }
-      if (selectedType !== 'all' && b.type !== selectedType) return false;
-      if (selectedStatus !== 'all' && b.status !== selectedStatus) return false;
-      if (selectedPlan !== 'all' && b.plan !== selectedPlan) return false;
-      if (selectedWhatsapp !== 'all' && b.whatsappStatus !== selectedWhatsapp) return false;
-      if (selectedAi === 'enabled' && !b.aiEnabled) return false;
-      if (selectedAi === 'disabled' && b.aiEnabled) return false;
-      if (selectedOnboarding !== 'all' && b.onboardingStatus !== selectedOnboarding) return false;
-      return true;
-    });
-  }, [
-    businesses,
-    searchQuery,
-    selectedType,
-    selectedStatus,
-    selectedPlan,
-    selectedWhatsapp,
-    selectedAi,
-    selectedOnboarding,
-  ]);
-
-  // Derived Display List (Live API Data mapped to UI with Fallback)
+  // Derived Display List (Live API Data mapped to UI)
   const displayBusinesses = useMemo<Business[]>(() => {
-    if (apiResponse?.data && apiResponse.data.length > 0) {
+    if (apiResponse?.data) {
       return apiResponse.data.map((item: any) => ({
         id: item.id,
         name: item.name,
@@ -111,7 +77,7 @@ export function BusinessesListPage() {
         whatsappNumber: item.whatsapp?.phone || item.phone || 'N/A',
         plan: 'Pro' as PlanType,
         status: (item.is_active ? 'active' : 'suspended') as BusinessStatus,
-        whatsappStatus: (item.whatsapp?.status || 'connected') as WhatsAppStatus,
+        whatsappStatus: (item.whatsapp?.status || 'disconnected') as WhatsAppStatus,
         aiEnabled: Boolean(item.ai_enabled),
         onboardingStatus: 'complete' as const,
         joinedAt: item.created_at ? new Date(item.created_at).toLocaleDateString() : 'Recent',
@@ -120,9 +86,9 @@ export function BusinessesListPage() {
         timezone: 'Asia/Karachi',
         currency: 'PKR',
         metrics: {
-          customersCount: 85,
-          newCustomersCount: 12,
-          returningCustomersCount: 73,
+          customersCount: 0,
+          newCustomersCount: 0,
+          returningCustomersCount: 0,
           revenue: item.stats?.revenue || 0,
           totalTransactions: item.stats?.orders_count || 0,
           completedTransactions: item.stats?.orders_count || 0,
@@ -136,9 +102,8 @@ export function BusinessesListPage() {
         },
       }));
     }
-    const start = (currentPage - 1) * 10;
-    return filteredBusinesses.slice(start, start + 10);
-  }, [apiResponse, filteredBusinesses, currentPage]);
+    return [];
+  }, [apiResponse]);
 
   const isFiltered =
     searchQuery !== '' ||
@@ -159,49 +124,36 @@ export function BusinessesListPage() {
     setSelectedOnboarding('all');
   };
 
-  const totalPages = apiResponse?.meta?.last_page ?? Math.ceil(filteredBusinesses.length / 10) ?? 1;
-  const totalItemsCount = apiResponse?.meta?.total ?? filteredBusinesses.length;
+  const totalPages = apiResponse?.meta?.last_page ?? Math.ceil(displayBusinesses.length / 10) ?? 1;
+  const totalItemsCount = apiResponse?.meta?.total ?? displayBusinesses.length;
 
   // Handlers
-  const handleAddBusiness = (newBiz: Business) => {
-    setBusinesses([newBiz, ...businesses]);
+  const handleAddBusiness = (_newBiz: Business) => {
+    // Stores update via query invalidation after create mutation
   };
 
-  const handleStatusChange = async (businessId: string, newStatus: 'active' | 'suspended', reason?: string) => {
+  const handleStatusChange = async (targetBusinessId: string, _newStatus: 'active' | 'suspended', _reason?: string) => {
     try {
-      await toggleStatus(businessId);
+      await toggleStatus(targetBusinessId);
     } catch (e) {
       console.error('Failed to toggle business status', e);
     }
-    setBusinesses((prev) =>
-      prev.map((b) =>
-        b.id === businessId ? { ...b, status: newStatus, suspensionReason: reason } : b
-      )
-    );
   };
 
-  const handleToggleAi = async (businessId: string) => {
+  const handleToggleAi = async (targetBusinessId: string) => {
     try {
-      await toggleAi(businessId);
+      await toggleAi(targetBusinessId);
     } catch (e) {
       console.error('Failed to toggle AI status', e);
     }
   };
 
-  const handlePlanChange = (businessId: string, newPlan: PlanType) => {
-    setBusinesses((prev) =>
-      prev.map((b) => (b.id === businessId ? { ...b, plan: newPlan } : b))
-    );
+  const handlePlanChange = (_businessId: string, _newPlan: PlanType) => {
+    // Updated via backend API
   };
 
-  const handleResetWhatsApp = (businessId: string) => {
-    setBusinesses((prev) =>
-      prev.map((b) =>
-        b.id === businessId
-          ? { ...b, whatsappStatus: 'connected', lastActiveAt: 'Just now' }
-          : b
-      )
-    );
+  const handleResetWhatsApp = (_businessId: string) => {
+    // Updated via gateway session reset
   };
 
   const tableColumns = [

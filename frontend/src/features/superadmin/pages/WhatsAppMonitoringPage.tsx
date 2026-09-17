@@ -1,29 +1,60 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MessageSquare, Radio, AlertTriangle, RefreshCw, CheckCircle2, ArrowRight } from 'lucide-react';
+import { MessageSquare, Radio, AlertTriangle, RefreshCw, CheckCircle2, ArrowRight, Loader2 } from 'lucide-react';
 import { AdminHeader } from '../components/AdminHeader';
 import { FilterBar } from '../components/FilterBar';
 import { AdminDataTable } from '../components/AdminDataTable';
 import { AdminStatCard } from '../components/AdminStatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
-import { MOCK_WHATSAPP_CONNECTIONS, WhatsAppConnection, BusinessType, WhatsAppStatus } from '../mock/mockAdminData';
+import { WhatsAppConnection, BusinessType, WhatsAppStatus } from '../mock/mockAdminData';
+import { useSuperAdminGatewaySessions } from '../../../hooks/useSuperAdmin';
 
 export function WhatsAppMonitoringPage() {
   const navigate = useNavigate();
-  const [connections, setConnections] = useState<WhatsAppConnection[]>(MOCK_WHATSAPP_CONNECTIONS);
+  const { data, isLoading, refetch, isRefetching } = useSuperAdminGatewaySessions();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<WhatsAppStatus | 'all'>('all');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Top KPI calculations
-  const connectedCount = connections.filter((c) => c.status === 'connected').length;
-  const disconnectedCount = connections.filter((c) => c.status === 'disconnected').length;
-  const pendingCount = connections.filter((c) => c.status === 'setup_pending').length;
-  const totalMessagesToday = 18450;
-  const totalFailedMessages = 15;
+  // Map dynamic API session items to WhatsAppConnection format
+  const connections: WhatsAppConnection[] = useMemo(() => {
+    if (!data?.sessions || !Array.isArray(data.sessions)) return [];
+    return data.sessions.map((s) => ({
+      id: s.id,
+      businessId: s.businessId || s.business_id,
+      businessName: s.businessName || s.business_name,
+      businessType: (s.businessType || s.business_type || 'restaurant') as BusinessType,
+      number: s.number || s.phone || 'Not Configured',
+      status: (s.status || 'setup_pending') as WhatsAppStatus,
+      connectionMethod: (s.connectionMethod || 'QR Code') as any,
+      connectedSince: s.connectedSince || 'N/A',
+      lastSyncAt: s.lastSyncAt || 'Never',
+      lastIncomingAt: s.lastIncomingAt || 'Never',
+      lastOutgoingAt: s.lastOutgoingAt || 'Never',
+      incomingCount: s.incomingCount || 0,
+      outgoingCount: s.outgoingCount || 0,
+      aiRepliesCount: s.aiRepliesCount || 0,
+      humanRepliesCount: s.humanRepliesCount || 0,
+      failedCount: s.failedCount || 0,
+      recentErrors: (s.recentErrors || []).map((err) => ({
+        id: err.id,
+        timestamp: err.timestamp,
+        type: err.type || 'session_disconnected',
+        message: err.message,
+        details: err.details,
+      })),
+    }));
+  }, [data]);
+
+  // Top KPI calculations from live database backend
+  const connectedCount = data?.connected_count ?? connections.filter((c) => c.status === 'connected').length;
+  const disconnectedCount = data?.disconnected_count ?? connections.filter((c) => c.status === 'disconnected').length;
+  const pendingCount = data?.pending_count ?? connections.filter((c) => c.status === 'setup_pending').length;
+  const totalMessagesToday = data?.messages_today ?? 0;
+  const totalFailedMessages = data?.failed_messages_today ?? 0;
 
   // Filter logic
   const filteredConnections = useMemo(() => {
@@ -67,17 +98,27 @@ export function WhatsAppMonitoringPage() {
 
   return (
     <div className="space-y-6">
-      <AdminHeader
-        title="WhatsApp Gateway Health"
-        subtitle="Platform-wide Baileys WebSocket transport monitoring and session management."
-      />
+      <div className="flex items-center justify-between">
+        <AdminHeader
+          title="WhatsApp Gateway Health"
+          subtitle="Platform-wide WhatsApp transport monitoring and session management."
+        />
+        <button
+          onClick={() => refetch()}
+          disabled={isLoading || isRefetching}
+          className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg border border-brand-border rounded-xl shadow-xs transition-all disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isRefetching ? 'animate-spin text-brand-primary' : ''}`} />
+          <span>{isLoading || isRefetching ? 'Refreshing...' : 'Refresh Health'}</span>
+        </button>
+      </div>
 
       {/* Top 5 KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <AdminStatCard
           title="Connected"
           value={connectedCount}
-          subtitle="Live Baileys WebSockets"
+          subtitle="Live WhatsApp Sockets"
           icon={CheckCircle2}
           iconColor="text-emerald-600"
         />
@@ -182,49 +223,57 @@ export function WhatsAppMonitoringPage() {
       />
 
       {/* Connections Table */}
-      <AdminDataTable
-        columns={columns}
-        isEmpty={filteredConnections.length === 0}
-        totalItems={filteredConnections.length}
-        currentPage={currentPage}
-        totalPages={1}
-        onPageChange={setCurrentPage}
-      >
-        {filteredConnections.map((conn) => (
-          <tr key={conn.id} className="hover:bg-brand-bg/50 transition-colors">
-            <td className="px-4 py-3 font-semibold text-brand-navy">
-              <div
-                onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
-                className="hover:text-brand-primary cursor-pointer font-bold flex items-center gap-2"
-              >
-                <span>{conn.businessName}</span>
-                <BusinessTypeBadge type={conn.businessType} />
-              </div>
-            </td>
+      {isLoading ? (
+        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-brand-border space-y-3">
+          <Loader2 className="w-8 h-8 animate-spin text-brand-primary" />
+          <p className="text-xs font-semibold text-brand-muted">Fetching live WhatsApp gateway sessions...</p>
+        </div>
+      ) : (
+        <AdminDataTable
+          columns={columns}
+          isEmpty={filteredConnections.length === 0}
+          totalItems={filteredConnections.length}
+          currentPage={currentPage}
+          totalPages={1}
+          onPageChange={setCurrentPage}
+        >
+          {filteredConnections.map((conn) => (
+            <tr key={conn.id} className="hover:bg-brand-bg/50 transition-colors">
+              <td className="px-4 py-3 font-semibold text-brand-navy">
+                <div
+                  onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
+                  className="hover:text-brand-primary cursor-pointer font-bold flex items-center gap-2"
+                >
+                  <span>{conn.businessName}</span>
+                  <BusinessTypeBadge type={conn.businessType} />
+                </div>
+              </td>
 
-            <td className="px-4 py-3 font-mono text-brand-slate">{conn.number}</td>
+              <td className="px-4 py-3 font-mono text-brand-slate">{conn.number}</td>
 
-            <td className="px-4 py-3 text-brand-muted font-medium">{conn.connectionMethod}</td>
+              <td className="px-4 py-3 text-brand-muted font-medium">{conn.connectionMethod}</td>
 
-            <td className="px-4 py-3">
-              <StatusBadge status={conn.status} />
-            </td>
+              <td className="px-4 py-3">
+                <StatusBadge status={conn.status} />
+              </td>
 
-            <td className="px-4 py-3 text-brand-muted">{conn.lastIncomingAt}</td>
+              <td className="px-4 py-3 text-brand-muted">{conn.lastIncomingAt}</td>
 
-            <td className="px-4 py-3 text-brand-muted">{conn.lastSyncAt}</td>
+              <td className="px-4 py-3 text-brand-muted">{conn.lastSyncAt}</td>
 
-            <td className="px-4 py-3 text-right">
-              <button
-                onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
-                className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
-              >
-                Manage Session
-              </button>
-            </td>
-          </tr>
-        ))}
-      </AdminDataTable>
+              <td className="px-4 py-3 text-right">
+                <button
+                  onClick={() => navigate(`/admin/businesses/${conn.businessId}?tab=whatsapp`)}
+                  className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
+                >
+                  Manage Session
+                </button>
+              </td>
+            </tr>
+          ))}
+        </AdminDataTable>
+      )}
     </div>
   );
 }
+

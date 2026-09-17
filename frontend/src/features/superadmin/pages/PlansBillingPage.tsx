@@ -1,21 +1,54 @@
 import { useState, useMemo } from 'react';
-import { CreditCard, CheckCircle2, XCircle, Sparkles, Building2 } from 'lucide-react';
+import { CreditCard, CheckCircle2, XCircle, Sparkles, Building2, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { AdminHeader } from '../components/AdminHeader';
 import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
-import { MOCK_PLANS, MOCK_PLAN_FEATURES, MOCK_SUBSCRIPTIONS, Subscription } from '../mock/mockAdminData';
+import { MOCK_PLAN_FEATURES } from '../mock/mockAdminData';
+import { useSuperAdminPlans } from '../../../hooks/useSuperAdmin';
 
 export function PlansBillingPage() {
   const navigate = useNavigate();
   const [selectedSubStatus, setSelectedSubStatus] = useState<'all' | 'active' | 'trial' | 'expired' | 'cancelled'>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
+  // Real API Query
+  const { data: apiResponse, isLoading } = useSuperAdminPlans();
+
+  const plansList = useMemo(() => {
+    if (apiResponse?.plans && Array.isArray(apiResponse.plans)) {
+      return apiResponse.plans;
+    }
+    return [
+      { id: 'plan-starter', name: 'Starter', priceMonthly: 4999, description: 'Essential ordering and WhatsApp gateway', activeBusinesses: 0, maxStaffUsers: 1 },
+      { id: 'plan-pro', name: 'Pro', priceMonthly: 12999, description: 'Full AI automated bot and analytics', activeBusinesses: 0, maxStaffUsers: 5 },
+      { id: 'plan-business', name: 'Business', priceMonthly: 24999, description: 'Enterprise features and multi-store management', activeBusinesses: 0, maxStaffUsers: 99 },
+    ];
+  }, [apiResponse]);
+
+  const subscriptionsList = useMemo(() => {
+    if (apiResponse?.subscriptions && Array.isArray(apiResponse.subscriptions)) {
+      return apiResponse.subscriptions.map((s: any) => ({
+        id: s.id,
+        businessId: s.businessId,
+        businessName: s.businessName,
+        businessType: 'restaurant' as const,
+        plan: s.planName || 'Pro',
+        amount: s.amount || 12999,
+        status: (s.status || 'active') as any,
+        paymentStatus: 'paid' as const,
+        startedAt: s.joinedAt || 'Recent',
+        nextBillingAt: s.nextBillingDate || 'In 30 days',
+      }));
+    }
+    return [];
+  }, [apiResponse]);
+
   const filteredSubscriptions = useMemo(() => {
-    if (selectedSubStatus === 'all') return MOCK_SUBSCRIPTIONS;
-    return MOCK_SUBSCRIPTIONS.filter((s) => s.status === selectedSubStatus);
-  }, [selectedSubStatus]);
+    if (selectedSubStatus === 'all') return subscriptionsList;
+    return subscriptionsList.filter((s) => s.status === selectedSubStatus);
+  }, [subscriptionsList, selectedSubStatus]);
 
   const subColumns = [
     { key: 'business', label: 'Business' },
@@ -36,7 +69,7 @@ export function PlansBillingPage() {
 
       {/* Plan Tiers Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {MOCK_PLANS.map((plan) => (
+        {plansList.map((plan: any) => (
           <div
             key={plan.id}
             className={`bg-white rounded-2xl border p-5 shadow-xs space-y-4 relative ${
@@ -53,18 +86,18 @@ export function PlansBillingPage() {
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-brand-navy">{plan.name}</h3>
                 <span className="text-xs font-semibold px-2 py-0.5 rounded bg-brand-bg text-brand-navy border border-brand-border">
-                  {plan.activeBusinesses} Stores
+                  {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
                 </span>
               </div>
-              <p className="text-xs text-brand-muted mt-1">{plan.description}</p>
+              <p className="text-xs text-brand-muted mt-1">{plan.description || `${plan.name} Tier`}</p>
             </div>
 
             <div className="pt-2 border-t border-brand-border/50">
               <div className="text-2xl font-bold text-brand-navy">
-                Rs. {plan.priceMonthly.toLocaleString()}{' '}
+                Rs. {(plan.priceMonthly || plan.price || 0).toLocaleString()}{' '}
                 <span className="text-xs font-normal text-brand-muted">/ month</span>
               </div>
-              <p className="text-[11px] text-brand-muted mt-0.5">Up to {plan.maxStaffUsers} staff user seats</p>
+              <p className="text-[11px] text-brand-muted mt-0.5">Staff user seats included</p>
             </div>
           </div>
         ))}
