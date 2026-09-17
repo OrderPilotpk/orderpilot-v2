@@ -35,20 +35,20 @@ export function OrdersPage() {
   ).length;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Top Header & Operational Live Indicator */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Orders Management
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-status-success-bg text-status-success-text text-xs font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-status-success animate-ping" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-xs font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping" />
               Auto-syncing WhatsApp
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Drag orders across kitchen stages or click any card for details.
           </p>
         </div>
@@ -56,26 +56,26 @@ export function OrdersPage() {
         {/* View Switcher & New Order CTA */}
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
           {/* Board / Table Pill */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-brand-border/60">
+          <div className="flex items-center p-1 rounded-xl bg-slate-100/90 border border-slate-200/60">
             <button
               onClick={() => setViewMode('board')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all',
+                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all',
                 viewMode === 'board'
-                  ? 'bg-white text-brand-navy shadow-sm'
-                  : 'text-brand-muted hover:text-brand-navy'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               )}
             >
-              <Kanban className="w-3.5 h-3.5 text-brand-primary" />
+              <Kanban className="w-3.5 h-3.5 text-[#16A34A]" />
               <span>Board</span>
             </button>
             <button
               onClick={() => setViewMode('table')}
               className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all',
+                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all',
                 viewMode === 'table'
-                  ? 'bg-white text-brand-navy shadow-sm'
-                  : 'text-brand-muted hover:text-brand-navy'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               )}
             >
               <TableIcon className="w-3.5 h-3.5" />
@@ -85,7 +85,7 @@ export function OrdersPage() {
 
           <Button
             onClick={() => setQuickOrderModalOpen(true)}
-            className="font-bold gap-1.5"
+            className="font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
           >
             <Plus className="w-4 h-4" />
             <span>New Order</span>
@@ -105,17 +105,17 @@ export function OrdersPage() {
 
         {/* Status Filter for Table Mode */}
         {viewMode === 'table' && (
-          <div className="lg:col-span-5 flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="lg:col-span-5 flex items-center gap-1.5 overflow-x-auto pb-1">
             {['all', 'new', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'].map(
               (st) => (
                 <button
                   key={st}
                   onClick={() => setStatusFilter(st)}
                   className={cn(
-                    'px-2.5 py-1 rounded-lg text-xs font-semibold capitalize whitespace-nowrap transition-colors border',
+                    'px-3 py-1.5 rounded-xl text-xs font-semibold capitalize whitespace-nowrap transition-all border',
                     statusFilter === st
-                      ? 'bg-brand-navy text-white border-brand-navy'
-                      : 'bg-white text-brand-muted border-brand-border hover:bg-brand-bg'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                      : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50'
                   )}
                 >
                   {st}
@@ -126,12 +126,17 @@ export function OrdersPage() {
         )}
 
         {viewMode === 'board' && (
-          <div className="lg:col-span-5 flex items-center justify-end gap-3 text-xs text-brand-muted">
-            <span className="font-semibold text-brand-navy">
-              Active Orders: <span className="text-brand-primary">{activeOrdersCount}</span>
-            </span>
-            <span>•</span>
-            <span>Completed: <span className="font-semibold text-brand-navy">{completedCount}</span></span>
+          <div className="lg:col-span-5 flex items-center justify-start lg:justify-end gap-2.5 text-xs">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
+              <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+              <span className="text-slate-500 font-medium">Active Orders:</span>
+              <span className="font-bold text-slate-900">{activeOrdersCount}</span>
+            </div>
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
+              <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" />
+              <span className="text-slate-500 font-medium">Completed:</span>
+              <span className="font-bold text-slate-900">{completedCount}</span>
+            </div>
           </div>
         )}
       </div>

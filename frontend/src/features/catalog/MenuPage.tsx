@@ -248,10 +248,10 @@ export function MenuPage() {
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Menu Catalog
           </h1>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Manage your dishes, availability toggles, pricing, and WhatsApp AI ground-truth knowledge.
           </p>
         </div>
@@ -261,7 +261,7 @@ export function MenuPage() {
             <Button
               variant="outline"
               onClick={() => setActiveView('deals')}
-              className="gap-2 border-amber-300 bg-amber-50/60 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-sm"
+              className="gap-2 border-amber-300/80 bg-amber-50/70 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-xs rounded-xl"
             >
               <Flame className="w-4 h-4 text-amber-600 fill-amber-500 animate-pulse" />
               <span>Manage Deals</span>
@@ -270,28 +270,28 @@ export function MenuPage() {
             <Button
               variant="outline"
               onClick={() => setActiveView('menu')}
-              className="gap-2 border-slate-300 text-brand-navy hover:bg-slate-100 font-semibold"
+              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Menu Catalog</span>
             </Button>
           )}
 
-          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2">
-            <FolderPlus className="w-4 h-4 text-brand-primary" />
+          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
+            <FolderPlus className="w-4 h-4 text-[#16A34A]" />
             <span>Manage Categories</span>
           </Button>
 
           <Button
             variant="outline"
             onClick={() => setAddOnsModalOpen(true)}
-            className="gap-2 border-emerald-300 bg-emerald-50/60 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-sm"
+            className="gap-2 border-emerald-300/80 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-xs rounded-xl"
           >
-            <Sparkles className="w-4 h-4 text-emerald-600" />
+            <Sparkles className="w-4 h-4 text-[#16A34A]" />
             <span>Manage Add-ons</span>
           </Button>
 
-          <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2">
+          <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
             <Upload className="w-4 h-4" />
             <span>Import CSV</span>
           </Button>
@@ -300,17 +300,17 @@ export function MenuPage() {
             variant="outline"
             onClick={() => setShowFlyerSection(!showFlyerSection)}
             className={cn(
-              'gap-2 transition-all',
+              'gap-2 transition-all rounded-xl font-semibold',
               showFlyerSection
-                ? 'bg-brand-navy text-white border-brand-navy hover:bg-brand-navy/90 hover:text-white'
-                : 'border-brand-border text-brand-navy hover:bg-brand-bg'
+                ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
             )}
           >
             <FileText className="w-4 h-4" />
             <span>Upload Flyer</span>
           </Button>
 
-          <Button onClick={handleNew} className="gap-1.5 font-bold">
+          <Button onClick={handleNew} className="gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-4 h-4" />
             <span>Add Menu Item</span>
           </Button>
@@ -341,10 +341,10 @@ export function MenuPage() {
                     key={cat.id}
                     onClick={() => setSelectedCategory(cat.id)}
                     className={cn(
-                      'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border',
+                      'px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border',
                       selectedCategory === cat.id
-                        ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                        : 'bg-white text-brand-muted border-brand-border hover:border-brand-border-dark hover:text-brand-slate'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:text-slate-900'
                     )}
                   >
                     {cat.name}
@@ -363,7 +363,7 @@ export function MenuPage() {
             </div>
 
             {/* Menu Items Table */}
-            <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+            <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-slate-50/50">

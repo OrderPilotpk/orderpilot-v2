@@ -2,260 +2,418 @@ import { useNavigate } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useAnalytics } from '../../hooks/useAnalytics';
+import { useCustomers } from '../../hooks/useCustomers';
 import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
-import { KPIStatCard } from '../../components/shared/KPIStatCard';
-import { StatusBadge } from '../../components/shared/StatusBadge';
 import { Button } from '../../components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
-import { formatPKR, timeAgo } from '../../lib/utils';
+import { timeAgo } from '../../lib/utils';
 import {
   Banknote,
   ShoppingBag,
-  Clock,
+  Users,
+  Bell,
   Sparkles,
   ArrowRight,
-  Plus,
   MessageSquare,
   Bot,
   UserCheck,
-  Eye,
+  ChevronRight,
 } from 'lucide-react';
+
+function MetricChangeBadge({ changePct }: { changePct: number }) {
+  if (changePct > 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/50 whitespace-nowrap">
+          <span>↑</span>
+          <span>+{changePct}%</span>
+        </span>
+        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
+      </div>
+    );
+  }
+
+  if (changePct < 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/50 whitespace-nowrap">
+          <span>↓</span>
+          <span>{changePct}%</span>
+        </span>
+        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200/50 whitespace-nowrap">
+        <span>0%</span>
+      </span>
+      <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
+    </div>
+  );
+}
+
+function RecentOrderStatusBadge({ status }: { status: string }) {
+  const normalized = status.toLowerCase();
+  switch (normalized) {
+    case 'new':
+      return (
+        <span className="bg-blue-50 text-blue-700 border border-blue-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          New
+        </span>
+      );
+    case 'confirmed':
+      return (
+        <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          Confirmed
+        </span>
+      );
+    case 'preparing':
+      return (
+        <span className="bg-amber-50 text-amber-700 border border-amber-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          Preparing
+        </span>
+      );
+    case 'ready':
+      return (
+        <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          Ready
+        </span>
+      );
+    case 'completed':
+    case 'delivered':
+      return (
+        <span className="bg-indigo-50 text-indigo-700 border border-indigo-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          Completed
+        </span>
+      );
+    case 'cancelled':
+      return (
+        <span className="bg-rose-50 text-rose-700 border border-rose-200/60 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap">
+          Cancelled
+        </span>
+      );
+    default:
+      return (
+        <span className="bg-slate-100 text-slate-700 border border-slate-200 font-semibold px-2.5 py-0.5 rounded-md text-xs whitespace-nowrap capitalize">
+          {status}
+        </span>
+      );
+  }
+}
 
 export function RestaurantDashboard() {
   const navigate = useNavigate();
-  const { currentWorkspace, currentUser } = useWorkspaceStore();
+  const { currentUser } = useWorkspaceStore();
   const { orders } = useOrders();
   const { data: analytics } = useAnalytics();
   const { conversations } = useInbox();
-  const { openOrderDetail, setQuickOrderModalOpen } = useUIStore();
+  const { openOrderDetail } = useUIStore();
+
+  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Ali';
+
+  // Dynamic real-time metrics directly from API or current state
+  const ordersTodayCount = analytics?.orders_today?.count 
+    ?? analytics?.ordersTodayData?.count 
+    ?? analytics?.ordersToday 
+    ?? 0;
+  const ordersGrowth = analytics?.orders_today?.change_pct 
+    ?? analytics?.ordersTodayData?.changePct 
+    ?? analytics?.ordersChangePct 
+    ?? 0;
+
+  const revenueTodayAmount = analytics?.revenue_today?.amount 
+    ?? analytics?.revenueTodayData?.amount 
+    ?? analytics?.revenueToday 
+    ?? 0;
+  const revenueGrowth = analytics?.revenue_today?.change_pct 
+    ?? analytics?.revenueTodayData?.changePct 
+    ?? analytics?.revenueChangePct 
+    ?? 0;
+
+  const customersTodayCount = analytics?.customers_today?.count 
+    ?? analytics?.customersTodayData?.count 
+    ?? analytics?.customersToday 
+    ?? 0;
+  const customersGrowth = analytics?.customers_today?.change_pct 
+    ?? analytics?.customersTodayData?.changePct 
+    ?? analytics?.customersChangePct 
+    ?? 0;
+
+  const pendingOrdersCount = analytics?.pending_orders_count 
+    ?? analytics?.pendingOrdersCount 
+    ?? orders.filter(
+      (o) => o.status === 'pending' || o.status === 'new' || o.status === 'confirmed' || o.status === 'preparing'
+    ).length;
 
   const recentOrders = orders.slice(0, 5);
 
-  const liveAiFeed = conversations.slice(0, 4).map((c) => ({
-    id: c.id,
-    icon: c.isTakeoverActive ? UserCheck : (c.isAiHandled ? Bot : Sparkles),
-    iconBg: c.isTakeoverActive 
-      ? 'bg-status-warning-bg text-status-warning-text' 
-      : 'bg-status-success-bg text-status-success',
-    title: c.isTakeoverActive 
-      ? `Human takeover with ${c.customerName}` 
-      : `AI handled conversation with ${c.customerName}`,
-    desc: c.lastMessage || 'Active WhatsApp conversation',
-    time: c.lastMessageTime || 'Recently',
-  }));
+  const liveAiFeed = conversations.slice(0, 5).map((c) => {
+    const isStaffMode = c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused';
+    const lastMsg = c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null;
+    const isOperatorMsg = lastMsg?.sender === 'operator';
+    const isStaffHandled = isStaffMode || isOperatorMsg;
+
+    let title: string;
+    if (c.isTakeoverActive) {
+      title = `Staff took over conversation with ${c.customerName || 'Customer'}`;
+    } else if (isStaffHandled) {
+      title = `Staff handled conversation with ${c.customerName || 'Customer'}`;
+    } else {
+      title = `AI handled conversation with ${c.customerName || 'Customer'}`;
+    }
+
+    return {
+      id: c.id,
+      isStaff: isStaffHandled,
+      icon: isStaffHandled ? UserCheck : Bot,
+      iconBoxClass: isStaffHandled
+        ? 'bg-blue-50 text-blue-600 border border-blue-200/60 p-2 rounded-xl shrink-0'
+        : 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2 rounded-xl shrink-0',
+      title,
+      desc: c.lastMessage || 'Active WhatsApp conversation',
+      time: c.lastMessageTime || 'Recently',
+    };
+  });
 
   return (
     <div className="space-y-6">
-      {/* Greeting Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 sm:p-6 rounded-2xl bg-brand-navy text-white shadow-sm relative overflow-hidden">
-        <div className="relative z-10">
-          <div className="flex items-center gap-2">
-            <span className="text-xs uppercase tracking-wider font-semibold text-brand-primary-light">
-              Live Operations
-            </span>
-            <span className="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse" />
-          </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight mt-1">
-            Good afternoon, {currentUser.name}!
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-lg">
-            {currentWorkspace.name} ({currentWorkspace.area}, {currentWorkspace.city}) is operating smoothly. WhatsApp AI is actively taking customer orders.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 relative z-10 shrink-0">
-          <Button
-            onClick={() => setQuickOrderModalOpen(true)}
-            className="bg-brand-primary hover:bg-brand-primary-hover text-white font-bold gap-1.5 shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            <span>New Order</span>
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => navigate('/orders')}
-            className="bg-white/10 hover:bg-white/20 text-white border-white/20"
-          >
-            <span>Open Board</span>
-            <ArrowRight className="w-4 h-4 ml-1" />
-          </Button>
-        </div>
-
-        {/* Decorative ambient background circle */}
-        <div className="absolute -right-10 -bottom-10 w-48 h-48 bg-brand-primary/10 rounded-full blur-2xl pointer-events-none" />
+      {/* Top Greeting Header */}
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
+          Assalam-o-Alaikum, {firstName}! 👋
+        </h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Here's what's happening with your business today.
+        </p>
       </div>
 
-      {/* 4 Core KPI Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPIStatCard
-          title="Today's Revenue"
-          value={formatPKR(analytics?.revenueToday ?? 0)}
-          change={`${(analytics?.revenueChangePct ?? 0) >= 0 ? '+' : ''}${analytics?.revenueChangePct ?? 0}%`}
-          changeType={(analytics?.revenueChangePct ?? 0) >= 0 ? 'positive' : 'negative'}
-          subtitle="vs yesterday"
-          icon={Banknote}
-          iconColor="text-brand-primary"
-        />
-        <KPIStatCard
-          title="Active Orders"
-          value={`${analytics?.activeOrders ?? 0} Live`}
-          change={`${analytics?.ordersToday ?? 0} total today`}
-          changeType="neutral"
-          subtitle={`${analytics?.deliveredToday ?? 0} delivered`}
-          icon={ShoppingBag}
-          iconColor="text-blue-600"
-        />
-        <KPIStatCard
-          title="Avg Fulfillment"
-          value={`${analytics?.avgFulfillmentMinutes ?? 15} mins`}
-          change="Real-time"
-          changeType="positive"
-          subtitle="from order placement"
-          icon={Clock}
-          iconColor="text-amber-500"
-        />
-        <KPIStatCard
-          title="AI Handled %"
-          value={`${analytics?.aiHandledPercentage ?? 100}%`}
-          change={`${analytics?.totalConversations ?? 0} chats`}
-          changeType="positive"
-          subtitle={`${analytics?.humanTakeoverPercentage ?? 0}% operator takeover`}
-          icon={Sparkles}
-          iconColor="text-purple-600"
-        />
+      {/* 4 Core KPI Stat Cards in 2-in-a-Row Mobile Layout */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* Card 1: Orders Today */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Orders Today</span>
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-emerald-50 text-[#16A34A] border border-emerald-200/60 flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
+              </div>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
+              {ordersTodayCount}
+            </div>
+          </div>
+          <MetricChangeBadge changePct={ordersGrowth} />
+        </div>
+
+        {/* Card 2: Revenue Today */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Revenue Today</span>
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-emerald-50 text-[#16A34A] border border-emerald-200/60 flex items-center justify-center shrink-0">
+                <Banknote className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
+              </div>
+            </div>
+            <div className="mt-2">
+              <div className="text-[11px] font-bold text-slate-400">PKR</div>
+              <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                {revenueTodayAmount.toLocaleString()}
+              </div>
+            </div>
+          </div>
+          <MetricChangeBadge changePct={revenueGrowth} />
+        </div>
+
+        {/* Card 3: Customers Today */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Customers Today</span>
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-blue-50 text-blue-600 border border-blue-200/60 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
+              </div>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
+              {customersTodayCount}
+            </div>
+          </div>
+          <MetricChangeBadge changePct={customersGrowth} />
+        </div>
+
+        {/* Card 4: Pending Orders */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-400 truncate">Pending Orders</span>
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl p-1.5 sm:p-2 bg-amber-50 text-amber-600 border border-amber-200/60 flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4 sm:w-4.5 sm:h-4.5 stroke-[2]" />
+              </div>
+            </div>
+            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-amber-600 mt-2">
+              {pendingOrdersCount}
+            </div>
+          </div>
+          <div className="mt-2">
+            <button
+              onClick={() => navigate('/orders')}
+              className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-1 truncate hover:underline transition-colors"
+            >
+              <span className="truncate">View all pending</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Main Operational Split: Recent Orders & AI Live Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Recent Orders Mini Table */}
         <div className="lg:col-span-7">
-          <Card className="h-full flex flex-col">
-            <CardHeader className="flex flex-row items-center justify-between pb-3">
+          <Card className="h-full flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+            <CardHeader className="flex flex-row items-center justify-between p-6 pb-3">
               <div>
-                <CardTitle>Recent Orders</CardTitle>
-                <p className="text-xs text-brand-muted mt-0.5">
-                  Latest customer orders across WhatsApp and counter
+                <CardTitle className="text-base sm:text-lg font-bold text-slate-900">
+                  Recent Orders
+                </CardTitle>
+                <p className="text-sm text-slate-500 mt-0.5">
+                  Live incoming orders from all active sales channels
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
+              <button
                 onClick={() => navigate('/orders')}
-                className="text-xs font-semibold gap-1 text-brand-primary hover:text-brand-primary-hover"
+                className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-0.5 transition-colors shrink-0"
               >
-                <span>View All</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Button>
+                <span>View all</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </CardHeader>
 
-            <CardContent className="p-0 flex-1">
-              <div className="divide-y divide-brand-border/80">
-                {recentOrders.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-brand-muted">
-                    No recent orders placed today.
+            <CardContent className="p-6 pt-0 flex-1">
+              {recentOrders.length === 0 ? (
+                <div className="p-8 text-center text-xs sm:text-sm text-slate-400">
+                  No recent orders placed today.
+                </div>
+              ) : (
+                <div className="overflow-x-auto w-full -mx-6 sm:mx-0 px-6 sm:px-0">
+                  <div className="min-w-[540px]">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          <th className="pb-3 uppercase">ORDER ID</th>
+                          <th className="pb-3 uppercase">CUSTOMER</th>
+                          <th className="pb-3 uppercase">AMOUNT</th>
+                          <th className="pb-3 uppercase">STATUS</th>
+                          <th className="pb-3 uppercase text-right">TIME</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {recentOrders.map((order) => (
+                          <tr
+                            key={order.id}
+                            onClick={() => openOrderDetail(order.id)}
+                            className="hover:bg-slate-50/60 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3.5 font-semibold text-[#16A34A] whitespace-nowrap text-xs sm:text-sm">
+                              {order.orderNumber}
+                            </td>
+                            <td className="py-3.5 whitespace-nowrap">
+                              <div className="font-semibold text-slate-900 text-xs sm:text-sm">
+                                {order.customerName || 'Customer'}
+                              </div>
+                              <div className="text-xs text-slate-400">
+                                {order.area || order.deliveryAddress || 'Latifabad, Hyderabad'}
+                              </div>
+                            </td>
+                            <td className="py-3.5 font-bold text-slate-900 whitespace-nowrap text-xs sm:text-sm">
+                              PKR {order.total.toLocaleString()}
+                            </td>
+                            <td className="py-3.5 whitespace-nowrap">
+                              <RecentOrderStatusBadge status={order.status} />
+                            </td>
+                            <td className="py-3.5 text-xs text-slate-400 whitespace-nowrap text-right">
+                              {timeAgo(order.createdAt)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                ) : (
-                  recentOrders.map((order) => (
-                    <div
-                      key={order.id}
-                      onClick={() => openOrderDetail(order.id)}
-                      className="p-4 hover:bg-brand-bg/50 transition-colors cursor-pointer flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-brand-navy">
-                            {order.orderNumber}
-                          </span>
-                          <StatusBadge status={order.status} />
-                        </div>
-                        <p className="font-medium text-brand-slate mt-1">
-                          {order.customerName} •{' '}
-                          <span className="text-brand-muted">{order.area}</span>
-                        </p>
-                        <p className="text-[11px] text-brand-muted line-clamp-1 mt-0.5">
-                          {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                        </p>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <span className="font-bold text-sm text-brand-navy block">
-                          {formatPKR(order.total)}
-                        </span>
-                        <span className="text-[11px] text-brand-muted">
-                          {timeAgo(order.createdAt)}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
 
-        {/* Right Column: Live AI & Operator Activity Stream */}
+        {/* Right Column: Live AI & Staff Activity Stream */}
         <div className="lg:col-span-5">
-          <Card className="h-full flex flex-col">
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
+          <Card className="h-full flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+            <CardHeader className="p-6 pb-3 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-brand-primary" />
+                <CardTitle className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-[#16A34A]" />
                   Live WhatsApp Activity
                 </CardTitle>
-                <p className="text-xs text-brand-muted mt-0.5">
-                  Autonomous AI responses and human staff handoffs
+                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                  Autonomous AI responses and staff handoffs
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
+              <button
                 onClick={() => navigate('/inbox')}
-                className="text-xs font-semibold gap-1 text-brand-primary hover:text-brand-primary-hover"
+                className="text-xs sm:text-sm font-semibold text-[#16A34A] hover:text-emerald-700 flex items-center gap-0.5 transition-colors shrink-0"
               >
                 <span>Inbox</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Button>
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </CardHeader>
 
-            <CardContent className="space-y-4">
-              {liveAiFeed.length === 0 ? (
-                <div className="p-6 text-center text-xs text-brand-muted">
-                  No active WhatsApp conversations yet.
-                </div>
-              ) : (
-                liveAiFeed.map((event) => {
-                  const Icon = event.icon;
-                  return (
-                    <div key={event.id} className="flex items-start gap-3 text-xs">
-                      <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${event.iconBg}`}>
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-brand-navy truncate">
-                            {event.title}
-                          </span>
-                          <span className="text-[10px] text-brand-muted shrink-0 ml-1">
-                            {event.time}
-                          </span>
+            <CardContent className="p-6 pt-2 flex-1 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                {liveAiFeed.length === 0 ? (
+                  <div className="p-8 text-center text-xs sm:text-sm text-slate-400">
+                    No active WhatsApp conversations yet.
+                  </div>
+                ) : (
+                  liveAiFeed.map((event) => {
+                    const Icon = event.icon;
+                    return (
+                      <div
+                        key={event.id}
+                        onClick={() => navigate('/inbox')}
+                        className="flex items-start gap-3 text-xs p-2.5 rounded-xl hover:bg-slate-50/80 transition-colors cursor-pointer"
+                      >
+                        <div className={event.iconBoxClass}>
+                          <Icon className="w-4 h-4" />
                         </div>
-                        <p className="text-brand-muted mt-0.5 leading-relaxed truncate">
-                          {event.desc}
-                        </p>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-slate-900 truncate">
+                              {event.title}
+                            </span>
+                            <span className="text-[10px] sm:text-xs text-slate-400 shrink-0 ml-1 whitespace-nowrap">
+                              {event.time}
+                            </span>
+                          </div>
+                          <p className="text-slate-500 mt-0.5 leading-relaxed truncate text-xs">
+                            {event.desc}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+              </div>
 
-              <div className="pt-2 border-t border-brand-border">
+              <div className="pt-3 border-t border-slate-100 mt-auto">
                 <Button
                   variant="outline"
                   onClick={() => navigate('/inbox')}
-                  className="w-full text-xs font-semibold"
+                  className="w-full text-xs font-semibold text-slate-700 hover:text-[#16A34A] hover:border-emerald-200"
                 >
-                  <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-brand-primary" />
+                  <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-[#16A34A]" />
                   Open WhatsApp Inbox
                 </Button>
               </div>

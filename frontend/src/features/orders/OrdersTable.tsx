@@ -43,7 +43,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
   });
 
   return (
-    <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+    <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
       <Table>
         <TableHeader>
           <TableRow>
@@ -60,7 +60,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
         <TableBody>
           {filteredOrders.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8} className="h-32 text-center text-brand-muted text-sm">
+              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
                 No orders match your filter criteria.
               </TableCell>
             </TableRow>
@@ -69,37 +69,37 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
               <TableRow
                 key={order.id}
                 onClick={() => openOrderDetail(order.id)}
-                className="cursor-pointer hover:bg-brand-bg transition-colors"
+                className="cursor-pointer hover:bg-slate-50/60 transition-colors"
               >
-                <TableCell className="font-bold text-brand-navy">
+                <TableCell className="font-bold text-[#16A34A]">
                   {order.orderNumber}
-                  <span className="block text-[11px] font-normal text-brand-muted flex items-center gap-1 mt-0.5">
+                  <span className="text-[11px] font-normal text-slate-400 flex items-center gap-1 mt-0.5">
                     <Clock className="w-3 h-3" />
                     {timeAgo(order.createdAt)}
                   </span>
                 </TableCell>
 
                 <TableCell>
-                  <p className="font-semibold text-brand-navy text-xs sm:text-sm">
+                  <p className="font-semibold text-slate-900 text-xs sm:text-sm">
                     {order.customerName}
                   </p>
-                  <p className="text-xs text-brand-muted">{order.customerPhone}</p>
+                  <p className="text-xs text-slate-400">{order.customerPhone}</p>
                 </TableCell>
 
-                <TableCell className="text-xs font-medium text-brand-slate">
+                <TableCell className="text-xs font-medium text-slate-700">
                   {order.area}
                 </TableCell>
 
-                <TableCell className="max-w-xs truncate text-xs text-brand-muted">
+                <TableCell className="max-w-xs truncate text-xs text-slate-500">
                   {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
                 </TableCell>
 
-                <TableCell className="font-bold text-sm text-brand-navy">
+                <TableCell className="font-bold text-sm text-slate-900">
                   {formatPKR(order.total)}
                 </TableCell>
 
                 <TableCell>
-                  <span className="text-xs uppercase font-medium text-brand-muted block">
+                  <span className="text-xs uppercase font-medium text-slate-500 block">
                     {order.paymentMethod?.replace('_', ' ')}
                   </span>
                   <div className="flex items-center gap-1 mt-0.5">
@@ -122,7 +122,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
                       e.stopPropagation();
                       openOrderDetail(order.id);
                     }}
-                    className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                     title="View Details"
                   >
                     <Eye className="w-4 h-4" />

@@ -78,23 +78,23 @@ export function OrderDetailDrawer() {
       <Sheet open={orderDetailOpen} onOpenChange={(open) => !open && closeOrderDetail()}>
         <SheetContent side="right" className="overflow-y-auto w-full sm:max-w-lg p-0">
           {/* Drawer Header */}
-          <div className="p-6 border-b border-brand-border bg-brand-bg/40">
+          <div className="p-6 border-b border-slate-100 bg-slate-50/50">
             <div className="flex items-center justify-between pr-6 mb-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xl font-bold text-brand-navy">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xl font-bold text-slate-900">
                   {order.orderNumber}
                 </span>
                 <StatusBadge status={order.status} />
               </div>
             </div>
-            <div className="flex items-center gap-3 text-xs text-brand-muted">
+            <div className="flex items-center gap-3 text-xs text-slate-500">
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
                 {timeAgo(order.createdAt)}
               </span>
               <span>•</span>
-              <span className="text-status-success-text font-semibold flex items-center gap-1">
-                <MessageSquare className="w-3 h-3" />
+              <span className="text-[#16A34A] font-semibold flex items-center gap-1">
+                <MessageSquare className="w-3.5 h-3.5" />
                 WhatsApp Channel
               </span>
             </div>
@@ -102,13 +102,13 @@ export function OrderDetailDrawer() {
 
           <div className="p-6 space-y-6">
             {/* Customer Info Card */}
-            <div className="p-4 rounded-xl border border-brand-border bg-white space-y-3">
+            <div className="p-5 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3.5">
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="font-semibold text-sm text-brand-navy">
+                  <h4 className="font-bold text-sm text-slate-900">
                     {order.customerName}
                   </h4>
-                  <p className="text-xs text-brand-muted mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     {order.customerPhone}
                   </p>
                 </div>
@@ -117,38 +117,38 @@ export function OrderDetailDrawer() {
                     closeOrderDetail();
                     navigate(`/inbox?customer=${order.customerId}&phone=${order.customerPhone}`);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-status-success-bg text-status-success-text text-xs font-semibold hover:bg-status-success/20 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-xs font-semibold hover:bg-emerald-100 transition-colors"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   WhatsApp
                 </button>
               </div>
 
-              <div className="flex items-start gap-2 pt-2 border-t border-brand-border/60 text-xs text-brand-slate">
-                <MapPin className="w-4 h-4 text-brand-muted shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
+                <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-semibold text-brand-navy block mb-0.5">
+                  <span className="font-semibold text-slate-900 block mb-0.5">
                     Delivery Area: {order.area}
                   </span>
-                  <span className="text-brand-muted leading-relaxed">
+                  <span className="text-slate-500 leading-relaxed">
                     {order.deliveryAddress}
                   </span>
                 </div>
               </div>
 
               {order.notes && (
-                <div className="p-2.5 rounded-lg bg-status-warning-bg/40 border border-status-warning/20 text-xs text-status-warning-text flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-xs text-amber-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                   <span><strong>Special Note:</strong> {order.notes}</span>
                 </div>
               )}
             </div>
 
             {/* Payment & Verification Section */}
-            <div className="p-4 rounded-xl border border-brand-border bg-white space-y-3">
+            <div className="p-5 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3.5">
               <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-brand-muted flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5" />
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
                   Payment Details
                 </h4>
                 <StatusBadge status={order.paymentStatus} />
@@ -156,21 +156,21 @@ export function OrderDetailDrawer() {
 
               <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                 <div>
-                  <span className="text-brand-muted block text-[11px]">Payment Method</span>
-                  <span className="font-semibold uppercase tracking-wider text-brand-navy">
+                  <span className="text-slate-400 block text-[11px]">Payment Method</span>
+                  <span className="font-semibold uppercase tracking-wider text-slate-900">
                     {order.paymentMethod?.replace('_', ' ')}
                   </span>
                 </div>
                 <div>
-                  <span className="text-brand-muted block text-[11px]">Receipt Attached</span>
-                  <span className="font-semibold text-brand-navy">
+                  <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
+                  <span className="font-semibold text-slate-900">
                     {hasReceipt ? 'Yes (Available)' : 'No Receipt'}
                   </span>
                 </div>
               </div>
 
               {order.paymentRejectionReason && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
                   <div className="flex items-center gap-1.5 font-bold mb-0.5 text-rose-900">
                     <XCircle className="w-3.5 h-3.5 text-rose-600" />
                     Payment Rejection Reason
@@ -181,14 +181,14 @@ export function OrderDetailDrawer() {
 
               {/* Receipt Preview Thumbnail */}
               {hasReceipt && order.paymentReceiptPath && (
-                <div className="pt-2 border-t border-brand-border/60">
-                  <span className="text-xs font-semibold text-brand-navy block mb-2">
+                <div className="pt-3 border-t border-slate-100">
+                  <span className="text-xs font-semibold text-slate-900 block mb-2">
                     Payment Receipt Proof
                   </span>
                   <div className="flex items-center gap-3">
                     <div
                       onClick={() => setLightboxOpen(true)}
-                      className="relative group cursor-pointer w-20 h-20 rounded-lg border border-brand-border overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 hover:border-brand-primary transition-all shadow-subtle"
+                      className="relative group cursor-pointer w-20 h-20 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 hover:border-[#16A34A] transition-all shadow-xs"
                       title="Click to enlarge"
                     >
                       <img
@@ -199,21 +199,21 @@ export function OrderDetailDrawer() {
                           (e.target as HTMLElement).style.display = 'none';
                         }}
                       />
-                      <div className="absolute inset-0 bg-brand-navy/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                      <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
                         <Eye className="w-4 h-4" />
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
-                      <p className="text-xs font-medium text-brand-slate flex items-center gap-1">
-                        <ImageIcon className="w-3.5 h-3.5 text-brand-muted" />
+                      <p className="text-xs font-medium text-slate-600 flex items-center gap-1">
+                        <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
                         Uploaded Receipt Image
                       </p>
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="h-7 text-xs px-2.5"
+                        className="h-8 text-xs px-3 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
                         onClick={() => setLightboxOpen(true)}
                       >
                         <Eye className="w-3.5 h-3.5 mr-1" />
@@ -226,9 +226,9 @@ export function OrderDetailDrawer() {
 
               {/* Informational Banner for Awaiting Receipt */}
               {order.paymentStatus === 'awaiting_receipt' && (
-                <div className="pt-2 border-t border-brand-border/60">
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <div className="pt-3 border-t border-slate-100">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span>Waiting for customer payment receipt.</span>
                   </div>
                 </div>
@@ -236,28 +236,28 @@ export function OrderDetailDrawer() {
 
               {/* Operator Verification Actions - Only for verification_pending */}
               {order.paymentStatus === 'verification_pending' && (
-                <div className="pt-3 border-t border-brand-border/60 flex items-center gap-2">
+                <div className="pt-3.5 border-t border-slate-100 flex items-center gap-2.5">
                   <Button
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 text-xs shadow-sm"
+                    className="flex-1 bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 text-xs rounded-xl shadow-xs"
                     disabled={isVerifyingPayment || isRejectingPayment}
                     onClick={async () => {
                       await verifyPaymentAsync(order.id);
                     }}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+                    <ShieldCheck className="w-4 h-4 mr-1.5" />
                     {isVerifyingPayment ? 'Verifying...' : 'Verify Payment'}
                   </Button>
 
                   <Button
                     variant="outline"
-                    className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-9 text-xs font-semibold"
+                    className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-10 text-xs font-semibold rounded-xl"
                     disabled={isVerifyingPayment || isRejectingPayment}
                     onClick={() => {
                       setRejectReason('');
                       setRejectModalOpen(true);
                     }}
                   >
-                    <XCircle className="w-3.5 h-3.5 mr-1.5" />
+                    <XCircle className="w-4 h-4 mr-1.5" />
                     Reject Payment
                   </Button>
                 </div>
@@ -266,33 +266,33 @@ export function OrderDetailDrawer() {
 
             {/* Items Breakdown */}
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-brand-muted mb-3">
+              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5">
                 Order Items ({order.items.reduce((sum, i) => sum + i.quantity, 0)})
               </h4>
-              <div className="border border-brand-border rounded-xl divide-y divide-brand-border/80 bg-white overflow-hidden">
+              <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
                 {order.items.map((item) => (
-                  <div key={item.id} className="p-3.5 flex items-start justify-between gap-3 text-sm">
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-6 h-6 rounded-md bg-brand-bg border border-brand-border flex items-center justify-center font-bold text-xs text-brand-navy shrink-0">
+                  <div key={item.id} className="p-4 flex items-start justify-between gap-3 text-sm">
+                    <div className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center font-bold text-xs text-slate-900 shrink-0">
                         {item.quantity}×
                       </span>
                       <div>
-                        <p className="font-medium text-brand-navy leading-tight">
+                        <p className="font-semibold text-slate-900 leading-tight">
                           {item.name}
                         </p>
                         {item.variant && (
-                          <p className="text-xs text-brand-muted mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             Variant: {item.variant}
                           </p>
                         )}
                         {item.addOns && item.addOns.length > 0 && (
-                          <p className="text-xs text-brand-muted mt-0.5">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             Add-ons: {item.addOns.map((a) => a.name).join(', ')}
                           </p>
                         )}
                       </div>
                     </div>
-                    <span className="font-semibold text-brand-navy shrink-0">
+                    <span className="font-semibold text-slate-900 shrink-0">
                       {formatPKR(item.price * item.quantity)}
                     </span>
                   </div>
@@ -301,33 +301,33 @@ export function OrderDetailDrawer() {
             </div>
 
             {/* Financial Totals */}
-            <div className="p-4 rounded-xl border border-brand-border bg-white space-y-2 text-xs">
-              <div className="flex items-center justify-between text-brand-muted">
+            <div className="p-5 rounded-2xl border border-slate-200/80 bg-white space-y-2.5 text-xs shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+              <div className="flex items-center justify-between text-slate-500">
                 <span>Subtotal</span>
-                <span className="font-medium text-brand-navy">{formatPKR(order.subtotal)}</span>
+                <span className="font-medium text-slate-900">{formatPKR(order.subtotal)}</span>
               </div>
-              <div className="flex items-center justify-between text-brand-muted">
+              <div className="flex items-center justify-between text-slate-500">
                 <span>Delivery Fee ({order.area})</span>
-                <span className="font-medium text-brand-navy">{formatPKR(order.deliveryFee)}</span>
+                <span className="font-medium text-slate-900">{formatPKR(order.deliveryFee)}</span>
               </div>
               {order.discount > 0 && (
-                <div className="flex items-center justify-between text-status-success-text">
+                <div className="flex items-center justify-between text-[#16A34A]">
                   <span>Discount / Promo</span>
                   <span className="font-semibold">-{formatPKR(order.discount)}</span>
                 </div>
               )}
-              <div className="pt-2 border-t border-brand-border flex items-center justify-between text-sm font-bold text-brand-navy">
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-sm font-bold text-slate-900">
                 <span>Grand Total</span>
-                <span className="text-base text-brand-primary">{formatPKR(order.total)}</span>
+                <span className="text-base text-[#16A34A]">{formatPKR(order.total)}</span>
               </div>
             </div>
           </div>
 
           {/* Drawer Action Footer */}
-          <div className="p-4 border-t border-brand-border bg-white sticky bottom-0 flex items-center gap-2.5">
+          <div className="p-4 border-t border-slate-100 bg-white sticky bottom-0 flex items-center gap-2.5">
             {nextAction && (
               <Button
-                className="flex-1 font-bold h-11"
+                className="flex-1 font-semibold h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs"
                 onClick={() => {
                   updateStatus({ id: order.id, status: nextAction.next });
                   closeOrderDetail();
@@ -341,7 +341,7 @@ export function OrderDetailDrawer() {
             {order.status !== 'cancelled' && order.status !== 'completed' && (
               <Button
                 variant="outline"
-                className="text-status-danger border-status-danger/30 hover:bg-status-danger-bg hover:text-status-danger h-11"
+                className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-11 rounded-xl font-semibold"
                 onClick={() => {
                   updateStatus({ id: order.id, status: 'cancelled' });
                   closeOrderDetail();
@@ -357,18 +357,18 @@ export function OrderDetailDrawer() {
 
       {/* Lightbox Dialog for Receipt */}
       <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
-        <DialogContent className="max-w-2xl p-4 overflow-hidden">
+        <DialogContent className="max-w-2xl p-4 overflow-hidden rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base flex items-center justify-between pr-6">
+            <DialogTitle className="text-base flex items-center justify-between pr-6 font-bold text-slate-900">
               <span>Payment Receipt Proof — {order.orderNumber}</span>
             </DialogTitle>
           </DialogHeader>
-          <div className="mt-2 max-h-[75vh] overflow-auto flex items-center justify-center bg-slate-900/5 rounded-xl border border-brand-border p-2">
+          <div className="mt-2 max-h-[75vh] overflow-auto flex items-center justify-center bg-slate-50 rounded-xl border border-slate-200/80 p-2">
             {hasReceipt && order.paymentReceiptPath && (
               <img
                 src={getReceiptUrl(order.paymentReceiptPath)}
                 alt="Payment Receipt"
-                className="max-h-[70vh] w-auto object-contain rounded-lg shadow-subtle"
+                className="max-h-[70vh] w-auto object-contain rounded-lg shadow-xs"
               />
             )}
           </div>
@@ -377,16 +377,16 @@ export function OrderDetailDrawer() {
 
       {/* Rejection Reason Modal */}
       <Dialog open={rejectModalOpen} onOpenChange={setRejectModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base">Reject Payment</DialogTitle>
-            <DialogDescription className="text-xs">
+            <DialogTitle className="text-base font-bold text-slate-900">Reject Payment</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">
               Provide a reason for rejecting payment for order {order.orderNumber}.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-2 my-2">
-            <label className="text-xs font-semibold text-brand-navy block">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
               Rejection Reason <span className="text-rose-500">*</span>
             </label>
             <textarea
@@ -394,16 +394,17 @@ export function OrderDetailDrawer() {
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="e.g. Transaction ID not found in bank statement, blurry receipt image, or invalid amount."
               rows={3}
-              className="w-full text-xs p-3 rounded-lg border border-brand-border focus:border-brand-primary focus:ring-1 focus:ring-brand-primary focus:outline-none resize-none"
+              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none resize-none"
             />
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-slate-100">
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={() => setRejectModalOpen(false)}
               disabled={isRejectingPayment}
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
             >
               Cancel
             </Button>
@@ -416,6 +417,7 @@ export function OrderDetailDrawer() {
                 await rejectPaymentAsync({ id: order.id, reason: rejectReason.trim() });
                 setRejectModalOpen(false);
               }}
+              className="rounded-xl font-semibold h-10 px-4 text-xs"
             >
               {isRejectingPayment ? 'Rejecting...' : 'Confirm Rejection'}
             </Button>
@@ -425,4 +427,3 @@ export function OrderDetailDrawer() {
     </>
   );
 }
-

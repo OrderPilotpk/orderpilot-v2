@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { useMenuFlyers } from '../../hooks/useMenuFlyers';
 import { Button } from '../../components/ui/button';
-import { Trash2, AlertCircle, ExternalLink, Loader2, X } from 'lucide-react';
+import { Trash2, AlertCircle, ExternalLink, Loader2, X, FileText } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2 MB
@@ -20,15 +20,15 @@ function getExtensionBadgeStyle(ext: string): { label: string; className: string
   const cleanExt = (ext || '').toLowerCase().replace('.', '');
   switch (cleanExt) {
     case 'pdf':
-      return { label: 'PDF', className: 'bg-red-100 text-red-600 border border-red-200 font-bold' };
+      return { label: 'PDF', className: 'bg-rose-50 text-rose-700 border border-rose-200/80 font-bold' };
     case 'png':
-      return { label: 'PNG', className: 'bg-indigo-100 text-indigo-600 border border-indigo-200 font-bold' };
+      return { label: 'PNG', className: 'bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-bold' };
     case 'webp':
-      return { label: 'WEBP', className: 'bg-emerald-100 text-emerald-600 border border-emerald-200 font-bold' };
+      return { label: 'WEBP', className: 'bg-emerald-50 text-[#16A34A] border border-emerald-200/80 font-bold' };
     case 'jpg':
     case 'jpeg':
     default:
-      return { label: 'JPG', className: 'bg-sky-100 text-sky-600 border border-sky-200 font-bold' };
+      return { label: 'JPG', className: 'bg-sky-50 text-sky-700 border border-sky-200/80 font-bold' };
   }
 }
 
@@ -156,14 +156,15 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
   };
 
   return (
-    <div className="border border-brand-border rounded-2xl bg-white p-5 shadow-subtle space-y-4 animate-in fade-in slide-in-from-top-2 duration-200">
+    <div className="border border-slate-200/80 rounded-2xl bg-white p-6 sm:p-7 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-5 animate-in fade-in slide-in-from-top-2 duration-200">
       {/* Top Header Row */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
-          <h3 className="text-base sm:text-lg font-bold text-brand-navy tracking-tight">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
+            <FileText className="w-5 h-5 text-[#16A34A]" />
             WhatsApp AI Knowledge Base & Documents
           </h3>
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-bg text-brand-muted border border-brand-border">
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
             {flyers.length} / {MAX_FILES} Files
           </span>
         </div>
@@ -172,7 +173,7 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-brand-muted hover:text-brand-navy hover:bg-brand-bg border border-transparent hover:border-brand-border transition-colors"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
             title="Close Flyer Section"
           >
             <X className="w-5 h-5" />
@@ -182,14 +183,14 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
 
       {/* Warning/Error Banner */}
       {errorMessage && (
-        <div className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs animate-in fade-in duration-200">
-          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+        <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs animate-in fade-in duration-200">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           <div className="flex-1">
             <span className="font-semibold block">{errorMessage}</span>
           </div>
           <button
             onClick={() => setErrorMessage(null)}
-            className="text-red-400 hover:text-red-600 text-xs font-bold"
+            className="text-rose-400 hover:text-rose-600 text-xs font-bold"
           >
             ×
           </button>
@@ -202,10 +203,10 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition-all duration-200 bg-slate-50/40',
+          'border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition-all duration-200 bg-slate-50/50',
           isDragging
-            ? 'border-brand-primary bg-brand-primary/5 ring-4 ring-brand-primary/10'
-            : 'border-slate-200 hover:border-brand-primary/50'
+            ? 'border-[#16A34A] bg-emerald-50/30 ring-4 ring-[#16A34A]/10'
+            : 'border-slate-200 hover:border-[#16A34A]/50'
         )}
       >
         <input
@@ -218,17 +219,17 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
         />
 
         <div className="flex flex-col items-center justify-center space-y-2">
-          <p className="text-sm sm:text-base font-semibold text-brand-navy">
+          <p className="text-sm sm:text-base font-bold text-slate-900">
             Drop files to upload
           </p>
-          <span className="text-xs text-brand-muted">or</span>
+          <span className="text-xs text-slate-400">or</span>
 
           <Button
             type="button"
             variant="outline"
             disabled={isUploadingBatch || flyers.length >= MAX_FILES}
             onClick={() => fileInputRef.current?.click()}
-            className="mt-1 border-brand-primary text-brand-primary hover:bg-brand-primary/10 font-bold px-6 text-xs h-9 rounded-xl gap-2"
+            className="mt-1 border-[#16A34A] text-[#16A34A] hover:bg-emerald-50 font-semibold px-6 text-xs h-10 rounded-xl gap-2"
           >
             {isUploadingBatch ? (
               <>
@@ -240,24 +241,24 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
             )}
           </Button>
 
-          <p className="text-[11px] sm:text-xs text-brand-muted pt-2">
-            Supported formats: <span className="font-medium text-brand-slate">PDF, PNG, JPG, WEBP</span> • Max {MAX_FILES} files • Up to 2 MB each
+          <p className="text-xs text-slate-400 pt-2">
+            Supported formats: <span className="font-medium text-slate-700">PDF, PNG, JPG, WEBP</span> • Max {MAX_FILES} files • Up to 2 MB each
           </p>
         </div>
       </div>
 
       {/* Attached Documents Section */}
       <div className="pt-1">
-        <h4 className="text-xs font-bold text-brand-slate tracking-wide mb-3">
+        <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3">
           Attached Documents for WhatsApp AI Parser:
         </h4>
 
         {flyers.length === 0 ? (
-          <div className="p-4 rounded-xl bg-brand-bg/50 border border-brand-border text-center text-xs text-brand-muted">
+          <div className="p-6 rounded-2xl bg-slate-50/60 border border-slate-200/80 text-center text-xs text-slate-400">
             No menu flyers or documents attached yet. Click "Select Files" above to upload images or PDFs (multi-select supported).
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
             {flyers.map((flyer) => {
               const badge = getExtensionBadgeStyle(flyer.extension);
               const isDeletingThis = deletingId === flyer.id;
@@ -265,13 +266,13 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
               return (
                 <div
                   key={flyer.id}
-                  className="flex items-center justify-between p-3 rounded-xl bg-slate-50/80 border border-brand-border hover:border-slate-300 hover:bg-white transition-all shadow-xs"
+                  className="flex items-center justify-between p-3.5 rounded-2xl bg-white border border-slate-200/80 hover:border-slate-300 transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
                 >
                   <div className="flex items-center gap-3 min-w-0 pr-2">
                     {/* Badge */}
                     <div
                       className={cn(
-                        'w-10 h-10 rounded-lg flex items-center justify-center text-[11px] shrink-0',
+                        'w-10 h-10 rounded-xl flex items-center justify-center text-[11px] shrink-0',
                         badge.className
                       )}
                     >
@@ -281,12 +282,12 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
                     {/* Name & Size */}
                     <div className="min-w-0">
                       <p
-                        className="text-xs font-bold text-brand-navy truncate max-w-[160px] sm:max-w-[140px]"
+                        className="text-xs font-bold text-slate-900 truncate max-w-[160px] sm:max-w-[140px]"
                         title={flyer.originalName}
                       >
                         {flyer.originalName}
                       </p>
-                      <p className="text-[11px] text-brand-muted mt-0.5">
+                      <p className="text-[11px] text-slate-400 mt-0.5">
                         {formatFileSize(flyer.fileSize)}
                       </p>
                     </div>
@@ -299,7 +300,7 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
                         href={flyer.fileUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="p-1.5 text-brand-muted hover:text-brand-navy hover:bg-brand-bg rounded-lg transition-colors"
+                        className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
                         title="View Document"
                       >
                         <ExternalLink className="w-4 h-4" />
@@ -310,11 +311,11 @@ export function MenuFlyerUploader({ onClose }: MenuFlyerUploaderProps) {
                       type="button"
                       disabled={isDeletingThis}
                       onClick={() => handleDelete(flyer.id)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors disabled:opacity-50"
                       title="Delete Document"
                     >
                       {isDeletingThis ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                        <Loader2 className="w-4 h-4 animate-spin text-rose-500" />
                       ) : (
                         <Trash2 className="w-4 h-4" />
                       )}

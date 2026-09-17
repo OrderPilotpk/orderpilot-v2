@@ -148,14 +148,14 @@ export function ManageDealGroupsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-2xl space-y-5">
-        <DialogHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+      <DialogContent className="max-w-2xl bg-white border border-slate-200/80 p-6 sm:p-7 rounded-2xl shadow-2xl space-y-5">
+        <DialogHeader className="flex flex-row items-center justify-between pb-3.5 border-b border-slate-100">
           <div>
-            <DialogTitle className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <FolderEdit className="w-5 h-5 text-amber-500" />
+            <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <FolderEdit className="w-5 h-5 text-[#16A34A]" />
               Manage Deal Groups & Categories
             </DialogTitle>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 mt-1">
               Edit, rename, or remove deal group categories used across your restaurant combo offers.
             </p>
           </div>
@@ -163,52 +163,52 @@ export function ManageDealGroupsModal({
 
         {/* Status Toast */}
         {toast && (
-          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs font-semibold text-emerald-600 flex items-center justify-between animate-in fade-in">
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs font-semibold text-[#16A34A] flex items-center justify-between animate-in fade-in">
             <span>{toast}</span>
-            <X className="w-3.5 h-3.5 cursor-pointer" onClick={() => setToast(null)} />
+            <X className="w-4 h-4 cursor-pointer" onClick={() => setToast(null)} />
           </div>
         )}
 
         {/* Error Alert */}
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs font-semibold text-rose-600 flex items-center gap-2">
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {/* Quick Add Group Form */}
-        <form onSubmit={handleCreateGroup} className="flex items-center gap-2">
+        <form onSubmit={handleCreateGroup} className="flex items-center gap-2.5">
           <Input
             type="text"
             placeholder="Add new group name (e.g. Midnight Deals, Mega Saver)..."
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
-            className="flex-1 text-xs"
+            className="flex-1 text-xs h-11 px-3.5 rounded-xl border-slate-200"
           />
-          <Button type="submit" size="sm" className="bg-amber-500 hover:bg-amber-600 text-white font-medium text-xs gap-1 shrink-0">
-            <Plus className="w-3.5 h-3.5" /> Add Group
+          <Button type="submit" size="sm" className="bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold text-xs gap-1.5 shrink-0 rounded-xl h-11 px-4 shadow-xs">
+            <Plus className="w-4 h-4" /> Add Group
           </Button>
         </form>
 
         {/* Search Bar */}
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
           <Input
             type="text"
             placeholder="Search deal groups..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 text-xs"
+            className="pl-9 text-xs h-10 rounded-xl border-slate-200"
           />
         </div>
 
         {/* Groups List */}
-        <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+        <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
           {filteredGroups.length === 0 ? (
-            <div className="text-center py-8 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-              <Tag className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-              <p className="text-xs text-slate-500">No deal groups found.</p>
+            <div className="text-center py-10 border border-dashed border-slate-200 rounded-2xl">
+              <Tag className="w-8 h-8 text-slate-300 mx-auto mb-1.5" />
+              <p className="text-xs text-slate-400">No deal groups found.</p>
             </div>
           ) : (
             filteredGroups.map((group) => {
@@ -218,7 +218,7 @@ export function ManageDealGroupsModal({
               return (
                 <div
                   key={group}
-                  className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  className="flex items-center justify-between p-4 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-slate-50 transition-colors shadow-[0_1px_3px_rgba(0,0,0,0.02)]"
                 >
                   {isEditingThis ? (
                     <div className="flex items-center gap-2 flex-1 mr-2">
@@ -226,14 +226,14 @@ export function ManageDealGroupsModal({
                         type="text"
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
-                        className="text-xs h-8"
+                        className="text-xs h-9 rounded-xl border-slate-200"
                         autoFocus
                       />
                       <Button
                         size="sm"
                         onClick={() => handleSaveRename(group)}
                         disabled={isSubmitting}
-                        className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        className="h-9 px-3 bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl"
                       >
                         {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       </Button>
@@ -241,16 +241,16 @@ export function ManageDealGroupsModal({
                         size="sm"
                         variant="ghost"
                         onClick={() => setEditingGroup(null)}
-                        className="h-8 px-2 text-xs text-slate-500"
+                        className="h-9 px-2.5 text-xs text-slate-500 rounded-xl"
                       >
                         <X className="w-3.5 h-3.5" />
                       </Button>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2.5">
-                      <Tag className="w-4 h-4 text-amber-500" />
+                    <div className="flex items-center gap-3">
+                      <Tag className="w-4 h-4 text-[#16A34A]" />
                       <div>
-                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">{group}</span>
+                        <span className="text-sm font-bold text-slate-900">{group}</span>
                         <span className="ml-2 text-xs text-slate-400 font-mono">({dealCount} deals)</span>
                       </div>
                     </div>
@@ -262,7 +262,7 @@ export function ManageDealGroupsModal({
                         variant="ghost"
                         size="sm"
                         onClick={() => handleStartEdit(group)}
-                        className="h-8 w-8 p-0 text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+                        className="h-8 w-8 p-0 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
                         title="Rename Group"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -271,7 +271,7 @@ export function ManageDealGroupsModal({
                         variant="ghost"
                         size="sm"
                         onClick={() => handleDeleteGroupClick(group)}
-                        className="h-8 w-8 p-0 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"
+                        className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                         title="Delete Group"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

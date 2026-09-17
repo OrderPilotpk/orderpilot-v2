@@ -44,14 +44,14 @@ export function CustomersPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Customers Directory
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary-hover">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
               {customers.length} Profiles Saved
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Automated customer records captured from incoming WhatsApp conversations and {config.terminology.operationsLabel.toLowerCase()}.
           </p>
         </div>
@@ -59,16 +59,16 @@ export function CustomersPage() {
 
       {/* Filter Ribbon & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {(['all', 'vip', 'frequent'] as const).map((tag) => (
             <button
               key={tag}
               onClick={() => setFilterTag(tag)}
               className={cn(
-                'px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider transition-colors border',
+                'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all border whitespace-nowrap',
                 filterTag === tag
-                  ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                  : 'bg-white text-brand-muted border-brand-border hover:bg-brand-bg'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               )}
             >
               {tag === 'all' && 'All Customers'}
@@ -78,7 +78,7 @@ export function CustomersPage() {
           ))}
         </div>
 
-        <div className="w-full sm:w-72">
+        <div className="w-full sm:w-72 shrink-0">
           <SearchInput
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -88,7 +88,7 @@ export function CustomersPage() {
       </div>
 
       {/* Customers Table */}
-      <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -104,7 +104,7 @@ export function CustomersPage() {
           <TableBody>
             {filteredCustomers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-brand-muted text-sm">
+                <TableCell colSpan={7} className="h-32 text-center text-slate-400 text-sm">
                   No customers match your search criteria.
                 </TableCell>
               </TableRow>
@@ -113,11 +113,11 @@ export function CustomersPage() {
                 <TableRow
                   key={cust.id}
                   onClick={() => openCustomerDetail(cust.id)}
-                  className="cursor-pointer hover:bg-brand-bg/50 transition-colors"
+                  className="cursor-pointer hover:bg-slate-50/60 transition-colors"
                 >
                   <TableCell>
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-brand-navy flex items-center justify-center text-white font-bold text-xs">
+                      <div className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-white font-bold text-xs">
                         {cust.name
                           .split(' ')
                           .map((n) => n[0])
@@ -125,7 +125,7 @@ export function CustomersPage() {
                       </div>
                       <div>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-brand-navy text-sm">
+                          <span className="font-semibold text-slate-900 text-sm">
                             {cust.name}
                           </span>
                           {cust.isVip && (
@@ -133,7 +133,7 @@ export function CustomersPage() {
                           )}
                         </div>
                         {cust.tags.length > 0 && (
-                          <span className="text-[10px] text-brand-muted">
+                          <span className="text-[10px] text-slate-400">
                             {cust.tags[0]}
                           </span>
                         )}
@@ -141,23 +141,23 @@ export function CustomersPage() {
                     </div>
                   </TableCell>
 
-                  <TableCell className="font-mono text-xs text-brand-slate">
+                  <TableCell className="font-mono text-xs text-slate-700">
                     {cust.phone}
                   </TableCell>
 
-                  <TableCell className="text-xs text-brand-slate">
+                  <TableCell className="text-xs text-slate-700">
                     {cust.area}
                   </TableCell>
 
-                  <TableCell className="font-bold text-xs text-brand-navy">
+                  <TableCell className="font-bold text-xs text-slate-900">
                     {cust.totalOrders} {config.terminology.operationsLabel}
                   </TableCell>
 
-                  <TableCell className="font-bold text-xs text-brand-primary">
+                  <TableCell className="font-bold text-xs text-[#16A34A]">
                     {formatPKR(cust.totalSpent)}
                   </TableCell>
 
-                  <TableCell className="text-xs text-brand-muted">
+                  <TableCell className="text-xs text-slate-400">
                     {cust.lastOrderDate}
                   </TableCell>
 
@@ -168,7 +168,7 @@ export function CustomersPage() {
                           e.stopPropagation();
                           navigate(`/inbox?customer=${cust.id}`);
                         }}
-                        className="p-1.5 rounded-lg text-brand-muted hover:text-status-success hover:bg-brand-bg transition-colors"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#16A34A] hover:bg-slate-100 transition-colors"
                         title="Open Chat in System Inbox"
                       >
                         <MessageSquare className="w-4 h-4" />
@@ -178,7 +178,7 @@ export function CustomersPage() {
                           e.stopPropagation();
                           openCustomerDetail(cust.id);
                         }}
-                        className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                         title="View Profile Drawer"
                       >
                         <Eye className="w-4 h-4" />

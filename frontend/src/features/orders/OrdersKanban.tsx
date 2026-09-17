@@ -16,7 +16,7 @@ import { useOrders } from '../../hooks/useOrders';
 import { useUIStore } from '../../store/ui.store';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { formatPKR, timeAgo } from '../../lib/utils';
-import { Clock, MapPin, MessageSquare, Image, ChevronDown, ChevronUp } from 'lucide-react';
+import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 
@@ -28,8 +28,9 @@ export interface ColumnConfig {
   dotColor: string;
   badgeBg: string;
   badgeText: string;
-  laneBg: string;
-  laneBorder: string;
+  badgeBorder: string;
+  laneBg?: string;
+  laneBorder?: string;
   isPaymentVerification?: boolean;
   isAwaitingReceipt?: boolean;
   isSpecialPaymentLane?: boolean;
@@ -42,10 +43,11 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     shortTitle: 'Awaiting',
     description: 'Waiting for customer payment proof',
     dotColor: 'bg-sky-500',
-    badgeBg: 'bg-sky-100',
-    badgeText: 'text-sky-800',
-    laneBg: 'bg-sky-50/20',
-    laneBorder: 'border-sky-200/80',
+    badgeBg: 'bg-sky-50',
+    badgeText: 'text-sky-700',
+    badgeBorder: 'border-sky-200/70',
+    laneBg: 'bg-sky-50/25',
+    laneBorder: 'border-sky-200/70',
     isAwaitingReceipt: true,
     isSpecialPaymentLane: true,
   },
@@ -55,10 +57,11 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     shortTitle: 'Verification',
     description: 'Receipt ready for review',
     dotColor: 'bg-amber-500',
-    badgeBg: 'bg-amber-100',
-    badgeText: 'text-amber-800',
-    laneBg: 'bg-amber-50/20',
-    laneBorder: 'border-amber-200/80',
+    badgeBg: 'bg-amber-50',
+    badgeText: 'text-amber-700',
+    badgeBorder: 'border-amber-200/70',
+    laneBg: 'bg-amber-50/25',
+    laneBorder: 'border-amber-200/70',
     isPaymentVerification: true,
     isSpecialPaymentLane: true,
   },
@@ -70,8 +73,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-indigo-500',
     badgeBg: 'bg-indigo-50',
     badgeText: 'text-indigo-700',
-    laneBg: 'bg-indigo-50/15',
-    laneBorder: 'border-indigo-100',
+    badgeBorder: 'border-indigo-200/70',
   },
   {
     id: 'confirmed',
@@ -81,8 +83,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-emerald-500',
     badgeBg: 'bg-emerald-50',
     badgeText: 'text-emerald-700',
-    laneBg: 'bg-emerald-50/15',
-    laneBorder: 'border-emerald-100',
+    badgeBorder: 'border-emerald-200/70',
   },
   {
     id: 'preparing',
@@ -92,8 +93,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-orange-500',
     badgeBg: 'bg-orange-50',
     badgeText: 'text-orange-700',
-    laneBg: 'bg-orange-50/15',
-    laneBorder: 'border-orange-100',
+    badgeBorder: 'border-orange-200/70',
   },
   {
     id: 'ready',
@@ -103,8 +103,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-blue-500',
     badgeBg: 'bg-blue-50',
     badgeText: 'text-blue-700',
-    laneBg: 'bg-blue-50/15',
-    laneBorder: 'border-blue-100',
+    badgeBorder: 'border-blue-200/70',
   },
   {
     id: 'completed',
@@ -114,8 +113,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-teal-500',
     badgeBg: 'bg-teal-50',
     badgeText: 'text-teal-700',
-    laneBg: 'bg-teal-50/15',
-    laneBorder: 'border-teal-100',
+    badgeBorder: 'border-teal-200/70',
   },
   {
     id: 'cancelled',
@@ -125,8 +123,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     dotColor: 'bg-rose-500',
     badgeBg: 'bg-rose-50',
     badgeText: 'text-rose-700',
-    laneBg: 'bg-rose-50/15',
-    laneBorder: 'border-rose-100',
+    badgeBorder: 'border-rose-200/70',
   },
 ];
 
@@ -240,12 +237,12 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
     >
-      {/* Desktop: Compact Horizontal Multi-Lane Operations Board (>= 768px) */}
+      {/* Desktop: Clean & Airy Horizontal Multi-Lane Operations Board (>= 768px) */}
       <div
         ref={boardRef}
-        className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-3 pt-1 overscroll-x-contain h-[calc(100vh-210px)] min-h-[580px]"
+        className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-230px)] min-h-[600px]"
       >
-        <div className="flex flex-nowrap gap-3.5 items-stretch min-w-max h-full pb-1">
+        <div className="flex flex-nowrap gap-4 sm:gap-4.5 items-stretch min-w-max h-full pb-1">
           {KANBAN_COLUMNS.map((column) => {
             const colOrders = getOrdersForColumn(column.id);
             const isExpanded = Boolean(expandedColumns[column.id]);
@@ -264,9 +261,9 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
       </div>
 
       {/* Mobile: Single Active Lane + Horizontal Pipeline Selector (< 768px) */}
-      <div className="block md:hidden space-y-3.5">
+      <div className="block md:hidden space-y-4">
         {/* Scrollable Pipeline Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none">
+        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
           {KANBAN_COLUMNS.map((col) => {
             const count = getOrdersForColumn(col.id).length;
             const isActive = selectedMobileColumn === col.id;
@@ -277,15 +274,15 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
                 className={cn(
                   'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border shrink-0',
                   isActive
-                    ? 'bg-brand-navy text-white border-brand-navy shadow-sm'
-                    : 'bg-white text-brand-slate border-brand-border hover:bg-brand-bg'
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50'
                 )}
               >
-                <span className={cn('w-1.5 h-1.5 rounded-full', col.dotColor)} />
+                <span className={cn('w-2 h-2 rounded-full', col.dotColor)} />
                 <span>{col.shortTitle}</span>
                 <span
                   className={cn(
-                    'px-1.5 py-0.2 rounded-full text-[10px] font-bold',
+                    'px-2 py-0.2 rounded-full text-[10px] font-bold',
                     isActive
                       ? 'bg-white/20 text-white'
                       : 'bg-slate-100 text-slate-700'
@@ -310,38 +307,40 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
           return (
             <div
               className={cn(
-                'rounded-xl border p-3.5 space-y-3',
+                'rounded-2xl border p-4 space-y-3.5',
                 activeCol.laneBg || 'bg-slate-50/70',
-                activeCol.laneBorder || 'border-brand-border'
+                activeCol.laneBorder || 'border-slate-200/80'
               )}
             >
-              <div className="flex items-center justify-between pb-2.5 border-b border-brand-border/60">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200/70">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className={cn('w-2 h-2 rounded-full', activeCol.dotColor)} />
-                    <h3 className="font-bold text-xs uppercase tracking-wider text-brand-navy">
+                    <span className={cn('w-2 h-2 rounded-full shrink-0', activeCol.dotColor)} />
+                    <h3 className="font-bold text-[11px] uppercase tracking-wider text-slate-700">
                       {activeCol.title}
                     </h3>
                   </div>
-                  <p className="text-[11px] text-brand-muted mt-0.5 pl-4">
+                  <p className="text-xs text-slate-400 mt-0.5 pl-3.5">
                     {activeCol.description}
                   </p>
                 </div>
                 <span
                   className={cn(
-                    'text-xs font-bold px-2 py-0.5 rounded-full shrink-0 ml-2',
+                    'text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ml-2 border shadow-2xs',
                     activeCol.badgeBg,
-                    activeCol.badgeText
+                    activeCol.badgeText,
+                    activeCol.badgeBorder
                   )}
                 >
                   {colOrders.length}
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {colOrders.length === 0 ? (
-                  <div className="h-28 flex items-center justify-center rounded-lg border border-dashed border-brand-border/80 text-brand-muted text-xs text-center p-4">
-                    No orders
+                  <div className="h-44 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200/90 bg-transparent text-slate-400 text-xs text-center p-4 gap-2 my-auto">
+                    <FileText className="w-6 h-6 text-slate-300 stroke-[1.5]" />
+                    <span className="font-medium text-slate-400">No orders</span>
                   </div>
                 ) : (
                   <>
@@ -362,19 +361,19 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
                           <button
                             type="button"
                             onClick={() => toggleColumnExpand(activeCol.id)}
-                            className="w-full py-2 px-3 rounded-lg border border-brand-border bg-white hover:bg-brand-bg text-brand-navy hover:text-brand-primary text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-subtle"
+                            className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-2xs"
                           >
                             <span>View {remainingCount} more</span>
-                            <ChevronDown className="w-3.5 h-3.5 text-brand-muted" />
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => toggleColumnExpand(activeCol.id)}
-                            className="w-full py-2 px-3 rounded-lg border border-brand-border bg-white hover:bg-brand-bg text-brand-muted hover:text-brand-navy text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-subtle"
+                            className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-2xs"
                           >
                             <span>Show less</span>
-                            <ChevronUp className="w-3.5 h-3.5 text-brand-muted" />
+                            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                           </button>
                         )}
                       </div>
@@ -410,7 +409,7 @@ function KanbanLane({
   isExpanded: boolean;
   onToggleExpand: () => void;
   onCardClick: (orderId: string) => void;
-}) {
+  }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const { setNodeRef, isOver } = useDroppable({
@@ -432,32 +431,33 @@ function KanbanLane({
     <div
       ref={setNodeRef}
       className={cn(
-        'w-[295px] min-w-[295px] shrink-0 flex flex-col rounded-xl border p-3 h-full overflow-hidden transition-colors',
+        'w-[290px] min-w-[290px] shrink-0 flex flex-col rounded-2xl border p-3.5 h-full overflow-hidden transition-colors',
         column.laneBg || 'bg-slate-50/70',
-        column.laneBorder || 'border-brand-border',
-        isOver && 'bg-brand-primary-light/30 border-brand-primary/40'
+        column.laneBorder || 'border-slate-200/80',
+        isOver && 'bg-emerald-50/30 border-[#16A34A]/50'
       )}
     >
       {/* Lane Header (Fixed at top of lane) */}
-      <div className="shrink-0 flex flex-col gap-1 pb-2.5 mb-2 border-b border-brand-border/60">
+      <div className="shrink-0 flex flex-col gap-0.5 pb-3 mb-3 border-b border-slate-200/70">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <span className={cn('w-2 h-2 rounded-full shrink-0', column.dotColor)} />
-            <span className="font-bold text-xs uppercase tracking-wider text-brand-navy truncate">
+            <span className="font-bold text-[11px] uppercase tracking-wider text-slate-700 truncate">
               {column.title}
             </span>
           </div>
           <span
             className={cn(
-              'text-xs font-bold px-2 py-0.5 rounded-full shrink-0 ml-1.5',
+              'text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ml-1.5 border shadow-2xs',
               column.badgeBg,
-              column.badgeText
+              column.badgeText,
+              column.badgeBorder
             )}
           >
             {orders.length}
           </span>
         </div>
-        <p className="text-[11px] text-brand-muted truncate pl-3.5">
+        <p className="text-xs text-slate-400 truncate pl-3.5">
           {column.description}
         </p>
       </div>
@@ -465,11 +465,12 @@ function KanbanLane({
       {/* Orders Body (Independently Vertically Scrollable per Lane) */}
       <div
         ref={scrollRef}
-        className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1 scrollbar-none"
+        className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1 scrollbar-none"
       >
         {orders.length === 0 ? (
-          <div className="h-28 flex items-center justify-center rounded-lg border border-dashed border-brand-border/80 text-brand-muted text-xs text-center p-4">
-            No orders
+          <div className="h-44 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200/90 bg-transparent text-slate-400 text-xs text-center p-4 gap-2 my-auto">
+            <FileText className="w-6 h-6 text-slate-300 stroke-[1.5]" />
+            <span className="font-medium text-slate-400">No orders</span>
           </div>
         ) : (
           <>
@@ -488,19 +489,19 @@ function KanbanLane({
                   <button
                     type="button"
                     onClick={onToggleExpand}
-                    className="w-full py-1.5 px-3 rounded-lg border border-brand-border/80 bg-white/90 hover:bg-brand-bg text-brand-navy hover:text-brand-primary text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-subtle hover:border-brand-primary/40"
+                    className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-2xs hover:border-slate-300"
                   >
                     <span>View {remainingCount} more</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-brand-muted" />
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={handleShowLess}
-                    className="w-full py-1.5 px-3 rounded-lg border border-brand-border/80 bg-white/90 hover:bg-brand-bg text-brand-muted hover:text-brand-navy text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-subtle hover:border-brand-border"
+                    className="w-full py-2 px-3 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-500 hover:text-slate-900 text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-2xs hover:border-slate-300"
                   >
                     <span>Show less</span>
-                    <ChevronUp className="w-3.5 h-3.5 text-brand-muted" />
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                   </button>
                 )}
               </div>
@@ -545,7 +546,7 @@ function SortableOrderCard({
       <div
         ref={setNodeRef}
         style={style}
-        className="h-28 rounded-xl border-2 border-dashed border-brand-primary/50 bg-brand-primary-light/20 opacity-60"
+        className="h-28 rounded-2xl border-2 border-dashed border-[#16A34A]/50 bg-emerald-50/20 opacity-60"
       />
     );
   }
@@ -567,6 +568,18 @@ function SortableOrderCard({
   );
 }
 
+function WhatsAppIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+    >
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.82 11.82 0 00-3.48-8.413z"/>
+    </svg>
+  );
+}
+
 function OrderCardContent({
   order,
   isOverlay = false,
@@ -575,68 +588,105 @@ function OrderCardContent({
   isOverlay?: boolean;
 }) {
   const hasReceipt = Boolean(order.paymentReceiptPath);
+  const paymentMethodDisplay = (order.paymentMethod || 'EASYPAISA')
+    .replace('_', ' ')
+    .toUpperCase();
+
+  const isAwaitingReceipt = order.paymentStatus === 'awaiting_receipt';
+  const isVerificationPending = order.paymentStatus === 'verification_pending';
+  const isPaid = order.paymentStatus === 'paid';
+  const isCodUnpaid = (order.paymentMethod === 'cod' || order.paymentMethod === 'cash') && !isPaid;
 
   return (
     <div
       className={cn(
-        'p-3 rounded-xl border border-brand-border bg-white shadow-subtle hover:shadow-card hover:border-brand-border-dark transition-all duration-150',
-        order.paymentStatus === 'verification_pending' && 'border-amber-300 bg-amber-50/10',
-        order.paymentStatus === 'awaiting_receipt' && 'border-slate-300 bg-slate-50/40',
-        isOverlay && 'shadow-modal border-brand-primary'
+        'p-3.5 rounded-2xl border border-slate-200/80 bg-white shadow-xs hover:border-slate-300 transition-all duration-150 space-y-2.5',
+        isOverlay && 'shadow-lg border-[#16A34A]'
       )}
     >
       {/* Top Meta: Order ID & Time */}
-      <div className="flex items-center justify-between mb-1.5">
-        <span className="font-bold text-xs text-brand-navy">
+      <div className="flex items-center justify-between">
+        <span className="font-bold text-xs text-emerald-600 tracking-tight">
           {order.orderNumber}
         </span>
-        <span className="flex items-center gap-1 text-[11px] text-brand-muted font-medium">
-          <Clock className="w-3 h-3" />
+        <span className="flex items-center gap-1 text-[11px] text-slate-400 font-normal">
+          <Clock className="w-3 h-3 text-slate-400" />
           {timeAgo(order.createdAt)}
         </span>
       </div>
 
       {/* Customer Name & Location */}
-      <div className="mb-2">
-        <h4 className="font-semibold text-xs text-brand-slate leading-snug truncate">
+      <div>
+        <h4 className="font-bold text-xs sm:text-[13px] text-slate-900 leading-snug truncate">
           {order.customerName}
         </h4>
-        <div className="flex items-center gap-1 text-[11px] text-brand-muted mt-0.5 truncate">
-          <MapPin className="w-3 h-3 shrink-0 text-brand-muted" />
-          <span>{order.area}</span>
+        <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-0.5 truncate">
+          <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+          <span>{order.area || 'General'}</span>
         </div>
       </div>
 
       {/* Items Preview */}
-      <div className="p-2 rounded-lg bg-brand-bg/80 border border-brand-border/40 text-[11px] text-brand-muted mb-2 line-clamp-2">
-        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+      <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100/90 text-xs text-slate-600 leading-relaxed">
+        {order.items && order.items.length > 0
+          ? order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')
+          : 'No items'}
       </div>
 
-      {/* Payment Method & Status Information */}
-      <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[11px]">
-        <span className="font-semibold text-[10px] uppercase tracking-wider text-brand-navy bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-          {order.paymentMethod?.replace('_', ' ')}
-        </span>
-        <StatusBadge status={order.paymentStatus} className="text-[10px] py-0 px-1.5" />
-        {hasReceipt ? (
-          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-            <Image className="w-2.5 h-2.5" />
-            Receipt: Yes
+      {/* Payment & Status Information */}
+      <div className="space-y-1.5 pt-0.5">
+        {/* Row 1: Payment Method + Status Pill */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-bold text-[11px] uppercase tracking-wider text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+            {paymentMethodDisplay}
           </span>
-        ) : (
-          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
-            Receipt: No
-          </span>
-        )}
+
+          {isAwaitingReceipt ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-600 bg-sky-50 border border-sky-200/80 px-2.5 py-0.5 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
+              Awaiting Receipt
+            </span>
+          ) : isVerificationPending ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              Payment Verification
+            </span>
+          ) : isPaid ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              Paid
+            </span>
+          ) : isCodUnpaid ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full">
+              Unpaid (COD)
+            </span>
+          ) : (
+            <StatusBadge status={order.paymentStatus} className="text-[10px] py-0 px-2 rounded-full" />
+          )}
+        </div>
+
+        {/* Row 2: Receipt Status Pill */}
+        <div>
+          {hasReceipt ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50/80 border border-emerald-200/70 px-2 py-0.5 rounded-md">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+              Receipt: Yes
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200/70 px-2 py-0.5 rounded-md">
+              Receipt: No
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Bottom Row: Source Channel & Total Amount */}
-      <div className="flex items-center justify-between pt-2 border-t border-brand-border/60">
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-status-success-text px-1.5 py-0.5 rounded bg-status-success-bg">
-          <MessageSquare className="w-2.5 h-2.5" />
-          WhatsApp
-        </span>
-        <span className="font-bold text-xs text-brand-primary">
+      {/* Bottom Row: WhatsApp & Total Amount */}
+      <div className="flex items-center justify-between pt-2.5 border-t border-slate-100">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
+          <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600" />
+          <span>WhatsApp</span>
+        </div>
+        <span className="font-bold text-xs sm:text-[13px] text-slate-900">
           {formatPKR(order.total)}
         </span>
       </div>
