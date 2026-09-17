@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useSalon } from '../../hooks/useSalon';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
 import { SearchInput } from '../../components/shared/SearchInput';
 import {
   Dialog,
@@ -20,17 +19,9 @@ import {
 } from '../../components/ui/table';
 import { formatPKR } from '../../lib/utils';
 import {
-  CalendarDays,
   Clock,
-  User,
   Scissors,
   UserCheck,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
-  MoreHorizontal,
-  Phone,
-  RefreshCw,
 } from 'lucide-react';
 import { SalonBooking, SalonBookingStatus } from '../../types';
 
@@ -93,19 +84,19 @@ export function BookingsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Bookings Management
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary-hover">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {bookings.length} Total Bookings
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Track appointments, confirm incoming slots, and assign barber chairs.
           </p>
         </div>
@@ -114,7 +105,7 @@ export function BookingsPage() {
       {/* Tabs & Search Ribbon */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         {/* 4 Tabs: Today, Upcoming, Completed, Cancelled */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 border border-brand-border/60 overflow-x-auto">
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80 overflow-x-auto">
           {(['today', 'upcoming', 'completed', 'cancelled'] as const).map((tab) => {
             const count = bookings.filter((b) => {
               if (tab === 'today') return b.date === 'Today';
@@ -128,14 +119,14 @@ export function BookingsPage() {
               <button
                 key={tab}
                 onClick={() => setActiveTab(tab)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all whitespace-nowrap ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize tracking-wide transition-all whitespace-nowrap ${
                   activeTab === tab
-                    ? 'bg-white text-brand-navy shadow-sm'
-                    : 'text-brand-muted hover:text-brand-navy'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
                 <span>{tab}</span>
-                <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">
+                <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200/80 text-slate-700 font-bold">
                   {count}
                 </span>
               </button>
@@ -154,24 +145,24 @@ export function BookingsPage() {
       </div>
 
       {/* Bookings Table */}
-      <div className="border border-brand-border rounded-xl bg-white shadow-subtle overflow-hidden">
+      <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow>
-              <TableHead>Time & Date</TableHead>
-              <TableHead>Customer</TableHead>
-              <TableHead>Service</TableHead>
-              <TableHead>Staff</TableHead>
-              <TableHead>Duration</TableHead>
-              <TableHead>Price</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+            <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Time & Date</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Customer</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Service</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Staff</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Duration</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Price</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Status</TableHead>
+              <TableHead className="text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredBookings.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="text-center py-12 text-brand-muted text-xs">
+                <TableCell colSpan={8} className="text-center py-12 text-slate-400 text-xs">
                   No bookings found in this view.
                 </TableCell>
               </TableRow>
@@ -180,15 +171,15 @@ export function BookingsPage() {
                 <TableRow
                   key={booking.id}
                   onClick={() => openBookingDetail(booking.id)}
-                  className="cursor-pointer hover:bg-brand-bg/50 transition-colors"
+                  className="cursor-pointer hover:bg-slate-50/60 transition-colors border-b border-slate-100"
                 >
                   <TableCell>
                     <div className="space-y-0.5">
-                      <span className="font-bold text-xs text-brand-navy flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-brand-primary" />
+                      <span className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
                         {booking.time}
                       </span>
-                      <span className="text-[11px] text-brand-muted block">
+                      <span className="text-[11px] text-slate-400 block">
                         {booking.date}
                       </span>
                     </div>
@@ -196,10 +187,10 @@ export function BookingsPage() {
 
                   <TableCell>
                     <div>
-                      <span className="font-semibold text-xs text-brand-navy block">
+                      <span className="font-semibold text-xs text-slate-900 block">
                         {booking.customerName}
                       </span>
-                      <span className="text-[11px] text-brand-muted">
+                      <span className="text-[11px] text-slate-400">
                         {booking.customerPhone} • {booking.area}
                       </span>
                     </div>
@@ -207,8 +198,8 @@ export function BookingsPage() {
 
                   <TableCell>
                     <div className="flex items-center gap-1.5">
-                      <Scissors className="w-3.5 h-3.5 text-brand-muted shrink-0" />
-                      <span className="text-xs font-medium text-brand-slate">
+                      <Scissors className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="text-xs font-medium text-slate-700">
                         {booking.serviceName}
                       </span>
                     </div>
@@ -216,37 +207,37 @@ export function BookingsPage() {
 
                   <TableCell>
                     <div className="flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-brand-primary shrink-0" />
-                      <span className="text-xs font-semibold text-brand-navy">
+                      <UserCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+                      <span className="text-xs font-semibold text-slate-900">
                         {booking.staffName}
                       </span>
                     </div>
                   </TableCell>
 
                   <TableCell>
-                    <span className="text-xs text-brand-muted font-mono">
+                    <span className="text-xs text-slate-500 font-mono">
                       {booking.durationMinutes} mins
                     </span>
                   </TableCell>
 
                   <TableCell>
-                    <span className="text-xs font-bold text-brand-navy">
+                    <span className="text-xs font-bold text-slate-900">
                       {formatPKR(booking.price)}
                     </span>
                   </TableCell>
 
                   <TableCell>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${
+                      className={`text-[10px] font-bold px-2.5 py-1 rounded-full capitalize ${
                         booking.status === 'completed'
-                          ? 'bg-status-success-bg text-status-success-text'
+                          ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60'
                           : booking.status === 'in_progress'
-                          ? 'bg-purple-100 text-purple-800'
+                          ? 'bg-purple-50 text-purple-700 border border-purple-200'
                           : booking.status === 'confirmed'
-                          ? 'bg-amber-100 text-amber-800'
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
                           : booking.status === 'pending'
-                          ? 'bg-blue-100 text-blue-800'
-                          : 'bg-rose-100 text-rose-800'
+                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                          : 'bg-rose-50 text-rose-700 border border-rose-200'
                       }`}
                     >
                       {booking.status.replace('_', ' ')}
@@ -259,7 +250,7 @@ export function BookingsPage() {
                         <Button
                           size="sm"
                           onClick={(e) => handleStatusChange(e, booking.id, 'confirmed')}
-                          className="text-[11px] h-7 px-2.5 font-bold"
+                          className="rounded-lg text-[11px] h-7 px-2.5 font-bold bg-[#16A34A] hover:bg-[#15803D] text-white"
                         >
                           Confirm
                         </Button>
@@ -269,7 +260,7 @@ export function BookingsPage() {
                         <Button
                           size="sm"
                           onClick={(e) => handleStatusChange(e, booking.id, 'in_progress')}
-                          className="text-[11px] h-7 px-2.5 font-bold"
+                          className="rounded-lg text-[11px] h-7 px-2.5 font-bold bg-[#16A34A] hover:bg-[#15803D] text-white"
                         >
                           Check In
                         </Button>
@@ -279,7 +270,7 @@ export function BookingsPage() {
                         <Button
                           size="sm"
                           onClick={(e) => handleStatusChange(e, booking.id, 'completed')}
-                          className="text-[11px] h-7 px-2.5 font-bold bg-emerald-600 hover:bg-emerald-700"
+                          className="rounded-lg text-[11px] h-7 px-2.5 font-bold bg-[#16A34A] hover:bg-[#15803D] text-white"
                         >
                           Complete
                         </Button>
@@ -291,7 +282,7 @@ export function BookingsPage() {
                             size="sm"
                             variant="outline"
                             onClick={(e) => handleOpenReschedule(e, booking)}
-                            className="text-[11px] h-7 px-2"
+                            className="rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50 text-[11px] h-7 px-2"
                             title="Reschedule"
                           >
                             Reschedule
@@ -300,7 +291,7 @@ export function BookingsPage() {
                             size="sm"
                             variant="outline"
                             onClick={(e) => handleStatusChange(e, booking.id, 'cancelled')}
-                            className="text-[11px] h-7 px-2 text-status-danger hover:bg-rose-50"
+                            className="rounded-lg border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] h-7 px-2"
                             title="Cancel Booking"
                           >
                             Cancel
@@ -318,31 +309,31 @@ export function BookingsPage() {
 
       {/* Reschedule Modal */}
       <Dialog open={!!rescheduleBookingTarget} onOpenChange={(open) => !open && setRescheduleBookingTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-2xl p-6 sm:p-8">
           <DialogHeader>
-            <DialogTitle>Reschedule Appointment</DialogTitle>
+            <DialogTitle className="text-lg font-bold text-slate-900">Reschedule Appointment</DialogTitle>
           </DialogHeader>
 
           {rescheduleBookingTarget && (
-            <form onSubmit={handleConfirmReschedule} className="space-y-4">
-              <div className="p-3 rounded-xl bg-brand-bg border border-brand-border text-xs space-y-1">
-                <span className="font-bold text-brand-navy block">
+            <form onSubmit={handleConfirmReschedule} className="space-y-4 pt-2">
+              <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80 text-xs space-y-1">
+                <span className="font-bold text-slate-900 block">
                   {rescheduleBookingTarget.customerName} ({rescheduleBookingTarget.bookingNumber})
                 </span>
-                <p className="text-brand-muted">
+                <p className="text-slate-500">
                   Service: {rescheduleBookingTarget.serviceName} with {rescheduleBookingTarget.staffName}
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     New Date
                   </label>
                   <select
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
-                    className="w-full text-xs h-9 rounded-lg border border-brand-border bg-white px-2.5 outline-none"
+                    className="w-full text-xs h-11 rounded-xl border border-slate-200 bg-white px-3 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                   >
                     <option value="Today">Today</option>
                     <option value="Tomorrow">Tomorrow</option>
@@ -352,13 +343,13 @@ export function BookingsPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold uppercase text-brand-slate">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     New Time Slot
                   </label>
                   <select
                     value={newTime}
                     onChange={(e) => setNewTime(e.target.value)}
-                    className="w-full text-xs h-9 rounded-lg border border-brand-border bg-white px-2.5 outline-none"
+                    className="w-full text-xs h-11 rounded-xl border border-slate-200 bg-white px-3 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                   >
                     <option value="11:30 AM">11:30 AM</option>
                     <option value="01:00 PM">01:00 PM</option>
@@ -376,10 +367,11 @@ export function BookingsPage() {
                   type="button"
                   variant="outline"
                   onClick={() => setRescheduleBookingTarget(null)}
+                  className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </Button>
-                <Button type="submit" className="font-bold">
+                <Button type="submit" className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold">
                   Save & Notify Client
                 </Button>
               </div>

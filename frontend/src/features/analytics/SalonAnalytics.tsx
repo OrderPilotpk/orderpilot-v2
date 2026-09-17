@@ -10,13 +10,9 @@ import {
   Sparkles,
   TrendingUp,
   Scissors,
-  Bot,
-  UserCheck,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
-  LineChart,
-  Line,
   BarChart,
   Bar,
   PieChart,
@@ -31,7 +27,6 @@ import {
 export function SalonAnalytics() {
   const { currentWorkspace } = useWorkspaceStore();
 
-  // Realistic Pakistani Barber Studio monthly metrics
   const bookingsData = [
     { day: 'Mon', bookings: 14, revenue: 11200 },
     { day: 'Tue', bookings: 16, revenue: 13400 },
@@ -56,19 +51,19 @@ export function SalonAnalytics() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
           Salon & Barber Analytics
         </h1>
-        <p className="text-xs sm:text-sm text-brand-muted mt-1">
+        <p className="text-sm text-slate-500 mt-1">
           {currentWorkspace.name} appointment volume, revenue trends, service popularity, and WhatsApp AI automation.
         </p>
       </div>
 
       {/* 4 KPI Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <KPIStatCard
           title="Total Bookings"
           value="342"
@@ -76,7 +71,7 @@ export function SalonAnalytics() {
           changeType="positive"
           subtitle="Monthly appointments"
           icon={CalendarDays}
-          iconColor="text-brand-primary"
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Total Revenue"
@@ -85,7 +80,7 @@ export function SalonAnalytics() {
           changeType="positive"
           subtitle="Avg PKR 1,124 / client"
           icon={DollarSign}
-          iconColor="text-emerald-600"
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Total Clients"
@@ -110,18 +105,18 @@ export function SalonAnalytics() {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Bookings Over Time (8 cols) */}
-        <Card className="lg:col-span-8 p-5">
-          <CardHeader className="p-0 pb-4 flex flex-row items-center justify-between">
+        <Card className="lg:col-span-8 p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+          <CardHeader className="p-0 pb-6 flex flex-row items-center justify-between">
             <div>
-              <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-brand-primary" />
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#16A34A]" />
                 Weekly Bookings & Peak Days
               </CardTitle>
-              <p className="text-xs text-brand-muted mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 Friday & Saturday show highest grooming demand in Hyderabad.
               </p>
             </div>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-brand-primary-light text-brand-primary-hover">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               Live Data
             </span>
           </CardHeader>
@@ -129,17 +124,17 @@ export function SalonAnalytics() {
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={bookingsData}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                   <XAxis
                     dataKey="day"
                     tickLine={false}
-                    axisLine={{ stroke: '#E5E7EB' }}
-                    tick={{ fill: '#667085', fontSize: 12 }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={{ fill: '#64748B', fontSize: 12 }}
                   />
                   <YAxis
                     tickLine={false}
-                    axisLine={{ stroke: '#E5E7EB' }}
-                    tick={{ fill: '#667085', fontSize: 12 }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={{ fill: '#64748B', fontSize: 12 }}
                   />
                   <Tooltip
                     formatter={(value: any, name: any) => [
@@ -149,7 +144,8 @@ export function SalonAnalytics() {
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
                       borderRadius: '12px',
-                      border: '1px solid #E5E7EB',
+                      border: '1px solid #E2E8F0',
+                      boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                       fontSize: '12px',
                     }}
                   />
@@ -161,14 +157,14 @@ export function SalonAnalytics() {
         </Card>
 
         {/* AI Automation Donut (4 cols) */}
-        <Card className="lg:col-span-4 p-5 flex flex-col justify-between">
+        <Card className="lg:col-span-4 p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between">
           <div>
-            <CardHeader className="p-0 pb-3">
-              <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-brand-primary" />
+            <CardHeader className="p-0 pb-4">
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#16A34A]" />
                 WhatsApp AI Automation
               </CardTitle>
-              <p className="text-xs text-brand-muted mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 428 AI conversations processed this month.
               </p>
             </CardHeader>
@@ -191,79 +187,79 @@ export function SalonAnalytics() {
                 </PieChart>
               </ResponsiveContainer>
               <div className="absolute text-center pointer-events-none">
-                <span className="text-2xl font-bold text-brand-navy block">88%</span>
-                <span className="text-[10px] text-brand-muted block uppercase tracking-wider">
+                <span className="text-2xl font-bold text-slate-900 block">88%</span>
+                <span className="text-[10px] text-slate-400 block uppercase tracking-wider font-semibold">
                   AI Handled
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="space-y-2 pt-2 border-t border-brand-border text-xs">
+          <div className="space-y-2.5 pt-4 border-t border-slate-100 text-xs">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-brand-slate">
-                <span className="w-2.5 h-2.5 rounded-full bg-brand-primary" />
+              <span className="flex items-center gap-1.5 text-slate-600">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
                 AI Autonomous (Bookings & FAQs):
               </span>
-              <span className="font-bold text-brand-navy">88% (377)</span>
+              <span className="font-bold text-slate-900">88% (377)</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-brand-slate">
+              <span className="flex items-center gap-1.5 text-slate-600">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                 Operator Takeover:
               </span>
-              <span className="font-bold text-brand-navy">12% (51)</span>
+              <span className="font-bold text-slate-900">12% (51)</span>
             </div>
           </div>
         </Card>
       </div>
 
       {/* Top Services Breakdown */}
-      <Card className="p-5">
-        <CardHeader className="p-0 pb-4">
-          <CardTitle className="text-sm font-bold text-brand-navy flex items-center gap-2">
-            <Scissors className="w-4 h-4 text-brand-primary" />
+      <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+        <CardHeader className="p-0 pb-6">
+          <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <Scissors className="w-4 h-4 text-[#16A34A]" />
             Top Performing Grooming Services
           </CardTitle>
-          <p className="text-xs text-brand-muted mt-0.5">
+          <p className="text-xs text-slate-400 mt-0.5">
             Most booked services and revenue generation at {currentWorkspace.name}.
           </p>
         </CardHeader>
         <CardContent className="p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
-              <thead className="bg-brand-bg text-brand-muted uppercase font-semibold border-b border-brand-border">
+              <thead className="bg-slate-50/70 text-slate-400 uppercase font-bold text-[11px] tracking-wider border-b border-slate-200/80">
                 <tr>
-                  <th className="p-3">Service Name</th>
-                  <th className="p-3">Total Appointments</th>
-                  <th className="p-3">Total Revenue Generated</th>
-                  <th className="p-3">Share of Studio Revenue</th>
+                  <th className="p-3.5">Service Name</th>
+                  <th className="p-3.5">Total Appointments</th>
+                  <th className="p-3.5">Total Revenue Generated</th>
+                  <th className="p-3.5">Share of Studio Revenue</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-brand-border">
+              <tbody className="divide-y divide-slate-100">
                 {topServices.map((srv, idx) => {
                   const share = Math.round((srv.revenue / 384500) * 100);
                   return (
-                    <tr key={srv.name} className="hover:bg-brand-bg/40 transition-colors">
-                      <td className="p-3 font-semibold text-brand-navy flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-slate-100 flex items-center justify-center font-mono text-[10px] text-brand-muted">
+                    <tr key={srv.name} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="p-3.5 font-semibold text-slate-900 flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-slate-100 flex items-center justify-center font-mono text-[10px] text-slate-500 font-bold">
                           {idx + 1}
                         </span>
                         <span>{srv.name}</span>
                       </td>
-                      <td className="p-3 text-brand-slate">{srv.count} bookings</td>
-                      <td className="p-3 font-bold text-brand-navy">
+                      <td className="p-3.5 text-slate-600">{srv.count} bookings</td>
+                      <td className="p-3.5 font-bold text-slate-900">
                         {formatPKR(srv.revenue)}
                       </td>
-                      <td className="p-3">
+                      <td className="p-3.5">
                         <div className="flex items-center gap-2 max-w-[180px]">
                           <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
                             <div
-                              className="h-full bg-brand-primary rounded-full"
+                              className="h-full bg-[#16A34A] rounded-full"
                               style={{ width: `${share}%` }}
                             />
                           </div>
-                          <span className="font-mono text-brand-muted text-[11px]">
+                          <span className="font-mono text-slate-500 text-[11px] font-semibold">
                             {share}%
                           </span>
                         </div>

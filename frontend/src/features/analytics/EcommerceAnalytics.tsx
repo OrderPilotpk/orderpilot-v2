@@ -10,8 +10,6 @@ import {
   Users,
   TrendingUp,
   Bot,
-  UserCheck,
-  ShoppingBag,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -21,8 +19,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  BarChart,
-  Bar,
   PieChart,
   Pie,
   Cell,
@@ -57,25 +53,25 @@ export function EcommerceAnalytics() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header with Timeframe Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-brand-border">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Ecommerce Analytics
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {currentWorkspace.name}
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Track product velocity, sales revenue, AOV, and WhatsApp AI conversion performance.
           </p>
         </div>
 
         {/* Timeframe Filter Buttons */}
-        <div className="flex items-center gap-1.5 p-1 bg-white border border-brand-border rounded-xl">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl">
           {[
             { key: 'today', label: 'Today' },
             { key: '7days', label: 'Last 7 Days' },
@@ -84,10 +80,10 @@ export function EcommerceAnalytics() {
             <button
               key={item.key}
               onClick={() => setTimeframe(item.key as any)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 timeframe === item.key
-                  ? 'bg-brand-navy text-white shadow-sm'
-                  : 'text-brand-slate hover:bg-brand-bg'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {item.label}
@@ -97,7 +93,7 @@ export function EcommerceAnalytics() {
       </div>
 
       {/* Primary KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <KPIStatCard
           title="Total Orders"
           value={analytics?.ordersToday ?? orders.length}
@@ -105,6 +101,7 @@ export function EcommerceAnalytics() {
           changeType="positive"
           subtitle="vs previous period"
           icon={Package}
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Gross Revenue"
@@ -113,6 +110,7 @@ export function EcommerceAnalytics() {
           changeType="positive"
           subtitle="vs previous period"
           icon={Banknote}
+          iconColor="text-[#16A34A]"
         />
         <KPIStatCard
           title="Active Customers"
@@ -121,6 +119,7 @@ export function EcommerceAnalytics() {
           changeType="positive"
           subtitle="vs previous period"
           icon={Users}
+          iconColor="text-blue-600"
         />
         <KPIStatCard
           title="Average Order Value"
@@ -129,21 +128,24 @@ export function EcommerceAnalytics() {
           changeType="positive"
           subtitle="per customer basket"
           icon={TrendingUp}
+          iconColor="text-purple-600"
         />
       </div>
 
       {/* Chart Section: Revenue & Orders */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2 border-brand-border bg-white shadow-subtle">
-          <CardHeader className="pb-2 border-b border-brand-border">
-            <CardTitle className="text-base font-bold text-brand-navy">
-              Sales Revenue Trend
-            </CardTitle>
-            <p className="text-xs text-brand-muted">
-              Daily revenue trajectory (PKR)
-            </p>
+        <Card className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] p-6 sm:p-8">
+          <CardHeader className="p-0 pb-6 flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="text-base font-bold text-slate-900">
+                Sales Revenue Trend
+              </CardTitle>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Daily revenue trajectory (PKR)
+              </p>
+            </div>
           </CardHeader>
-          <CardContent className="pt-4">
+          <CardContent className="p-0">
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={revenueData}>
@@ -154,11 +156,11 @@ export function EcommerceAnalytics() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                  <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748B' }} />
-                  <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: '#64748B' }} tickFormatter={(v) => `₨${v / 1000}k`} />
+                  <XAxis dataKey="date" tickLine={false} axisLine={{ stroke: '#E2E8F0' }} tick={{ fontSize: 11, fill: '#64748B' }} />
+                  <YAxis tickLine={false} axisLine={{ stroke: '#E2E8F0' }} tick={{ fontSize: 11, fill: '#64748B' }} tickFormatter={(v) => `₨${v / 1000}k`} />
                   <Tooltip
                     formatter={(val: any) => [formatPKR(val), 'Revenue']}
-                    contentStyle={{ backgroundColor: '#081D2A', borderRadius: '8px', border: 'none', color: '#fff', fontSize: '12px' }}
+                    contentStyle={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E2E8F0', color: '#0F172A', fontSize: '12px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}
                   />
                   <Area type="monotone" dataKey="revenue" stroke="#16A34A" strokeWidth={2.5} fill="url(#analyticsColorRevenue)" />
                 </AreaChart>
@@ -168,79 +170,82 @@ export function EcommerceAnalytics() {
         </Card>
 
         {/* AI Conversion & Handling Split */}
-        <Card className="border-brand-border bg-white shadow-subtle">
-          <CardHeader className="pb-2 border-b border-brand-border">
-            <CardTitle className="text-base font-bold text-brand-navy flex items-center gap-2">
-              <Bot className="w-4 h-4 text-brand-primary" />
-              <span>WhatsApp AI Handling</span>
-            </CardTitle>
-            <p className="text-xs text-brand-muted">
-              Autonomous resolution rate
-            </p>
-          </CardHeader>
-          <CardContent className="pt-4 flex flex-col items-center justify-center">
-            <div className="h-44 w-44">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={aiSplitData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={50}
-                    outerRadius={70}
-                    paddingAngle={4}
-                    dataKey="value"
-                  >
-                    {aiSplitData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(val: any) => [`${val}%`, 'Split']}
-                    contentStyle={{ backgroundColor: '#081D2A', borderRadius: '8px', border: 'none', color: '#fff', fontSize: '12px' }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="flex items-center gap-6 mt-3 text-xs">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-brand-primary" />
-                <span className="font-semibold text-brand-navy">AI: {analytics?.aiHandledPercentage ?? 92}%</span>
+        <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] p-6 sm:p-8 flex flex-col justify-between">
+          <div>
+            <CardHeader className="p-0 pb-4">
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Bot className="w-4 h-4 text-[#16A34A]" />
+                <span>WhatsApp AI Handling</span>
+              </CardTitle>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Autonomous resolution rate
+              </p>
+            </CardHeader>
+            <CardContent className="p-0 flex flex-col items-center justify-center my-2">
+              <div className="h-44 w-44">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={aiSplitData}
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={50}
+                      outerRadius={70}
+                      paddingAngle={4}
+                      dataKey="value"
+                    >
+                      {aiSplitData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(val: any) => [`${val}%`, 'Split']}
+                      contentStyle={{ backgroundColor: '#FFFFFF', borderRadius: '12px', border: '1px solid #E2E8F0', color: '#0F172A', fontSize: '12px' }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-full bg-amber-500" />
-                <span className="font-semibold text-brand-navy">Staff: {analytics?.humanTakeoverPercentage ?? 8}%</span>
-              </div>
+            </CardContent>
+          </div>
+
+          <div className="flex items-center justify-around pt-3 border-t border-slate-100 text-xs">
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
+              <span className="font-semibold text-slate-700">AI: {analytics?.aiHandledPercentage ?? 92}%</span>
             </div>
-          </CardContent>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+              <span className="font-semibold text-slate-700">Staff: {analytics?.humanTakeoverPercentage ?? 8}%</span>
+            </div>
+          </div>
         </Card>
       </div>
 
       {/* Top Products Table */}
-      <Card className="border-brand-border bg-white shadow-subtle">
-        <CardHeader className="pb-3 border-b border-brand-border">
-          <CardTitle className="text-base font-bold text-brand-navy">
+      <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] p-6 sm:p-8">
+        <CardHeader className="p-0 pb-6">
+          <CardTitle className="text-base font-bold text-slate-900">
             Product Performance
           </CardTitle>
-          <p className="text-xs text-brand-muted">
+          <p className="text-xs text-slate-400 mt-0.5">
             Highest revenue generating products across WhatsApp and web storefront
           </p>
         </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y divide-slate-100">
             {topProducts.map((p, idx) => (
-              <div key={idx} className="p-4 flex items-center justify-between hover:bg-brand-bg/40">
+              <div key={idx} className="py-3.5 flex items-center justify-between hover:bg-slate-50/60 px-2 rounded-xl transition-colors">
                 <div className="flex items-center gap-3">
-                  <span className="w-6 text-center font-bold text-xs text-brand-muted">
+                  <span className="w-6 text-center font-bold text-xs text-slate-400 font-mono">
                     #{idx + 1}
                   </span>
                   <div>
-                    <p className="text-xs font-bold text-brand-navy">{p.name}</p>
-                    <span className="text-[11px] text-brand-muted">{p.unitsSold} units sold</span>
+                    <p className="text-xs font-bold text-slate-900">{p.name}</p>
+                    <span className="text-[11px] text-slate-400">{p.unitsSold} units sold</span>
                   </div>
                 </div>
                 <div className="text-right">
-                  <span className="text-xs font-bold text-brand-primary block">
+                  <span className="text-xs font-bold text-[#16A34A] block">
                     {formatPKR(p.revenue)}
                   </span>
                 </div>

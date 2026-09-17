@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { KPIStatCard } from '../../components/shared/KPIStatCard';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
+import { Card, CardHeader, CardTitle } from '../../components/ui/card';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useClinic } from '../../hooks/useClinic';
 import { formatPKR } from '../../lib/utils';
@@ -58,34 +58,34 @@ export function ClinicAnalytics() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Clinic Analytics
             </h1>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               <Sparkles className="w-3 h-3" />
               Scheduling Insights
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Track patient volume, doctor scheduling efficiency, and WhatsApp AI automation for {currentWorkspace.name}.
           </p>
         </div>
 
         {/* Timeframe Filter Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-brand-bg rounded-xl border border-brand-border self-start sm:self-auto">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200/80 self-start sm:self-auto">
           {(['today', '7days', '30days'] as const).map((tf) => (
             <button
               key={tf}
               onClick={() => setTimeframe(tf)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-colors ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all ${
                 timeframe === tf
-                  ? 'bg-white text-brand-navy shadow-sm'
-                  : 'text-brand-muted hover:text-brand-navy'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               {tf === '7days' ? 'Last 7 Days' : tf === '30days' ? 'Last 30 Days' : 'Today'}
@@ -95,7 +95,7 @@ export function ClinicAnalytics() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <KPIStatCard
           title="Appointments"
           value={analytics?.appointmentsCount || 18}
@@ -103,7 +103,7 @@ export function ClinicAnalytics() {
           changeType="positive"
           subtitle="Consultations scheduled"
           icon={CalendarDays}
-          iconColor="text-brand-primary"
+          iconColor="text-[#16A34A]"
         />
 
         <KPIStatCard
@@ -113,7 +113,7 @@ export function ClinicAnalytics() {
           changeType="positive"
           subtitle="Unique individuals"
           icon={Users}
-          iconColor="text-brand-navy"
+          iconColor="text-blue-600"
         />
 
         <KPIStatCard
@@ -123,7 +123,7 @@ export function ClinicAnalytics() {
           changeType="positive"
           subtitle="Procedures done"
           icon={CheckCircle2}
-          iconColor="text-status-success"
+          iconColor="text-[#16A34A]"
         />
 
         <KPIStatCard
@@ -140,27 +140,28 @@ export function ClinicAnalytics() {
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Appointments Over Time */}
-        <Card className="p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-brand-border">
+        <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-brand-primary" />
-              <CardTitle className="text-sm">Patient Volume Trend</CardTitle>
+              <TrendingUp className="w-4 h-4 text-[#16A34A]" />
+              <CardTitle className="text-base font-bold text-slate-900">Patient Volume Trend</CardTitle>
             </div>
-            <span className="text-xs text-brand-muted font-medium">Daily Appointments</span>
+            <span className="text-xs text-slate-400 font-medium">Daily Appointments</span>
           </div>
 
-          <div className="h-64 w-full pt-4">
+          <div className="h-64 w-full pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={timelineData}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
-                <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#6B7280' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#6B7280' }} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E2E8F0' }} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E2E8F0' }} />
                 <Tooltip
                   formatter={(value: any) => [`${value} Visits`, 'Appointments']}
                   contentStyle={{
-                    borderRadius: '8px',
-                    borderColor: '#E5E7EB',
+                    borderRadius: '12px',
+                    borderColor: '#E2E8F0',
                     fontSize: '12px',
+                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                   }}
                 />
                 <Line
@@ -177,30 +178,31 @@ export function ClinicAnalytics() {
         </Card>
 
         {/* Top Treatments / Services */}
-        <Card className="p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-brand-border">
+        <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-brand-primary" />
-              <CardTitle className="text-sm">Top Treatments by Volume</CardTitle>
+              <Sparkles className="w-4 h-4 text-[#16A34A]" />
+              <CardTitle className="text-base font-bold text-slate-900">Top Treatments by Volume</CardTitle>
             </div>
-            <span className="text-xs text-brand-muted font-medium">Ranked</span>
+            <span className="text-xs text-slate-400 font-medium">Ranked</span>
           </div>
 
-          <div className="h-64 w-full pt-4">
+          <div className="h-64 w-full pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={topServicesData} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E5E7EB" />
-                <XAxis type="number" tick={{ fontSize: 11, fill: '#6B7280' }} />
-                <YAxis dataKey="name" type="category" width={110} tick={{ fontSize: 11, fill: '#6B7280' }} />
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
+                <XAxis type="number" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E2E8F0' }} />
+                <YAxis dataKey="name" type="category" width={120} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={{ stroke: '#E2E8F0' }} />
                 <Tooltip
                   formatter={(value: any) => [`${value} procedures`, 'Count']}
                   contentStyle={{
-                    borderRadius: '8px',
-                    borderColor: '#E5E7EB',
+                    borderRadius: '12px',
+                    borderColor: '#E2E8F0',
                     fontSize: '12px',
+                    boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
                   }}
                 />
-                <Bar dataKey="count" fill="#081D2A" radius={[0, 4, 4, 0]} />
+                <Bar dataKey="count" fill="#16A34A" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -209,11 +211,11 @@ export function ClinicAnalytics() {
 
       {/* AI Automation Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="p-5 space-y-3 lg:col-span-1">
-          <div className="flex items-center justify-between pb-2 border-b border-brand-border">
+        <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3 lg:col-span-1">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <Bot className="w-4 h-4 text-brand-primary" />
-              <CardTitle className="text-sm">WhatsApp AI Resolution</CardTitle>
+              <Bot className="w-4 h-4 text-[#16A34A]" />
+              <CardTitle className="text-base font-bold text-slate-900">WhatsApp AI Resolution</CardTitle>
             </div>
           </div>
 
@@ -237,8 +239,8 @@ export function ClinicAnalytics() {
                 <Tooltip
                   formatter={(val: any) => [`${val}%`, 'Share']}
                   contentStyle={{
-                    borderRadius: '8px',
-                    borderColor: '#E5E7EB',
+                    borderRadius: '12px',
+                    borderColor: '#E2E8F0',
                     fontSize: '12px',
                   }}
                 />
@@ -246,42 +248,42 @@ export function ClinicAnalytics() {
             </ResponsiveContainer>
           </div>
 
-          <div className="space-y-1.5 pt-2 border-t border-brand-border/60 text-xs">
+          <div className="space-y-2 pt-3 border-t border-slate-100 text-xs">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-brand-slate">
-                <span className="w-2.5 h-2.5 rounded-full bg-brand-primary" />
+              <span className="flex items-center gap-1.5 text-slate-600">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
                 AI Autonomous Bookings:
               </span>
-              <span className="font-bold text-brand-navy">{analytics?.aiHandledPct || 91}%</span>
+              <span className="font-bold text-slate-900">{analytics?.aiHandledPct || 91}%</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-brand-slate">
+              <span className="flex items-center gap-1.5 text-slate-600">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                 Staff Takeover:
               </span>
-              <span className="font-bold text-brand-navy">{analytics?.staffTakeoverPct || 9}%</span>
+              <span className="font-bold text-slate-900">{analytics?.staffTakeoverPct || 9}%</span>
             </div>
           </div>
         </Card>
 
         {/* Procedures Revenue Contribution */}
-        <Card className="p-5 space-y-3 lg:col-span-2">
-          <div className="flex items-center justify-between pb-2 border-b border-brand-border">
+        <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 lg:col-span-2">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <UserCheck className="w-4 h-4 text-brand-primary" />
-              <CardTitle className="text-sm">Treatment Revenue Overview</CardTitle>
+              <UserCheck className="w-4 h-4 text-[#16A34A]" />
+              <CardTitle className="text-base font-bold text-slate-900">Treatment Revenue Overview</CardTitle>
             </div>
           </div>
 
-          <div className="divide-y divide-brand-border/70 text-xs">
+          <div className="divide-y divide-slate-100 text-xs">
             {topServicesData.map((s, idx) => (
-              <div key={idx} className="py-2.5 flex items-center justify-between">
+              <div key={idx} className="py-3 flex items-center justify-between">
                 <div>
-                  <h4 className="font-bold text-brand-navy">{s.name}</h4>
-                  <p className="text-[11px] text-brand-muted">{s.count} appointments performed</p>
+                  <h4 className="font-bold text-slate-900">{s.name}</h4>
+                  <p className="text-[11px] text-slate-400">{s.count} appointments performed</p>
                 </div>
                 <div className="text-right">
-                  <span className="font-bold text-brand-navy">{formatPKR(s.revenue)}</span>
+                  <span className="font-bold text-slate-900">{formatPKR(s.revenue)}</span>
                 </div>
               </div>
             ))}

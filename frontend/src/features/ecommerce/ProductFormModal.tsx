@@ -111,11 +111,11 @@ export function ProductFormModal({
     } else {
       reset({
         name: '',
-        category: 'Hoodies & Sweatshirts',
-        price: 1990,
+        category: categories[1] || 'Hoodies & Sweatshirts',
+        price: '' as any,
         compareAtPrice: '',
         sku: '',
-        stock: 20,
+        stock: '' as any,
         description: '',
         imageUrl: '',
         isActive: true,
@@ -126,34 +126,30 @@ export function ProductFormModal({
         keyFacts: '',
         faqNotes: '',
       });
-      setVariants([
-        { id: 'v_1', name: 'Size', value: 'M', priceAdjustment: 0, isAvailable: true },
-        { id: 'v_2', name: 'Size', value: 'L', priceAdjustment: 0, isAvailable: true },
-      ]);
+      setVariants([]);
     }
-  }, [productToEdit, reset]);
+  }, [productToEdit, reset, categories]);
 
-  // Variant Helpers
   const addVariantRow = () => {
-    setVariants([
-      ...variants,
+    setVariants((prev) => [
+      ...prev,
       {
-        id: `v_${Date.now()}`,
+        id: `var_${Date.now()}`,
         name: 'Size',
         value: '',
         priceAdjustment: 0,
-        isAvailable: true,
+        available: true,
       },
     ]);
   };
 
   const removeVariantRow = (id: string) => {
-    setVariants(variants.filter((v) => v.id !== id));
+    setVariants((prev) => prev.filter((v) => v.id !== id));
   };
 
   const updateVariant = (id: string, field: keyof ProductVariant, val: any) => {
-    setVariants(
-      variants.map((v) => (v.id === id ? { ...v, [field]: val } : v))
+    setVariants((prev) =>
+      prev.map((v) => (v.id === id ? { ...v, [field]: val } : v))
     );
   };
 
@@ -173,45 +169,45 @@ export function ProductFormModal({
       price: Number(data.price),
       compareAtPrice: data.compareAtPrice ? Number(data.compareAtPrice) : undefined,
       sku: data.sku || undefined,
-      stock: data.stock !== '' && data.stock !== undefined ? Number(data.stock) : undefined,
+      stock: data.stock !== '' ? Number(data.stock) : undefined,
       description: data.description,
-      imageUrl: data.imageUrl || 'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?w=400&auto=format&fit=crop&q=80',
+      imageUrl: data.imageUrl || undefined,
       isActive: data.isActive,
-      variants: variants.filter((v) => v.value.trim() !== ''),
+      variants: variants.filter((v) => v.value.trim().length > 0),
       aiDetails,
     };
 
     if (productToEdit) {
-      await updateProduct({ id: productToEdit.id, updates: payload });
+      await updateProduct({
+        id: productToEdit.id,
+        updates: payload,
+      });
     } else {
       await createProduct(payload);
     }
+
     onClose();
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto p-0">
-        <DialogHeader className="p-6 pb-4 border-b border-brand-border sticky top-0 bg-white z-10">
-          <DialogTitle className="text-xl font-bold text-brand-navy">
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-6 sm:p-8">
+        <DialogHeader>
+          <DialogTitle className="text-xl font-bold text-slate-900">
             {productToEdit ? 'Edit Product' : 'Add New Product'}
           </DialogTitle>
-          <p className="text-xs text-brand-muted">
-            Configure product catalog details, pricing, inventory, and AI knowledge.
-          </p>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="p-6 space-y-6">
-          {/* Main Info */}
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 pt-2">
+          {/* Core Info */}
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-semibold text-brand-navy block mb-1">
-                Product Title <span className="text-rose-500">*</span>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Product Name <span className="text-rose-500">*</span>
               </label>
               <Input
                 {...register('name')}
                 placeholder="e.g. Heavyweight Oversized Fleece Hoodie"
-                className="h-10"
               />
               {errors.name && (
                 <p className="text-[11px] text-rose-500 mt-1">{errors.name.message}</p>
@@ -220,17 +216,15 @@ export function ProductFormModal({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-semibold text-brand-navy block mb-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                   Category <span className="text-rose-500">*</span>
                 </label>
                 <select
                   {...register('category')}
-                  className="w-full h-10 px-3 rounded-xl border border-brand-border text-xs bg-white focus:border-brand-primary outline-none"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 >
-                  {(categories.length > 0
-                    ? categories
-                    : ['Hoodies & Sweatshirts', 'T-Shirts & Tops', 'Jackets & Outerwear', 'Pants & Joggers', 'Caps & Accessories']
-                  )
+                  <option value="">Select a category</option>
+                  {(categories.length > 0 ? categories : ['Hoodies & Sweatshirts', 'T-Shirts & Tops', 'Jackets & Outerwear', 'Pants & Joggers', 'Caps & Accessories'])
                     .filter((c) => c !== 'All Products')
                     .map((cat) => (
                       <option key={cat} value={cat}>
@@ -244,14 +238,13 @@ export function ProductFormModal({
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-brand-navy block mb-1">
-                  Price (PKR) <span className="text-rose-500">*</span>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                  Retail Price (PKR) <span className="text-rose-500">*</span>
                 </label>
                 <Input
                   type="number"
                   {...register('price')}
                   placeholder="3490"
-                  className="h-10"
                 />
                 {errors.price && (
                   <p className="text-[11px] text-rose-500 mt-1">{errors.price.message}</p>
@@ -261,50 +254,47 @@ export function ProductFormModal({
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="text-xs font-semibold text-brand-navy block mb-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                   Compare-at (PKR)
                 </label>
                 <Input
                   type="number"
                   {...register('compareAtPrice')}
                   placeholder="4200"
-                  className="h-10 text-xs"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-brand-navy block mb-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                   SKU (Optional)
                 </label>
                 <Input
                   {...register('sku')}
                   placeholder="UC-HD-BLK"
-                  className="h-10 text-xs"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-brand-navy block mb-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                   Stock Units
                 </label>
                 <Input
                   type="number"
                   {...register('stock')}
                   placeholder="45"
-                  className="h-10 text-xs"
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-brand-navy block mb-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                 Description <span className="text-rose-500">*</span>
               </label>
               <textarea
                 {...register('description')}
                 rows={3}
                 placeholder="Product fabrication details, fit notes, and styling instructions..."
-                className="w-full text-xs p-3 rounded-xl border border-brand-border focus:border-brand-primary outline-none"
+                className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none text-slate-900"
               />
               {errors.description && (
                 <p className="text-[11px] text-rose-500 mt-1">{errors.description.message}</p>
@@ -312,20 +302,19 @@ export function ProductFormModal({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-brand-navy block mb-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
                 Product Image URL (Optional)
               </label>
               <Input
                 {...register('imageUrl')}
                 placeholder="https://..."
-                className="h-10 text-xs"
               />
             </div>
 
-            <div className="flex items-center justify-between p-3.5 rounded-xl border border-brand-border bg-slate-50">
+            <div className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/80">
               <div>
-                <p className="text-xs font-bold text-brand-navy">Publish in WhatsApp Catalog</p>
-                <p className="text-[11px] text-brand-muted">
+                <p className="text-xs font-bold text-slate-900">Publish in WhatsApp Catalog</p>
+                <p className="text-[11px] text-slate-500">
                   Allow AI to answer inquiries and generate order selections for this item.
                 </p>
               </div>
@@ -337,10 +326,10 @@ export function ProductFormModal({
           </div>
 
           {/* Variants Section */}
-          <div className="p-4 rounded-xl border border-brand-border bg-white space-y-3">
+          <div className="p-4 rounded-xl border border-slate-200/80 bg-white space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-brand-navy flex items-center gap-1.5">
-                <Tag className="w-3.5 h-3.5 text-brand-primary" />
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-[#16A34A]" />
                 Product Variants (Size / Color)
               </span>
               <Button
@@ -348,14 +337,14 @@ export function ProductFormModal({
                 variant="outline"
                 size="sm"
                 onClick={addVariantRow}
-                className="text-xs h-7 px-2.5 gap-1"
+                className="text-xs h-7 px-2.5 gap-1 rounded-lg border-slate-200 text-slate-700 hover:bg-slate-50"
               >
                 <Plus className="w-3 h-3" />
                 Add Option
               </Button>
             </div>
             {variants.length === 0 ? (
-              <p className="text-xs text-brand-muted italic py-1">
+              <p className="text-xs text-slate-400 italic py-1">
                 No variants configured. Product sells as a single standard option.
               </p>
             ) : (
@@ -365,7 +354,7 @@ export function ProductFormModal({
                     <select
                       value={variant.name}
                       onChange={(e) => updateVariant(variant.id, 'name', e.target.value)}
-                      className="w-24 h-8 px-2 rounded-lg border border-brand-border text-xs bg-white"
+                      className="w-24 h-9 px-2 rounded-lg border border-slate-200 text-xs bg-white text-slate-700 outline-none"
                     >
                       <option value="Size">Size</option>
                       <option value="Color">Color</option>
@@ -375,7 +364,7 @@ export function ProductFormModal({
                       value={variant.value}
                       onChange={(e) => updateVariant(variant.id, 'value', e.target.value)}
                       placeholder="Option value (e.g. L, Black)"
-                      className="h-8 text-xs flex-1"
+                      className="h-9 text-xs flex-1"
                     />
                     <Input
                       type="number"
@@ -388,12 +377,12 @@ export function ProductFormModal({
                         )
                       }
                       placeholder="+PKR adjustment"
-                      className="w-28 h-8 text-xs"
+                      className="w-28 h-9 text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => removeVariantRow(variant.id)}
-                      className="p-1.5 text-brand-muted hover:text-rose-600 rounded"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -404,70 +393,66 @@ export function ProductFormModal({
           </div>
 
           {/* AI Details Collapsed Section */}
-          <Accordion type="single" collapsible className="border border-brand-border rounded-xl bg-brand-bg/30">
+          <Accordion type="single" collapsible className="border border-slate-200/80 rounded-xl bg-slate-50/50">
             <AccordionItem value="ai-details" className="border-none">
-              <AccordionTrigger className="px-4 py-3 text-xs font-bold text-brand-navy hover:no-underline">
+              <AccordionTrigger className="px-4 py-3 text-xs font-bold text-slate-900 hover:no-underline">
                 <span className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-brand-primary" />
+                  <Sparkles className="w-4 h-4 text-[#16A34A]" />
                   AI Details (Optional Knowledge for WhatsApp Bot)
                 </span>
               </AccordionTrigger>
               <AccordionContent className="px-4 pb-4 space-y-3 text-xs">
                 <div>
-                  <label className="text-[11px] font-semibold text-brand-muted block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                     Customer Aliases (comma-separated terms used in WhatsApp)
                   </label>
                   <Input
                     {...register('aliases')}
                     placeholder="black hoodie, hoodie, fleece hoodie, winter top"
-                    className="h-9 text-xs"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold text-brand-muted block mb-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                       Material / Fabric
                     </label>
                     <Input
                       {...register('material')}
                       placeholder="100% Combed Fleece 380 GSM"
-                      className="h-9 text-xs"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[11px] font-semibold text-brand-muted block mb-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                       Available Colors
                     </label>
                     <Input
                       {...register('colors')}
                       placeholder="Jet Black, Heather Grey"
-                      className="h-9 text-xs"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-brand-muted block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                     Key Facts / Bullets
                   </label>
                   <Input
                     {...register('keyFacts')}
                     placeholder="Pre-shrunk, double lined hood, kangaroo pocket"
-                    className="h-9 text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-brand-muted block mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1">
                     Sizing & FAQ Advice for AI
                   </label>
                   <textarea
                     {...register('faqNotes')}
                     rows={2}
                     placeholder="Streetwear boxy drop. For regular fit, recommend clients order one size down."
-                    className="w-full text-xs p-2.5 rounded-lg border border-brand-border focus:border-brand-primary outline-none"
+                    className="w-full text-xs p-3 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none text-slate-900"
                   />
                 </div>
               </AccordionContent>
@@ -475,19 +460,19 @@ export function ProductFormModal({
           </Accordion>
 
           {/* Form Actions */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-brand-border">
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
             <Button
               type="button"
               variant="outline"
               onClick={onClose}
-              className="text-xs"
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </Button>
             <Button
               type="submit"
               disabled={isSubmitting}
-              className="text-xs bg-brand-primary hover:bg-brand-primary-hover text-white font-semibold px-5"
+              className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold px-5 shadow-xs"
             >
               {isSubmitting ? 'Saving...' : productToEdit ? 'Update Product' : 'Add Product'}
             </Button>

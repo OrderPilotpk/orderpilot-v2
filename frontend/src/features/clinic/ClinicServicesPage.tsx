@@ -11,7 +11,6 @@ import {
 } from '../../components/ui/dialog';
 import { formatPKR } from '../../lib/utils';
 import {
-  Sparkles,
   Plus,
   Clock,
   UserCheck,
@@ -118,19 +117,19 @@ export function ClinicServicesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Clinic Services
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {services.length} Total
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Configure clinical offerings, fees, standard procedure times, and doctor assignments.
           </p>
         </div>
@@ -138,7 +137,7 @@ export function ClinicServicesPage() {
         <Button
           size="sm"
           onClick={handleOpenAdd}
-          className="gap-1.5 font-bold text-xs bg-brand-primary hover:bg-brand-primary-hover text-white shadow-sm self-start sm:self-auto"
+          className="gap-1.5 font-semibold text-xs rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>Add Service</span>
@@ -147,15 +146,15 @@ export function ClinicServicesPage() {
 
       {/* Category Pills & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 p-1 bg-brand-bg rounded-xl border border-brand-border self-start overflow-x-auto max-w-full">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 max-w-full">
           {categories.map((cat) => (
             <button
               key={cat.id}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase tracking-wider whitespace-nowrap transition-all border ${
                 selectedCategory === cat.id
-                  ? 'bg-white text-brand-navy shadow-sm'
-                  : 'text-brand-muted hover:text-brand-navy'
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               {cat.label}
@@ -179,19 +178,19 @@ export function ClinicServicesPage() {
           return (
             <div
               key={service.id}
-              className={`p-5 rounded-xl border transition-all duration-150 flex flex-col justify-between ${
+              className={`p-6 rounded-2xl border transition-all flex flex-col justify-between ${
                 service.isActive
-                  ? 'bg-white border-brand-border shadow-subtle hover:border-brand-border-dark'
-                  : 'bg-brand-bg/40 border-dashed border-brand-border opacity-70'
+                  ? 'bg-white border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300'
+                  : 'bg-slate-50/50 border-dashed border-slate-200/70 opacity-70'
               }`}
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-brand-muted block">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
                       {service.category}
                     </span>
-                    <h3 className="font-bold text-base text-brand-navy mt-0.5">
+                    <h3 className="font-bold text-base text-slate-900 mt-1">
                       {service.name}
                     </h3>
                   </div>
@@ -202,26 +201,26 @@ export function ClinicServicesPage() {
                   />
                 </div>
 
-                <p className="text-xs text-brand-muted leading-relaxed line-clamp-2">
+                <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">
                   {service.description}
                 </p>
 
-                <div className="flex items-center gap-4 text-xs font-semibold text-brand-slate pt-1">
-                  <span className="text-sm font-bold text-brand-navy">
+                <div className="flex items-center gap-4 text-xs font-semibold text-slate-600 pt-2 border-t border-slate-100">
+                  <span className="text-sm font-bold text-slate-900">
                     {formatPKR(service.price)}
                   </span>
-                  <span>•</span>
-                  <span className="flex items-center gap-1 text-brand-muted">
-                    <Clock className="w-3.5 h-3.5 text-brand-primary" />
+                  <span className="text-slate-300">•</span>
+                  <span className="flex items-center gap-1 text-slate-500">
+                    <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
                     {service.durationMinutes} mins
                   </span>
                 </div>
               </div>
 
               {/* Assigned Doctors Footer */}
-              <div className="mt-4 pt-3 border-t border-brand-border/70 flex items-center justify-between">
-                <div className="flex items-center gap-1 text-[11px] text-brand-muted truncate max-w-[200px]">
-                  <UserCheck className="w-3.5 h-3.5 text-brand-primary shrink-0" />
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-1 text-[11px] text-slate-500 truncate max-w-[200px]">
+                  <UserCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
                   <span className="truncate">
                     {assignedDocs.length > 0
                       ? assignedDocs.map((d) => d.name.replace('Dr. ', '')).join(', ')
@@ -232,14 +231,14 @@ export function ClinicServicesPage() {
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => handleOpenEdit(service)}
-                    className="p-1.5 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                     title="Edit Service"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => handleDelete(service.id)}
-                    className="p-1.5 rounded-lg text-brand-muted hover:text-status-danger hover:bg-rose-50 transition-colors"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                     title="Delete Service"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -253,33 +252,33 @@ export function ClinicServicesPage() {
 
       {/* Add / Edit Treatment Modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-2xl p-6 sm:p-8">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="text-lg font-bold text-slate-900">
               {serviceToEdit ? 'Edit Treatment' : 'Add New Treatment'}
             </DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">Treatment Name</label>
+          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Treatment Name</label>
               <input
                 type="text"
                 required
                 placeholder="e.g. Ultrasonic Scaling & Polishing"
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
-                className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">Category</label>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Category</label>
                 <select
                   value={formCategory}
                   onChange={(e) => setFormCategory(e.target.value)}
-                  className="w-full text-xs h-9 px-2 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 >
                   <option value="General">General Dentistry</option>
                   <option value="Preventative">Preventative Care</option>
@@ -287,45 +286,45 @@ export function ClinicServicesPage() {
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">Consultation / Fee (PKR)</label>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Consultation / Fee (PKR)</label>
                 <input
                   type="number"
                   required
                   value={formPrice}
                   onChange={(e) => setFormPrice(e.target.value)}
-                  className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">Estimated Duration (Minutes)</label>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Estimated Duration (Minutes)</label>
               <input
                 type="number"
                 required
                 value={formDuration}
                 onChange={(e) => setFormDuration(e.target.value)}
-                className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">Description & Preparation Notes</label>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Description & Notes</label>
               <textarea
                 rows={2}
                 placeholder="Brief summary of procedure..."
                 value={formDescription}
                 onChange={(e) => setFormDescription(e.target.value)}
-                className="w-full text-xs p-2 rounded-lg border border-brand-border bg-white outline-none"
+                className="w-full text-xs p-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button size="sm" variant="outline" type="button" onClick={() => setIsModalOpen(false)}>
+              <Button size="sm" variant="outline" type="button" onClick={() => setIsModalOpen(false)} className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50">
                 Cancel
               </Button>
-              <Button size="sm" type="submit" className="font-bold">
+              <Button size="sm" type="submit" className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold">
                 {serviceToEdit ? 'Save Changes' : 'Create Treatment'}
               </Button>
             </div>

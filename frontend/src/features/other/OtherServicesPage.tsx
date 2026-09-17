@@ -103,10 +103,10 @@ export function OtherServicesPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Services & Offerings
           </h1>
-          <p className="text-xs sm:text-sm text-brand-muted mt-0.5">
+          <p className="text-sm text-slate-500 mt-1">
             Manage your service list, estimated turnaround, and standard diagnostic or repair rates.
           </p>
         </div>
@@ -114,43 +114,43 @@ export function OtherServicesPage() {
         <Button
           size="sm"
           onClick={handleOpenAdd}
-          className="bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-bold gap-1.5 shadow-sm"
+          className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold gap-2 shadow-xs px-4 h-10"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4" />
           <span>Add Service</span>
         </Button>
       </div>
 
       {/* Search Bar */}
       <div className="flex items-center justify-between gap-4">
-        <div className="w-full sm:w-72">
+        <div className="w-full sm:w-80">
           <SearchInput
             placeholder="Search services..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
         </div>
-        <span className="text-xs text-brand-muted font-medium">
+        <span className="text-xs text-slate-500 font-medium hidden sm:inline-block">
           {filteredServices.length} {filteredServices.length === 1 ? 'service' : 'services'} available
         </span>
       </div>
 
       {/* Services Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredServices.map((srv) => (
           <div
             key={srv.id}
-            className={`p-5 rounded-2xl border transition-all ${
+            className={`p-6 rounded-2xl border transition-all ${
               srv.isActive
-                ? 'bg-white border-brand-border hover:border-brand-primary/40 shadow-subtle'
-                : 'bg-brand-bg/40 border-brand-border/60 opacity-70'
+                ? 'bg-white border-slate-200/80 hover:border-[#16A34A]/50 shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
+                : 'bg-slate-50/60 border-slate-200/60 opacity-70'
             }`}
           >
             {/* Top row */}
             <div className="flex items-start justify-between gap-2 mb-3">
               <div>
-                <h3 className="text-base font-bold text-brand-navy">{srv.name}</h3>
-                <span className="text-xs font-bold text-brand-primary mt-0.5 inline-block">
+                <h3 className="text-base font-bold text-slate-900">{srv.name}</h3>
+                <span className="text-xs font-bold text-[#16A34A] mt-0.5 inline-block">
                   From PKR {srv.startingPrice.toLocaleString()}
                 </span>
               </div>
@@ -162,14 +162,14 @@ export function OtherServicesPage() {
             </div>
 
             {/* Description */}
-            <p className="text-xs text-brand-slate leading-relaxed mb-4 min-h-[36px]">
+            <p className="text-xs text-slate-600 leading-relaxed mb-4 min-h-[36px]">
               {srv.description}
             </p>
 
             {/* Turnaround & Action Buttons */}
-            <div className="pt-3 border-t border-brand-border/60 flex items-center justify-between text-xs text-brand-muted">
-              <span className="flex items-center gap-1 font-medium text-brand-navy">
-                <Clock className="w-3.5 h-3.5 text-brand-primary" />
+            <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+              <span className="flex items-center gap-1.5 font-medium text-slate-700">
+                <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
                 {srv.turnaroundTime || 'Standard turnaround'}
               </span>
 
@@ -178,7 +178,7 @@ export function OtherServicesPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => handleOpenEdit(srv)}
-                  className="h-7 w-7 p-0 text-brand-muted hover:text-brand-navy"
+                  className="h-8 w-8 p-0 text-slate-400 hover:text-slate-900 rounded-lg hover:bg-slate-100"
                   title="Edit Service"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
@@ -187,7 +187,7 @@ export function OtherServicesPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => handleDelete(srv.id)}
-                  className="h-7 w-7 p-0 text-brand-muted hover:text-rose-600"
+                  className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"
                   title="Delete Service"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -197,8 +197,8 @@ export function OtherServicesPage() {
 
             {/* Scope note if present */}
             {srv.faqNotes && (
-              <div className="mt-3 p-2.5 rounded-lg bg-brand-bg/60 border border-brand-border/50 text-[11px] text-brand-slate">
-                <span className="font-semibold text-brand-navy">Service Note: </span>
+              <div className="mt-3.5 p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-600">
+                <span className="font-semibold text-slate-900">Service Note: </span>
                 {srv.faqNotes}
               </div>
             )}
@@ -208,86 +208,96 @@ export function OtherServicesPage() {
 
       {/* Add / Edit Dialog */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="max-w-md p-6">
+        <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="text-base font-bold text-brand-navy flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-brand-primary" />
+            <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Wrench className="w-5 h-5 text-[#16A34A]" />
               {serviceToEdit ? 'Edit Service' : 'Add New Service'}
             </DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4 mt-2">
+          <form onSubmit={handleSubmit} className="space-y-4 mt-3">
             <div>
-              <label className="text-xs font-semibold text-brand-navy">Service Name</label>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Service Name
+              </label>
               <input
                 required
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
                 placeholder="e.g. AC Repair & Servicing"
-                className="mt-1 w-full text-xs h-9 px-3 rounded-lg border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3.5">
               <div>
-                <label className="text-xs font-semibold text-brand-navy">Standard Price (PKR)</label>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                  Standard Price (PKR)
+                </label>
                 <input
                   required
                   type="number"
                   value={formStartingPrice}
                   onChange={(e) => setFormStartingPrice(e.target.value)}
                   placeholder="2500"
-                  className="mt-1 w-full text-xs h-9 px-3 rounded-lg border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none"
+                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
 
               <div>
-                <label className="text-xs font-semibold text-brand-navy">Turnaround Time</label>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                  Turnaround Time
+                </label>
                 <input
                   value={formTurnaroundTime}
                   onChange={(e) => setFormTurnaroundTime(e.target.value)}
                   placeholder="e.g. Same Day, 2-3 Hours"
-                  className="mt-1 w-full text-xs h-9 px-3 rounded-lg border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none"
+                  className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-brand-navy">Description</label>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Description
+              </label>
               <textarea
                 required
                 rows={3}
                 value={formDescription}
                 onChange={(e) => setFormDescription(e.target.value)}
                 placeholder="Details about what the service covers..."
-                className="mt-1 w-full text-xs p-3 rounded-lg border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none resize-none"
+                className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] resize-none"
               />
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-brand-navy">Service Notes / Warranty</label>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Service Notes / Warranty
+              </label>
               <input
                 value={formFaqNotes}
                 onChange={(e) => setFormFaqNotes(e.target.value)}
                 placeholder="e.g. 1-month service check warranty included"
-                className="mt-1 w-full text-xs h-9 px-3 rounded-lg border border-brand-border focus:ring-1 focus:ring-brand-primary focus:outline-none"
+                className="w-full text-xs h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="pt-2 flex justify-end gap-2">
+            <div className="pt-3 flex justify-end gap-2.5 border-t border-slate-100">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => setIsModalOpen(false)}
-                className="text-xs font-semibold"
+                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 size="sm"
-                className="text-xs font-bold bg-brand-primary hover:bg-brand-primary-hover text-white"
+                className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-4 text-xs shadow-xs"
               >
                 {serviceToEdit ? 'Save Changes' : 'Create Service'}
               </Button>

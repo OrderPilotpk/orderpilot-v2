@@ -19,15 +19,9 @@ import {
 } from '../../components/ui/table';
 import { formatPKR } from '../../lib/utils';
 import {
-  CalendarDays,
   Clock,
-  User,
   UserCheck,
-  CheckCircle2,
-  XCircle,
   Plus,
-  RefreshCw,
-  Sparkles,
 } from 'lucide-react';
 import { ClinicAppointment, ClinicAppointmentStatus } from '../../types';
 
@@ -130,26 +124,26 @@ export function AppointmentsPage() {
 
   const statusBadges: Record<ClinicAppointmentStatus, { bg: string; text: string; label: string }> = {
     pending: { bg: 'bg-blue-50 text-blue-700 border-blue-200', text: 'text-blue-700', label: 'Pending' },
-    confirmed: { bg: 'bg-emerald-50 text-emerald-700 border-emerald-200', text: 'text-emerald-700', label: 'Confirmed' },
+    confirmed: { bg: 'bg-emerald-50 text-[#16A34A] border-emerald-200/60', text: 'text-[#16A34A]', label: 'Confirmed' },
     checked_in: { bg: 'bg-purple-50 text-purple-700 border-purple-200', text: 'text-purple-700', label: 'Checked In' },
     completed: { bg: 'bg-slate-100 text-slate-700 border-slate-200', text: 'text-slate-700', label: 'Completed' },
     cancelled: { bg: 'bg-rose-50 text-rose-700 border-rose-200', text: 'text-rose-700', label: 'Cancelled' },
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 sm:space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-brand-navy">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Appointments
             </h1>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-brand-primary-light text-brand-primary">
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
               {appointments.length} Total
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-brand-muted mt-1">
+          <p className="text-sm text-slate-500 mt-1">
             Manage consultations, check in patients, and coordinate doctor schedules.
           </p>
         </div>
@@ -157,7 +151,7 @@ export function AppointmentsPage() {
         <Button
           size="sm"
           onClick={() => setIsAddModalOpen(true)}
-          className="gap-1.5 font-bold text-xs bg-brand-primary hover:bg-brand-primary-hover text-white self-start sm:self-auto shadow-sm"
+          className="gap-1.5 font-semibold text-xs rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white self-start sm:self-auto shadow-xs"
         >
           <Plus className="w-4 h-4" />
           <span>New Appointment</span>
@@ -166,43 +160,43 @@ export function AppointmentsPage() {
 
       {/* Filter Tabs & Search Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 p-1 bg-brand-bg rounded-xl border border-brand-border self-start">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200/80 self-start">
           <button
             onClick={() => setActiveTab('today')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'today'
-                ? 'bg-white text-brand-navy shadow-sm'
-                : 'text-brand-muted hover:text-brand-navy'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             Today's Visits
           </button>
           <button
             onClick={() => setActiveTab('upcoming')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'upcoming'
-                ? 'bg-white text-brand-navy shadow-sm'
-                : 'text-brand-muted hover:text-brand-navy'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             Upcoming
           </button>
           <button
             onClick={() => setActiveTab('completed')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'completed'
-                ? 'bg-white text-brand-navy shadow-sm'
-                : 'text-brand-muted hover:text-brand-navy'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             Completed
           </button>
           <button
             onClick={() => setActiveTab('cancelled')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               activeTab === 'cancelled'
-                ? 'bg-white text-brand-navy shadow-sm'
-                : 'text-brand-muted hover:text-brand-navy'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
           >
             Cancelled
@@ -219,23 +213,23 @@ export function AppointmentsPage() {
       </div>
 
       {/* Desktop Table View */}
-      <div className="hidden md:block bg-white border border-brand-border rounded-xl shadow-subtle overflow-hidden">
+      <div className="hidden md:block bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         <Table>
           <TableHeader>
-            <TableRow className="bg-brand-bg/60">
-              <TableHead className="w-28 text-xs font-semibold uppercase tracking-wider text-brand-muted">Time</TableHead>
-              <TableHead className="text-xs font-semibold uppercase tracking-wider text-brand-muted">Patient</TableHead>
-              <TableHead className="text-xs font-semibold uppercase tracking-wider text-brand-muted">Treatment / Service</TableHead>
-              <TableHead className="text-xs font-semibold uppercase tracking-wider text-brand-muted">Doctor</TableHead>
-              <TableHead className="text-xs font-semibold uppercase tracking-wider text-brand-muted">Fee</TableHead>
-              <TableHead className="text-xs font-semibold uppercase tracking-wider text-brand-muted">Status</TableHead>
-              <TableHead className="text-right text-xs font-semibold uppercase tracking-wider text-brand-muted">Actions</TableHead>
+            <TableRow className="border-b border-slate-200/80 bg-slate-50/70">
+              <TableHead className="w-28 text-[11px] font-bold uppercase tracking-wider text-slate-400">Time</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Patient</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Treatment / Service</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Doctor</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Fee</TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Status</TableHead>
+              <TableHead className="text-right text-[11px] font-bold uppercase tracking-wider text-slate-400">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredAppointments.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-xs text-brand-muted">
+                <TableCell colSpan={7} className="h-32 text-center text-xs text-slate-400">
                   No appointments found for this filter.
                 </TableCell>
               </TableRow>
@@ -246,21 +240,21 @@ export function AppointmentsPage() {
                   <TableRow
                     key={apt.id}
                     onClick={() => openAppointmentDetail(apt.id)}
-                    className="cursor-pointer hover:bg-brand-bg/50 transition-colors"
+                    className="cursor-pointer hover:bg-slate-50/60 transition-colors border-b border-slate-100"
                   >
-                    <TableCell className="font-mono text-xs font-bold text-brand-navy">
+                    <TableCell className="font-mono text-xs font-bold text-slate-900">
                       <div className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-brand-primary" />
+                        <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
                         <span>{apt.time}</span>
                       </div>
                     </TableCell>
 
                     <TableCell>
                       <div>
-                        <span className="font-bold text-xs text-brand-navy block">
+                        <span className="font-bold text-xs text-slate-900 block">
                           {apt.customerName}
                         </span>
-                        <span className="text-[11px] text-brand-muted">
+                        <span className="text-[11px] text-slate-400">
                           {apt.customerPhone}
                         </span>
                       </div>
@@ -268,23 +262,23 @@ export function AppointmentsPage() {
 
                     <TableCell>
                       <div>
-                        <span className="font-semibold text-xs text-brand-navy block">
+                        <span className="font-semibold text-xs text-slate-900 block">
                           {apt.serviceName}
                         </span>
-                        <span className="text-[11px] text-brand-muted">
+                        <span className="text-[11px] text-slate-400">
                           {apt.durationMinutes} mins
                         </span>
                       </div>
                     </TableCell>
 
                     <TableCell>
-                      <span className="text-xs text-brand-slate flex items-center gap-1">
-                        <UserCheck className="w-3.5 h-3.5 text-brand-primary" />
+                      <span className="text-xs text-slate-700 flex items-center gap-1">
+                        <UserCheck className="w-3.5 h-3.5 text-[#16A34A]" />
                         {apt.staffName}
                       </span>
                     </TableCell>
 
-                    <TableCell className="font-bold text-xs text-brand-navy">
+                    <TableCell className="font-bold text-xs text-slate-900">
                       {formatPKR(apt.price)}
                     </TableCell>
 
@@ -301,7 +295,7 @@ export function AppointmentsPage() {
                             size="sm"
                             variant="outline"
                             onClick={(e) => handleStatusChange(e, apt.id, 'confirmed')}
-                            className="text-xs h-7 px-2 font-semibold text-brand-primary hover:bg-brand-primary-light"
+                            className="rounded-lg text-xs h-7 px-2.5 font-semibold text-[#16A34A] border-emerald-200 hover:bg-emerald-50"
                           >
                             Confirm
                           </Button>
@@ -312,7 +306,7 @@ export function AppointmentsPage() {
                             size="sm"
                             variant="outline"
                             onClick={(e) => handleStatusChange(e, apt.id, 'checked_in')}
-                            className="text-xs h-7 px-2 font-semibold text-purple-700 hover:bg-purple-50"
+                            className="rounded-lg text-xs h-7 px-2.5 font-semibold text-purple-700 border-purple-200 hover:bg-purple-50"
                           >
                             Check In
                           </Button>
@@ -323,7 +317,7 @@ export function AppointmentsPage() {
                             size="sm"
                             variant="outline"
                             onClick={(e) => handleStatusChange(e, apt.id, 'completed')}
-                            className="text-xs h-7 px-2 font-semibold text-status-success hover:bg-status-success/10"
+                            className="rounded-lg text-xs h-7 px-2.5 font-semibold text-[#16A34A] border-emerald-200 hover:bg-emerald-50"
                           >
                             Complete
                           </Button>
@@ -334,7 +328,7 @@ export function AppointmentsPage() {
                             size="sm"
                             variant="ghost"
                             onClick={(e) => handleOpenReschedule(e, apt)}
-                            className="text-xs h-7 px-2 text-brand-muted hover:text-brand-navy"
+                            className="rounded-lg text-xs h-7 px-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100"
                           >
                             Reschedule
                           </Button>
@@ -352,7 +346,7 @@ export function AppointmentsPage() {
       {/* Mobile Card View */}
       <div className="md:hidden space-y-3">
         {filteredAppointments.length === 0 ? (
-          <div className="p-8 text-center text-xs text-brand-muted bg-white border border-brand-border rounded-xl">
+          <div className="p-8 text-center text-xs text-slate-400 bg-white border border-slate-200/80 rounded-2xl">
             No appointments found.
           </div>
         ) : (
@@ -362,11 +356,11 @@ export function AppointmentsPage() {
               <div
                 key={apt.id}
                 onClick={() => openAppointmentDetail(apt.id)}
-                className="p-4 bg-white border border-brand-border rounded-xl space-y-3 cursor-pointer"
+                className="p-5 bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3 cursor-pointer"
               >
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 font-bold text-xs text-brand-navy">
-                    <Clock className="w-3.5 h-3.5 text-brand-primary" />
+                  <div className="flex items-center gap-1.5 font-bold text-xs text-slate-900">
+                    <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
                     <span>{apt.time}</span>
                   </div>
                   <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${badge.bg}`}>
@@ -375,13 +369,13 @@ export function AppointmentsPage() {
                 </div>
 
                 <div>
-                  <h4 className="font-bold text-sm text-brand-navy">{apt.customerName}</h4>
-                  <p className="text-xs text-brand-muted">{apt.serviceName} • {apt.staffName}</p>
+                  <h4 className="font-bold text-sm text-slate-900">{apt.customerName}</h4>
+                  <p className="text-xs text-slate-500">{apt.serviceName} • {apt.staffName}</p>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-brand-border/70 text-xs">
-                  <span className="font-bold text-brand-navy">{formatPKR(apt.price)}</span>
-                  <span className="text-[11px] text-brand-muted font-mono">{apt.appointmentNumber}</span>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                  <span className="font-bold text-slate-900">{formatPKR(apt.price)}</span>
+                  <span className="text-[11px] text-slate-400 font-mono">{apt.appointmentNumber}</span>
                 </div>
               </div>
             );
@@ -391,45 +385,45 @@ export function AppointmentsPage() {
 
       {/* Reschedule Modal */}
       <Dialog open={!!rescheduleTarget} onOpenChange={(open) => !open && setRescheduleTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-2xl p-6 sm:p-8">
           <DialogHeader>
-            <DialogTitle>Reschedule Appointment</DialogTitle>
+            <DialogTitle className="text-lg font-bold text-slate-900">Reschedule Appointment</DialogTitle>
           </DialogHeader>
 
           {rescheduleTarget && (
-            <form onSubmit={handleConfirmReschedule} className="space-y-4">
-              <p className="text-xs text-brand-muted">
-                Updating schedule for <strong className="text-brand-navy">{rescheduleTarget.customerName}</strong> ({rescheduleTarget.serviceName}).
+            <form onSubmit={handleConfirmReschedule} className="space-y-4 pt-2">
+              <p className="text-xs text-slate-500">
+                Updating schedule for <strong className="text-slate-900">{rescheduleTarget.customerName}</strong> ({rescheduleTarget.serviceName}).
               </p>
 
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">New Date</label>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">New Date</label>
                 <input
                   type="date"
                   required
                   value={newDate}
                   onChange={(e) => setNewDate(e.target.value)}
-                  className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">New Time</label>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">New Time</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. 04:30 PM"
                   value={newTime}
                   onChange={(e) => setNewTime(e.target.value)}
-                  className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <Button size="sm" variant="outline" type="button" onClick={() => setRescheduleTarget(null)}>
+                <Button size="sm" variant="outline" type="button" onClick={() => setRescheduleTarget(null)} className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50">
                   Cancel
                 </Button>
-                <Button size="sm" type="submit" className="font-bold">
+                <Button size="sm" type="submit" className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold">
                   Confirm Reschedule
                 </Button>
               </div>
@@ -440,42 +434,42 @@ export function AppointmentsPage() {
 
       {/* New Appointment Modal */}
       <Dialog open={isAddModalOpen} onOpenChange={setIsAddModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-2xl p-6 sm:p-8">
           <DialogHeader>
-            <DialogTitle>Create New Appointment</DialogTitle>
+            <DialogTitle className="text-lg font-bold text-slate-900">Create New Appointment</DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleCreateAppointmentSubmit} className="space-y-3">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">Patient Name</label>
+          <form onSubmit={handleCreateAppointmentSubmit} className="space-y-3 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Patient Name</label>
               <input
                 type="text"
                 required
                 placeholder="e.g. Tariq Mehmood"
                 value={newPatientName}
                 onChange={(e) => setNewPatientName(e.target.value)}
-                className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">WhatsApp Phone</label>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">WhatsApp Phone</label>
               <input
                 type="tel"
                 required
                 placeholder="e.g. +92 300 1234567"
                 value={newPatientPhone}
                 onChange={(e) => setNewPatientPhone(e.target.value)}
-                className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-brand-navy">Treatment / Service</label>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Treatment / Service</label>
               <select
                 value={newServiceId}
                 onChange={(e) => setNewServiceId(e.target.value)}
-                className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
               >
                 {services.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -485,13 +479,13 @@ export function AppointmentsPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">Doctor</label>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Doctor</label>
                 <select
                   value={newStaffId}
                   onChange={(e) => setNewStaffId(e.target.value)}
-                  className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 >
                   {staff.map((doc) => (
                     <option key={doc.id} value={doc.id}>
@@ -501,24 +495,24 @@ export function AppointmentsPage() {
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-brand-navy">Time Slot</label>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">Time Slot</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. 05:00 PM"
                   value={newApptTime}
                   onChange={(e) => setNewApptTime(e.target.value)}
-                  className="w-full text-xs h-9 px-3 rounded-lg border border-brand-border bg-white"
+                  className="w-full text-xs h-11 px-3 rounded-xl border border-slate-200 bg-white outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A]"
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <Button size="sm" variant="outline" type="button" onClick={() => setIsAddModalOpen(false)}>
+            <div className="flex justify-end gap-2 pt-3">
+              <Button size="sm" variant="outline" type="button" onClick={() => setIsAddModalOpen(false)} className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50">
                 Cancel
               </Button>
-              <Button size="sm" type="submit" className="font-bold">
+              <Button size="sm" type="submit" className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold">
                 Book Appointment
               </Button>
             </div>
