@@ -25,7 +25,13 @@ class CatalogSearchService
             $itemsQuery->where(function ($q) use ($query, $words) {
                 $q->where('name', 'like', "%{$query}%")
                   ->orWhere('description', 'like', "%{$query}%")
-                  ->orWhere('aliases', 'like', "%{$query}%");
+                  ->orWhere('aliases', 'like', "%{$query}%")
+                  ->orWhereHas('addOns', function ($aq) use ($query, $words) {
+                      $aq->where('name', 'like', "%{$query}%");
+                      foreach ($words as $w) {
+                          $aq->orWhere('name', 'like', "%{$w}%");
+                      }
+                  });
                 foreach ($words as $w) {
                     $q->orWhere('name', 'like', "%{$w}%")
                       ->orWhere('aliases', 'like', "%{$w}%");
@@ -64,6 +70,45 @@ class CatalogSearchService
                     'price' => (float) $a->price,
                     'is_available' => (bool) $a->is_available,
                 ])->values()->all(),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * Search configured restaurant add-ons by name and identify their parent menu item.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function searchAddOns(string $businessId, string $query = '', int $limit = 10): array
+    {
+        $query = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
+        if (empty($query)) {
+            return [];
+        }
+
+        $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
+
+        $addOnsQuery = \App\Models\MenuItemAddOn::where('business_id', $businessId)
+            ->where('is_available', true)
+            ->with(['item.category']);
+
+        $addOnsQuery->where(function ($q) use ($query, $words) {
+            $q->where('name', 'like', "%{$query}%");
+            foreach ($words as $w) {
+                $q->orWhere('name', 'like', "%{$w}%");
+            }
+        });
+
+        return $addOnsQuery->limit($limit)->get()->map(function (\App\Models\MenuItemAddOn $addon) {
+            return [
+                'id' => (string) $addon->id,
+                'name' => (string) $addon->name,
+                'price' => (float) $addon->price,
+                'is_available' => (bool) $addon->is_available,
+                'parent_item_id' => (string) ($addon->item?->id ?? $addon->item_id),
+                'parent_item_name' => (string) ($addon->item?->name ?? 'Unknown Item'),
+                'parent_item_price' => (float) ($addon->item?->price ?? 0),
+                'is_addon' => true,
             ];
         })->values()->all();
     }
