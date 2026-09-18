@@ -1012,26 +1012,48 @@ export function SettingsPage() {
                           <head>
                             <title>Table QR Standees - OrderPilot</title>
                             <style>
-                              body { font-family: system-ui, sans-serif; padding: 20px; background: #fff; }
-                              .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; page-break-inside: avoid; }
-                              .standee { border: 2px solid #e2e8f0; border-radius: 20px; padding: 24px; text-align: center; background: #fff; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
-                              .brand-logo { height: 44px; width: auto; margin: 0 auto 12px; display: block; object-fit: contain; }
-                              .table-title { font-size: 26px; font-weight: 800; margin: 12px 0 4px; color: #0f172a; }
-                              .subtitle { font-size: 13px; color: #64748b; font-weight: 500; margin-bottom: 16px; }
-                              .qr { width: 220px; height: 220px; margin: 0 auto 12px; display: block; }
-                              .url { font-size: 10px; font-family: monospace; color: #94a3b8; word-break: break-all; }
-                              @media print { body { padding: 0; } }
+                              @page { size: A4 portrait; margin: 10mm; }
+                              * { box-sizing: border-box; }
+                              body { font-family: system-ui, -apple-system, sans-serif; padding: 0; margin: 0; background: #fff; }
+                              .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; }
+                              .standee {
+                                break-inside: avoid !important;
+                                page-break-inside: avoid !important;
+                                -webkit-column-break-inside: avoid !important;
+                                border: 2px solid #e2e8f0;
+                                border-radius: 16px;
+                                padding: 18px 14px;
+                                text-align: center;
+                                background: #fff;
+                                display: flex;
+                                flex-direction: column;
+                                items-center: center;
+                                justify-content: space-between;
+                              }
+                              .brand-logo { height: 38px; width: auto; margin: 0 auto 6px; display: block; object-fit: contain; }
+                              .table-title { font-size: 22px; font-weight: 800; margin: 6px 0 2px; color: #0f172a; letter-spacing: -0.5px; }
+                              .subtitle { font-size: 11px; color: #64748b; font-weight: 600; margin-bottom: 10px; }
+                              .qr { width: 180px; height: 180px; margin: 0 auto 8px; display: block; }
+                              .url { font-size: 9px; font-family: monospace; color: #94a3b8; word-break: break-all; }
+                              @media print {
+                                body { padding: 0; margin: 0; }
+                                .standee { break-inside: avoid !important; page-break-inside: avoid !important; }
+                              }
                             </style>
                           </head>
                           <body>
                             <div class="grid">
                               ${displayQrList.map((t: any) => `
                                 <div class="standee">
-                                  <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
-                                  <div class="subtitle">Scan to View Menu & Place Order</div>
-                                  <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(t.url)}" />
-                                  <div class="table-title">TABLE ${t.number}</div>
-                                  <div class="url">Secure HMAC Token Verified</div>
+                                  <div>
+                                    <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
+                                    <div class="subtitle">Scan to View Menu & Place Order</div>
+                                  </div>
+                                  <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(t.url)}" />
+                                  <div>
+                                    <div class="table-title">TABLE ${t.number}</div>
+                                    <div class="url">Secure HMAC Token Verified</div>
+                                  </div>
                                 </div>
                               `).join('')}
                             </div>
