@@ -30,6 +30,7 @@ export function useSoundAlerts() {
     }
 
     let shouldAlertPaymentVerification = false;
+    let dineInTableToAlert: string | null = null;
     let shouldAlertNewOrder = false;
 
     for (const order of orders) {
@@ -44,6 +45,8 @@ export function useSoundAlerts() {
           shouldAlertPaymentVerification = true;
         } else if (currentPaymentStatus === 'awaiting_receipt') {
           // Awaiting receipt is silent on creation (no sound/alert)
+        } else if (order.tableNumber || order.source === 'qr_menu') {
+          dineInTableToAlert = order.tableNumber || '1';
         } else {
           shouldAlertNewOrder = true;
         }
@@ -57,9 +60,11 @@ export function useSoundAlerts() {
       }
     }
 
-    // Priority: Payment verification alert has priority over new-order alert
+    // Priority: Payment verification > Dine-In Table Order alert > Regular new-order alert
     if (shouldAlertPaymentVerification) {
       soundAlertService.triggerPaymentVerificationAlert();
+    } else if (dineInTableToAlert !== null) {
+      soundAlertService.triggerDineInOrderAlert(dineInTableToAlert);
     } else if (shouldAlertNewOrder) {
       soundAlertService.triggerNewOrderAlert();
     }

@@ -66,6 +66,26 @@ class MetaCloudGateway implements WhatsAppGateway
 
     public function disconnect(WhatsAppConnection $connection): bool
     {
+        // If registered on Meta Cloud API, attempt to deregister from Meta's infrastructure
+        if (!empty($connection->meta_phone_number_id) && !empty($connection->meta_access_token)) {
+            try {
+                $response = Http::timeout(10)
+                    ->withToken($connection->meta_access_token)
+                    ->post("https://graph.facebook.com/{$this->graphApiVersion}/{$connection->meta_phone_number_id}/deregister");
+
+                Log::info('Meta Cloud API deregister attempt on disconnect', [
+                    'phone_number_id' => $connection->meta_phone_number_id,
+                    'status' => $response->status(),
+                    'body' => $response->json(),
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Meta Cloud API deregister exception on disconnect', [
+                    'phone_number_id' => $connection->meta_phone_number_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $connection->update([
             'status' => 'disconnected',
             'coex_status' => 'disconnected',

@@ -762,6 +762,13 @@ export function SettingsPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => soundAlertService.triggerDineInOrderAlert('5')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <span>🪑 Test "Dine-In Order" Sound</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
                     className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
                   >
