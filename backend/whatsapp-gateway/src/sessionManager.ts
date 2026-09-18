@@ -102,6 +102,7 @@ export class SessionManager {
       logger: pinoLoggerShim,
       browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
+      markOnlineOnConnect: true,
     });
 
     const sessionRecord = {
@@ -171,6 +172,12 @@ export class SessionManager {
 
         logger.info({ sessionId, phone }, 'WhatsApp socket connection established');
 
+        try {
+          await socket.sendPresenceUpdate('available');
+        } catch (e: any) {
+          logger.warn({ sessionId, err: e?.message }, 'Failed to set presence to available');
+        }
+
         await this.safeDispatch('connection.connected', sessionId, {
           phone,
           display_phone_number: `+${phone}`,
@@ -182,10 +189,25 @@ export class SessionManager {
 
     // Inbound Messages Listener
     socket.ev.on('messages.upsert', async (m) => {
-      if (m.type !== 'notify') return;
+      logger.info({ sessionId, type: m.type, count: m.messages?.length }, 'Baileys messages.upsert received');
 
       for (const msg of m.messages) {
-        if (!msg.message || msg.key.fromMe) continue;
+        if (!msg.message) continue;
+
+        if (msg.key.fromMe) {
+          logger.info({ sessionId, messageId: msg.key.id, remoteJid: msg.key.remoteJid }, 'Ignored message with fromMe=true (sent from this WhatsApp account / note to self)');
+          continue;
+        }
+
+        // For append events, only process if recent (within 5 minutes) to skip historical syncs
+        if (m.type === 'append') {
+          const msgTimeSec = Number(msg.messageTimestamp || 0);
+          const ageSec = Math.floor(Date.now() / 1000) - msgTimeSec;
+          if (msgTimeSec > 0 && ageSec > 300) {
+            logger.debug({ sessionId, messageId: msg.key.id, ageSec }, 'Skipping old message from append sync');
+            continue;
+          }
+        }
 
         const jidInfo = resolveIncomingJidInfo(msg.key);
         if (jidInfo.remoteJid.endsWith('@g.us') || jidInfo.remoteJid === 'status@broadcast') {
