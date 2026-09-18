@@ -24,6 +24,40 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-18] Entry ID: ERR-021 | Component: @w-frontend
+- **Symptom / User Requirement**:
+  Replace blocking confirmation dialogs (`ConfirmModal`, browser `confirm(...)`) across all deletion points in the dashboard with the optimistic instant removal + 10-second countdown undo toaster feature originally built for Add-ons.
+- **Root Cause / Anti-Pattern**:
+  Delete actions throughout the dashboard had inconsistent, blocking dialogs that broke the user's flow, lacked quick undo capabilities, and sometimes failed or froze behind modal backdrops.
+- **Resolution [SUCCESS]**:
+  1. Created universal `frontend/src/components/shared/DeleteUndoToast.tsx` with `DeleteUndoToastCard` and `showDeleteUndoToast` using `sonner`.
+  2. Configured pointer events (`pointerEvents: 'auto'`, `e.stopPropagation()`) and backdrop bypass so undo and dismiss buttons are directly clickable even when dialog overlays are open.
+  3. Upgraded all deletion locations to optimistic local state hiding (0ms delay) + 10s undo toast + commit on timeout or explicit dismiss:
+     - `MenuPage.tsx`: Single menu item delete & bulk menu item delete
+     - `CategoryFormModal.tsx`: Single menu category delete & bulk category delete
+     - `DealsManagementSection.tsx`: Single deal delete & bulk deals delete
+     - `ManageDealGroupsModal.tsx`: Deal group deletion
+     - `ProductsPage.tsx`: E-commerce product deletion
+     - `ClinicServicesPage.tsx`: Clinic service deletion
+     - `AgencyServicesPage.tsx`: Agency service deletion
+     - `OtherServicesPage.tsx`: Other services deletion
+     - `ServicesPage.tsx` (Salon): Salon service deletion
+  4. Verified full TypeScript compilation and production build (`tsc && vite build` completed in 26s with 0 errors).
+- **Files Changed**:
+  - `frontend/src/components/shared/DeleteUndoToast.tsx` [NEW]
+  - `frontend/src/features/catalog/MenuPage.tsx`
+  - `frontend/src/features/catalog/CategoryFormModal.tsx`
+  - `frontend/src/features/catalog/DealsManagementSection.tsx`
+  - `frontend/src/features/catalog/ManageDealGroupsModal.tsx`
+  - `frontend/src/features/ecommerce/ProductsPage.tsx`
+  - `frontend/src/features/clinic/ClinicServicesPage.tsx`
+  - `frontend/src/features/agency/AgencyServicesPage.tsx`
+  - `frontend/src/features/other/OtherServicesPage.tsx`
+  - `frontend/src/features/salon/ServicesPage.tsx`
+  - `MEMORY/DEBUG_LOG.md`
+- **Anti-Pattern / Rule Learned**:
+  Standardize high-frequency destructive actions to optimistic deletion with an undo countdown window instead of blocking modal popups. Always ensure undo toast UI has `pointer-events: auto` and stops pointer propagation to avoid backdrop capture by Radix dialogs.
+
 ### [2026-09-18] Entry ID: ERR-020 | Component: @w-ai / @w-backend
 - **Problem / Verbatim Error**:
   ```
