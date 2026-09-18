@@ -191,7 +191,9 @@ const verticalModules: Partial<Record<BusinessVertical, VerticalModuleDefinition
 // Dynamic Vertical Resolvers with Suspense fallback
 function DynamicDashboard() {
   const currentUser = useWorkspaceStore((s) => s.currentUser);
-  if (currentUser?.is_superadmin) {
+  const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+
+  if (currentUser?.is_superadmin && !isImpersonating) {
     return <Navigate to="/admin" replace />;
   }
   const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
@@ -258,7 +260,9 @@ export function CapabilityGuard({
 
 function RootIndexRedirect() {
   const currentUser = useWorkspaceStore((s) => s.currentUser);
-  if (currentUser?.is_superadmin) {
+  const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+
+  if (currentUser?.is_superadmin && !isImpersonating) {
     return <Navigate to="/admin" replace />;
   }
   return <Navigate to="/dashboard" replace />;

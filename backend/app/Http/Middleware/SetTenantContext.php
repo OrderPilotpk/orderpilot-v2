@@ -24,14 +24,18 @@ class SetTenantContext
         if ($businessId) {
             $business = Business::find($businessId);
         } elseif ($user = $request->user()) {
-            // Default to the first business the user belongs to
-            $business = $user->businesses()->wherePivot('is_active', true)->first()
+            // Default to the first active business the user belongs to
+            $business = $user->businesses()
+                ->wherePivot('is_active', true)
+                ->where('businesses.is_active', true)
+                ->first()
+                ?? $user->businesses()->wherePivot('is_active', true)->first()
                 ?? $user->businesses()->first();
         }
 
-        // Fallback to primary business in database if context is empty
+        // Fallback to primary active business in database if context is empty
         if (!$business) {
-            $business = Business::first();
+            $business = Business::where('is_active', true)->first() ?? Business::first();
         }
 
         CurrentBusinessResolver::set($business);

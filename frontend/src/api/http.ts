@@ -61,6 +61,16 @@ export async function apiClient<T>(
       message = `Request failed (${response.status}). Please check your inputs and try again.`;
     }
 
+    const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+    const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
+    if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && errObj?.code === 'BUSINESS_SUSPENDED'))) {
+      localStorage.removeItem('orderpilot_token');
+      localStorage.removeItem('orderpilot_business_id');
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/admin')) {
+        window.location.href = `/login?error=${encodeURIComponent(message || 'Your account is suspended.')}`;
+      }
+    }
+
     throw new Error(message);
   }
 

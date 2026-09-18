@@ -37,12 +37,26 @@ class EnsureBusinessMember
             ->where('is_active', true)
             ->first();
 
-        if (!$member) {
+        if (!$member && !$user->isSuperAdmin()) {
             return ApiResponse::error(
                 'FORBIDDEN_WORKSPACE',
                 'You do not have access to this workspace.',
                 403
             );
+        }
+
+        if (!$business->is_active && !$user->isSuperAdmin()) {
+            return ApiResponse::error(
+                'BUSINESS_SUSPENDED',
+                'This business account has been suspended by administration. Access is disabled.',
+                403
+            );
+        }
+
+        if (!$member && $user->isSuperAdmin()) {
+            $member = BusinessMember::where('business_id', $business->id)
+                ->where('role', 'owner')
+                ->first();
         }
 
         $request->attributes->set('business_member', $member);

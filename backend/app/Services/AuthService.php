@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\BusinessSuspendedException;
 use App\Mail\ResetPasswordMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
@@ -57,6 +58,11 @@ class AuthService
                 ]);
             }
 
+            // Seed initial starter operational data
+            if ($businessType === 'restaurant') {
+                app(\App\Services\SampleDataSeederService::class)->seedRestaurantBusiness($business);
+            }
+
             $token = $user->createToken('auth-token')->plainTextToken;
 
             return [
@@ -75,12 +81,45 @@ class AuthService
             return null;
         }
 
-        $business = $user->businesses()->wherePivot('is_active', true)->first();
+        // Superadmins can always authenticate into the platform
+        if ($user->isSuperAdmin()) {
+            $business = $user->businesses()->first();
+            $token = $user->createToken('auth-token')->plainTextToken;
+
+            return [
+                'user' => $user,
+                'business' => $business,
+                'token' => $token,
+            ];
+        }
+
+        // For regular users, find an active business workspace
+        $activeBusiness = $user->businesses()
+            ->wherePivot('is_active', true)
+            ->where('businesses.is_active', true)
+            ->first();
+
+        if (!$activeBusiness) {
+            $suspendedBusiness = $user->businesses()
+                ->where('businesses.is_active', false)
+                ->first();
+
+            if ($suspendedBusiness) {
+                throw new BusinessSuspendedException(
+                    "Your business '{$suspendedBusiness->name}' has been suspended by administration. Please contact support for assistance."
+                );
+            }
+
+            throw new BusinessSuspendedException(
+                'Your account does not have access to any active business workspaces.'
+            );
+        }
+
         $token = $user->createToken('auth-token')->plainTextToken;
 
         return [
             'user' => $user,
-            'business' => $business,
+            'business' => $activeBusiness,
             'token' => $token,
         ];
     }

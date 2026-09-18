@@ -404,7 +404,7 @@ class GatewayEventProcessor
         event(new ConversationUpdated($conversation));
 
         // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages)
-        if (!$isOutbound && $conversation->handling_mode === 'ai' && $conversation->business->isAiEnabled()) {
+        if (!$isOutbound && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
             \App\Jobs\ProcessConversationMessage::dispatch($conversation->id, $message->id);
         }
     }

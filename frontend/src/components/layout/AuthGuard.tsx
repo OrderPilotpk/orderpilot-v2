@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useLocation, Outlet } from 'react-router-dom';
 import { authApi } from '../../api/auth.api';
+import { workspaceApi } from '../../api/workspace.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 
@@ -52,6 +53,15 @@ export function AuthGuard({ children }: AuthGuardProps) {
               currency: activeBiz.currency || 'PKR',
               features: activeBiz.features || { broadcast: false },
             });
+
+            try {
+              const fullWs = await workspaceApi.getWorkspace();
+              if (isMounted && fullWs) {
+                setWorkspace(fullWs);
+              }
+            } catch {
+              // Keep basic workspace settings if full fetch is unavailable
+            }
           }
         }
 

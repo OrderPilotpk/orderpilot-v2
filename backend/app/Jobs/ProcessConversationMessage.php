@@ -49,7 +49,12 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            // 2. Check Business AI enabled
+            // 2. Check Business Active & AI enabled
+            if (!$conversation->business || !$conversation->business->is_active) {
+                Log::info("Skipping AI: Business {$conversation->business_id} is suspended or inactive.");
+                return;
+            }
+
             if (!$conversation->business->isAiEnabled()) {
                 Log::info("Skipping AI: Business {$conversation->business_id} has AI disabled.");
                 return;

@@ -450,6 +450,23 @@ class SuperAdminController extends Controller
         $business->is_active = !$business->is_active;
         $business->save();
 
+        // If the business was just suspended, revoke active user sessions
+        if (!$business->is_active) {
+            foreach ($business->users as $user) {
+                if (!$user->isSuperAdmin()) {
+                    $hasOtherActive = $user->businesses()
+                        ->where('businesses.id', '!=', $business->id)
+                        ->where('businesses.is_active', true)
+                        ->wherePivot('is_active', true)
+                        ->exists();
+
+                    if (!$hasOtherActive) {
+                        $user->tokens()->delete();
+                    }
+                }
+            }
+        }
+
         return ApiResponse::success([
             'id' => $business->id,
             'name' => $business->name,
@@ -494,7 +511,16 @@ class SuperAdminController extends Controller
             'business' => [
                 'id' => $business->id,
                 'name' => $business->name,
+                'slug' => $business->slug,
                 'type' => $business->type?->value ?? (is_string($business->type) ? $business->type : 'restaurant'),
+                'currency' => $business->currency ?? 'PKR',
+                'is_active' => (bool) $business->is_active,
+                'features' => [
+                    'broadcast' => $business->hasFeature('broadcast'),
+                    'analytics' => $business->hasFeature('analytics'),
+                    'ai_bot' => $business->hasFeature('ai_bot'),
+                    'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
+                ],
             ],
             'owner' => $owner ? [
                 'id' => $owner->id,
