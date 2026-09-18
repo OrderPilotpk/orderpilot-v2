@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, ExternalLink, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User } from 'lucide-react';
+import { ArrowLeft, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Business } from '../mock/mockAdminData';
 import { StatusBadge } from './StatusBadge';
@@ -63,14 +63,6 @@ export function BusinessDetailHeader({
           >
             <Eye className="w-3.5 h-3.5 text-purple-600" />
             View as Business
-          </button>
-
-          <button
-            onClick={handleViewAsBusiness}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border shadow-xs hover:border-emerald-300 transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-brand-primary" />
-            Open Dashboard
           </button>
 
           <button

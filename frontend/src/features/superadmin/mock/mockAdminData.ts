@@ -180,8 +180,9 @@ export interface AiUsage {
 export interface FeatureOverrideItem {
   featureKey: string;
   featureName: string;
+  description?: string;
   planAccess: boolean;
-  adminOverride: boolean;
+  adminOverride: boolean | null;
   finalAccess: boolean;
   overrideReason?: string;
 }

@@ -30,6 +30,10 @@ class MetaConnectController extends Controller
             return response()->json(['error' => 'No active business context'], 400);
         }
 
+        if (!$business->hasFeature('meta_cloud_api')) {
+            return response()->json(['error' => 'WhatsApp Cloud API (Meta) is not enabled for this workspace. Please contact administrator.'], 403);
+        }
+
         $appId = config('services.meta.app_id', env('META_APP_ID', '1290604882561765'));
         $appSecret = config('services.meta.app_secret', env('META_APP_SECRET'));
         $graphApiVersion = env('META_GRAPH_API_VERSION', 'v21.0');

@@ -21,6 +21,8 @@ import {
   Sparkles,
   Search,
   BookOpen,
+  Loader2,
+  QrCode,
 } from 'lucide-react';
 import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
@@ -57,7 +59,23 @@ export function Business360DetailPage() {
 
   // Real API Queries & Mutations
   const { data: apiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
-  const { toggleStatus, toggleAi, impersonate, updateFeatureOverride } = useSuperAdminMutations();
+  const {
+    toggleStatus,
+    toggleAi,
+    impersonate,
+    updateFeatureOverride,
+    disconnectWhatsApp,
+    isDisconnectingWhatsApp,
+    reconnectWhatsApp,
+    isReconnectingWhatsApp,
+    generateQrWhatsApp,
+    isGeneratingQrWhatsApp,
+  } = useSuperAdminMutations();
+
+  // WhatsApp Action Feedback & QR State
+  const [qrModalCode, setQrModalCode] = useState<string | null>(null);
+  const [waActionSuccess, setWaActionSuccess] = useState<string | null>(null);
+  const [waActionError, setWaActionError] = useState<string | null>(null);
 
   // Sync tab with URL
   useEffect(() => {
@@ -132,14 +150,15 @@ export function Business360DetailPage() {
 
   const whatsappConn = useMemo(() => {
     if (apiDetail?.whatsapp) {
+      const isConnected = apiDetail.whatsapp.status === 'connected';
       return {
         id: apiDetail.whatsapp.id || 'conn-1',
         businessId: apiDetail.id,
         businessName: apiDetail.name,
-        number: apiDetail.whatsapp.number || apiDetail.phone || 'N/A',
+        number: isConnected ? (apiDetail.whatsapp.number || apiDetail.phone || 'Linked') : 'Not Connected',
         status: (apiDetail.whatsapp.status || 'disconnected') as any,
         connectionMethod: apiDetail.whatsapp.connectionMethod || 'Baileys Multi-Device',
-        connectedSince: apiDetail.whatsapp.connectedSince || 'N/A',
+        connectedSince: isConnected ? (apiDetail.whatsapp.connectedSince || 'N/A') : 'N/A',
         lastSyncAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
         lastIncomingAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
         lastOutgoingAt: 'Never',
@@ -147,6 +166,7 @@ export function Business360DetailPage() {
         outgoingCount: apiDetail.whatsapp.outgoingCount || 0,
         aiRepliesCount: apiDetail.whatsapp.aiRepliesCount || 0,
         humanRepliesCount: apiDetail.whatsapp.humanRepliesCount || 0,
+        qrCode: apiDetail.whatsapp.qr_code || null,
         failedCount: 0,
         recentErrors: apiDetail.whatsapp.recentErrors || [],
       };
@@ -155,7 +175,7 @@ export function Business360DetailPage() {
       id: 'conn-none',
       businessId: business?.id || '',
       businessName: business?.name || '',
-      number: business?.phone || 'N/A',
+      number: 'Not Connected',
       status: 'disconnected' as const,
       connectionMethod: 'Baileys Multi-Device',
       connectedSince: 'N/A',
@@ -228,20 +248,22 @@ export function Business360DetailPage() {
       return apiDetail.feature_access.map((fa: any) => ({
         featureKey: fa.featureKey,
         featureName: fa.featureName,
+        description: fa.description || '',
         planAccess: Boolean(fa.planAccess),
-        adminOverride: fa.adminOverride !== null && fa.adminOverride !== undefined ? Boolean(fa.adminOverride) : false,
+        adminOverride: fa.adminOverride !== null && fa.adminOverride !== undefined ? Boolean(fa.adminOverride) : null,
         finalAccess: Boolean(fa.finalAccess),
         overrideReason: fa.overrideReason || '',
       }));
     }
     return [
-      { featureKey: 'whatsapp_gateway', featureName: 'WhatsApp Gateway Integration', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
-      { featureKey: 'ai_bot', featureName: 'AI Customer Service Bot', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
-      { featureKey: 'catalog_sync', featureName: 'Product & Catalog Sync', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
-      { featureKey: 'order_placement', featureName: 'Automated Order Placement', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
-      { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', planAccess: false, adminOverride: false, finalAccess: false, overrideReason: '' },
-      { featureKey: 'analytics', featureName: 'Advanced Business Analytics', planAccess: true, adminOverride: false, finalAccess: true, overrideReason: '' },
-      { featureKey: 'broadcast', featureName: 'WhatsApp Broadcast Campaigns', planAccess: false, adminOverride: false, finalAccess: false, overrideReason: '' },
+      { featureKey: 'baileys_gateway', featureName: 'Baileys Web Gateway (QR Scan)', description: 'Direct QR scan pairing via Baileys socket for personal or business numbers without Meta Developer setup.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'meta_cloud_api', featureName: 'WhatsApp Cloud API (Meta Coexistence)', description: 'Official Meta Cloud API integration allowing phone WhatsApp coexistence and verified WABA templates.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'ai_bot', featureName: 'AI Customer Service Bot', description: 'Autonomous Gemini AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'catalog_sync', featureName: 'Product & Catalog Sync', description: 'Exposes live menu items, categories, variants, and pricing to AI search and customer browsing in chat.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'order_placement', featureName: 'Automated Order Placement', description: 'Allows AI and table-ordering to create, calculate totals, and record live orders into the kitchen dashboard.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', description: 'Speech-to-text multimodal AI transcription for Urdu/English customer voice notes sent in WhatsApp.', planAccess: false, adminOverride: null, finalAccess: false, overrideReason: '' },
+      { featureKey: 'analytics', featureName: 'Advanced Business Analytics', description: 'In-depth reporting on revenue, order conversion rates, peak rush hours, and customer trends.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
+      { featureKey: 'broadcast', featureName: 'WhatsApp Broadcast Campaigns', description: 'Bulk promotional messaging and deals distribution to opted-in customer contact lists.', planAccess: false, adminOverride: null, finalAccess: false, overrideReason: '' },
     ];
   }, [apiDetail]);
 
@@ -323,11 +345,11 @@ export function Business360DetailPage() {
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Avg Order Value</span>
-              <span className="text-lg font-bold text-brand-navy">Rs. {m.avgOrderValue || 650}</span>
+              <span className="text-lg font-bold text-brand-navy">Rs. {(m.avgOrderValue ?? 0).toLocaleString()}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -337,27 +359,27 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Bookings</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Completed</span>
-              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions}</span>
+              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
               <span className="text-[11px] font-semibold text-amber-700 uppercase block">Upcoming</span>
-              <span className="text-lg font-bold text-amber-800">{m.upcomingAppointments || 18}</span>
+              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
               <span className="text-[11px] font-semibold text-rose-700 uppercase block">Cancelled</span>
-              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions}</span>
+              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Services Booked</span>
-              <span className="text-lg font-bold text-brand-navy">{m.servicesBooked || 420}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -367,23 +389,23 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Appointments</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Completed</span>
-              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions}</span>
+              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
               <span className="text-[11px] font-semibold text-amber-700 uppercase block">Upcoming</span>
-              <span className="text-lg font-bold text-amber-800">{m.upcomingAppointments || 24}</span>
+              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
               <span className="text-[11px] font-semibold text-rose-700 uppercase block">Cancelled</span>
-              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions}</span>
+              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Patients</span>
-              <span className="text-lg font-bold text-brand-navy">{m.patientsCount || m.customersCount}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -393,27 +415,27 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Orders</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
               <span className="text-[11px] font-semibold text-amber-700 uppercase block">Pending</span>
-              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions}</span>
+              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Delivered</span>
-              <span className="text-lg font-bold text-emerald-800">{m.deliveredOrders || 750}</span>
+              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
               <span className="text-[11px] font-semibold text-rose-700 uppercase block">Cancelled</span>
-              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions}</span>
+              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Revenue</span>
-              <span className="text-lg font-bold text-brand-navy">Rs. {m.revenue.toLocaleString()}</span>
+              <span className="text-lg font-bold text-brand-navy">Rs. {(m.revenue ?? 0).toLocaleString()}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -423,19 +445,19 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Inquiries</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
             </div>
             <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
               <span className="text-[11px] font-semibold text-amber-700 uppercase block">Open Leads</span>
-              <span className="text-lg font-bold text-amber-800">{m.openLeads || 20}</span>
+              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
             </div>
             <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Closed Deals</span>
-              <span className="text-lg font-bold text-emerald-800">{m.closedLeads || 40}</span>
+              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Clients</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount}</span>
+              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
             </div>
           </div>
         );
@@ -787,17 +809,19 @@ export function Business360DetailPage() {
                 {featureAccessState.map((fa) => (
                   <FeatureAccessRow
                     key={fa.featureKey}
+                    featureKey={fa.featureKey}
                     featureName={fa.featureName}
+                    description={fa.description}
                     planAccess={fa.planAccess}
                     adminOverride={fa.adminOverride}
                     finalAccess={fa.finalAccess}
                     overrideReason={fa.overrideReason}
-                    onToggleOverride={async (enabled) => {
+                    onToggleOverride={async (override) => {
                       if (business?.id) {
                         await updateFeatureOverride({
                           id: business.id,
                           featureKey: fa.featureKey,
-                          adminOverride: enabled,
+                          adminOverride: override,
                           reason: fa.overrideReason,
                         });
                       }
@@ -832,25 +856,116 @@ export function Business360DetailPage() {
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => alert('Reconnect triggered for ' + whatsappConn.number)}
-                  className="px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border"
+                  onClick={async () => {
+                    if (!business) return;
+                    setWaActionError(null);
+                    setWaActionSuccess(null);
+                    try {
+                      await reconnectWhatsApp(business.id);
+                      setWaActionSuccess('WhatsApp reconnection initiated for ' + business.name);
+                    } catch (err: any) {
+                      setWaActionError(err?.message || 'Failed to reconnect WhatsApp');
+                    }
+                  }}
+                  disabled={isReconnectingWhatsApp}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border disabled:opacity-50 transition-colors"
                 >
+                  {isReconnectingWhatsApp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-primary" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-brand-muted" />
+                  )}
                   Reconnect
                 </button>
                 <button
-                  onClick={() => alert('Disconnection payload emitted')}
-                  className="px-3 py-1.5 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl border border-rose-200"
+                  onClick={async () => {
+                    if (!business) return;
+                    setWaActionError(null);
+                    setWaActionSuccess(null);
+                    try {
+                      await disconnectWhatsApp(business.id);
+                      setWaActionSuccess('WhatsApp session disconnected successfully.');
+                      setQrModalCode(null);
+                    } catch (err: any) {
+                      setWaActionError(err?.message || 'Failed to disconnect WhatsApp');
+                    }
+                  }}
+                  disabled={isDisconnectingWhatsApp}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-xl border border-rose-200 disabled:opacity-50 transition-colors"
                 >
+                  {isDisconnectingWhatsApp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                  ) : null}
                   Disconnect
                 </button>
                 <button
-                  onClick={() => alert('Fresh QR generated')}
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs"
+                  onClick={async () => {
+                    if (!business) return;
+                    setWaActionError(null);
+                    setWaActionSuccess(null);
+                    try {
+                      const res = await generateQrWhatsApp(business.id);
+                      setWaActionSuccess('Fresh QR code generated. Scan with WhatsApp on mobile device.');
+                      if (res?.qr_code) {
+                        setQrModalCode(res.qr_code);
+                      }
+                    } catch (err: any) {
+                      setWaActionError(err?.message || 'Failed to generate QR code');
+                    }
+                  }}
+                  disabled={isGeneratingQrWhatsApp}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs disabled:opacity-50 transition-colors"
                 >
+                  {isGeneratingQrWhatsApp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <QrCode className="w-3.5 h-3.5" />
+                  )}
                   Generate New QR
                 </button>
               </div>
             </div>
+
+            {waActionSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{waActionSuccess}</span>
+                </div>
+                <button onClick={() => setWaActionSuccess(null)} className="text-emerald-700 hover:text-emerald-900 font-bold ml-2">✕</button>
+              </div>
+            )}
+
+            {waActionError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{waActionError}</span>
+                </div>
+                <button onClick={() => setWaActionError(null)} className="text-rose-700 hover:text-rose-900 font-bold ml-2">✕</button>
+              </div>
+            )}
+
+            {/* Live QR Display when available */}
+            {(qrModalCode || (whatsappConn.status === 'qr_ready' && whatsappConn.qrCode)) && (
+              <div className="p-5 rounded-2xl bg-blue-50/60 border border-blue-200 flex flex-col items-center justify-center text-center space-y-3">
+                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                  <QrCode className="w-4 h-4 text-blue-600" />
+                  <span>Scan QR Code to Link WhatsApp</span>
+                </div>
+                <p className="text-xs text-slate-500 max-w-sm">
+                  Open WhatsApp on your mobile device &gt; Linked Devices &gt; Link a Device, and scan this QR code.
+                </p>
+                <div className="bg-white p-3 rounded-2xl border border-blue-200 shadow-sm">
+                  <img
+                    src={qrModalCode || whatsappConn.qrCode}
+                    alt="WhatsApp QR Code"
+                    className="w-52 h-52 object-contain"
+                  />
+                </div>
+                <span className="text-[11px] text-slate-400">Connection state updates automatically once scanned.</span>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">

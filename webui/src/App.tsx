@@ -21,7 +21,12 @@ import {
   type MenuDeal,
   type MenuProduct,
 } from "@/features/storefront/customer-menu-page"
-import { fetchStorefrontMenu, type StorefrontCatalog } from "@/lib/api"
+import {
+  fetchStorefrontMenu,
+  placeStorefrontOrder,
+  type PlaceOrderPayload,
+  type StorefrontCatalog,
+} from "@/lib/api"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import {
   CustomerProductCustomizationDialog,
@@ -131,9 +136,23 @@ function StoreApp() {
   const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
   const [selectedProduct, setSelectedProduct] = useState<MenuProduct | null>(null)
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
-  const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup">("delivery")
+  const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
+  const [placedOrder, setPlacedOrder] = useState<{ id: string; orderNumber: string } | null>(null)
 
   const currentSlug = useMemo(() => getStoreSlug(searchParams), [searchParams])
+
+  // Read table ordering params from QR code URL
+  const tableNumber = searchParams.get("table")
+  const tableToken = searchParams.get("token")
+  const isDineInMode = Boolean(tableNumber && tableToken)
+
+  // Auto-set fulfillment mode to dine_in when QR params present
+  useEffect(() => {
+    if (isDineInMode) {
+      setFulfillmentMode("dine_in")
+    }
+  }, [isDineInMode])
 
   useEffect(() => {
     let isMounted = true
@@ -192,6 +211,39 @@ function StoreApp() {
     })
   }
 
+  async function handlePlaceOrder() {
+    if (!isDineInMode || !tableNumber || !tableToken) return
+    if (cartItems.length === 0) return
+
+    setIsSubmittingOrder(true)
+
+    try {
+      const payload: PlaceOrderPayload = {
+        table_number: tableNumber,
+        token: tableToken,
+        items: cartItems.map((item) => ({
+          menu_item_id: item.productId,
+          quantity: item.quantity,
+          variant_id: (item as any).variantId || null,
+          add_on_ids: (item as any).addOnIds || [],
+          special_instructions: (item as any).specialInstructions || null,
+        })),
+        idempotency_key: crypto.randomUUID(),
+      }
+
+      const result = await placeStorefrontOrder(currentSlug, payload)
+
+      setPlacedOrder({ id: result.id, orderNumber: result.orderNumber })
+      setCartItems([])
+      navigate(withTenantQuery(`/order/${result.id}/success`, searchParams, currentSlug))
+    } catch (err: any) {
+      console.error("Order placement failed:", err)
+      alert(err.message || "Order placement failed. Please try again.")
+    } finally {
+      setIsSubmittingOrder(false)
+    }
+  }
+
   if (tenantState === "loading") {
     return (
       <div className="flex min-h-svh items-center justify-center px-4">
@@ -240,14 +292,21 @@ function StoreApp() {
         <Route
           element={
             <>
+              {/* Dine-in table banner */}
+              {isDineInMode && (
+                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
+                  <span>Dine-In — Table {tableNumber}</span>
+                </div>
+              )}
               <CustomerMenuPage
                 activeMobileTab="menu"
                 cartItems={cartItems}
                 categories={storeCatalog?.categories}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deals={storeCatalog?.deals as any}
-                deliveryFee={fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
-                fulfillmentMode={fulfillmentMode}
+                deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
+                fulfillmentMode={fulfillmentMode as "delivery" | "pickup"}
                 onAddProduct={addSimpleProduct}
                 onCartItemQuantityChange={(item, quantity) =>
                   setCartItems((current) =>
@@ -260,7 +319,7 @@ function StoreApp() {
                   setCartItems((current) => current.filter((entry) => entry.id !== item.id))
                 }
                 onCheckout={() => navigate(withTenantQuery("/checkout", searchParams, currentSlug))}
-                onFulfillmentModeChange={setFulfillmentMode}
+                onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
                   if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams, currentSlug))
                   if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
@@ -366,21 +425,21 @@ function StoreApp() {
                 accountTitle: storeCatalog?.restaurant.name || "OrderPilot Store",
                 iban: "PK15MEZN0002170104567890",
               }}
-              deliveryFee={fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
+              deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
               initialCustomerDetails={{
                 fullName: "",
                 phone: "",
-                deliveryAddress: "",
+                deliveryAddress: isDineInMode ? `Table ${tableNumber}` : "",
               }}
               isApplyingCoupon={false}
-              isSubmitting={false}
+              isSubmitting={isSubmittingOrder}
               items={checkoutItems}
               onApplyCoupon={() => undefined}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
                 if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
               }}
-              onPlaceOrder={() =>
+              onPlaceOrder={isDineInMode ? handlePlaceOrder : () =>
                 navigate(withTenantQuery("/order/OP-12345/success", searchParams, currentSlug))
               }
               tax={0}
@@ -392,26 +451,34 @@ function StoreApp() {
           element={
             <CustomerOrderTrackingPage
               activeMobileTab="cart"
-              deliveryAddress="Street 5, Qasimabad, Hyderabad"
-              deliveryFee={fulfillmentMode === "delivery" ? 150 : 0}
-              discountAmount={345}
-              estimatedArrival="35 mins"
+              deliveryAddress={isDineInMode ? `Table ${tableNumber}` : "Street 5, Qasimabad, Hyderabad"}
+              deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? 150 : 0)}
+              discountAmount={0}
+              estimatedArrival={isDineInMode ? "Coming to your table" : "35 mins"}
               isOpeningWhatsApp={false}
-              items={checkoutItems.map((item) => ({
+              items={checkoutItems.length > 0 ? checkoutItems.map((item) => ({
                 id: item.id,
                 name: item.name,
                 quantity: item.quantity,
                 unitPrice: item.unitPrice,
-              }))}
+              })) : [{
+                id: "placeholder",
+                name: "Your order items",
+                quantity: 1,
+                unitPrice: 0,
+              }]}
               onMobileTabChange={(tab) => {
-                if (tab === "menu") navigate(withTenantQuery("/", searchParams))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams))
+                if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
+                if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
               }}
               onWhatsAppConfirmation={() => undefined}
-              orderId="#OP-12345"
-              riderEtaValue="8 mins to delivery point"
+              orderId={placedOrder ? `#${placedOrder.orderNumber}` : "#OP-12345"}
+              riderEtaValue={isDineInMode ? "Your food is being prepared" : "8 mins to delivery point"}
               status="preparing"
-              successMessage="Your order was created directly in OrderPilot without WhatsApp dependency."
+              successMessage={isDineInMode
+                ? `Your dine-in order for Table ${tableNumber} has been placed successfully! It will be served to your table shortly.`
+                : "Your order was created directly in OrderPilot without WhatsApp dependency."
+              }
             />
           }
           path="/order/:publicOrderId/success"

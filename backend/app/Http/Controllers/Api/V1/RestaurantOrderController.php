@@ -461,7 +461,11 @@ class RestaurantOrderController extends Controller
             ];
         })->values()->all();
 
-        $source = in_array($order->source, ['whatsapp_ai', 'whatsapp']) ? 'whatsapp' : 'manual';
+        $source = match (true) {
+            in_array($order->source, ['whatsapp_ai', 'whatsapp']) => 'whatsapp',
+            $order->source === 'qr_menu' => 'qr_menu',
+            default => 'manual',
+        };
 
         return [
             'id' => $order->id,
@@ -471,6 +475,8 @@ class RestaurantOrderController extends Controller
             'customerPhone' => $order->customer?->phone ?? '',
             'deliveryAddress' => $order->delivery_address ?? 'Pickup / Counter',
             'area' => $order->area ?? 'General',
+            'tableNumber' => $order->table_number,
+            'fulfillmentType' => $order->fulfillment_type ?? 'delivery',
             'status' => $order->status,
             'items' => $items,
             'subtotal' => (float) $order->subtotal,

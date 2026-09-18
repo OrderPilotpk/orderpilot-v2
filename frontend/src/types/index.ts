@@ -147,7 +147,9 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
   notes?: string;
-  source: 'whatsapp' | 'manual';
+  source: 'whatsapp' | 'manual' | 'qr_menu';
+  tableNumber?: string | null;
+  fulfillmentType?: 'delivery' | 'pickup' | 'dine_in';
 }
 
 export interface AddOnVariation {

@@ -214,6 +214,58 @@ class SuperAdminTest extends TestCase
 
         $business->refresh();
         $this->assertFalse($business->hasFeature('broadcast'));
+
+        // 5. SuperAdmin resets override to null (Plan Default)
+        $resetRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/features", [
+                'feature_key' => 'broadcast',
+                'admin_override' => null,
+            ]);
+
+        $resetRes->assertStatus(200)
+            ->assertJsonPath('data.override', null);
+    }
+
+    public function test_superadmin_can_disconnect_reconnect_and_generate_qr(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'WA Test Store',
+            'slug' => 'wa-test-store',
+            'type' => 'restaurant',
+            'phone' => '+923361815141',
+            'is_active' => true,
+        ]);
+
+        $connection = \App\Models\WhatsAppConnection::create([
+            'business_id' => $business->id,
+            'status' => 'connected',
+            'phone_number_id' => '+923361815141',
+            'display_phone_number' => '+923361815141',
+            'transport' => 'baileys',
+        ]);
+
+        // 1. Super Admin Disconnects WhatsApp
+        $disconnectRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/whatsapp/disconnect");
+
+        $disconnectRes->assertStatus(200)
+            ->assertJsonPath('data.success', true);
+
+        $connection->refresh();
+        $this->assertEquals('disconnected', $connection->status);
+
+        // 2. Super Admin Reconnects WhatsApp
+        $reconnectRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/whatsapp/reconnect");
+
+        $reconnectRes->assertStatus(200);
+
+        // 3. Super Admin Generates New QR
+        $qrRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/whatsapp/generate-qr");
+
+        $qrRes->assertStatus(200);
     }
 }
 

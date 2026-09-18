@@ -15,6 +15,10 @@ export interface WhatsAppConnectionData {
   disconnectedAt?: string | null;
   lastSeenAt?: string | null;
   lastError?: string | null;
+  features?: {
+    baileys_gateway?: boolean;
+    meta_cloud_api?: boolean;
+  };
 }
 
 interface ApiResponse<T> {
@@ -41,6 +45,10 @@ export const whatsappApi = {
       disconnectedAt: d.disconnected_at,
       lastSeenAt: d.last_seen_at,
       lastError: d.last_error,
+      features: d.features || {
+        baileys_gateway: true,
+        meta_cloud_api: true,
+      },
     };
   },
 
