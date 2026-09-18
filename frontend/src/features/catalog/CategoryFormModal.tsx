@@ -10,7 +10,8 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { FolderPlus, Pencil, Trash2, Search, Tag, X, Check, Loader2, AlertCircle } from 'lucide-react';
 import { MenuCategory } from '../../types';
-import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { toast } from 'sonner';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 interface CategoryFormModalProps {
   isOpen: boolean;
@@ -28,26 +29,13 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [selectedCatIds, setSelectedCatIds] = useState<string[]>([]);
+  const [hiddenCatIds, setHiddenCatIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
 
-  // Custom Confirmation Dialog State
-  const [confirmModal, setConfirmModal] = useState<{
-    isOpen: boolean;
-    title: string;
-    description: string;
-    confirmText?: string;
-    onConfirm: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: async () => {},
-  });
-
-  // Filter out system 'cat_all' for category management list
-  const customCategories = categories.filter((c) => c.id !== 'cat_all');
+  // Filter out system 'cat_all' and optimistically hidden categories
+  const customCategories = categories.filter((c) => c.id !== 'cat_all' && !hiddenCatIds.includes(c.id));
   const filteredCategories = customCategories.filter((c) =>
     c.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
@@ -67,56 +55,58 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
   };
 
   const handleDeleteClick = (id: string, catName: string) => {
-    if (deletingId || isBulkDeleting) return;
-    setConfirmModal({
-      isOpen: true,
-      title: 'Delete Menu Category',
-      description: `Are you sure you want to delete category "${catName}"? Menu items in this category will remain available.`,
-      confirmText: 'Delete Category',
-      onConfirm: async () => {
-        setDeletingId(id);
-        setNotification(`Deleting category "${catName}"...`);
+    // 1. Optimistic instant removal from UI (0ms delay!)
+    setHiddenCatIds((prev) => [...prev, id]);
+    setSelectedCatIds((prev) => prev.filter((i) => i !== id));
+    if (editingCategory?.id === id) {
+      resetForm();
+    }
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: catName,
+      itemType: 'Category',
+      onUndo: () => {
+        setHiddenCatIds((prev) => prev.filter((i) => i !== id));
+      },
+      onCommit: async () => {
         try {
           await deleteCategoryAsync(id);
-          setSelectedCatIds((prev) => prev.filter((i) => i !== id));
-          if (editingCategory?.id === id) {
-            resetForm();
-          }
-          setNotification(`Category "${catName}" deleted successfully.`);
-          setTimeout(() => setNotification(null), 3000);
         } catch (err) {
           console.error('Failed to delete category:', err);
-          setError('Failed to delete category. Please try again.');
-        } finally {
-          setDeletingId(null);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setHiddenCatIds((prev) => prev.filter((i) => i !== id));
+          toast.error(`Failed to delete category "${catName}". Restored.`);
         }
       },
     });
   };
 
   const handleBulkDelete = () => {
-    if (selectedCatIds.length === 0 || isBulkDeleting) return;
-    const count = selectedCatIds.length;
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete ${count} Categories`,
-      description: `Are you sure you want to delete ${count} selected menu categories? This action cannot be undone.`,
-      confirmText: `Delete ${count} Categories`,
-      onConfirm: async () => {
-        setIsBulkDeleting(true);
-        setNotification(`Deleting ${count} categories...`);
+    if (selectedCatIds.length === 0) return;
+    const targetIds = [...selectedCatIds];
+    const count = targetIds.length;
+
+    // 1. Optimistic instant removal from UI (0ms delay!)
+    setHiddenCatIds((prev) => [...prev, ...targetIds]);
+    setSelectedCatIds([]);
+    if (editingCategory && targetIds.includes(editingCategory.id)) {
+      resetForm();
+    }
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: `${count} categories`,
+      itemType: 'Bulk',
+      onUndo: () => {
+        setHiddenCatIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+      },
+      onCommit: async () => {
         try {
-          await bulkDeleteCategories(selectedCatIds);
-          setSelectedCatIds([]);
-          setNotification(`Successfully deleted ${count} categories.`);
-          setTimeout(() => setNotification(null), 3000);
+          await bulkDeleteCategories(targetIds);
         } catch (err) {
           console.error('Failed bulk category delete:', err);
-          setError('Failed to delete selected categories.');
-        } finally {
-          setIsBulkDeleting(false);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setHiddenCatIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+          toast.error('Failed to delete selected categories. Restored.');
         }
       },
     });
@@ -459,18 +449,6 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
             </div>
           </div>
         </div>
-
-        {/* Custom Confirmation Dialog */}
-        <ConfirmModal
-          isOpen={confirmModal.isOpen}
-          onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-          onConfirm={confirmModal.onConfirm}
-          title={confirmModal.title}
-          description={confirmModal.description}
-          confirmText={confirmModal.confirmText}
-          variant="danger"
-          isLoading={deletingId !== null || isBulkDeleting}
-        />
       </DialogContent>
     </Dialog>
   );

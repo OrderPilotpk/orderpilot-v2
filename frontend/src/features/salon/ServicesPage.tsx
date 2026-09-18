@@ -13,12 +13,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { SalonService } from '../../types';
+import { toast } from 'sonner';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 export function ServicesPage() {
   const { services, staff, updateService, deleteService } = useSalon();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [hiddenServiceIds, setHiddenServiceIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [serviceToEdit, setServiceToEdit] = useState<SalonService | null>(null);
 
@@ -32,6 +35,7 @@ export function ServicesPage() {
   ];
 
   const filteredServices = services.filter((s) => {
+    if (hiddenServiceIds.includes(s.id)) return false;
     if (selectedCategory !== 'all' && s.category !== selectedCategory) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
@@ -50,6 +54,29 @@ export function ServicesPage() {
   const handleOpenEdit = (service: SalonService) => {
     setServiceToEdit(service);
     setIsModalOpen(true);
+  };
+
+  const handleDeleteService = (service: SalonService) => {
+    // 1. Optimistic removal
+    setHiddenServiceIds((prev) => [...prev, service.id]);
+
+    // 2. 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: service.name,
+      itemType: 'Service',
+      onUndo: () => {
+        setHiddenServiceIds((prev) => prev.filter((i) => i !== service.id));
+      },
+      onCommit: async () => {
+        try {
+          await deleteService(service.id);
+        } catch (err) {
+          console.error('Failed to delete salon service:', err);
+          setHiddenServiceIds((prev) => prev.filter((i) => i !== service.id));
+          toast.error(`Failed to delete "${service.name}". Restored.`);
+        }
+      },
+    });
   };
 
   const handleToggleActive = async (id: string, currentActive: boolean) => {
@@ -196,7 +223,7 @@ export function ServicesPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => deleteService(service.id)}
+                    onClick={() => handleDeleteService(service)}
                     className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors rounded-lg hover:bg-rose-50"
                     title="Delete Service"
                   >

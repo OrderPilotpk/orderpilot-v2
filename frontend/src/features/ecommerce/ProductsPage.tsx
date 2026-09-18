@@ -24,6 +24,8 @@ import {
 } from 'lucide-react';
 import { ProductFormModal } from './ProductFormModal';
 import { ProductCsvImportModal } from './ProductCsvImportModal';
+import { toast } from 'sonner';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 export function ProductsPage() {
   const { products, categories, updateProduct, deleteProduct } = useEcommerce();
@@ -41,10 +43,12 @@ export function ProductsPage() {
   const [selectedCategory, setSelectedCategory] = useState('All Products');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [hiddenProductIds, setHiddenProductIds] = useState<string[]>([]);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
   // Filter products
   const filteredProducts = products.filter((p) => {
+    if (hiddenProductIds.includes(p.id)) return false;
     // Category
     if (selectedCategory !== 'All Products' && p.category !== selectedCategory) {
       return false;
@@ -63,6 +67,29 @@ export function ProductsPage() {
       (p.aiDetails?.aliases && p.aiDetails.aliases.some((a) => a.toLowerCase().includes(q)))
     );
   });
+
+  const handleDeleteProduct = (prod: Product) => {
+    // 1. Optimistic removal
+    setHiddenProductIds((prev) => [...prev, prod.id]);
+
+    // 2. 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: prod.name,
+      itemType: 'Product',
+      onUndo: () => {
+        setHiddenProductIds((prev) => prev.filter((i) => i !== prod.id));
+      },
+      onCommit: async () => {
+        try {
+          await deleteProduct(prod.id);
+        } catch (err) {
+          console.error('Failed to delete product:', err);
+          setHiddenProductIds((prev) => prev.filter((i) => i !== prod.id));
+          toast.error(`Failed to delete "${prod.name}". Restored.`);
+        }
+      },
+    });
+  };
 
   const handleEditProduct = (prod: Product) => {
     setEditingProduct(prod);
@@ -308,11 +335,7 @@ export function ProductsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={async () => {
-                          if (confirm(`Are you sure you want to delete "${prod.name}"?`)) {
-                            await deleteProduct(prod.id);
-                          }
-                        }}
+                        onClick={() => handleDeleteProduct(prod)}
                         className="h-8 w-8 p-0 rounded-lg border-rose-200 text-rose-600 hover:bg-rose-50"
                         title="Delete Product"
                       >
