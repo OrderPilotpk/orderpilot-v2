@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { workspaceApi } from '../../api/workspace.api';
@@ -1025,7 +1025,7 @@ export function SettingsPage() {
                           </head>
                           <body>
                             <div class="grid">
-                              ${displayQrList.map((t) => `
+                              ${displayQrList.map((t: any) => `
                                 <div class="standee">
                                   <div class="logo">📱 OrderPilot</div>
                                   <div class="subtitle">Scan to View Menu & Place Order</div>
@@ -1050,7 +1050,7 @@ export function SettingsPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {displayQrList.map((table) => {
+                  {displayQrList.map((table: any) => {
                     const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(table.url)}`;
                     return (
                       <div
