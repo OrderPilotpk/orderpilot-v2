@@ -411,8 +411,8 @@ class StorefrontController extends Controller
 
         $validator = Validator::make($request->all(), [
             'enabled' => 'required|boolean',
-            'tables' => 'required|array',
-            'tables.*' => 'string|max:16',
+            'tables' => 'present|array',
+            'tables.*' => 'nullable',
             'require_customer_name' => 'nullable|boolean',
             'require_customer_phone' => 'nullable|boolean',
             'auto_confirm' => 'nullable|boolean',
@@ -425,9 +425,14 @@ class StorefrontController extends Controller
         $validated = $validator->validated();
         $meta = $business->metadata ?? [];
 
+        $cleanTables = array_values(array_unique(array_filter(
+            array_map('strval', $validated['tables'] ?? []),
+            fn($t) => trim($t) !== ''
+        )));
+
         $meta['table_ordering'] = [
             'enabled' => (bool) $validated['enabled'],
-            'tables' => array_values(array_unique($validated['tables'])),
+            'tables' => $cleanTables,
             'require_customer_name' => (bool) ($validated['require_customer_name'] ?? false),
             'require_customer_phone' => (bool) ($validated['require_customer_phone'] ?? false),
             'auto_confirm' => (bool) ($validated['auto_confirm'] ?? true),
@@ -435,7 +440,22 @@ class StorefrontController extends Controller
 
         $business->update(['metadata' => $meta]);
 
-        return ApiResponse::success(['message' => 'Table ordering settings updated']);
+        // Generate updated tokens for response
+        $tables = [];
+        foreach ($cleanTables as $tableNum) {
+            $tableStr = (string) $tableNum;
+            $tables[] = [
+                'number' => $tableStr,
+                'token' => TableToken::generate($business->id, $tableStr),
+                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr),
+            ];
+        }
+
+        return ApiResponse::success([
+            'enabled' => (bool) $meta['table_ordering']['enabled'],
+            'tables' => $tables,
+            'message' => 'Table ordering settings updated successfully',
+        ]);
     }
 
     /**

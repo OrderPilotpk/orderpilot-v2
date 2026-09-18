@@ -133,14 +133,27 @@ export function SettingsPage() {
     setTablesList(nextList);
   };
 
+  const displayQrList = useMemo(() => {
+    if (tableQrList.length > 0) return tableQrList;
+    return tablesList.map((t) => ({
+      number: t,
+      token: 'HMAC_PENDING_SAVE',
+      url: `${window.location.origin}?restaurant=${currentWorkspace.slug || 'store'}&table=${t}&token=preview`,
+    }));
+  }, [tableQrList, tablesList, currentWorkspace]);
+
   const handleSaveTableOrdering = async () => {
     setIsSavingTableOrdering(true);
     setTableSaveError(null);
     try {
-      await workspaceApi.updateTableOrderingSettings({
+      const res = await workspaceApi.updateTableOrderingSettings({
         enabled: tableOrderingEnabled,
         tables: tablesList,
       });
+
+      if (res && res.tables) {
+        setTableQrList(res.tables);
+      }
 
       await refetchTableSettings();
       setTableSaveSuccess(true);
@@ -973,14 +986,14 @@ export function SettingsPage() {
             </div>
 
             {/* 3. Printable QR Standees Grid */}
-            {tableQrList.length > 0 && (
+            {displayQrList.length > 0 && (
               <div className="space-y-4 pt-6 border-t border-slate-100">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-2">
                       <span>Printable Table QR Standees</span>
                       <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
-                        {tableQrList.length} Ready
+                        {displayQrList.length} Ready
                       </span>
                     </h4>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -1012,7 +1025,7 @@ export function SettingsPage() {
                           </head>
                           <body>
                             <div class="grid">
-                              ${tableQrList.map((t) => `
+                              ${displayQrList.map((t) => `
                                 <div class="standee">
                                   <div class="logo">📱 OrderPilot</div>
                                   <div class="subtitle">Scan to View Menu & Place Order</div>
@@ -1037,7 +1050,7 @@ export function SettingsPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {tableQrList.map((table) => {
+                  {displayQrList.map((table) => {
                     const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(table.url)}`;
                     return (
                       <div
@@ -1478,13 +1491,23 @@ export function SettingsPage() {
                         : 'Connected via Baileys Web Gateway'}
                     </span>
                   </div>
+                ) : !isAnyWhatsAppTransportEnabled ? (
+                  <div className="flex flex-col items-center">
+                    <div className="w-20 h-20 bg-amber-100/70 text-amber-700 rounded-2xl border border-amber-200 flex items-center justify-center mb-3 shadow-xs">
+                      <Lock className="w-9 h-9" />
+                    </div>
+                    <span className="text-xs font-bold text-slate-900">Gateway Disabled by Admin</span>
+                    <span className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
+                      WhatsApp connection transports are locked for this workspace
+                    </span>
+                  </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
                     <Loader2 className="w-10 h-10 text-[#16A34A] animate-spin" />
                     <span className="text-sm font-bold text-slate-900">Initializing Session...</span>
                     <span className="text-xs text-slate-500">Please wait a moment</span>
                   </div>
-                ) : connection.status === 'qr_ready' && connection.qrCode ? (
+                ) : isBaileysFeatureEnabled && connection.status === 'qr_ready' && connection.qrCode ? (
                   <div className="flex flex-col items-center">
                     <div className="w-48 h-48 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
                       <img
