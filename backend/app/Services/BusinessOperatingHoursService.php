@@ -48,29 +48,64 @@ class BusinessOperatingHoursService
         })->values()->all();
 
         $hasUsableSchedule = $hoursCollection->isNotEmpty();
-        $todayHour = $hoursCollection->first(fn($h) => (int) $h->day_of_week === $dayOfWeek);
 
         if ($hasUsableSchedule) {
             $source = 'business_hours';
+            $todayHour = $hoursCollection->first(fn($h) => (int) $h->day_of_week === $dayOfWeek);
             $isClosedToday = $todayHour ? (bool) $todayHour->is_closed : true;
             $todayOpen = null;
             $todayClose = null;
             $isOpen = false;
+            $activeSourceDay = null;
 
             if ($todayHour && !$todayHour->is_closed) {
                 $openTs = strtotime($todayHour->open_time);
                 $closeTs = strtotime($todayHour->close_time);
 
-                $openHourMin = $openTs !== false ? date('H:i', $openTs) : '09:00';
-                $closeHourMin = $closeTs !== false ? date('H:i', $closeTs) : '22:00';
+                if ($openTs === false || $closeTs === false) {
+                    return [
+                        'is_open' => null,
+                        'status' => 'CONFIG_INVALID',
+                        'status_text' => 'CONFIGURATION ERROR (INVALID OPERATING HOURS)',
+                        'current_day' => $dayName,
+                        'day_of_week' => $dayOfWeek,
+                        'current_local_time' => $currentTimeFormatted,
+                        'today_open_time' => null,
+                        'today_close_time' => null,
+                        'is_closed_today' => $isClosedToday,
+                        'source' => $source,
+                        'timezone' => $tz,
+                        'weekly_schedule' => $weeklySchedule,
+                    ];
+                }
 
-                $todayOpen = $openTs !== false ? date('g:i A', $openTs) : $todayHour->open_time;
-                $todayClose = $closeTs !== false ? date('g:i A', $closeTs) : $todayHour->close_time;
+                $openHourMin = date('H:i', $openTs);
+                $closeHourMin = date('H:i', $closeTs);
+                $todayOpen = date('g:i A', $openTs);
+                $todayClose = date('g:i A', $closeTs);
 
-                $isOpen = $this->evaluateInterval($currentHourMin, $openHourMin, $closeHourMin);
+                // Check today's interval starting today
+                if ($openHourMin < $closeHourMin) {
+                    // Same day daytime interval e.g. 09:00 -> 22:00
+                    if ($currentHourMin >= $openHourMin && $currentHourMin <= $closeHourMin) {
+                        $isOpen = true;
+                        $activeSourceDay = $dayName;
+                    }
+                } elseif ($openHourMin > $closeHourMin) {
+                    // Overnight interval starting today e.g. 18:00 -> 02:00
+                    // Active today from openHourMin until 23:59
+                    if ($currentHourMin >= $openHourMin) {
+                        $isOpen = true;
+                        $activeSourceDay = $dayName;
+                    }
+                } else {
+                    // 24-hour operation
+                    $isOpen = true;
+                    $activeSourceDay = $dayName;
+                }
             }
 
-            // Check if yesterday had an overnight schedule extending into today's early hours
+            // If not active in today's start, check yesterday's overnight interval extending into today's early morning
             if (!$isOpen) {
                 $yesterdayDay = ($dayOfWeek + 6) % 7;
                 $yesterdayHour = $hoursCollection->first(fn($h) => (int) $h->day_of_week === $yesterdayDay);
@@ -78,11 +113,14 @@ class BusinessOperatingHoursService
                 if ($yesterdayHour && !$yesterdayHour->is_closed) {
                     $yOpenTs = strtotime($yesterdayHour->open_time);
                     $yCloseTs = strtotime($yesterdayHour->close_time);
+
                     if ($yOpenTs !== false && $yCloseTs !== false) {
                         $yOpenH = date('H:i', $yOpenTs);
                         $yCloseH = date('H:i', $yCloseTs);
+
                         if ($yOpenH > $yCloseH && $currentHourMin <= $yCloseH) {
                             $isOpen = true;
+                            $activeSourceDay = $daysMap[$yesterdayDay] ?? 'Yesterday';
                         }
                     }
                 }
@@ -101,59 +139,81 @@ class BusinessOperatingHoursService
                 'source' => $source,
                 'timezone' => $tz,
                 'weekly_schedule' => $weeklySchedule,
+                'active_source_day' => $activeSourceDay,
             ];
         }
 
-        // Fallback to metadata
-        $source = 'metadata_fallback';
+        // Backward compatibility migration fallback only if metadata explicitly exists
         $metadata = $business->metadata ?? [];
-        $openingStr = $metadata['opening_time'] ?? '10:00 AM';
-        $closingStr = $metadata['closing_time'] ?? '10:00 PM';
+        if (!empty($metadata['opening_time']) && !empty($metadata['closing_time'])) {
+            $source = 'metadata_fallback';
+            $openingStr = $metadata['opening_time'];
+            $closingStr = $metadata['closing_time'];
 
-        $openTs = strtotime($openingStr);
-        $closeTs = strtotime($closingStr);
+            $openTs = strtotime($openingStr);
+            $closeTs = strtotime($closingStr);
 
-        $openFormatted = $openTs !== false ? date('g:i A', $openTs) : $openingStr;
-        $closeFormatted = $closeTs !== false ? date('g:i A', $closeTs) : $closingStr;
+            if ($openTs === false || $closeTs === false) {
+                return [
+                    'is_open' => null,
+                    'status' => 'CONFIG_INVALID',
+                    'status_text' => 'CONFIGURATION ERROR (INVALID OPERATING HOURS)',
+                    'current_day' => $dayName,
+                    'day_of_week' => $dayOfWeek,
+                    'current_local_time' => $currentTimeFormatted,
+                    'today_open_time' => null,
+                    'today_close_time' => null,
+                    'is_closed_today' => false,
+                    'source' => $source,
+                    'timezone' => $tz,
+                    'weekly_schedule' => [],
+                ];
+            }
 
-        if ($openTs === false || $closeTs === false) {
-            $isOpen = true;
-        } else {
             $openHourMin = date('H:i', $openTs);
             $closeHourMin = date('H:i', $closeTs);
-            $isOpen = $this->evaluateInterval($currentHourMin, $openHourMin, $closeHourMin);
+            $openFormatted = date('g:i A', $openTs);
+            $closeFormatted = date('g:i A', $closeTs);
+
+            $isOpen = false;
+            if ($openHourMin < $closeHourMin) {
+                $isOpen = ($currentHourMin >= $openHourMin && $currentHourMin <= $closeHourMin);
+            } elseif ($openHourMin > $closeHourMin) {
+                $isOpen = ($currentHourMin >= $openHourMin || $currentHourMin <= $closeHourMin);
+            } else {
+                $isOpen = true;
+            }
+
+            return [
+                'is_open' => (bool) $isOpen,
+                'status' => $isOpen ? 'OPEN' : 'CLOSED',
+                'status_text' => $isOpen ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)',
+                'current_day' => $dayName,
+                'day_of_week' => $dayOfWeek,
+                'current_local_time' => $currentTimeFormatted,
+                'today_open_time' => $openFormatted,
+                'today_close_time' => $closeFormatted,
+                'is_closed_today' => false,
+                'source' => $source,
+                'timezone' => $tz,
+                'weekly_schedule' => [],
+            ];
         }
 
+        // Unconfigured schedule remains strictly unknown
         return [
-            'is_open' => (bool) $isOpen,
-            'status' => $isOpen ? 'OPEN' : 'CLOSED',
-            'status_text' => $isOpen ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)',
+            'is_open' => null,
+            'status' => 'NOT_CONFIGURED',
+            'status_text' => 'OPERATING HOURS NOT CONFIGURED',
             'current_day' => $dayName,
             'day_of_week' => $dayOfWeek,
             'current_local_time' => $currentTimeFormatted,
-            'today_open_time' => $openFormatted,
-            'today_close_time' => $closeFormatted,
+            'today_open_time' => null,
+            'today_close_time' => null,
             'is_closed_today' => false,
-            'source' => $source,
+            'source' => 'not_configured',
             'timezone' => $tz,
-            'weekly_schedule' => $weeklySchedule,
+            'weekly_schedule' => [],
         ];
-    }
-
-    /**
-     * Evaluate if a given HH:MM timestamp falls within [open, close], supporting overnight spans.
-     */
-    private function evaluateInterval(string $current, string $open, string $close): bool
-    {
-        if ($open < $close) {
-            // Same-day operating window e.g. 09:00 to 22:00
-            return ($current >= $open && $current <= $close);
-        } elseif ($open > $close) {
-            // Overnight operating window e.g. 18:00 to 02:00
-            return ($current >= $open || $current <= $close);
-        } else {
-            // 24-hour operation e.g. 00:00 to 00:00
-            return true;
-        }
     }
 }

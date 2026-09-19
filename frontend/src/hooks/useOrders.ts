@@ -65,6 +65,7 @@ export function useOrders() {
     updateStatus: updateStatusMutation.mutate,
     updateStatusAsync: updateStatusMutation.mutateAsync,
     createOrder: createOrderMutation.mutateAsync,
+    isCreatingOrder: createOrderMutation.isPending,
     verifyPayment: verifyPaymentMutation.mutate,
     verifyPaymentAsync: verifyPaymentMutation.mutateAsync,
     isVerifyingPayment: verifyPaymentMutation.isPending,

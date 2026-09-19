@@ -37,7 +37,9 @@ class PaymentMethodAliasOrderTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923001234567',
             'currency' => 'PKR',
+            'plan' => 'Pro',
             'metadata' => [
+                'accept_orders_when_closed' => true,
                 'delivery_fee' => 120.00,
                 'payment_settings' => [
                     'easypaisa' => [
@@ -55,6 +57,7 @@ class PaymentMethodAliasOrderTest extends TestCase
             'business_id' => $business->id,
             'name' => 'Test Customer',
             'phone' => '+923009876543',
+            'delivery_address' => 'House 12, Latifabad Unit 7',
             'address' => 'House 12, Latifabad Unit 7',
         ]);
 

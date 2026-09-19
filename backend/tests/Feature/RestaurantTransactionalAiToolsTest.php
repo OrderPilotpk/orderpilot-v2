@@ -2,21 +2,24 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Services\AiToolTokenService;
+use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\AI\Tools\RemoveFromCartTool;
+use App\Domain\AI\Tools\UpdateQuantityTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;
-use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
 use App\Models\Cart;
-use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\MenuItemAddOn;
 use App\Models\MenuItemVariant;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class RestaurantTransactionalAiToolsTest extends TestCase
@@ -33,13 +36,21 @@ class RestaurantTransactionalAiToolsTest extends TestCase
     private MenuItemVariant $zingerBreast;
     private MenuItemAddOn $extraCheese;
     private MenuItem $unavailablePizza;
-    private AiToolTokenService $tokenService;
+    private GetCartTool $getCartTool;
+    private AddToCartTool $addToCartTool;
+    private UpdateQuantityTool $updateQuantityTool;
+    private RemoveFromCartTool $removeFromCartTool;
+    private CreateOrderTool $createOrderTool;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->tokenService = app(AiToolTokenService::class);
+        $this->getCartTool = app(GetCartTool::class);
+        $this->addToCartTool = app(AddToCartTool::class);
+        $this->updateQuantityTool = app(UpdateQuantityTool::class);
+        $this->removeFromCartTool = app(RemoveFromCartTool::class);
+        $this->createOrderTool = app(CreateOrderTool::class);
 
         // 1. Restaurant A
         $this->restaurantA = Business::create([
@@ -48,8 +59,14 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923001112233',
             'currency' => 'PKR',
+            'plan' => 'Pro',
             'metadata' => [
                 'delivery_fee' => 120.00,
+                'accept_orders_when_closed' => true,
+                'payment_settings' => [
+                    'cod_enabled' => true,
+                    'default_payment_method' => 'cod',
+                ],
             ],
             'ai_enabled' => true,
         ]);
@@ -61,8 +78,14 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923009998877',
             'currency' => 'PKR',
+            'plan' => 'Pro',
             'metadata' => [
                 'delivery_fee' => 150.00,
+                'accept_orders_when_closed' => true,
+                'payment_settings' => [
+                    'cod_enabled' => true,
+                    'default_payment_method' => 'cod',
+                ],
             ],
             'ai_enabled' => true,
         ]);
@@ -72,6 +95,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'business_id' => $this->restaurantA->id,
             'name' => 'Customer 1',
             'phone' => '+923111111111',
+            'delivery_address' => 'House 12, Street 4, Qasimabad',
             'address' => 'House 12, Street 4, Qasimabad',
         ]);
         $this->convA1 = Conversation::create([
@@ -86,7 +110,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'business_id' => $this->restaurantA->id,
             'name' => 'Customer 2',
             'phone' => '+923222222222',
-            'address' => 'Flat 5, Block B, Latifabad',
+            'address' => 'Latifabad Unit 7',
         ]);
         $this->convA2 = Conversation::create([
             'business_id' => $this->restaurantA->id,
@@ -96,10 +120,11 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'ai_status' => 'active',
         ]);
 
-        // 4. Menu Items for Restaurant A
+        // 4. Catalog for Restaurant A
         $categoryA = MenuCategory::create([
             'business_id' => $this->restaurantA->id,
-            'name' => 'Fast Food',
+            'name' => 'Burgers',
+            'sort_order' => 1,
         ]);
 
         $this->zinger = MenuItem::create([
@@ -115,6 +140,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'item_id' => $this->zinger->id,
             'name' => 'Breast Piece',
             'price_override' => 700.00,
+            'is_available' => true,
         ]);
 
         $this->extraCheese = MenuItemAddOn::create([
@@ -136,44 +162,47 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_get_cart_returns_authoritative_empty_cart(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
 
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->getJson('/api/internal/v1/ai/tools/cart');
+        $res = $this->getCartTool->execute([], $context);
 
-        $response->assertStatus(200)
-            ->assertJsonPath('status', 'active')
-            ->assertJsonPath('currency', 'PKR')
-            ->assertJsonPath('items_count', 0)
-            ->assertJsonPath('subtotal', 0)
-            ->assertJsonPath('delivery_fee', 120)
-            ->assertJsonPath('total', 120);
+        $this->assertEquals('active', $res['status']);
+        $this->assertEquals('PKR', $res['currency']);
+        $this->assertEquals(0, $res['items_count']);
+        $this->assertEquals(0, $res['subtotal']);
+        $this->assertEquals(120, $res['delivery_fee']);
+        $this->assertEquals(120, $res['total']);
     }
 
     public function test_add_to_cart_calculates_canonical_totals_with_variants_and_addons(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
 
         // Add 2 Zinger Burgers with Breast variant (700) + Extra Cheese (60) = 760 each * 2 = 1520 + 120 delivery = 1640
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 2,
-                'variant_id' => $this->zingerBreast->id,
-                'add_on_ids' => [$this->extraCheese->id],
-                'notes' => 'Make it spicy',
-            ]);
+        $res = $this->addToCartTool->execute([
+            'item_id' => $this->zinger->id,
+            'quantity' => 2,
+            'variant_id' => $this->zingerBreast->id,
+            'add_on_ids' => [$this->extraCheese->id],
+            'special_instructions' => 'Make it spicy',
+        ], $context);
 
-        $response->assertStatus(200)
-            ->assertJsonPath('items_count', 1)
-            ->assertJsonPath('items.0.name', 'Zinger Burger')
-            ->assertJsonPath('items.0.variant', 'Breast Piece')
-            ->assertJsonPath('items.0.quantity', 2)
-            ->assertJsonPath('items.0.unit_price', 700)
-            ->assertJsonPath('items.0.line_total', 1520)
-            ->assertJsonPath('subtotal', 1520)
-            ->assertJsonPath('delivery_fee', 120)
-            ->assertJsonPath('total', 1640);
+        $this->assertArrayNotHasKey('error', $res);
+        $this->assertEquals(1, $res['items_count']);
+        $this->assertEquals('Zinger Burger', $res['items'][0]['name']);
+        $this->assertEquals('Breast Piece', $res['items'][0]['variant']);
+        $this->assertEquals(2, $res['items'][0]['quantity']);
+        $this->assertEquals(700, $res['items'][0]['unit_price']);
+        $this->assertEquals(1520, $res['items'][0]['line_total']);
+        $this->assertEquals(1520, $res['subtotal']);
+        $this->assertEquals(120, $res['delivery_fee']);
+        $this->assertEquals(1640, $res['total']);
 
         // Verify DB snapshot
         $this->assertDatabaseHas('cart_items', [
@@ -187,21 +216,22 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_add_to_cart_rejects_unavailable_item(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
 
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->unavailablePizza->id,
-                'quantity' => 1,
-            ]);
+        $res = $this->addToCartTool->execute([
+            'item_id' => $this->unavailablePizza->id,
+            'quantity' => 1,
+        ], $context);
 
-        $response->assertStatus(422)
-            ->assertJsonFragment(['error' => "Menu item 'Special Pizza' is currently unavailable."]);
+        $this->assertArrayHasKey('error', $res);
+        $this->assertStringContainsString('Special Pizza', $res['error']);
     }
 
     public function test_add_to_cart_rejects_foreign_tenant_item(): void
     {
-        // Item in Restaurant B
         $catB = MenuCategory::create(['business_id' => $this->restaurantB->id, 'name' => 'Cat B']);
         $foreignItem = MenuItem::create([
             'business_id' => $this->restaurantB->id,
@@ -211,84 +241,90 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'is_available' => true,
         ]);
 
-        // Attempt to add Restaurant B item using Restaurant A token
-        $tokenA = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $contextA = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
 
-        $response = $this->withHeader('Authorization', "Bearer {$tokenA}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $foreignItem->id,
-                'quantity' => 1,
-            ]);
+        $res = $this->addToCartTool->execute([
+            'item_id' => $foreignItem->id,
+            'quantity' => 1,
+        ], $contextA);
 
-        $response->assertStatus(422)
-            ->assertJsonFragment(['error' => 'Menu item not found in this restaurant.']);
+        $this->assertArrayHasKey('error', $res);
+        $this->assertStringContainsString('does not exist on the menu', $res['error']);
     }
 
     public function test_update_quantity_and_remove_from_cart(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
 
         // 1. Add item (plain Zinger: 650)
-        $addRes = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 1,
-            ]);
+        $addRes = $this->addToCartTool->execute([
+            'item_id' => $this->zinger->id,
+            'quantity' => 1,
+        ], $context);
 
-        $addRes->assertStatus(200);
-        $cartItemId = $addRes->json('items.0.cart_item_id');
+        $this->assertArrayNotHasKey('error', $addRes);
+        $cartItemId = $addRes['items'][0]['cart_item_id'];
 
         // 2. Update quantity to 3 (650 * 3 = 1950 + 120 = 2070)
-        $updateRes = $this->withHeader('Authorization', "Bearer {$token}")
-            ->patchJson("/api/internal/v1/ai/tools/cart/items/{$cartItemId}", [
-                'quantity' => 3,
-            ]);
+        $updateRes = $this->updateQuantityTool->execute([
+            'cart_item_id' => $cartItemId,
+            'quantity' => 3,
+        ], $context);
 
-        $updateRes->assertStatus(200)
-            ->assertJsonPath('items.0.quantity', 3)
-            ->assertJsonPath('items.0.line_total', 1950)
-            ->assertJsonPath('subtotal', 1950)
-            ->assertJsonPath('total', 2070);
+        $this->assertArrayNotHasKey('error', $updateRes);
+        $this->assertEquals(3, $updateRes['items'][0]['quantity']);
+        $this->assertEquals(1950, $updateRes['items'][0]['line_total']);
+        $this->assertEquals(1950, $updateRes['subtotal']);
+        $this->assertEquals(2070, $updateRes['total']);
 
         // 3. Remove item from cart
-        $deleteRes = $this->withHeader('Authorization', "Bearer {$token}")
-            ->deleteJson("/api/internal/v1/ai/tools/cart/items/{$cartItemId}");
+        $deleteRes = $this->removeFromCartTool->execute([
+            'cart_item_id' => $cartItemId,
+        ], $context);
 
-        $deleteRes->assertStatus(200)
-            ->assertJsonPath('items_count', 0)
-            ->assertJsonPath('subtotal', 0)
-            ->assertJsonPath('total', 120);
+        $this->assertArrayNotHasKey('error', $deleteRes);
+        $this->assertEquals(0, $deleteRes['items_count']);
+        $this->assertEquals(0, $deleteRes['subtotal']);
+        $this->assertEquals(120, $deleteRes['total']);
     }
 
     public function test_create_order_from_cart_creates_order_and_converts_cart(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'incoming_message_id' => 'msg_init_order_1',
+        ];
 
         // Add 1 Zinger
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 1,
-            ]);
+        $this->addToCartTool->execute([
+            'item_id' => $this->zinger->id,
+            'quantity' => 1,
+        ], $context);
 
         // Place order
-        $orderRes = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/orders', [
-                'delivery_address' => 'Street 5, Phase 2, Qasimabad',
-                'area' => 'Qasimabad',
-                'notes' => 'Call before arriving',
-            ]);
+        $orderRes = $this->createOrderTool->execute([
+            'delivery_address' => 'Street 5, Phase 2, Qasimabad',
+            'payment_method' => 'cod',
+            'notes' => 'Call before arriving',
+        ], $context);
 
-        $orderRes->assertStatus(201)
-            ->assertJsonPath('status', 'new')
-            ->assertJsonPath('fulfillment_type', 'delivery')
-            ->assertJsonPath('items_count', 1)
-            ->assertJsonPath('subtotal', 650)
-            ->assertJsonPath('delivery_fee', 120)
-            ->assertJsonPath('total', 770)
-            ->assertJsonPath('is_replay', false);
+        $this->assertArrayNotHasKey('error', $orderRes);
+        $this->assertEquals('new', $orderRes['status']);
+        $this->assertEquals('delivery', $orderRes['fulfillment_type']);
+        $this->assertEquals(1, $orderRes['items_count']);
+        $this->assertEquals(650, $orderRes['subtotal']);
+        $this->assertEquals(120, $orderRes['delivery_fee']);
+        $this->assertEquals(770, $orderRes['total']);
+        $this->assertFalse($orderRes['is_replay']);
 
-        $orderNumber = $orderRes->json('order_number');
+        $orderNumber = $orderRes['order_number'];
         $this->assertStringStartsWith('OP-', $orderNumber);
 
         // Verify Cart converted
@@ -303,39 +339,36 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_create_order_idempotency_prevents_duplicate_orders(): void
     {
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $context = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'incoming_message_id' => 'msg_same_idempotency_key',
+        ];
 
         // Add item
-        $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 1,
-            ]);
-
-        $idempotencyKey = 'action_idempotent_12345';
+        $this->addToCartTool->execute([
+            'item_id' => $this->zinger->id,
+            'quantity' => 1,
+        ], $context);
 
         // First call
-        $firstCall = $this->withHeader('Authorization', "Bearer {$token}")
-            ->withHeader('Idempotency-Key', $idempotencyKey)
-            ->postJson('/api/internal/v1/ai/tools/orders', [
-                'delivery_address' => 'Street 5, Phase 2, Qasimabad',
-            ]);
+        $firstCall = $this->createOrderTool->execute([
+            'delivery_address' => 'Street 5, Phase 2, Qasimabad',
+            'payment_method' => 'cod',
+        ], $context);
 
-        $firstCall->assertStatus(201)
-            ->assertJsonPath('is_replay', false);
+        $this->assertArrayNotHasKey('error', $firstCall);
+        $this->assertFalse($firstCall['is_replay']);
+        $firstOrderNumber = $firstCall['order_number'];
 
-        $firstOrderNumber = $firstCall->json('order_number');
+        // Second call with same message context (e.g. retry)
+        $secondCall = $this->createOrderTool->execute([
+            'delivery_address' => 'Street 5, Phase 2, Qasimabad',
+            'payment_method' => 'cod',
+        ], $context);
 
-        // Second call with same idempotency key (e.g. n8n retry)
-        $secondCall = $this->withHeader('Authorization', "Bearer {$token}")
-            ->withHeader('Idempotency-Key', $idempotencyKey)
-            ->postJson('/api/internal/v1/ai/tools/orders', [
-                'delivery_address' => 'Street 5, Phase 2, Qasimabad',
-            ]);
-
-        $secondCall->assertStatus(201)
-            ->assertJsonPath('is_replay', true)
-            ->assertJsonPath('order_number', $firstOrderNumber);
+        $this->assertTrue($secondCall['is_replay']);
+        $this->assertEquals($firstOrderNumber, $secondCall['order_number']);
 
         // Verify only 1 order created in DB
         $this->assertEquals(1, RestaurantOrder::where('business_id', $this->restaurantA->id)->count());
@@ -343,24 +376,27 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_cross_customer_and_cross_tenant_cart_isolation(): void
     {
-        $token1 = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
-        $token2 = $this->tokenService->generateToken($this->restaurantA->id, $this->convA2->id);
+        $context1 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+        ];
+        $context2 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA2->id,
+        ];
 
         // Customer 1 adds 2 Zingers
-        $this->withHeader('Authorization', "Bearer {$token1}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 2,
-            ]);
+        $this->addToCartTool->execute([
+            'item_id' => $this->zinger->id,
+            'quantity' => 2,
+        ], $context1);
 
         // Customer 2 views cart
-        $cart2Res = $this->withHeader('Authorization', "Bearer {$token2}")
-            ->getJson('/api/internal/v1/ai/tools/cart');
+        $cart2Res = $this->getCartTool->execute([], $context2);
 
         // Customer 2's cart must be empty (0 items), never seeing Customer 1's items
-        $cart2Res->assertStatus(200)
-            ->assertJsonPath('items_count', 0)
-            ->assertJsonPath('subtotal', 0);
+        $this->assertEquals(0, $cart2Res['items_count']);
+        $this->assertEquals(0, $cart2Res['subtotal']);
     }
 
     public function test_transactional_tools_rejected_in_human_mode(): void
@@ -368,15 +404,29 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         // Switch conversation to human mode
         $this->convA1->update(['handling_mode' => 'human']);
 
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $incomingMsg = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Add 1 zinger',
+            'status' => 'received',
+        ]);
 
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/cart/items', [
-                'item_id' => $this->zinger->id,
-                'quantity' => 1,
-            ]);
+        $called = false;
+        $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
+            public function __construct(public bool &$called) {}
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                $this->called = true;
+                return ['success' => true, 'reply' => 'Should not be called'];
+            }
+        };
 
-        $response->assertStatus(403);
+        $job = new \App\Jobs\ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
+        $job->handle($mockEngine);
+
+        $this->assertFalse($called, 'AI engine must not be invoked when handling_mode is human');
     }
 
     public function test_transactional_tools_rejected_when_business_ai_disabled(): void
@@ -384,13 +434,28 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         // Disable AI for Business A
         $this->restaurantA->update(['ai_enabled' => false]);
 
-        $token = $this->tokenService->generateToken($this->restaurantA->id, $this->convA1->id);
+        $incomingMsg = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Add 1 zinger',
+            'status' => 'received',
+        ]);
 
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/orders', [
-                'delivery_address' => 'Some address',
-            ]);
+        $called = false;
+        $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
+            public function __construct(public bool &$called) {}
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                $this->called = true;
+                return ['success' => true, 'reply' => 'Should not be called'];
+            }
+        };
 
-        $response->assertStatus(403);
+        $job = new \App\Jobs\ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
+        $job->handle($mockEngine);
+
+        $this->assertFalse($called, 'AI engine must not be invoked when business AI is disabled');
     }
 }

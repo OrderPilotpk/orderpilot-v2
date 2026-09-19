@@ -148,6 +148,7 @@ Route::prefix('v1')->group(function () {
                 Route::prefix('restaurant')->group(function () {
                     Route::get('orders', [RestaurantOrderController::class, 'index']);
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
+                    Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
@@ -157,6 +158,7 @@ Route::prefix('v1')->group(function () {
                 // Top-level aliases
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
+                Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
@@ -203,24 +205,5 @@ Route::prefix('internal/v1')->group(function () {
 
     // Baileys Gateway Webhooks
     Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle']);
-
-        Route::prefix('ai/tools')->group(function () {
-            Route::post('catalog/search', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'searchCatalog']);
-            Route::post('menu/get', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getMenu']);
-            Route::get('catalog/items/{id}', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getCatalogItem']);
-            Route::get('business/info', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getBusinessInfo']);
-            Route::post('knowledge/search', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'searchKnowledge']);
-
-            // Phase 4: Transactional Restaurant Tools
-            Route::get('cart', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'getCart']);
-            Route::post('cart/items', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'addToCart']);
-            Route::patch('cart/items/{id}', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'updateQuantity']);
-            Route::post('cart/items/update', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'updateQuantity']);
-            Route::delete('cart/items/{id}', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'removeFromCart']);
-            Route::post('cart/items/remove', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'removeFromCart']);
-            Route::post('orders', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'createOrder']);
-        });
-
-    // Knowledge Ingestion Result (n8n RAG workflow callback)
-    Route::post('knowledge/index-result', [\App\Http\Controllers\Api\Internal\AiToolController::class, 'indexResult']);
 });
+

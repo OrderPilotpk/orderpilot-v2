@@ -26,29 +26,40 @@ class StorefrontController extends Controller
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
 
+        $profileService = app(\App\Services\BusinessProfileService::class);
+        $hoursService = app(\App\Services\BusinessOperatingHoursService::class);
+        $paymentService = app(\App\Services\BusinessPaymentMethodService::class);
+
+        $profile = $profileService->resolve($business);
+        $hours = $hoursService->resolve($business);
+        $payments = $paymentService->resolve($business);
+
         $meta = $business->metadata ?? [];
 
-        // 1. Restaurant Summary
+        // 1. Restaurant Summary (Canonical source of truth)
         $restaurant = [
             'id' => $business->id,
-            'name' => $business->name,
+            'name' => $profile['name'],
             'slug' => $business->slug,
-            'phone' => $business->phone ?? '',
-            'currency' => $business->currency ?? 'PKR',
-            'currencyLabel' => $business->currency === 'USD' ? '$' : 'Rs.',
-            'address' => $meta['address'] ?? 'DHA Phase 5, Karachi',
-            'rating' => (float) ($meta['rating'] ?? 4.8),
-            'isOpen' => (bool) ($meta['is_open'] ?? true),
-            'imageUrl' => $meta['logo_url'] ?? $meta['banner_url'] ?? 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80',
-            'heroImageUrl' => $meta['banner_url'] ?? $meta['logo_url'] ?? 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80',
-            'deliveryFee' => (float) ($meta['delivery_fee'] ?? 150),
-            'minOrder' => (float) ($meta['min_order'] ?? 500),
-            'bankDetails' => $meta['bank_details'] ?? [
-                'bankName' => 'Meezan Bank',
-                'accountTitle' => $business->name,
-                'accountNumber' => '0217-0104567890',
-                'iban' => 'PK15MEZN0002170104567890',
-            ],
+            'phone' => $profile['phone'] ?? '',
+            'currency' => $profile['currency'],
+            'currencyLabel' => $profile['currency'] === 'USD' ? '$' : 'Rs.',
+            'address' => $profile['address'],
+            'city' => $profile['city'],
+            'area' => $profile['area'],
+            'description' => $profile['description'],
+            'rating' => isset($meta['rating']) && is_numeric($meta['rating']) ? (float) $meta['rating'] : null,
+            'isOpen' => $hours['is_open'],
+            'operatingStatus' => $hours['status'],
+            'activeIntervalStart' => $hours['active_interval_start'] ?? null,
+            'activeIntervalEnd' => $hours['active_interval_end'] ?? null,
+            'nextOpen' => $hours['next_open'] ?? null,
+            'imageUrl' => $profile['logo_url'],
+            'heroImageUrl' => $meta['banner_url'] ?? $profile['logo_url'],
+            'deliveryFee' => $profile['delivery_fee'],
+            'minOrder' => $profile['min_order'],
+            'paymentMethods' => $payments['methods'],
+            'paymentInstructions' => $payments['instructions'],
         ];
 
         // 2. Categories with active item counts
@@ -75,11 +86,11 @@ class StorefrontController extends Controller
 
         $formattedProducts = $items->map(function ($item) {
             $variantNames = $item->variants->pluck('name')->toArray();
-            $variants = $item->variants->map(function ($v) {
+            $variants = $item->variants->map(function ($v) use ($item) {
                 return [
                     'id' => (string) $v->id,
                     'name' => $v->name,
-                    'price' => (float) ($v->price_override ?? 0),
+                    'price' => (float) ($v->price_override ?? $item->price),
                 ];
             })->values();
 
@@ -97,7 +108,7 @@ class StorefrontController extends Controller
                 'name' => $item->name,
                 'description' => $item->description ?? '',
                 'price' => (float) $item->price,
-                'imageUrl' => $item->image_url ?: 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=900&q=80',
+                'imageUrl' => $item->image_url ?: null,
                 'badge' => $item->spice_level ? ucfirst($item->spice_level) : null,
                 'variations' => !empty($variantNames) ? $variantNames : null,
                 'variants' => $variants,
@@ -118,7 +129,7 @@ class StorefrontController extends Controller
                     'price' => (float) $deal->price,
                     'originalPrice' => $deal->original_price ? (float) $deal->original_price : null,
                     'badge' => $deal->group_name ?: 'Special Deal',
-                    'imageUrl' => 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80',
+                    'imageUrl' => $deal->image_url ?? null,
                     'products' => $deal->items->map(function ($di) {
                         return [
                             'id' => (string) $di->id,

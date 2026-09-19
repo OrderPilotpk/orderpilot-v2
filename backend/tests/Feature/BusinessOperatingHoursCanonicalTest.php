@@ -145,8 +145,8 @@ class BusinessOperatingHoursCanonicalTest extends TestCase
             'is_closed' => false,
         ]);
 
-        // At 01:00 AM on Monday night / Tuesday early morning (in overnight range)
-        $mockTime = Carbon::parse('2026-09-14 01:00:00', 'Asia/Karachi');
+        // At 01:00 AM on Tuesday early morning (in Monday's overnight range)
+        $mockTime = Carbon::parse('2026-09-15 01:00:00', 'Asia/Karachi');
 
         $result = $this->service->resolve($business, $mockTime);
 
@@ -179,7 +179,7 @@ class BusinessOperatingHoursCanonicalTest extends TestCase
             'is_closed' => false,
         ]);
 
-        $tool = new BusinessInfoTool($this->service);
+        $tool = new BusinessInfoTool(app(\App\Services\BusinessProfileService::class), $this->service);
         $toolResult = $tool->execute([], ['business_id' => $business->id]);
 
         $this->assertArrayHasKey('is_open', $toolResult);

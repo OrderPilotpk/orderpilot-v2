@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Services\AiToolTokenService;
 use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Models\Business;
 use App\Models\Conversation;
@@ -20,14 +19,12 @@ class MenuResolutionTest extends TestCase
     protected Business $business;
     protected Conversation $conversation;
     protected CatalogSearchService $catalogService;
-    protected AiToolTokenService $tokenService;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->catalogService = app(CatalogSearchService::class);
-        $this->tokenService = app(AiToolTokenService::class);
 
         $this->business = Business::create([
             'name' => 'Test Grill & Cafe',
@@ -115,7 +112,7 @@ class MenuResolutionTest extends TestCase
         $this->assertEquals('http://localhost/storage/menu-flyers/main_menu_front.jpg', $result['flyer_images'][1]['url']);
     }
 
-    public function test_ai_tool_endpoint_menu_get_returns_correct_payload()
+    public function test_browse_catalog_tool_returns_correct_payload()
     {
         MenuFlyer::create([
             'business_id' => $this->business->id,
@@ -128,16 +125,10 @@ class MenuResolutionTest extends TestCase
             'status' => 'ready',
         ]);
 
-        $token = $this->tokenService->generateToken(
-            $this->business->id,
-            $this->conversation->id
-        );
+        $tool = app(\App\Domain\AI\Tools\BrowseCatalogTool::class);
+        $result = $tool->execute([], ['business_id' => $this->business->id]);
 
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->postJson('/api/internal/v1/ai/tools/menu/get');
-
-        $response->assertStatus(200)
-            ->assertJsonPath('has_flyer_images', true)
-            ->assertJsonPath('flyer_count', 1);
+        $this->assertTrue($result['has_flyer_images']);
+        $this->assertEquals(1, $result['flyer_count']);
     }
 }

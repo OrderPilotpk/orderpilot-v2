@@ -88,8 +88,12 @@ class CatalogSearchService
 
         $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
 
+        // Respect parent item availability (P0-63)
         $addOnsQuery = \App\Models\MenuItemAddOn::where('business_id', $businessId)
             ->where('is_available', true)
+            ->whereHas('item', function ($iq) {
+                $iq->where('is_available', true);
+            })
             ->with(['item.category']);
 
         $addOnsQuery->where(function ($q) use ($query, $words) {
@@ -122,7 +126,7 @@ class CatalogSearchService
     {
         $query = MenuItem::where('business_id', $businessId)
             ->where('is_available', true)
-            ->with(['category', 'variants']);
+            ->with(['category', 'variants', 'addOns']);
 
         if (!empty($category)) {
             $query->whereHas('category', function ($q) use ($category) {
@@ -146,6 +150,17 @@ class CatalogSearchService
                     'dietary_type' => $item->dietary_type ?? null,
                     'serving_size' => $item->serving_size ?? null,
                     'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
+                    'variants' => $item->variants->map(fn ($v) => [
+                        'id' => (string) $v->id,
+                        'name' => (string) $v->name,
+                        'price' => (float) ($v->price_override ?? $item->price),
+                    ])->values()->all(),
+                    'add_ons' => $item->addOns->where('is_available', true)->map(fn ($a) => [
+                        'id' => (string) $a->id,
+                        'name' => (string) $a->name,
+                        'price' => (float) $a->price,
+                        'is_available' => (bool) $a->is_available,
+                    ])->values()->all(),
                 ])->values()->all(),
             ];
         }
@@ -167,7 +182,7 @@ class CatalogSearchService
             'file_size' => (int) $f->file_size,
         ])->values()->all();
 
-        // Fetch active deals & combos grouped by group_name
+        // Fetch active deals & combos grouped by group_name with serving fields (P0-64)
         $deals = \App\Models\MenuDeal::where('business_id', $businessId)
             ->where('is_available', true)
             ->with(['items.menuItem'])
@@ -186,6 +201,9 @@ class CatalogSearchService
                         'price' => (float) $deal->price,
                         'original_price' => $deal->original_price ? (float) $deal->original_price : null,
                         'savings' => (float) $savings,
+                        'serves_min' => $deal->serves_min,
+                        'serves_max' => $deal->serves_max,
+                        'serving_label' => $deal->serving_label,
                         'description' => (string) ($deal->description ?: $itemSummary),
                         'items_included' => $itemSummary,
                         'aliases' => $deal->ai_aliases ?? [],

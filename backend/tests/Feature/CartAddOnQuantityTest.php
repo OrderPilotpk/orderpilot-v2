@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Services\AiToolTokenService;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\UpdateCartAddonsTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;

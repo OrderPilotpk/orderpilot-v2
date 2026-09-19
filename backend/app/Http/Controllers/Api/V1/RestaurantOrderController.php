@@ -354,93 +354,84 @@ class RestaurantOrderController extends Controller
     }
 
     /**
-     * Create a new manual order.
+     * Store a manually created order from the operator dashboard.
      */
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
+            'customer_id' => 'nullable|string',
             'customer_name' => 'nullable|string|max:255',
             'customer_phone' => 'nullable|string|max:50',
             'delivery_address' => 'nullable|string',
             'area' => 'nullable|string',
             'items' => 'required|array|min:1',
             'items.*.menu_item_id' => 'nullable|string',
+            'items.*.menu_deal_id' => 'nullable|string',
+            'items.*.variant_id' => 'nullable|string',
             'items.*.name' => 'required|string',
             'items.*.price' => 'required|numeric',
             'items.*.quantity' => 'required|integer|min:1',
             'items.*.variant' => 'nullable|string',
             'items.*.special_instructions' => 'nullable|string',
-            'subtotal' => 'nullable|numeric',
-            'delivery_fee' => 'nullable|numeric',
-            'discount' => 'nullable|numeric',
-            'total' => 'nullable|numeric',
+            'items.*.is_custom_manual_item' => 'nullable|boolean',
             'payment_method' => 'nullable|string',
+            'fulfillment_type' => 'nullable|string',
             'notes' => 'nullable|string',
+            'override_operating_hours' => 'nullable|boolean',
+            'authorized_discount' => 'nullable|array',
+            'idempotency_key' => 'nullable|string',
         ]);
 
-        $businessId = CurrentBusinessResolver::id();
-
-        // Generate Order Number
-        $count = RestaurantOrder::where('business_id', $businessId)->count() + 1;
-        $orderNumber = 'OP-' . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
-
-        // Find or create customer if phone provided
-        $customerId = null;
-        if (!empty($validated['customer_phone'])) {
-            $customer = Customer::firstOrCreate(
-                ['phone' => $validated['customer_phone'], 'business_id' => $businessId],
-                [
-                    'name' => $validated['customer_name'] ?? 'Walk-in Customer',
-                    'address' => $validated['delivery_address'] ?? null,
-                    'area' => $validated['area'] ?? null,
-                ]
+        if (empty($validated['customer_id']) && empty($validated['customer_phone'])) {
+            return ApiResponse::error(
+                'CUSTOMER_REQUIRED',
+                'A valid customer_id or customer_phone is required to create a manual order.',
+                422
             );
-            $customerId = $customer->id;
         }
 
-        $subtotal = $validated['subtotal'] ?? 0;
-        if ($subtotal == 0) {
-            foreach ($validated['items'] as $item) {
-                $subtotal += ($item['price'] * $item['quantity']);
+        if (empty($validated['idempotency_key'])) {
+            $validated['idempotency_key'] = $request->header('Idempotency-Key') ?: $request->header('X-Idempotency-Key');
+        }
+
+        $business = CurrentBusinessResolver::get();
+        $user = auth()->user();
+        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($user, $business);
+
+        $orderService = app(\App\Domain\Restaurant\Services\RestaurantOrderService::class);
+        try {
+            $order = $orderService->createManualOrder($business->id, $validated, $authContext);
+            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])), [], 201);
+        } catch (\InvalidArgumentException $e) {
+            $msg = $e->getMessage();
+            $code = 'DOMAIN_VALIDATION_ERROR';
+            if (str_contains($msg, ':')) {
+                $parts = explode(':', $msg, 2);
+                $code = trim($parts[0]);
             }
+            return ApiResponse::error($code, $msg, 422);
         }
-        $deliveryFee = $validated['delivery_fee'] ?? 0;
-        $discount = $validated['discount'] ?? 0;
-        $total = $validated['total'] ?? ($subtotal + $deliveryFee - $discount);
+    }
 
-        $order = RestaurantOrder::create([
-            'business_id' => $businessId,
-            'order_number' => $orderNumber,
-            'customer_id' => $customerId,
-            'status' => 'new',
-            'fulfillment_type' => 'delivery',
-            'delivery_address' => $validated['delivery_address'] ?? 'Counter Pickup',
-            'area' => $validated['area'] ?? 'Counter',
-            'subtotal' => $subtotal,
-            'delivery_fee' => $deliveryFee,
-            'discount' => $discount,
-            'total' => $total,
-            'payment_method' => $validated['payment_method'] ?? 'cod',
-            'payment_status' => 'pending',
-            'source' => 'manual',
-            'notes' => $validated['notes'] ?? null,
-            'placed_at' => now(),
+    /**
+     * Canonical delivery quote endpoint backed only by DeliveryZoneService.
+     * POST /api/v1/restaurant/delivery-quote
+     */
+    public function deliveryQuote(Request $request): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $area = $request->input('area');
+        $address = $request->input('delivery_address');
+
+        $quote = (new \App\Services\DeliveryZoneService())->quote($business, $area ?: $address);
+
+        return ApiResponse::success([
+            'status' => $quote['status'],
+            'fee' => $quote['fee'],
+            'min_order' => $quote['min_order'],
+            'matched_zone_id' => $quote['matched_zone_id'],
+            'matched_zone_name' => $quote['matched_zone_name'],
         ]);
-
-        foreach ($validated['items'] as $item) {
-            RestaurantOrderItem::create([
-                'restaurant_order_id' => $order->id,
-                'menu_item_id' => $item['menu_item_id'] ?? null,
-                'item_name_snapshot' => $item['name'],
-                'unit_price' => $item['price'],
-                'quantity' => $item['quantity'],
-                'variant_name_snapshot' => $item['variant'] ?? null,
-                'special_instructions' => $item['special_instructions'] ?? null,
-                'line_total' => $item['price'] * $item['quantity'],
-            ]);
-        }
-
-        return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])), [], 201);
     }
 
     /**
@@ -466,18 +457,18 @@ class RestaurantOrderController extends Controller
         return [
             'id' => $order->id,
             'orderNumber' => $order->order_number,
-            'customerId' => $order->customer_id ?? 'cust_guest',
-            'customerName' => $order->customer?->name ?? 'WhatsApp Customer',
+            'customerId' => $order->customer_id,
+            'customerName' => $order->customer?->name,
             'customerPhone' => $order->customer?->phone ?? '',
-            'deliveryAddress' => $order->delivery_address ?? 'Pickup / Counter',
-            'area' => $order->area ?? 'General',
+            'deliveryAddress' => $order->delivery_address,
+            'area' => $order->area,
             'status' => $order->status,
             'items' => $items,
             'subtotal' => (float) $order->subtotal,
             'deliveryFee' => (float) $order->delivery_fee,
             'discount' => (float) $order->discount,
             'total' => (float) $order->total,
-            'paymentMethod' => $order->payment_method ?? 'cod',
+            'paymentMethod' => $order->payment_method,
             'paymentStatus' => $order->payment_status ?? 'pending',
             'paymentReceiptPath' => $order->payment_receipt_path,
             'paymentReference' => $order->payment_reference,

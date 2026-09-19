@@ -19,6 +19,9 @@ class MenuDeal extends Model
         'description',
         'price',
         'original_price',
+        'serves_min',
+        'serves_max',
+        'serving_label',
         'is_available',
         'ai_aliases',
     ];
@@ -26,6 +29,8 @@ class MenuDeal extends Model
     protected $casts = [
         'price' => 'float',
         'original_price' => 'float',
+        'serves_min' => 'integer',
+        'serves_max' => 'integer',
         'is_available' => 'boolean',
         'ai_aliases' => 'array',
     ];

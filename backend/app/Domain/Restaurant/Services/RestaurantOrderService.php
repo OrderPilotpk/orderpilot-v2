@@ -6,15 +6,27 @@ use App\Models\Business;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Customer;
+use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
+use App\Models\MenuDeal;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Models\User;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
+use App\Services\BusinessProfileService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class RestaurantOrderService
 {
     public function __construct(
-        private readonly RestaurantCartService $cartService
+        private readonly RestaurantCartService $cartService = new RestaurantCartService(),
+        private readonly BusinessPaymentMethodService $paymentMethodService = new BusinessPaymentMethodService(),
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService(),
+        private readonly BusinessProfileService $profileService = new BusinessProfileService()
     ) {}
 
     /**
@@ -39,6 +51,28 @@ class RestaurantOrderService
         }
 
         return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey) {
+            $business = Business::with('hours')->lockForUpdate()->findOrFail($businessId);
+
+            // Re-check idempotency key under locked transaction to avoid race conditions
+            if (!empty($idempotencyKey)) {
+                $existingOrder = RestaurantOrder::where('business_id', $businessId)
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->with(['items'])
+                    ->first();
+
+                if ($existingOrder) {
+                    return $this->formatForAi($existingOrder, true);
+                }
+            }
+
+            // 1. Operating Hours validation
+            $hours = $this->operatingHoursService->resolve($business);
+            $acceptsWhenClosed = !empty($business->metadata['accept_orders_when_closed']);
+
+            if (!$hours['is_open'] && !$acceptsWhenClosed) {
+                throw new InvalidArgumentException("BUSINESS_CLOSED: The restaurant is currently closed and not accepting orders.");
+            }
+
             // 2. Lock active cart for update
             $cart = Cart::where('business_id', $businessId)
                 ->where('conversation_id', $conversationId)
@@ -47,88 +81,132 @@ class RestaurantOrderService
                 ->first();
 
             if (!$cart) {
-                throw new \InvalidArgumentException("No active cart found for this conversation.");
+                throw new InvalidArgumentException("No active cart found for this conversation.");
             }
 
             // 3. Save customer address if supplied and recalculate totals with delivery location
             $cart->loadMissing(['customer', 'business', 'conversation']);
             $deliveryAddress = $params['delivery_address'] 
-                ?? $params['area'] 
                 ?? ($cart->conversation?->metadata['delivery_address'] ?? null)
-                ?? $cart->customer?->notes;
+                ?? $cart->customer?->delivery_address
+                ?? $cart->customer?->address;
+
+            $deliveryArea = $params['area']
+                ?? ($cart->conversation?->metadata['area'] ?? null)
+                ?? $cart->customer?->delivery_area
+                ?? $cart->customer?->area;
+
+            $fulfillmentType = $params['fulfillment_type'] ?? 'delivery';
+
+            if ($fulfillmentType === 'delivery' && empty($deliveryAddress) && empty($deliveryArea)) {
+                throw new InvalidArgumentException("DELIVERY_ADDRESS_REQUIRED: A valid delivery address or area is required for delivery orders.");
+            }
             
             if (!empty($params['delivery_address']) && $cart->customer) {
-                $cart->customer->update(['notes' => $params['delivery_address']]);
+                $cart->customer->update([
+                    'delivery_address' => $params['delivery_address'],
+                    'delivery_area' => $params['area'] ?? $cart->customer->delivery_area,
+                ]);
             }
 
-            $this->cartService->recalculateTotals($cart, $deliveryAddress);
+            $this->cartService->recalculateTotals($cart, $deliveryAddress ?: $deliveryArea);
             $cart->refresh();
             $cart->loadMissing(['items.menuItem', 'items.deal']);
 
             if ($cart->items->isEmpty()) {
-                throw new \InvalidArgumentException("Cannot create an order with an empty cart.");
+                throw new InvalidArgumentException("Cannot create an order with an empty cart.");
             }
 
-            // 4. Validate all items remain available
+            // 4. Validate Minimum Order Amount (Zone-specific and global) & Delivery Pricing Configuration
+            $deliveryQuote = (new \App\Services\DeliveryZoneService())->quote($business, $deliveryArea ?: $deliveryAddress);
+            if ($fulfillmentType === 'delivery') {
+                if ($deliveryQuote['fee'] === null) {
+                    throw new InvalidArgumentException("DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.");
+                }
+                if ($deliveryQuote['min_order'] !== null && (float) $cart->subtotal < (float) $deliveryQuote['min_order']) {
+                    $required = (float) $deliveryQuote['min_order'];
+                    $current = (float) $cart->subtotal;
+                    $diff = $required - $current;
+                    $zoneName = $deliveryQuote['matched_zone_name'] ?? 'delivery zone';
+                    throw new InvalidArgumentException("ZONE_MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} required for {$zoneName}. Current subtotal is PKR {$current} (PKR {$diff} short).");
+                }
+            }
+
+            $profile = $this->profileService->resolve($business);
+            if ($profile['min_order'] !== null && (float) $cart->subtotal < (float) $profile['min_order']) {
+                $required = (float) $profile['min_order'];
+                $current = (float) $cart->subtotal;
+                $diff = $required - $current;
+                throw new InvalidArgumentException("MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} not met. Current subtotal is PKR {$current} (PKR {$diff} short).");
+            }
+
+            // 5. Validate all items remain available
             foreach ($cart->items as $cartItem) {
                 if ($cartItem->menu_deal_id) {
                     if (!$cartItem->deal || !$cartItem->deal->is_available) {
-                        throw new \InvalidArgumentException("Deal '{$cartItem->item_name_snapshot}' is no longer available.");
+                        throw new InvalidArgumentException("Deal '{$cartItem->item_name_snapshot}' is no longer available.");
                     }
                 } else {
                     if (!$cartItem->menuItem || !$cartItem->menuItem->is_available) {
-                        throw new \InvalidArgumentException("Item '{$cartItem->item_name_snapshot}' is no longer available.");
+                        throw new InvalidArgumentException("Item '{$cartItem->item_name_snapshot}' is no longer available.");
                     }
                 }
             }
 
-            // 5. Generate human-readable Order Number (e.g. OP-8392)
-            $count = RestaurantOrder::where('business_id', $businessId)->count() + 1;
-            $orderNumber = 'OP-' . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
+            // 6. Generate human-readable Order Number atomically
+            $orderNumber = $this->generateOrderNumber($businessId);
 
-            // 6. Determine order status & payment status based on payment method
-            $rawMethod = $params['payment_method'] ?? 'cod';
-            $paymentMethod = PaymentMethodResolver::resolve($rawMethod) ?? strtolower($rawMethod);
+            // 7. Validate payment method authoritatively via domain service
+            $rawMethod = $params['payment_method'] ?? null;
+            $paymentValidation = $this->paymentMethodService->validateForOrder($business, $rawMethod);
+            $paymentMethod = $paymentValidation['method'];
+            $receiptRequired = $paymentValidation['requires_receipt'];
+
             $isManualOnline = in_array($paymentMethod, ['jazzcash', 'easypaisa', 'bank_transfer'], true);
-
-            $business = Business::find($businessId);
-            $paymentSettings = $business?->metadata['payment_settings'] ?? [];
-            $receiptRequired = array_key_exists('receipt_required', $paymentSettings) 
-                ? (bool)$paymentSettings['receipt_required'] 
-                : true;
-
             $isAwaitingReceipt = $isManualOnline && $receiptRequired;
 
             // Every new order starts in 'new' status. Operator actions later move new -> confirmed.
             $orderStatus = 'new';
             $paymentStatus = $isAwaitingReceipt ? 'awaiting_receipt' : 'pending';
 
-            // Create Restaurant Order
-            $order = RestaurantOrder::create([
-                'business_id' => $businessId,
-                'order_number' => $orderNumber,
-                'customer_id' => $cart->customer_id,
-                'conversation_id' => $conversationId,
-                'status' => $orderStatus,
-                'fulfillment_type' => $params['fulfillment_type'] ?? 'delivery',
-                'delivery_address' => $params['delivery_address'] ?? $cart->customer?->address,
-                'area' => $params['area'] ?? $cart->customer?->area,
-                'subtotal' => $cart->subtotal,
-                'delivery_fee' => $cart->delivery_fee,
-                'discount' => $cart->discount,
-                'total' => $cart->total,
-                'payment_method' => $paymentMethod,
-                'payment_status' => $paymentStatus,
-                'source' => 'whatsapp_ai',
-                'idempotency_key' => $idempotencyKey,
-                'notes' => $params['notes'] ?? null,
-                'placed_at' => now(),
-            ]);
+            try {
+                // Create Restaurant Order
+                $order = RestaurantOrder::create([
+                    'business_id' => $businessId,
+                    'order_number' => $orderNumber,
+                    'customer_id' => $cart->customer_id,
+                    'conversation_id' => $conversationId,
+                    'status' => $orderStatus,
+                    'fulfillment_type' => $fulfillmentType,
+                    'delivery_address' => $deliveryAddress,
+                    'area' => $deliveryArea,
+                    'subtotal' => $cart->subtotal,
+                    'delivery_fee' => $cart->delivery_fee,
+                    'discount' => $cart->discount,
+                    'total' => $cart->total,
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => $paymentStatus,
+                    'source' => 'whatsapp_ai',
+                    'idempotency_key' => $idempotencyKey,
+                    'notes' => $params['notes'] ?? null,
+                    'placed_at' => now(),
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if (!empty($idempotencyKey)) {
+                    $existingOrder = RestaurantOrder::where('business_id', $businessId)
+                        ->where('idempotency_key', $idempotencyKey)
+                        ->with(['items'])
+                        ->first();
+                    if ($existingOrder) {
+                        return $this->formatForAi($existingOrder, true);
+                    }
+                }
+                throw $e;
+            }
 
-            // 7. Create Snapshot Order Items
+            // 8. Snapshot Cart Items to Order Items
             foreach ($cart->items as $cartItem) {
-                RestaurantOrderItem::create([
-                    'restaurant_order_id' => $order->id,
+                $order->items()->create([
                     'menu_item_id' => $cartItem->menu_item_id,
                     'menu_deal_id' => $cartItem->menu_deal_id,
                     'item_name_snapshot' => $cartItem->item_name_snapshot,
@@ -137,24 +215,299 @@ class RestaurantOrderService
                     'variant_name_snapshot' => $cartItem->variant_name_snapshot,
                     'variant_price_adjustment' => $cartItem->variant_price_adjustment,
                     'add_ons_snapshot' => $cartItem->add_ons_snapshot,
-                    'deal_snapshot' => $cartItem->deal_snapshot,
                     'special_instructions' => $cartItem->special_instructions,
                     'line_total' => $cartItem->line_total,
                 ]);
             }
 
-            // 8. Convert Cart
+            // 9. Convert active Cart
             $cart->update(['status' => 'converted']);
 
-            // 9. Update Customer stats
-            if ($cart->customer) {
-                $cart->customer->increment('total_orders');
-                $cart->customer->increment('total_spend', $order->total);
-                $cart->customer->update(['last_active_at' => now()]);
+            // 10. Increment Customer Metrics
+            $order->customer?->increment('total_orders');
+            $order->customer?->increment('total_spend', (float) $order->total);
+
+            return $this->formatForAi($order->fresh(['items', 'customer']), false);
+        });
+    }
+
+    /**
+     * Create an order directly from the Dashboard (Manual Order).
+     * Server-side authoritative pricing: ignores client delivery_fee and discount.
+     */
+    public function createManualOrder(string $businessId, array $data, ?OrderAuthorizationContext $authContext = null): RestaurantOrder
+    {
+        $idempotencyKey = $data['idempotency_key'] ?? null;
+
+        return DB::transaction(function () use ($businessId, $data, $idempotencyKey, $authContext) {
+            $business = Business::where('id', $businessId)->lockForUpdate()->firstOrFail();
+
+            $context = $authContext ?? OrderAuthorizationContext::unauthorized();
+
+            // 1. Operating Hours & Privileged Override Check
+            $hours = $this->operatingHoursService->resolve($business);
+            $acceptsWhenClosed = !empty($business->metadata['accept_orders_when_closed']);
+            $overrideRequested = !empty($data['override_operating_hours']);
+
+            if (!$hours['is_open'] && !$acceptsWhenClosed) {
+                if (!$overrideRequested) {
+                    throw new InvalidArgumentException("BUSINESS_CLOSED: The restaurant is currently closed. Privileged operator authorization required to override.");
+                }
+                if (!$context->canOverrideOperatingHours) {
+                    throw new InvalidArgumentException("UNAUTHORIZED_OVERRIDE: You are not authorized to override operating hours.");
+                }
             }
 
-            return $this->formatForAi($order, false);
+            // 2. Validate Customer
+            $customerId = $data['customer_id'] ?? null;
+            $customerPhone = $data['customer_phone'] ?? null;
+
+            if (empty($customerId) && empty($customerPhone)) {
+                throw new InvalidArgumentException("CUSTOMER_REQUIRED: A valid customer_id or customer_phone is required.");
+            }
+
+            if (!$customerId && $customerPhone) {
+                $customer = Customer::firstOrCreate(
+                    [
+                        'business_id' => $businessId,
+                        'phone' => $customerPhone,
+                    ],
+                    [
+                        'name' => $data['customer_name'] ?? 'Manual Order Customer',
+                        'delivery_address' => $data['delivery_address'] ?? null,
+                        'delivery_area' => $data['area'] ?? null,
+                    ]
+                );
+                $customerId = $customer->id;
+            }
+
+            // 3. Resolve Items and authoritatively calculate Subtotal
+            $itemsInput = $data['items'] ?? [];
+            if (empty($itemsInput) || !is_array($itemsInput)) {
+                throw new InvalidArgumentException("Order must contain at least one item.");
+            }
+
+            $orderItemsData = [];
+            $subtotal = 0.00;
+
+            foreach ($itemsInput as $itemInput) {
+                $menuItemId = $itemInput['menu_item_id'] ?? null;
+                $dealId = $itemInput['menu_deal_id'] ?? null;
+                $quantity = max(1, (int) ($itemInput['quantity'] ?? 1));
+
+                if ($menuItemId) {
+                    $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->findOrFail($menuItemId);
+
+                    $variantName = null;
+                    $variantAdjustment = 0.00;
+                    $unitPrice = (float) $menuItem->price;
+
+                    if (!empty($itemInput['variant_id'])) {
+                        $variant = $menuItem->variants->firstWhere('id', $itemInput['variant_id']);
+                        if ($variant) {
+                            $variantName = $variant->name;
+                            $variantAdjustment = (float) ($variant->price_override ?? 0);
+                            $unitPrice = (float) ($variant->price_override ?? $menuItem->price);
+                        }
+                    }
+
+                    // Compute Add-ons
+                    $addOnsSnapshot = [];
+                    $addOnsTotal = 0.00;
+                    if (!empty($itemInput['add_on_ids']) && is_array($itemInput['add_on_ids'])) {
+                        foreach ($itemInput['add_on_ids'] as $addOnId) {
+                            $addOn = $menuItem->addOns->firstWhere('id', $addOnId);
+                            if ($addOn) {
+                                $addOnsSnapshot[] = [
+                                    'id' => $addOn->id,
+                                    'name' => $addOn->name,
+                                    'price' => (float) $addOn->price,
+                                ];
+                                $addOnsTotal += (float) $addOn->price;
+                            }
+                        }
+                    }
+
+                    $lineTotal = ($unitPrice + $addOnsTotal) * $quantity;
+                    $subtotal += $lineTotal;
+
+                    $orderItemsData[] = [
+                        'menu_item_id' => $menuItem->id,
+                        'menu_deal_id' => null,
+                        'item_name_snapshot' => $menuItem->name,
+                        'unit_price' => $unitPrice,
+                        'quantity' => $quantity,
+                        'variant_name_snapshot' => $variantName,
+                        'variant_price_adjustment' => $variantAdjustment,
+                        'add_ons_snapshot' => !empty($addOnsSnapshot) ? $addOnsSnapshot : null,
+                        'special_instructions' => $itemInput['special_instructions'] ?? null,
+                        'line_total' => $lineTotal,
+                    ];
+                } elseif ($dealId) {
+                    $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
+                    $unitPrice = (float) $deal->price;
+                    $lineTotal = $unitPrice * $quantity;
+                    $subtotal += $lineTotal;
+
+                    $orderItemsData[] = [
+                        'menu_item_id' => null,
+                        'menu_deal_id' => $deal->id,
+                        'item_name_snapshot' => $deal->name,
+                        'unit_price' => $unitPrice,
+                        'quantity' => $quantity,
+                        'variant_name_snapshot' => null,
+                        'variant_price_adjustment' => 0.00,
+                        'add_ons_snapshot' => null,
+                        'special_instructions' => $itemInput['special_instructions'] ?? null,
+                        'line_total' => $lineTotal,
+                    ];
+                }
+            }
+
+            if (empty($orderItemsData)) {
+                throw new InvalidArgumentException("Order must contain at least one item.");
+            }
+
+            // 4. Resolve Delivery Location & Server-Side Delivery Fee
+            $fulfillmentType = $data['fulfillment_type'] ?? 'delivery';
+            $deliveryAddress = $data['delivery_address'] ?? null;
+            $deliveryArea = $data['area'] ?? null;
+
+            if ($fulfillmentType === 'delivery' && empty($deliveryAddress) && empty($deliveryArea)) {
+                throw new InvalidArgumentException("DELIVERY_ADDRESS_REQUIRED: A valid delivery address or area is required for delivery orders.");
+            }
+
+            $deliveryFee = 0.00;
+            if ($fulfillmentType === 'delivery') {
+                $deliveryQuote = (new \App\Services\DeliveryZoneService())->quote($business, $deliveryAddress ?: $deliveryArea);
+                if ($deliveryQuote['fee'] === null) {
+                    throw new InvalidArgumentException("DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.");
+                }
+                $deliveryFee = (float) $deliveryQuote['fee'];
+
+                if ($deliveryQuote['min_order'] !== null && $subtotal < (float) $deliveryQuote['min_order']) {
+                    $required = (float) $deliveryQuote['min_order'];
+                    $diff = $required - $subtotal;
+                    $zoneName = $deliveryQuote['matched_zone_name'] ?? 'delivery zone';
+                    throw new InvalidArgumentException("ZONE_MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} required for {$zoneName}. Current subtotal is PKR {$subtotal} (PKR {$diff} short).");
+                }
+            }
+
+            // 5. Privileged Authorized Discount Check (Never trust client-supplied actor, requires server authorization)
+            $discount = 0.00;
+            $discountAuditNote = null;
+            $authorizedDiscount = $data['authorized_discount'] ?? null;
+            if (!empty($authorizedDiscount) && is_array($authorizedDiscount)) {
+                $discountAmount = isset($authorizedDiscount['amount']) ? (float) $authorizedDiscount['amount'] : 0.00;
+                $discountReason = trim((string) ($authorizedDiscount['reason'] ?? ''));
+
+                if ($discountAmount > 0) {
+                    if (!$context->canApplyManualDiscount) {
+                        throw new InvalidArgumentException("UNAUTHORIZED_DISCOUNT: You are not authorized to apply manual discounts.");
+                    }
+                    if (empty($discountReason)) {
+                        throw new InvalidArgumentException("DISCOUNT_REASON_REQUIRED: A valid reason is required when applying an authorized discount.");
+                    }
+
+                    $discount = min($discountAmount, $subtotal + $deliveryFee);
+                    $timestamp = now()->toISOString();
+                    $actorLabel = $context->actorEmail ?? $context->actorId ?? 'unknown';
+                    $roleLabel = $context->actorRole ?? 'unknown';
+                    $discountAuditNote = "Authorized discount of PKR {$discount} applied by [{$roleLabel}] {$actorLabel} at {$timestamp}. Reason: {$discountReason}";
+                }
+            }
+
+            $total = max(0.00, $subtotal + $deliveryFee - $discount);
+
+            // 6. Validate payment method
+            $rawMethod = $data['payment_method'] ?? null;
+            $paymentValidation = $this->paymentMethodService->validateForOrder($business, $rawMethod);
+            $paymentMethod = $paymentValidation['method'];
+            $receiptRequired = $paymentValidation['requires_receipt'];
+
+            $orderNumber = $this->generateOrderNumber($businessId);
+
+            $notes = $data['notes'] ?? null;
+            if ($overrideRequested && $context->canOverrideOperatingHours) {
+                $timestamp = now()->toISOString();
+                $actorLabel = $context->actorEmail ?? $context->actorId ?? 'unknown';
+                $roleLabel = $context->actorRole ?? 'unknown';
+                $overrideNote = "Operating hours overridden by [{$roleLabel}] {$actorLabel} at {$timestamp}.";
+                $notes = trim(($notes ? $notes . "\n" : "") . $overrideNote);
+            }
+            if ($discountAuditNote) {
+                $notes = trim(($notes ? $notes . "\n" : "") . $discountAuditNote);
+            }
+
+            try {
+                $order = RestaurantOrder::create([
+                    'business_id' => $businessId,
+                    'order_number' => $orderNumber,
+                    'idempotency_key' => $idempotencyKey,
+                    'customer_id' => $customerId,
+                    'status' => 'new',
+                    'fulfillment_type' => $fulfillmentType,
+                    'delivery_address' => $deliveryAddress,
+                    'area' => $deliveryArea,
+                    'subtotal' => $subtotal,
+                    'delivery_fee' => $deliveryFee,
+                    'discount' => $discount,
+                    'total' => $total,
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => $receiptRequired ? 'awaiting_receipt' : 'pending',
+                    'source' => 'dashboard',
+                    'notes' => $notes,
+                    'placed_at' => now(),
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if (!empty($idempotencyKey) && (str_contains($e->getMessage(), 'UNIQUE') || str_contains($e->getMessage(), 'Duplicate') || $e->getCode() == 23000)) {
+                    $existing = RestaurantOrder::where('business_id', $businessId)
+                        ->where('idempotency_key', $idempotencyKey)
+                        ->with(['items'])
+                        ->first();
+                    if ($existing) {
+                        return $existing;
+                    }
+                }
+                throw $e;
+            }
+
+            foreach ($orderItemsData as $itemData) {
+                $order->items()->create($itemData);
+            }
+
+            return $order;
         });
+    }
+
+
+    /**
+     * Generate an atomic human-readable Order Number (e.g. OP-0019) preventing race conditions.
+     */
+    public function generateOrderNumber(string $businessId): string
+    {
+        $latestOrder = RestaurantOrder::where('business_id', $businessId)
+            ->lockForUpdate()
+            ->orderBy('created_at', 'desc')
+            ->first();
+
+        $nextSeq = 1;
+        if ($latestOrder && preg_match('/^OP-(\d+)$/', $latestOrder->order_number, $matches)) {
+            $nextSeq = ((int) $matches[1]) + 1;
+        } else {
+            $count = RestaurantOrder::where('business_id', $businessId)->count();
+            $nextSeq = $count + 1;
+        }
+
+        $orderNumber = 'OP-' . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+
+        // Ensure collision safety
+        while (RestaurantOrder::where('business_id', $businessId)->where('order_number', $orderNumber)->exists()) {
+            $nextSeq++;
+            $orderNumber = 'OP-' . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $orderNumber;
     }
 
     /**

@@ -43,8 +43,14 @@ class DeliveryAddressGroundingTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923001112233',
             'currency' => 'PKR',
+            'plan' => 'Pro',
             'metadata' => [
                 'delivery_fee' => 120.00,
+                'accept_orders_when_closed' => true,
+                'payment_settings' => [
+                    'cod_enabled' => true,
+                    'default_payment_method' => 'cod',
+                ],
                 'delivery_zones' => [
                     [
                         'name' => 'Qasimabad Zone',
@@ -60,6 +66,7 @@ class DeliveryAddressGroundingTest extends TestCase
             'business_id' => $this->restaurant->id,
             'name' => 'Ali Khan',
             'phone' => '+923111223344',
+            'delivery_address' => 'House 465/c, Qasimabad',
             'address' => 'House 465/c, Qasimabad',
         ]);
 
