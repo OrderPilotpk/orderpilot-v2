@@ -24,6 +24,181 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-19] Entry ID: ERR-024 | Component: @w-backend / @w-frontend / @w-architecture
+- **Task: Phase A Final Cleanup — n8n artifact removal & doc sync**
+- **Changes [SUCCESS]**:
+  - Removed `AI_CHATBOT_ENGINE=native` from `backend/.env.example` and `backend/.env`
+  - Removed dead `'engine' => 'native'` key from `backend/config/ai.php` (no consumer after AppServiceProvider hardwire)
+  - Removed `N8N_BASE_URL`, `N8N_WEBHOOK_SECRET`, `N8N_API_KEY`, `N8N_CHATBOT_URL`, `N8N_CHATBOT_TIMEOUT` from `backend/.env`
+  - Updated `TestAiCommand` isolation label: "ISOLATED (Message history excluded; diagnostic AI audit retained)"
+  - Updated all active docs (`00_README`, `01_PRD`, `02_TRD`, `03_API_SCHEMA`, `04_DB_SCHEMA`) in root, `frontend/`, and `backend/docs/` to native-only architecture language
+  - Remaining n8n mentions in `MEMORY/DEBUG_LOG.md`, `MEMORY/DECISIONS.md`, and `AdversarialArchitectureHardeningTest.php` are correct/intentional (historical logs or test verifying 404)
+- **Repository state after cleanup**: zero live n8n env vars, zero `AI_CHATBOT_ENGINE` references, zero dead engine selector code
+
+### [2026-09-18] Entry ID: ERR-023 | Component: @w-architecture / @w-backend / @w-frontend / @w-ai / @w-rag / @w-security
+- **Problem / Comprehensive Architectural Hardening (Items P0-1 through P1-21)**:
+  Residual source-of-truth violations and security bypass paths identified during independent source audit:
+  1. `RestaurantAiProfile` still fabricated delivery fee defaults (`delivery_fee ?? 0`, zone min order 0, "Use Base Delivery Fee").
+  2. `WorkspaceService` synthesized fake payment methods (`['cod']`, `cod_enabled: true`), canned AI fallbacks, and user emails.
+  3. `RestaurantCartService` resolved missing delivery configuration to numeric 0.00 instead of distinguishing `free` from `not_configured`.
+  4. Delivery zones contained `min_order`, but order creation only enforced global/business minimum order.
+  5. `createManualOrder` trusted client-supplied `data.delivery_fee` and unprivileged discounts.
+  6. `GetCartTool` wrote delivery addresses into `customer.notes`.
+  7. `N8nKnowledgeIndexer` did not atomically persist `pending_generation_id` prior to n8n dispatch while keeping Generation A active.
+  8. Vector persistence called `generateEmbedding()` and `getEmbeddingProvider()` separately, potentially recording incorrect provider metadata.
+  9. Vector search compared query vectors against disparate provider/model embeddings if vector lengths matched (768 dimensions).
+  10. `N8nKnowledgeIndexer` logged raw external exception messages in website fetch/ingestion failures without redaction.
+  11. Ingesting tenant website URLs was vulnerable to SSRF (no IP address or private network filtering).
+  12. Predictable shared secrets and live external webhook defaults were present in code.
+  13. `AiToolTokenService` granted broad static restaurant tools for n8n without intersecting vertical/feature entitlements.
+  14. `CreateOrderTool` generated ephemeral UUID idempotency keys per invocation, failing to prevent duplicate orders across inbound message retries.
+  15. Non-restaurant vertical APIs (`agency.api.ts`, `clinic.api.ts`, `other.api.ts`) contained local in-memory mock stores and `Date.now()` mutations.
+  16. `customerContextAdapter.tsx` rendered fake operational records (doctors, bookings, barbers).
+  17. SuperAdmin pages defaulted missing plans to 'Pro', owner email to `'owner@store.com'`, and rendered mock operational arrays.
+  18. `StorefrontController` used outdated metadata keys (`metadata.min_order`), defaulted price overrides to 0, and used Unsplash fallback URLs.
+  19. Manual order controller accepted nullable customer phones and returned generic 500s instead of structured 422 domain errors.
+  20. `override_operating_hours` was an unauthenticated AI parameter rather than a privileged operator-only permission.
+  21. PDF text extractor lacked regression tests verifying real text extraction on multi-page, Unicode, compressed, and scanned image PDFs.
+
+- **Exact Fixes Applied**:
+  - **P0-1**: Purged delivery and payment fabrication in `RestaurantAiProfile.php`. Derives payment options directly from `BusinessPaymentMethodService`.
+  - **P0-2**: Purged fake payment defaults in `WorkspaceService.php`. Unconfigured payment settings return `status: not_configured` and `payment_methods: []`.
+  - **P0-3 & P0-4**: Created canonical delivery quote contract in `DeliveryZoneService.php` (`not_configured | configured | free | zone_match | no_zone_match`, `fee: ?float`, `min_order: ?float`). `RestaurantOrderService.php` strictly enforces zone `min_order` with `ZONE_MINIMUM_ORDER_NOT_MET`.
+  - **P0-5 & P0-20**: Server-resolves delivery fees from canonical service; ignores client delivery fees and discounts in manual orders; requires authorized operator for manual discounts; AI tools and callers cannot bypass operating hours with `override_operating_hours`.
+  - **P0-6**: Removed `customer.notes` address updates from `GetCartTool.php`. Writes route strictly to `delivery_address` and `delivery_area`. Added regression test asserting notes remain byte-for-byte unchanged.
+  - **P0-7**: `N8nKnowledgeIndexer.php` atomically persists `pending_generation_id` before dispatch while keeping Generation A active. Callback checks `generation_id === pending_generation_id` and rejects stale callbacks with HTTP 409.
+  - **P0-8**: Persistence callers use `generateEmbeddingResult()` and store provider/model returned by the generator. Local fallbacks are stamped with `embedding_provider: local_semantic` and `embedding_model: semantic_ngram_768`.
+  - **P0-9**: `VectorSearchService.php` rejects cosine comparisons across different embedding spaces/providers and falls back safely to lexical search.
+  - **P0-10**: `SensitiveDataRedactor` redacts all external exceptions before logging or writing to `KnowledgeSource.config.last_error`.
+  - **P0-11**: Introduced `SafeExternalUrlValidator.php` enforcing HTTP/HTTPS, blocking loopback, RFC1918 private IPs, cloud metadata (`169.254.169.254`), with DNS validation, bounded redirects, and response size limits.
+  - **P0-12**: Purged all predictable secret defaults and personal external URLs; missing secrets fail closed with clear errors.
+  - **P0-13**: Authoritative allowed tool list derived from `AiProfileResolver ∩ EffectiveCapabilitiesResolver` for both Native AI and n8n tokens. Tool endpoints defensively enforce vertical capabilities (HTTP 403).
+  - **P0-14**: `CreateOrderTool.php` derives stable idempotency key from `(business_id, conversation_id, incoming_message_id)` and checks existing order before cart conversion, preventing duplicate orders across message retries.
+  - **P0-15**: Purged all mock arrays and `Date.now()` mutations from `agency.api.ts`, `clinic.api.ts`, and `other.api.ts`. Gated with explicit unavailable/empty states.
+  - **P0-16**: Purged hardcoded operational records from `customerContextAdapter.tsx`.
+  - **P0-17**: Purged all production fallbacks (`'Pro'`, `'owner@store.com'`, `'Pakistan'`, `'Active now'`, `'Recent'`) from SuperAdmin pages and modals.
+  - **P0-18**: `StorefrontController.php` uses canonical `min_order_amount`, menu pricing service for variant prices, and `imageUrl: null` (no fake Unsplash URLs).
+  - **P0-19**: Aligned manual order HTTP contract with `customer_id` OR `customer_phone` validation, returning structured 422 JSON errors for all domain errors.
+  - **P0-20**: Operating hours override restricted to authenticated operators with explicit permission and audit logging.
+  - **P0-21**: Added 5 committed real PDF fixtures (`real_text.pdf`, `multipage.pdf`, `compressed.pdf`, `unicode.pdf`, `scanned_image_only.pdf`) in `backend/tests/Fixtures/PDF/` with 100% passing text extraction and scanned detection assertions.
+
+- **Verification Results**:
+  - Backend: `php artisan test` passed 100% (183 passed, 967 assertions). `AdversarialArchitectureHardeningTest` passed 24/24. `DocumentTextExtractorTest` passed 5/5.
+  - Frontend: `vitest run` passed 100% (15 test files passed, 106 tests passed). `npm run build` succeeded with 0 TypeScript or Vite errors.
+  - Audit Scan: Recursive grep confirmed 0 production mock violations and 0 predictable secret fallbacks.
+
+---
+
+### [2026-09-18] Entry ID: ERR-022 | Component: @w-architecture / @w-backend / @w-frontend / @w-ai / @w-rag / @w-security
+- **Problem / Architectural Audit (3rd Hardening Pass)**:
+  An independent audit of the actual latest backend and frontend code revealed lingering source-of-truth violations and edge-case fallbacks:
+  1. AI profiles and tools had lingering default hours (`09:00 AM/09:00 PM`), implicit COD, delivery fee 0, and minimum order 500 fallbacks.
+  2. `BusinessPaymentMethodService` enabled COD when `payment_settings` was absent; order creation allowed implicit COD.
+  3. `AiToolController::getBusinessInfo` had independent truth logic un-unified with `BusinessProfileService`.
+  4. Frontend API modules (`orders.api.ts`, `knowledge.api.ts`, `catalog.api.ts`) caught HTTP errors and fabricated local fake entities/states (`#ORD-xxxx`, local fake items, local fake FAQs, fake paid/confirmed statuses).
+  5. Unimplemented verticals (broadcast, salon, clinic, ecommerce) used local in-memory stores in production runtime.
+  6. `RestaurantOrderService` received `BusinessOperatingHoursService` but did not enforce closed hours before order creation.
+  7. Delivery orders did not enforce canonical delivery address/area; address resolution in several services fell back to `customer.notes`.
+  8. Manual order contract allowed nullable `customer_phone` leaving null FK; delivery fee and discounts were accepted without domain validation.
+  9. Idempotency pre-check occurred before the business lock; concurrent identical requests could fail on raw DB unique constraint.
+  10. `Business::hasFeature()` defaulted to 'Pro' or `true` when plan was unconfigured/unknown.
+  11. `PlansBillingPage` rendered fake Starter/Pro/Business hardcoded objects and `MOCK_PLAN_FEATURES`.
+  12. N8n and Vector embedding errors logged raw exception messages without redaction.
+  13. `generateEmbedding()` returned bare vectors without explicit provider/model/dimension metadata; local fallbacks were mislabeled.
+  14. Vector search mutated chunk embeddings in the database at query time.
+  15. Active knowledge source became `processing` and unavailable during reindexing.
+  16. Out-of-order/stale knowledge callbacks were not rejected.
+  17. Internal callback auth was bypassed in testing and fell back to APP_KEY.
+  18. PDF text extraction used fragile stream regex without robust font mapping or scanned detection.
+  19. SuperAdmin platform settings exposed `[CONFIGURED]` strings and unvalidated nested settings arrays.
+- **Root Cause & Invariant Enforced**:
+  - **Core Invariant**: Backend database + canonical domain services are authoritative. Missing data must remain `null` / `[]` / `not_configured`. API/network failure must remain failure. No layer may fabricate successful state.
+- **Exact Fixes Applied**:
+  1. Purged fabricated AI defaults from `AiProfileResolver`, `RestaurantAiProfile`, `BusinessPaymentMethodService`, `BusinessInfoTool`, `AiToolController`.
+  2. `BusinessPaymentMethodService` returns `status: not_configured` and `methods: []` when unconfigured. `RestaurantOrderService` rejects orders with `NO_PAYMENT_METHODS_CONFIGURED` or `PAYMENT_METHOD_REQUIRED`.
+  3. Unified native `Business_Info` tool and internal `/api/internal/v1/ai/tools/business/info` endpoint through `BusinessProfileService::getAuthoritativeBusinessInfo()`.
+  4. Purged all catch-block fallbacks from `orders.api.ts`, `knowledge.api.ts`, `catalog.api.ts`. All mutation failures now throw cleanly to surface UI error state.
+  5. Feature-gated broadcast, salon, clinic, and ecommerce APIs; removed all fake in-memory stores from production runtime.
+  6. Enforced `BusinessOperatingHoursService` in `RestaurantOrderService` (`BUSINESS_CLOSED` error; explicit `override_operating_hours` parameter for authorized operators).
+  7. Enforced `DELIVERY_ADDRESS_REQUIRED` on `fulfillment_type = delivery`.
+  8. Completely removed `notes` from address resolution across all services (`ConversationStateSnapshotService`, `RestaurantOrderService`, `RestaurantCartService`, `ConversationService`).
+  9. Required real customer identifiers on manual orders (`CUSTOMER_REQUIRED`); derived delivery fees and discounts authoritatively.
+  10. Enforced atomic idempotency check inside locked transaction in `RestaurantOrderService` and caught unique key collisions to safely return the existing order.
+  11. Hardened `Business::hasFeature()` and `isAiEnabled()` to fail-closed (`false`) when plan is missing or unknown.
+  12. Purged fake plans and billing mock data from `PlansBillingPage` (renders "No billing plans configured" empty state).
+  13. Applied `SensitiveDataRedactor` before logging or persisting errors in `N8nChatbotEngine` and `VectorSearchService`.
+  14. Expanded `generateEmbedding()` to return structured `{vector, provider, model, dimension}` contract.
+  15. Eliminated query-time database re-embedding and knowledge chunk mutation from `VectorSearchService`.
+  16. Added atomic staging generations (`pending_generation_id`) to `KnowledgeSource` ensuring Generation A stays searchable while Generation B indexes.
+  17. Added stale callback rejection (`STALE_GENERATION_CALLBACK`, HTTP 409) in `AiToolController`.
+  18. Hardened internal callback authentication (`INTERNAL_API_SECRET`) with no test bypass.
+  19. Integrated `smalot/pdfparser` for multi-page, compressed, Unicode, and scanned PDF detection (`EMPTY_OR_SCANNED_PDF`).
+  20. Added mutation fallback coverage for `Add_Deal_To_Cart` and `Update_Cart_Addons` in `AgentRuntime`.
+  21. Replaced `[CONFIGURED]` with `session_secret_configured: boolean` and strict nested validation in `SuperAdminController`.
+- **Test Results [SUCCESS]**:
+  - `php artisan test`: 168 passed (900 assertions) in 57.28s, including all 14 tests in `AdversarialArchitectureHardeningTest`.
+  - `npm test -- --run`: 15 passed (15 files, 106 tests passed) in 4.75s, including all 13 tests in `adversarialErrorHandling.test.ts`.
+  - `npm run build`: Clean Vite production build in 24.63s.
+- **Anti-Pattern / Rule Learned**: Every layer (client, controller, tool, AI prompt, domain service) must defer to the canonical domain service. Missing configuration must never be turned into synthetic business data. Failures must stay failures.
+- **Problem / Architectural Audit**: Multi-layer inspection revealed potential divergence and fake runtime defaults:
+  1. Frontend API catches and stores returned mock objects ("The Karachi Spice Grill", "King's Barber Studio", "contact@orderpilot.pk", "Latifabad Unit 7") instead of surfacing true errors and empty states.
+  2. Frontend `setVertical()` injected fake restaurant/salon demo identity into runtime Zustand state.
+  3. SuperAdmin queried `RestaurantOrder::sum('total_amount')` instead of the canonical `total` column, and synthesized fake activity `1800+` and static `420ms` latency.
+  4. Knowledge RAG indexing overwrote active chunks destructively on re-indexing failure and lacked embedding provider isolation.
+  5. AI tools lacked deterministic feature-flag enforcement via physical tool registry filtering.
+- **Root Cause**: Fragmented business logic where individual consumers (AI prompts, frontend stores, Storefront controller, admin endpoints) computed their own fallbacks instead of relying solely on canonical domain resolvers backed by the database.
+- **Exact Fix & Architectural Consolidation**:
+  1. **Canonical Domain Resolvers**:
+     - `BusinessProfileService`: Sole authority for tenant identity and profile fields (zero fake defaults; unconfigured values return `null`).
+     - `BusinessPaymentMethodService`: Sole authority for payment configs; strict domain validation rejecting unconfigured/disabled methods.
+     - `BusinessOperatingHoursService`: Sole authority for operating hours evaluation with absolute datetime interval semantics for overnight schedules (e.g. Mon 18:00 -> 02:00 evaluated across Sunday and Monday nights).
+     - `RestaurantOrderService`: Single pricing engine for manual and AI orders, atomic order numbers (`unique(business_id, order_number)`), idempotency DB enforcement, minimum order validation.
+     - `RestaurantCartService`: DB locked single active cart (`getOrCreateCart`), addon merge/replace/remove operations, and ambiguous parent protection.
+     - `EffectiveCapabilitiesResolver`: Deterministic capability & tool filtering (disabled features physically remove AI tools from registry).
+     - `ConversationStateSnapshotService`: Fresh database state snapshot injected before every LLM turn (DB state always trumps chat history).
+  2. **Customer Address Separation**:
+     - Added migration `2026_09_18_210000_add_address_columns_to_customers_table.php` (`delivery_address`, `delivery_area`) with safe backfill.
+     - Removed keyword/city regex inference (addresses candidate extracted strictly during `awaiting_delivery_address` state).
+  3. **Generational Knowledge & RAG Indexing**:
+     - Added `current_generation_id`, `embedding_provider`, `embedding_model` to knowledge tables.
+     - New indexing stages chunks in a new generation; search queries only active, ready generations; prevents cross-embedding-provider comparisons.
+  4. **SuperAdmin & Security Hardening**:
+     - Corrected `total_amount` to canonical `total` column across all queries.
+     - Purged synthetic platform activity `1800+`, static `420ms` latency, and fake session secret from API responses.
+     - Bound `SensitiveDataRedactor` across AI run logs, tool call inputs/outputs, and external gateways.
+  5. **Frontend Hardening & Empty State Contracts**:
+     - Purged fake demo store injection from `workspace.store.ts` (`setVertical()` now only switches UI modules/navigation).
+     - Removed mock API fallbacks from `workspace.api.ts`, `SettingsPage.tsx`, and `KnowledgePage.tsx`.
+     - Onboarding wizard persists directly to backend API before navigating to dashboard.
+- **Files Changed**:
+  - `backend/app/Domain/Business/Services/BusinessProfileService.php`
+  - `backend/app/Domain/Business/Services/BusinessPaymentMethodService.php`
+  - `backend/app/Domain/Business/Services/BusinessOperatingHoursService.php`
+  - `backend/app/Domain/Business/Services/WorkspaceService.php`
+  - `backend/app/Domain/AI/Services/EffectiveCapabilitiesResolver.php`
+  - `backend/app/Domain/AI/Services/ConversationStateSnapshotService.php`
+  - `backend/app/Domain/Restaurant/Services/RestaurantOrderService.php`
+  - `backend/app/Domain/Restaurant/Services/RestaurantCartService.php`
+  - `backend/app/Domain/Restaurant/Services/CatalogSearchService.php`
+  - `backend/app/Domain/Knowledge/Services/VectorSearchService.php`
+  - `backend/app/Domain/Knowledge/Services/N8nKnowledgeIndexer.php`
+  - `backend/app/Http/Controllers/StorefrontController.php`
+  - `backend/app/Http/Controllers/SuperAdminController.php`
+  - `backend/app/Http/Controllers/Restaurant/RestaurantOrderController.php`
+  - `frontend/src/api/workspace.api.ts`
+  - `frontend/src/store/workspace.store.ts`
+  - `frontend/src/features/onboarding/OnboardingWizard.tsx`
+  - `frontend/src/features/settings/SettingsPage.tsx`
+  - `frontend/src/features/knowledge/KnowledgePage.tsx`
+  - `frontend/src/lib/utils.ts`
+  - `frontend/src/types/index.ts`
+- **Test Results [SUCCESS]**:
+  - `php artisan test`: 146 passed, 0 failed (808 assertions)
+  - `npm test -- --run`: 14 passed (97 tests)
+  - `npm run build`: Clean Vite production build in 43.75s (0 TypeScript errors)
+- **Anti-Pattern / Rule Learned**: Never let client applications or AI prompts invent local business defaults. Database + Canonical Domain Services are the single source of truth; unconfigured data must remain `null` / `not_configured`.
+
+
 ### [2026-09-18] Entry ID: ERR-020 | Component: @w-ai / @w-backend
 - **Problem / Verbatim Error**:
   ```
@@ -1249,3 +1424,40 @@
      - Added `hours` to `Workspace` type and `workspace.api.ts` mapping.
   5. Created and verified backend test suite `BusinessOperatingHoursCanonicalTest.php` (5 tests, 25 assertions) and frontend test suite `knowledgeBusinessHours.test.ts` (3 tests).
 - **Anti-Pattern / Rule Learned**: Maintain one single canonical source of truth for temporal business state (`business_hours`), evaluate via a shared service, enforce single-surface editing in UI, and instruct LLMs that structured tool data outranks unstructured RAG retrieval.
+
+### [2026-09-19] Entry ID: ERR-024 | Component: @w-frontend / @w-backend / @w-security / @w-rag
+- **Symptom / Verbatim Residual Issues**:
+  1. Frontend `conversations.api.ts` fabricated success on backend failure (local sent messages, local handlingMode, local takeover/returnToAi, local markAsRead, `return true`).
+  2. Delivery fee resolution violated `null != free delivery`. Frontend QuickOrder defaulted to `?? 0`, backend `RestaurantCartService` maintained a second custom resolver defaulting to 0.00.
+  3. Manual closed-hours overrides and discounts trusted client-declared `operator_id` and `actor_id` without server-side capability authorization.
+  4. Existing databases lacked forward migration ensuring `knowledge_sources.pending_generation_id` exists; activation callbacks only cleared config rather than setting column `pending_generation_id = null`.
+  5. Meta webhook verification relied on a hardcoded fallback secret (`orderpilot_meta_webhook_secret_2026`), did not validate `X-Hub-Signature-256` HMAC on POST requests, and logged full payloads and secrets.
+- **Root Cause**: Client-side optimism without backend synchronization, duplicate delivery calculators, unauthenticated client privilege delegation, schema evolution without backward-compatible forward migrations, and unauthenticated webhook ingestion.
+- **Resolution [SUCCESS]**:
+  1. Purged in-memory mock fallback in `conversations.api.ts`; UI handles API errors with error toasts and maintains committed state. Added 8 regression tests (`inboxMutationTruth.test.ts`).
+  2. Made `App\Services\DeliveryZoneService` the sole canonical delivery resolver (`null` = not configured, `0` = free, `>0` = paid). Delegated from `RestaurantCartService`. `RestaurantOrderService` rejects delivery orders when delivery is unconfigured (`DELIVERY_NOT_CONFIGURED`). `QuickOrderModal` displays "Delivery fee not configured" badge and disables order submission. Added 6 canonical delivery fee tests (`CanonicalDeliveryFeeTest.php`).
+  3. Created `OrderAuthorizationContext` to derive privileges server-side (`canOverrideOperatingHours`, `canApplyManualDiscount`). Rejects unprivileged overrides and discounts. AI tools denied. Full audit log persisted in order notes. Added 8 authorization denial tests (`ManualOrderAuthorizationTest.php`).
+  4. Created idempotent forward migration `2026_09_19_030000_ensure_pending_generation_id_on_knowledge_sources_table.php` using `Schema::hasColumn`. `AiToolController::indexResult` sets `status = ready`, `current_generation_id = generationId`, `pending_generation_id = null`. Added 4 forward migration and cleanup tests (`RagGenerationMigrationAndCleanupTest.php`).
+  5. Enforced mandatory `META_WEBHOOK_VERIFY_TOKEN` (fails closed without hardcoded fallback). Added `X-Hub-Signature-256` HMAC-SHA256 verification over raw request body using `hash_equals` and `META_APP_SECRET`. Replaced sensitive payload logging with structured non-sensitive metrics. Added 6 webhook security tests (`MetaCloudGatewayTest.php`).
+- **Anti-Pattern / Rule Learned**: Never fake mutations on the frontend; never conflate `null` configuration with zero/free; never trust client-supplied operator IDs for privileged actions; always ensure forward migrations are idempotent with `hasColumn`; always authenticate webhook POSTs cryptographically using raw request bodies.
+
+### [2026-09-19] Entry ID: ERR-025 | Component: @w-backend / @w-frontend / @w-rag / @w-orders / @w-security
+- **Symptom / Residual Issues**:
+  1. RAG Callback Race: `AiToolController::indexResult` accepted late older callbacks (e.g. Gen A) after Gen B activated and `pending_generation_id` became null, wiping Gen B chunks.
+  2. Domain Service Trust Fallback: `RestaurantOrderService::createManualOrder` fell back to `User::find($data['operator_id'])`, allowing client payloads to grant operator privileges.
+  3. Quick Order Second-Brain: `QuickOrderModal.tsx` duplicated delivery zone matching algorithms and pricing rules on the client.
+  4. Hardcoded COD & Missing Fulfillment: `QuickOrderModal` hardcoded `paymentMethod: 'cod'` and did not allow pickup or send `fulfillment_type`.
+  5. Manual Order Idempotency: Dashboard manual orders lacked idempotency keys and submit button was clickable during request execution.
+  6. Inbox `markAsRead` Rejection: WhatsAppInbox called `markAsRead()` without catching promise rejection, potentially triggering unhandled rejections or toast loops.
+  7. Runtime Defaults Fabrication: `RestaurantDashboard` defaulted missing user name to `'Ali'`, and `workspace.api.ts` defaulted empty AI settings to arbitrary values.
+- **Root Cause**: Incomplete state machine checks in async callbacks, residual privilege derivation from unverified payload fields, client-side duplication of business logic, missing idempotency keys in manual creation flows, and residual placeholder fallbacks.
+- **Resolution [SUCCESS]**:
+  1. Updated `AiToolController::indexResult`: Enforces non-empty `generation_id` string (422). If `pending_generation_id == null` and `generation_id == current_generation_id`, returns 200 idempotent without touching data. If `pending_generation_id == null` and `generation_id != current_generation_id`, returns 409 `NO_PENDING_GENERATION`. If `generation_id != pending_generation_id`, returns 409 `STALE_GENERATION_CALLBACK`. Prevents Gen A from ever wiping Gen B chunks or reverting active generation.
+  2. In `RestaurantOrderService::createManualOrder`, deleted `User::find($data['operator_id'])` and all payload privilege derivations. Defaulted to `OrderAuthorizationContext::unauthorized()` when `$authContext` is null.
+  3. Created canonical backend endpoint `POST /api/v1/restaurant/delivery-quote` using `DeliveryZoneService::quote`. Completely stripped keyword matching from `QuickOrderModal.tsx` to rely purely on server quotes.
+  4. Added Delivery / Pickup selector to `QuickOrderModal`. Pickup bypasses delivery quote and has 0 fee. Payment methods derived dynamically from `workspace.paymentSettings.methods`. Disabled submission if no payment methods are configured. Sends `fulfillment_type` explicitly.
+  5. Implemented form-session UUID `idempotencyKey` in `QuickOrderModal.tsx` passed in payload and `Idempotency-Key` header. Maintained same key on retries, regenerated only on success/reset. Disabled submit button when `isCreatingOrder` is true.
+  6. Wrapped auto mark-read and click mark-read in `.catch(...)` in `WhatsAppInbox.tsx`, logging error without mutating unread count.
+  7. Removed `'Ali'` fallback in `RestaurantDashboard.tsx` (renders `Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋`). Removed fake defaults in `workspace.api.ts` (`aiReplyStyle`, `aiResponseLength`, `aiLanguages`, `allowHumanTakeover` preserve `null`).
+- **Anti-Pattern / Rule Learned**: Async callbacks must strictly validate against `pending_generation_id` and be idempotent for `current_generation_id`; domain services must never derive privileges from payload fields; frontend must never replicate backend quotation engines; manual orders must always use stable idempotency keys.
+

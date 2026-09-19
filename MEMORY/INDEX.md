@@ -7,12 +7,28 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 ## 🦅 WINGS (System Entities)
 
 ```
-§ W-01/BACKEND   @e orderpilot-laravel ~src=backend ~db=postgresql ~cache=redis ~port=8000
-§ W-02/FRONTEND  @e react-inertia-vite ~src=frontend ~style=tailwind ~state=query-hooks
-§ W-03/GATEWAY   @e baileys-whatsapp-gateway ~src=backend/services/baileys ~proto=ws ~stateless
-§ W-04/CHATBOT   @e n8n-rag-orchestrator ~src=n8n ~tools=http-backend-api ~rag=pgvector
-§ W-05/DATABASE  @e postgresql-pgvector ~schema=04_ORDERPILOT_DATABASE_SCHEMA.md
+§ W-01/BACKEND   @e orderpilot-laravel ~src=backend ~db=postgresql/sqlite ~cache=redis ~port=8000
+§ W-02/FRONTEND  @e react-vite-spa ~src=frontend ~style=tailwind ~state=zustand-react-query
+§ W-03/GATEWAY   @e whatsapp-gateway ~src=backend/whatsapp-gateway ~proto=ws/meta-cloud ~stateless
+§ W-04/CHATBOT   @e native-chatbot-engine ~src=backend/app/Domain/AI ~runtime=gemini-2.0-flash
+§ W-05/DATABASE  @e postgresql ~schema=database/migrations
 ```
+
+---
+
+## 🏛️ CANONICAL DOMAIN SERVICES (Sources of Truth)
+
+1. **Business Profile**: `App\Domain\Business\Services\BusinessProfileService` (Reads `businesses` table; unconfigured fields return `null`).
+2. **Operating Hours**: `App\Domain\Business\Services\BusinessOperatingHoursService` (Reads `business_hours` table; absolute interval evaluation for overnight schedules).
+3. **Payment Configuration**: `App\Domain\Business\Services\BusinessPaymentMethodService` (Reads `businesses.metadata['payment_settings']`; domain validation for orders).
+4. **Order Management & Pricing**: `App\Domain\Restaurant\Services\RestaurantOrderService` (Single pricing engine; compound unique `(business_id, idempotency_key)` & `(business_id, order_number)`).
+5. **Cart Consistency**: `App\Domain\Restaurant\Services\RestaurantCartService` (DB transaction with `Conversation::lockForUpdate()`; addon merge/replace/remove).
+6. **Capabilities & Tool Gates**: `App\Domain\AI\Services\EffectiveCapabilitiesResolver` (Filters tool registry; physical tool exclusion).
+7. **AI State Snapshot**: `App\Domain\AI\Services\ConversationStateSnapshotService` (Fresh database state snapshot before each LLM turn).
+8. **Knowledge RAG**: `App\Domain\Knowledge\Services\VectorSearchService` & `NativeKnowledgeIndexer` (Generational index `current_generation_id`; provider compatibility checks).
+9. **Secret Sanitization**: `App\Services\SensitiveDataRedactor` (Boundary redaction for URLs, tokens, keys, exceptions).
+10. **Delivery Fee Resolver**: `App\Services\DeliveryZoneService` (Canonical resolver: `null` = unconfigured, `0` = free, `>0` = paid; zone matching and min order).
+11. **Order Authorization Context**: `App\Domain\Restaurant\Services\OrderAuthorizationContext` (Server-side capability derivation for manual overrides and discounts).
 
 ---
 
@@ -25,24 +41,19 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 
 ### Closet: Database & Vector Search (`§ C-DB-RAG`)
 - **Location**: `04_ORDERPILOT_DATABASE_SCHEMA.md`
-- **Tables**: `stores`, `menus`, `categories`, `items`, `orders`, `order_items`, `conversations`, `messages`, `embeddings`.
-- **Rule**: All vector embeddings and RAG lookups MUST be business-scoped (`store_id` filtered).
+- **Tables**: `businesses`, `business_hours`, `menu_items`, `menu_deals`, `carts`, `cart_items`, `restaurant_orders`, `customers`, `conversations`, `messages`, `knowledge_sources`, `knowledge_chunks`, `whatsapp_connections`.
+- **Rule**: All vector embeddings and RAG lookups MUST be business-scoped (`business_id` filtered) and query only active `current_generation_id`.
 
 ### Closet: WhatsApp Gateway (`§ C-WA-GATEWAY`)
 - **Location**: `02_ORDERPILOT_TRD.md#baileys-gateway`
 - **Protocol**: Receives raw WhatsApp webhooks -> forwards normalized payload to Laravel Backend -> listens for dispatch queue.
-- **Rule**: Gateway stores NO state except session auth tokens. Re-connects automatically on disconnect.
-
-### Closet: n8n AI Orchestration (`§ C-N8N-AI`)
-- **Location**: `01_ORDERPILOT_PRD.md#ai-chatbot-rules`
-- **Tool Protocol**: n8n calls backend HTTP endpoints (`/api/v1/ai/tools/*`) using bearer tokens.
-- **Rule**: n8n cannot perform direct SQL queries or bypass backend authorization.
+- **Rule**: Gateway stores session auth state in `whatsapp_connections` and secrets in `whatsapp_session_secrets`. Re-connects automatically on disconnect.
 
 ---
 
 ## 📍 DRAWERS & LOG POINTERS
 
 - `§ D-DEBUG-LOG` → [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md) *(Verbatim tracebacks & anti-patterns)*
-- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(Temporal architectural record)*
+- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(ADR-001 through ADR-011)*
 - `§ D-SPECS` → [00_README.md](file:///d:/Orderpilot-dashboard/orderpilot-new/00_README.md), [01_ORDERPILOT_PRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/01_ORDERPILOT_PRD.md), [02_ORDERPILOT_TRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/02_ORDERPILOT_TRD.md)
 

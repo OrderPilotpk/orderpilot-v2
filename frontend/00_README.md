@@ -8,10 +8,10 @@ This pack is intended to be handed directly to a coding agent.
    Product behavior, scope, users, verticals, WhatsApp/AI product rules, rollout, acceptance criteria.
 
 2. **02_ORDERPILOT_TRD.md**  
-   Technical architecture, service boundaries, queues, Baileys, n8n, RAG, realtime, security, deployment, testing.
+   Technical architecture, service boundaries, queues, Baileys, Native AI/RAG, realtime, security, deployment, testing.
 
 3. **03_ORDERPILOT_BACKEND_API_SCHEMA.md**  
-   Public API, internal gateway API, AI tool contracts, n8n contract, frontend migration map.
+   Public API, internal gateway API, AI tool contracts, frontend migration map.
 
 4. **04_ORDERPILOT_DATABASE_SCHEMA.md**  
    PostgreSQL/pgvector schema, tables, columns, constraints, indexes, Redis keys, migration order.
@@ -29,13 +29,15 @@ WhatsApp:
 Baileys gateway ← temporary/replaceable transport
 
 AI:
-n8n ← initial chatbot/RAG/tool orchestration
+NativeChatbotEngine (Gemini Function Calling, in-process tool execution)
       ↓
-OrderPilot controlled backend tools
+AiToolRegistry → native PHP domain services / DB / pgvector RAG
+
+Knowledge:
+NativeKnowledgeIndexer (atomic generational ingestion, knowledge queue)
 
 Future:
 MetaCloudGateway can replace Baileys
-NativeChatbotEngine can supplement/replace n8n
 ```
 
 ## Agent instruction
@@ -48,8 +50,8 @@ Do not start by implementing every future feature. Follow the implementation seq
 
 ### Non-negotiable
 
-- n8n does not own business state
-- n8n does not get raw DB credentials for chatbot tools
+- NativeChatbotEngine does not own business state
+- AI engine does not get raw DB credentials for chatbot tools
 - Baileys contains no business/AI logic
 - backend calculates prices/totals
 - RAG searches are business-scoped

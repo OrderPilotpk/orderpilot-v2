@@ -17,7 +17,7 @@
 2. Foreign keys are enforced.
 3. Important business identifiers have unique constraints.
 4. WhatsApp message/event identifiers are idempotent.
-5. AI state is not stored only in n8n.
+5. AI state is stored in the backend database (ai_runs, ai_tool_calls, messages), never in an external orchestration service.
 6. RAG chunks are business-scoped.
 7. Baileys credentials are encrypted at rest.
 8. Financial snapshots are stored on orders/order items.
@@ -1082,9 +1082,7 @@ For small pilot data, exact vector search may be adequate before adding HNSW.
 Engine:
 
 ```text
-n8n
 native
-hybrid
 ```
 
 Status:

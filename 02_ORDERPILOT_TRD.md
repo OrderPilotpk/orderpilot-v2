@@ -2,8 +2,8 @@
 
 **Version:** 1.0  
 **Purpose:** Engineering implementation source of truth  
-**Architecture:** Custom backend + PostgreSQL + Redis + Baileys gateway + n8n AI/RAG + React frontend  
-**Important:** Baileys is an intentionally temporary/replaceable WhatsApp transport. n8n is an intentionally replaceable/hybrid AI orchestration implementation.
+**Architecture:** Custom backend + PostgreSQL + Redis + Baileys/Meta gateway + Native AI/RAG + React frontend  
+**Important:** AI and RAG orchestration is entirely native within the Laravel backend (NativeChatbotEngine with Gemini Function Calling and NativeKnowledgeIndexer with VectorSearchService).
 
 ---
 
@@ -26,9 +26,6 @@ OrderPilot consists of five main runtime areas:
 ├───────────────────────────────────────────────────────────────┤
 │ Node.js TypeScript WhatsApp Gateway                           │
 │   Baileys linked-device transport                             │
-├───────────────────────────────────────────────────────────────┤
-│ n8n                                                          │
-│   Initial chatbot/RAG/tool orchestration                      │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -81,11 +78,10 @@ Do not use MySQL for the new implementation if pgvector is part of the planned R
 
 ## 2.4 AI orchestration
 
-- n8n, self-hosted initially
-- Gemini/other selected LLM through n8n credentials
+- NativeChatbotEngine (Laravel, Gemini Function Calling)
 - Embedding model with a fixed configured vector dimension
-- n8n HTTP/webhook integration with OrderPilot backend
-- No direct database credentials for chatbot tool execution
+- All tool execution in-process via AiToolRegistry
+- No direct database credentials exposed to AI layer
 
 ---
 
@@ -98,10 +94,6 @@ orderpilot/
 ├── frontend/                 # existing React app
 ├── backend/                  # Laravel
 ├── whatsapp-gateway/         # Node.js + TS + Baileys
-├── n8n/
-│   ├── workflows/
-│   ├── exports/
-│   └── README.md
 ├── infra/
 │   ├── docker-compose.yml
 │   ├── nginx/
@@ -154,25 +146,14 @@ Initial implementations:
 
 ```text
 WhatsAppGateway
-└── BaileysWhatsAppGateway
-
-ChatbotEngine
-└── N8nChatbotEngine
-
-KnowledgeIndexer
-└── N8nKnowledgeIndexer
-```
-
-Future:
-
-```text
-WhatsAppGateway
 ├── BaileysWhatsAppGateway
 └── MetaCloudWhatsAppGateway
 
 ChatbotEngine
-├── N8nChatbotEngine
 └── NativeChatbotEngine
+
+KnowledgeIndexer
+└── NativeKnowledgeIndexer
 ```
 
 ---
@@ -497,7 +478,7 @@ Publish realtime event
 If AI mode, enqueue ProcessConversationMessage
 ```
 
-Do not call n8n synchronously inside the gateway callback.
+Do not call the AI engine synchronously inside the gateway callback.
 
 ---
 
@@ -559,7 +540,9 @@ A dedicated conversation sequence number may be stored to guarantee ordering.
 12. Mark AI run completed
 13. Publish realtime updates
 
-## 13.2 n8n webhook input
+## 13.2 NativeChatbotEngine input context
+
+The engine receives a structured PHP value object built by `ProcessConversationMessage`:
 
 ```json
 {
@@ -579,15 +562,13 @@ A dedicated conversation sequence number may be stored to guarantee ordering.
   "message": {
     "id": "uuid",
     "text": "zinger kitne ka hai?"
-  },
-  "tool_token": "signed-short-lived-token",
-  "tool_base_url": "https://api.orderpilot.pk/internal/v1/ai/tools"
+  }
 }
 ```
 
-## 13.3 n8n output
+## 13.3 NativeChatbotEngine output
 
-Strict JSON only:
+Engine returns a PHP array validated by `ProcessConversationMessage`:
 
 ```json
 {
@@ -669,18 +650,18 @@ Recommended store:
 PostgreSQL + pgvector
 ```
 
-Do not give n8n arbitrary SQL access.
+The AI engine has no direct SQL access. All RAG queries go through the `VectorSearchService` domain service.
 
-Option A preferred:
+RAG flow:
 
 ```text
-n8n
-→ OrderPilot search_knowledge tool
-→ backend
+NativeChatbotEngine
+→ search_knowledge tool (in-process)
+→ VectorSearchService
 → pgvector
 ```
 
-Ingestion may be n8n-driven through a controlled indexer callback.
+Ingestion is handled by NativeKnowledgeIndexer (dispatched via the knowledge queue).
 
 ## 15.1 Embedding dimension
 
@@ -722,42 +703,31 @@ POST knowledge source
 Indexer:
 
 ```text
-N8nKnowledgeIndexer
-→ n8n ingestion webhook
+Knowledge Source
+↓
+IndexKnowledgeSource queue job
+↓
+KnowledgeIndexer interface
+↓
+NativeKnowledgeIndexer
+↓
+safe content extraction/fetch
+↓
+chunking
+↓
+VectorSearchService embeddings
+↓
+KnowledgeChunk DB
+↓
+atomic generation activation
 ```
 
-n8n may:
-
-- Fetch file through short-lived signed URL
-- Extract text
-- Normalize
-- Chunk
-- Create embeddings
-- POST chunks back to controlled backend ingestion endpoint
-
-Preferred for DB security:
-
-```text
-n8n → backend /internal/v1/knowledge/index-result
-```
-
-rather than direct DB insert.
-
-Result includes:
-
-```json
-{
-  "source_id": "uuid",
-  "chunks": [
-    {
-      "chunk_index": 0,
-      "content": "...",
-      "embedding": [0.1, 0.2],
-      "metadata": {}
-    }
-  ]
-}
-```
+Native indexing pipeline:
+- Extract text safely from document/text/website source
+- Chunk text into semantically cohesive sections
+- Generate vector embeddings (768-dim) via VectorSearchService (Gemini `text-embedding-004` or fallback local semantic generator)
+- Store chunks with `generation_id`, `embedding_provider`, and `embedding_model`
+- Atomically activate generation only upon completion and retire prior chunks safely.
 
 Backend enforces source/business ownership.
 
@@ -897,7 +867,7 @@ Requirements:
 - MIME validation
 - Size limit
 - Malware scanning later
-- Signed short-lived retrieval URL for n8n
+- Signed short-lived retrieval URL for internal services
 - No permanent public upload URLs for private knowledge docs
 
 ---
@@ -911,7 +881,7 @@ Baileys event
 → backend request
 → queue job
 → ai_run
-→ n8n request
+→ NativeChatbotEngine
 → tool calls
 → outbound message
 ```
@@ -933,7 +903,6 @@ Never log:
 - Database password
 - Redis password
 - LLM API keys
-- n8n credentials
 - Full access/tool tokens
 
 ---
@@ -952,7 +921,7 @@ Do not retry permanent invalid-recipient errors indefinitely.
 ## AI
 Recommended initial:
 
-- Max 1 automatic retry for transient n8n/LLM failures
+- Max 1 automatic retry for transient LLM failures
 - Total wall-clock timeout bounded
 - After repeated failure: mark `needs_attention`, optionally human takeover
 
@@ -998,7 +967,6 @@ VPS / Docker Compose:
 ├── queue-worker
 ├── scheduler
 ├── whatsapp-gateway
-├── n8n
 ├── postgres + pgvector
 └── redis
 ```
@@ -1008,7 +976,6 @@ Suggested DNS:
 ```text
 orderpilot.pk             → frontend
 api.orderpilot.pk         → backend
-automation.orderpilot.pk  → n8n (protected)
 ```
 
 WhatsApp gateway should be Docker-internal unless an operational endpoint must be exposed through authenticated backend proxy.
@@ -1035,7 +1002,6 @@ Readiness should check:
 - PostgreSQL
 - Redis
 - queue availability
-- optionally n8n reachability (degraded, not always hard-fail)
 - gateway reachability
 
 Do not report sensitive configuration.
@@ -1071,7 +1037,6 @@ Do not report sensitive configuration.
 ## Integration
 
 - Backend ↔ gateway
-- Backend ↔ n8n
 - Backend ↔ pgvector
 - Realtime frontend channel
 
@@ -1082,7 +1047,7 @@ Simulate:
 - 50 different conversations at one business
 - 3–5 rapid messages in one conversation
 - duplicate Baileys event
-- n8n timeout
+- LLM timeout
 - gateway disconnect/reconnect
 
 Acceptance:
@@ -1103,23 +1068,23 @@ No cross-conversation context mixing and no duplicate business actions.
 9. Connect existing Inbox frontend
 10. Add Redis AI queue/locks
 11. Add ChatbotEngine abstraction
-12. Implement N8nChatbotEngine
+12. Implement NativeChatbotEngine
 13. Implement read-only AI tools
 14. Add knowledge sources
 15. Enable pgvector
-16. Implement N8nKnowledgeIndexer
+16. Implement NativeKnowledgeIndexer
 17. Implement business-scoped RAG
 18. Pilot grounded informational chatbot
 19. Add restaurant cart/order tools
 20. Add remaining vertical transactional tools
 21. Add operational hardening
-22. Add native/hybrid AI later
+22. Native-Only AI/RAG Architecture (Complete n8n removal)
 
 ---
 
 # 28. Non-Negotiable Engineering Rules
 
-- No n8n direct business DB access for chatbot tools
+- No direct database credential exposure to AI layer
 - No business logic in Baileys gateway
 - No LLM-calculated financial totals
 - No unscoped vector search
@@ -1128,4 +1093,4 @@ No cross-conversation context mixing and no duplicate business actions.
 - No raw Baileys credentials in frontend/logs
 - No write tool without backend validation/idempotency
 - No frontend-only authorization assumption
-- No coupling controllers directly to n8n or Baileys implementations
+- No coupling controllers directly to Baileys implementations

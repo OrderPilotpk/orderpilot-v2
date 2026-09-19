@@ -53,7 +53,7 @@ Whenever a bug or edge-case is encountered and resolved:
 As defined in `00_README.md` & `02_ORDERPILOT_TRD.md`:
 
 1. **Laravel Backend is Source of Truth**: Backend handles business logic, total calculation, state, and database interactions.
-2. **n8n AI Restrictions**: n8n does NOT own business state and does NOT receive raw database credentials for chatbot tools.
+2. **Native AI Orchestration**: Laravel NativeChatbotEngine (Gemini Function Calling + native in-memory tools) owns AI orchestration. External services do not own business state or receive database credentials.
 3. **Baileys Gateway Isolation**: Baileys transport contains NO business logic and NO AI logic. It can be swapped for MetaCloudGateway without breaking backend code.
 4. **Message Serialization**: Same-conversation WhatsApp messages MUST be serialized; different conversations can execute in parallel.
 5. **Human Takeover**: Switching a conversation to human takeover IMMEDIATELY disables AI auto-replies for that conversation.

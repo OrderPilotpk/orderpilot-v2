@@ -3,7 +3,7 @@
 **Version:** 1.0  
 **Base public API:** `/api/v1`  
 **Internal API:** `/internal/v1`  
-**Primary goal:** Make the existing frontend operational without rewriting UI while supporting WhatsApp, n8n AI/RAG, multi-tenancy, and future hybrid AI.
+**Primary goal:** Make the existing frontend operational without rewriting UI while supporting WhatsApp, native AI/RAG, and multi-tenancy.
 
 ---
 
@@ -16,9 +16,7 @@ Laravel API
   ├── PostgreSQL
   ├── Redis
   ├── Realtime
-  ├── Baileys Gateway (internal)
-  └── n8n (internal)
-        └── calls controlled AI Tool API
+  └── Baileys Gateway (internal)
 ```
 
 The Laravel backend is the source of truth.
@@ -720,21 +718,12 @@ Backend stores `event_id` for idempotency.
 
 ---
 
-# 18. Internal AI Chatbot Endpoint
+# 18. Native AI Chatbot Architecture
 
-This endpoint is not called by the browser.
+Native AI orchestration runs directly in the Laravel backend using `NativeChatbotEngine`.
+Gemini Function Calling executes native PHP tools directly in-memory via `AiToolRegistry` and `AiToolInterface`.
+Zero external webhooks or internal HTTP tool loops are required.
 
-`N8nChatbotEngine` calls an n8n webhook, not the reverse.
-
-Suggested n8n endpoint:
-
-```text
-POST https://automation.orderpilot.pk/webhook/orderpilot-chat
-```
-
-Backend payload described in TRD.
-
-n8n returns strict JSON.
 
 ---
 
@@ -1019,11 +1008,11 @@ The coding agent should implement in this order:
 14. Takeover/return to AI
 15. Redis queue + conversation locking
 16. ChatbotEngine abstraction
-17. n8n integration
-18. Read-only AI tool API
+17. NativeChatbotEngine integration
+18. Read-only AI tool dispatch
 19. Knowledge sources
 20. pgvector search
-21. n8n knowledge ingestion
+21. NativeKnowledgeIndexer ingestion
 22. Restaurant transactional tools
 23. Other vertical actions
 24. Analytics/broadcasts

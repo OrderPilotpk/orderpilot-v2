@@ -5,7 +5,7 @@
 **Product:** OrderPilot  
 **Primary market:** Hyderabad, Sindh, Pakistan  
 **Current state:** Business frontend exists and is mock/API-abstraction based. Backend, live WhatsApp transport, and AI runtime are now to be implemented.  
-**Architecture decision for this version:** Custom OrderPilot backend is the source of truth. Baileys is used initially as the WhatsApp linked-device gateway. n8n is used initially for AI chatbot/RAG/tool orchestration. The backend must be designed so n8n can later be supplemented or replaced by a native/hybrid AI engine without frontend rewrites.
+**Architecture decision for this version:** Custom OrderPilot backend is the source of truth. Baileys is used initially as the WhatsApp linked-device gateway. AI chatbot, RAG, and tool execution are handled natively inside the Laravel backend by NativeChatbotEngine (Gemini Function Calling) and NativeKnowledgeIndexer.
 
 ---
 
@@ -52,12 +52,12 @@ Dashboard updates in real time
 2. **The LLM understands language, not business truth.** It may interpret intent and write natural responses, but may not invent exact business facts.
 3. **RAG is for knowledge.** FAQs, policies, documents, website information, delivery information, business descriptions, and long-form instructions belong in the knowledge system.
 4. **Structured tools are for transactions.** Menu/product/service lookup, availability, cart, totals, order creation, booking, appointment, and inquiry creation must be backend operations.
-5. **n8n is an AI orchestration layer, not the system of record.**
+5. **NativeChatbotEngine owns AI orchestration, not an external service.**
 6. **Baileys is transport only.** It must not contain business logic or AI logic.
 7. **Every tenant is isolated.** A business must never access another business's data, chats, knowledge, or operations.
 8. **Every conversation is isolated.** Concurrent chats from the same business must never share memory/state.
 9. **Human takeover is explicit.** When a human takes over, automated AI replies stop immediately.
-10. **The architecture must support future replacement of Baileys and n8n through adapters.**
+10. **The architecture must support future replacement of Baileys through adapters.**
 
 ---
 
@@ -271,7 +271,7 @@ Security preference:
 
 - Prefer secure HttpOnly session/cookie auth for production SPA deployments under compatible domains.
 - A bearer-token approach may be used during early development if centrally abstracted, but permanent secrets must never be exposed.
-- The frontend must never receive service credentials for n8n, Baileys, Redis, database, or AI providers.
+- The frontend must never receive service credentials for Baileys, Redis, database, or AI providers.
 
 ---
 
@@ -454,7 +454,7 @@ When `human`:
 
 - Incoming messages still save
 - Inbox still updates
-- n8n/AI is not called
+- AI engine is not called
 
 When returned to `ai`:
 
@@ -529,44 +529,37 @@ Required mechanism:
 
 # 12. AI Architecture Requirements
 
-## 12.1 Initial architecture
+## 12.1 Architecture
 
 ```text
 Backend AI job
     ↓
 ChatbotEngine interface
     ↓
-N8nChatbotEngine
+NativeChatbotEngine
     ↓
-n8n workflow
+Gemini function calling + in-memory native tools + RAG
     ↓
-LLM + backend tool calls + RAG
-    ↓
-Strict JSON result
+Structured result
     ↓
 Backend validation
     ↓
 Save/send response
 ```
 
-## 12.2 Future architecture
-
-The backend must support:
+## 12.2 Engine Architecture
 
 ```text
 ChatbotEngine
-├── N8nChatbotEngine
 └── NativeChatbotEngine
+
+KnowledgeIndexer
+└── NativeKnowledgeIndexer
 ```
+- All tool execution is in-process (zero HTTP loopback)
+- No external AI orchestration service
 
-Possible future routing:
-
-- n8n for some businesses
-- native engine for others
-- native structured tools + n8n external automations
-- fallback between engines
-
-No frontend changes should be required.
+No frontend changes are required.
 
 ---
 
@@ -631,13 +624,13 @@ Default:
 
 ---
 
-# 14. n8n Requirements
+# 14. Native AI Tool Requirements
 
-n8n is initially the chatbot/RAG orchestrator.
+NativeChatbotEngine executes all AI tools in-process via AiToolRegistry — no external HTTP loopback.
 
-## 14.1 n8n must be stateless regarding business-critical state
+## 14.1 Stateless regarding business-critical state
 
-Do not rely on n8n memory for:
+The engine may NOT cache or own:
 
 - Cart
 - Selected items
@@ -650,9 +643,7 @@ Do not rely on n8n memory for:
 
 The OrderPilot backend/database owns this state.
 
-## 14.2 n8n request contract
-
-Backend provides:
+## 14.2 Context passed to the engine per request
 
 - `request_id`
 - `business_id`
@@ -663,9 +654,6 @@ Backend provides:
 - recent conversation history/summary
 - language hint
 - business type
-- signed short-lived `tool_token`
-
-n8n should not receive raw database credentials.
 
 ## 14.3 Backend AI tools
 
@@ -694,16 +682,7 @@ Later write tools:
 
 ## 14.4 Tool security
 
-A tool token must be:
-
-- Short lived
-- Signed by OrderPilot
-- Scoped to one business
-- Scoped to one conversation where relevant
-- Limited to an allowlist of tools
-- Rejected after expiry
-
-Backend derives `business_id` from the token. n8n must not be allowed to override tenant identity in tool requests.
+Tool dispatch is internal (in-process). No tool token is issued to an external service. Tenant identity is always derived server-side from the authenticated conversation context.
 
 ---
 
@@ -728,7 +707,7 @@ Backend stores original source
     ↓
 Source status = processing
     ↓
-Backend triggers n8n ingestion workflow
+Backend triggers NativeKnowledgeIndexer (async via knowledge queue)
     ↓
 Extract text
     ↓
@@ -1014,7 +993,7 @@ TanStack Query caches should be invalidated/updated when events arrive.
 
 ## 25.1 AI timeout
 
-If n8n/LLM fails:
+If LLM/AI fails:
 
 - Log AI run as failed
 - Retry according to policy
@@ -1053,12 +1032,11 @@ already saved → acknowledge/ignore
 - All public APIs authenticate users
 - Tenant membership checked server-side
 - Capability checked server-side
-- Internal n8n and Baileys endpoints authenticated
+- Internal Baileys endpoints authenticated
 - Baileys auth/session data encrypted
-- LLM keys stored only server-side/n8n credential store
+- LLM keys stored only server-side (env / secrets manager)
 - Database not publicly exposed
 - Redis not publicly exposed
-- n8n editor protected
 - File uploads validated
 - Request bodies validated
 - Rate limiting on auth and high-cost endpoints
@@ -1094,8 +1072,7 @@ already saved → acknowledge/ignore
 - AI/human mode
 
 ## Phase 4 — Initial AI
-- n8n ChatbotEngine
-- Gemini/LLM
+- NativeChatbotEngine (Gemini Function Calling)
 - Read-only catalog tools
 - Business info
 - Strict response contract
@@ -1103,7 +1080,7 @@ already saved → acknowledge/ignore
 ## Phase 5 — RAG
 - Knowledge sources
 - Uploads
-- n8n ingestion
+- NativeKnowledgeIndexer (atomic generational ingestion)
 - pgvector
 - Business-scoped retrieval
 
@@ -1131,7 +1108,7 @@ already saved → acknowledge/ignore
 ## Phase 9 — Hybrid AI
 - NativeChatbotEngine
 - Engine routing
-- n8n retained for useful workflows/integrations
+- NativeChatbotEngine hardened for production scale
 
 ---
 
@@ -1147,8 +1124,8 @@ The first production-like milestone is:
 → owner scans QR and connects WhatsApp
 → customer sends a real message
 → message appears in OrderPilot Inbox
-→ backend invokes n8n
-→ n8n calls OrderPilot catalog/RAG tools
+→ backend dispatches ProcessConversationMessage job
+→ NativeChatbotEngine calls in-memory AI tools
 → AI produces grounded response
 → backend saves response
 → Baileys sends response
@@ -1174,13 +1151,13 @@ Backend MVP is acceptable when:
 - Incoming messages create/update customer and conversation
 - Messages appear in Inbox
 - Manual replies reach WhatsApp
-- AI mode invokes n8n
+- AI mode invokes NativeChatbotEngine
 - Human mode suppresses AI
 - Different conversations cannot mix
 - Rapid messages in one conversation remain ordered
 - Catalog price/availability comes from backend tools
 - RAG is business-scoped
-- n8n has no raw DB access
+- AI engine has no direct DB access; uses domain services only
 - AI response is persisted before/with send lifecycle
 - Failed messages/runs are observable
 - Existing frontend can consume real APIs with minimal changes
