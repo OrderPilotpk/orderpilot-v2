@@ -75,24 +75,37 @@ export interface Workspace {
   timezone: string;
   logoUrl?: string | null;
   prepTimeMinutes?: number;
-  deliveryFee?: number;
-  minOrder?: number;
-  email?: string;
-  description?: string;
-  openingTime?: string;
-  closingTime?: string;
+  deliveryFee?: number | null;
+  minOrder?: number | null;
+  email?: string | null;
+  description?: string | null;
+  openingTime?: string | null;
+  closingTime?: string | null;
   hours?: BusinessHour[];
   paymentMethods?: string[];
   paymentSettings?: PaymentSettings;
   aiInstructions?: string;
   deliveryZones?: DeliveryZone[];
-  aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
-  aiResponseLength?: 'short' | 'balanced';
-  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean };
+  aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic' | null;
+  aiResponseLength?: 'short' | 'balanced' | null;
+  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean } | null;
   aiActive?: boolean;
-  allowHumanTakeover?: boolean;
+  plan?: string | null;
+  aiRequestedActive?: boolean;
+  aiEntitled?: boolean;
+  aiEffectiveEnabled?: boolean;
+  aiDisabledReason?: string | null;
+  allowHumanTakeover?: boolean | null;
   fallbackMessage?: string;
   features?: Record<string, boolean>;
+}
+
+export interface DeliveryQuoteResponse {
+  status: 'configured' | 'free' | 'zone_match' | 'no_zone_match' | 'not_configured';
+  fee: number | null;
+  min_order: number | null;
+  matched_zone_id: string | null;
+  matched_zone_name: string | null;
 }
 
 export type OrderStatus = 'new' | 'pending' | 'confirmed' | 'preparing' | 'ready' | 'completed' | 'cancelled';
@@ -130,6 +143,8 @@ export interface Order {
   customerPhone: string;
   deliveryAddress: string;
   area: string;
+  fulfillmentType?: 'delivery' | 'pickup';
+  idempotencyKey?: string;
   status: OrderStatus;
   items: OrderItem[];
   subtotal: number;

@@ -22,10 +22,7 @@ class SensitiveDataRedactor
         $redacted = preg_replace($paramPattern, '$1$2=[REDACTED]', $redacted);
 
         // 2. Redact Authorization header & Bearer tokens (e.g. Authorization: Bearer abc..., Bearer abc...)
-        // Standalone or header-based Bearer tokens: "Authorization: Bearer xyz" or "Bearer xyz"
         $redacted = preg_replace('/(\bBearer\s+)[A-Za-z0-9_\-\.\:\=\+\/]+/i', '$1[REDACTED]', $redacted);
-
-        // Non-Bearer Authorization headers (e.g. Authorization: Basic xyz, Authorization: xyz)
         $redacted = preg_replace('/(\bAuthorization:\s*(?!Bearer\s+))[A-Za-z0-9_\-\.\:\=\+\/]+/i', '$1[REDACTED]', $redacted);
 
         // 3. Redact JSON key/value credentials (e.g. "api_key": "...", "token": "...", "password": "...")
@@ -35,6 +32,10 @@ class SensitiveDataRedactor
         // 4. Redact Google API key pattern (AIzaSy...)
         $googleKeyPattern = '/\bAIza[0-9A-Za-z-_]{35}\b/';
         $redacted = preg_replace($googleKeyPattern, '[REDACTED]', $redacted);
+
+        // 5. Redact phone numbers (e.g. +923001234567, 03001234567)
+        $phonePattern = '/(?:\+92|0092|92|0)?3[0-9]{2}[0-9]{7}/';
+        $redacted = preg_replace($phonePattern, '[REDACTED_PHONE]', $redacted);
 
         return $redacted;
     }

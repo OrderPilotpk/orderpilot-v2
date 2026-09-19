@@ -9,6 +9,11 @@ use App\Models\User;
 
 class WorkspaceService
 {
+    public function __construct(
+        private readonly BusinessProfileService $profileService = new BusinessProfileService(),
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService()
+    ) {}
+
     public function getCurrentWorkspace(User $user): array
     {
         $business = CurrentBusinessResolver::get();
@@ -23,91 +28,96 @@ class WorkspaceService
 
         $whatsapp = $business->whatsappConnection;
         $metadata = $business->metadata ?? [];
+        $profile = $this->profileService->resolve($business);
+        $operatingStatus = $this->operatingHoursService->resolve($business);
+        $paymentResolution = (new BusinessPaymentMethodService())->resolve($business);
 
-        $defaultZones = [
-            [
-                'id' => 'zone_1',
-                'name' => 'Latifabad (Units 1-12)',
-                'keywords' => ['latifabad', 'unit 1', 'unit 2', 'unit 3', 'unit 4', 'unit 5', 'unit 6', 'unit 7', 'unit 8', 'unit 9', 'unit 10', 'unit 11', 'unit 12'],
-                'fee' => 100,
-                'min_order' => 500,
-            ],
-            [
-                'id' => 'zone_2',
-                'name' => 'Qasimabad & Wadhu Wah',
-                'keywords' => ['qasimabad', 'wadhu wah', 'nasim nagar', 'citizen colony'],
-                'fee' => 150,
-                'min_order' => 700,
-            ],
-            [
-                'id' => 'zone_3',
-                'name' => 'Auto Bhan & Saddar',
-                'keywords' => ['auto bhan', 'saddar', 'cantt', 'thandi sarak'],
-                'fee' => 120,
-                'min_order' => 500,
-            ],
-        ];
+        $paymentSettings = $metadata['payment_settings'] ?? null;
+        $formattedPaymentSettings = null;
+        if (is_array($paymentSettings)) {
+            $formattedPaymentSettings = array_merge([
+                'status' => $paymentResolution['status'],
+                'cod_enabled' => !empty($paymentSettings['cod_enabled']),
+                'jazzcash' => $paymentSettings['jazzcash'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'easypaisa' => $paymentSettings['easypaisa'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'bank_transfer' => $paymentSettings['bank_transfer'] ?? ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
+                'receipt_required' => !empty($paymentSettings['receipt_required']),
+                'instructions' => $paymentSettings['instructions'] ?? '',
+                'default_payment_method' => $paymentResolution['default_payment_method'],
+            ], $paymentSettings);
+            $formattedPaymentSettings['status'] = $paymentResolution['status'];
+        } else {
+            $formattedPaymentSettings = [
+                'status' => 'not_configured',
+                'cod_enabled' => false,
+                'jazzcash' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
+                'receipt_required' => false,
+                'instructions' => '',
+                'default_payment_method' => null,
+            ];
+        }
+
+        $aiRequestedActive = (bool) ($metadata['ai_active'] ?? $business->ai_enabled ?? false);
+        $aiEntitled = $business->hasFeature('ai_bot');
+        $aiEffectiveEnabled = $business->isAiEnabled();
+
+        $aiDisabledReason = null;
+        if (!$aiEntitled) {
+            $aiDisabledReason = empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED';
+        } elseif (!$aiRequestedActive) {
+            $aiDisabledReason = 'AI_REQUESTED_DISABLED';
+        } elseif (!$aiEffectiveEnabled) {
+            $aiDisabledReason = 'ADMIN_OVERRIDE_DISABLED';
+        }
 
         return [
             'id' => $business->id,
             'name' => $business->name,
             'slug' => $business->slug,
-            'vertical' => $business->type->value,
-            'business_type' => $business->type->value,
-            'phone' => $business->phone,
-            'whatsapp_phone' => $metadata['whatsapp_phone'] ?? $business->phone,
-            'email' => $metadata['email'] ?? $user->email ?? 'contact@orderpilot.pk',
-            'description' => $metadata['description'] ?? "{$business->name} - Quality services and customer assistance.",
-            'opening_time' => $metadata['opening_time'] ?? '10:00',
-            'closing_time' => $metadata['closing_time'] ?? '22:00',
-            'currency' => $business->currency,
-            'timezone' => $business->timezone,
-            'logo_url' => $metadata['logo_url'] ?? null,
+            'plan' => $business->plan,
+            'vertical' => $profile['vertical'],
+            'business_type' => $profile['vertical'],
+            'phone' => $profile['phone'],
+            'whatsapp_phone' => $profile['whatsapp_phone'],
+            'email' => $profile['email'],
+            'description' => $profile['description'],
+            'opening_time' => $operatingStatus['today_open_time'] ?? null,
+            'closing_time' => $operatingStatus['today_close_time'] ?? null,
+            'currency' => $profile['currency'],
+            'timezone' => $profile['timezone'],
+            'logo_url' => $profile['logo_url'],
+            'tagline' => $profile['tagline'],
             'capabilities' => $business->capabilities(),
             'features' => [
                 'broadcast' => $business->hasFeature('broadcast'),
                 'analytics' => $business->hasFeature('analytics'),
-                'ai_bot' => $business->hasFeature('ai_bot'),
+                'ai_bot' => $aiEntitled,
                 'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
             ],
             'role' => $membership?->role->value ?? 'operator',
             'whatsapp_status' => $whatsapp?->status ?? 'disconnected',
-            'address' => $metadata['address'] ?? 'Latifabad Unit 7, Hyderabad',
-            'city' => $metadata['city'] ?? 'Hyderabad',
-            'area' => $metadata['area'] ?? 'Latifabad',
-            'delivery_fee' => (float) ($metadata['delivery_fee'] ?? 0.00),
-            'min_order' => (float) ($metadata['min_order_amount'] ?? $metadata['min_order'] ?? 500.00),
-            'payment_methods' => $metadata['payment_methods'] ?? ['cod', 'jazzcash', 'easypaisa'],
-            'payment_settings' => array_replace_recursive([
-                'cod_enabled' => true,
-                'jazzcash' => [
-                    'enabled' => false,
-                    'account_title' => '',
-                    'account_number' => '',
-                ],
-                'easypaisa' => [
-                    'enabled' => false,
-                    'account_title' => '',
-                    'account_number' => '',
-                ],
-                'bank_transfer' => [
-                    'enabled' => false,
-                    'bank_name' => '',
-                    'account_title' => '',
-                    'account_number' => '',
-                    'iban' => '',
-                ],
-                'receipt_required' => false,
-                'instructions' => '',
-            ], $metadata['payment_settings'] ?? []),
-            'ai_instructions' => $metadata['ai_instructions'] ?? "Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item or variant.\nConfirm delivery address before asking for order confirmation.",
-            'delivery_zones' => $metadata['delivery_zones'] ?? $defaultZones,
+            'address' => $profile['address'],
+            'city' => $profile['city'],
+            'area' => $profile['area'],
+            'delivery_fee' => $profile['delivery_fee'],
+            'min_order' => $profile['min_order'],
+            'payment_methods' => $paymentResolution['methods'],
+            'payment_settings' => $formattedPaymentSettings,
+            'ai_instructions' => $metadata['ai_instructions'] ?? null,
+            'delivery_zones' => $profile['delivery_zones'],
             'ai_reply_style' => $metadata['ai_reply_style'] ?? 'friendly',
             'ai_response_length' => $metadata['ai_response_length'] ?? 'balanced',
             'ai_languages' => $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true],
-            'ai_active' => (bool) ($metadata['ai_active'] ?? true),
+            'ai_active' => $aiRequestedActive,
+            'ai_requested_active' => $aiRequestedActive,
+            'ai_entitled' => $aiEntitled,
+            'ai_effective_enabled' => $aiEffectiveEnabled,
+            'ai_disabled_reason' => $aiDisabledReason,
             'allow_human_takeover' => (bool) ($metadata['allow_human_takeover'] ?? true),
-            'fallback_message' => $metadata['fallback_message'] ?? 'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.',
+            'fallback_message' => $metadata['fallback_message'] ?? null,
+            'operating_status' => $operatingStatus,
             'hours' => $hours->map(fn (BusinessHour $h) => [
                 'day_of_week' => (int) $h->day_of_week,
                 'open_time' => $h->open_time,
@@ -126,6 +136,14 @@ class WorkspaceService
             'timezone' => $data['timezone'] ?? null,
         ]);
 
+        if (array_key_exists('plan', $data)) {
+            $fillables['plan'] = $data['plan'];
+        }
+
+        if (array_key_exists('ai_active', $data)) {
+            $fillables['ai_enabled'] = (bool) $data['ai_active'];
+        }
+
         if (!empty($fillables)) {
             $business->update($fillables);
         }
@@ -136,13 +154,12 @@ class WorkspaceService
         if (array_key_exists('whatsapp_phone', $data)) $updatedMeta['whatsapp_phone'] = $data['whatsapp_phone'];
         if (array_key_exists('email', $data)) $updatedMeta['email'] = $data['email'];
         if (array_key_exists('description', $data)) $updatedMeta['description'] = $data['description'];
-        if (array_key_exists('opening_time', $data)) $updatedMeta['opening_time'] = $data['opening_time'];
-        if (array_key_exists('closing_time', $data)) $updatedMeta['closing_time'] = $data['closing_time'];
+        if (array_key_exists('tagline', $data)) $updatedMeta['tagline'] = $data['tagline'];
         if (array_key_exists('address', $data)) $updatedMeta['address'] = $data['address'];
         if (array_key_exists('city', $data)) $updatedMeta['city'] = $data['city'];
         if (array_key_exists('area', $data)) $updatedMeta['area'] = $data['area'];
-        if (array_key_exists('delivery_fee', $data)) $updatedMeta['delivery_fee'] = (float) $data['delivery_fee'];
-        if (array_key_exists('min_order', $data)) $updatedMeta['min_order_amount'] = (float) $data['min_order'];
+        if (array_key_exists('delivery_fee', $data)) $updatedMeta['delivery_fee'] = $data['delivery_fee'] !== null && $data['delivery_fee'] !== '' ? (float) $data['delivery_fee'] : null;
+        if (array_key_exists('min_order', $data)) $updatedMeta['min_order_amount'] = $data['min_order'] !== null && $data['min_order'] !== '' ? (float) $data['min_order'] : null;
         if (array_key_exists('payment_methods', $data)) $updatedMeta['payment_methods'] = $data['payment_methods'];
         if (array_key_exists('payment_settings', $data)) $updatedMeta['payment_settings'] = $data['payment_settings'];
         if (array_key_exists('ai_instructions', $data)) $updatedMeta['ai_instructions'] = $data['ai_instructions'];
@@ -155,6 +172,9 @@ class WorkspaceService
         if (array_key_exists('fallback_message', $data)) $updatedMeta['fallback_message'] = $data['fallback_message'];
         if (array_key_exists('logo_url', $data)) $updatedMeta['logo_url'] = $data['logo_url'];
 
+        // Remove legacy metadata hours if still present
+        unset($updatedMeta['opening_time'], $updatedMeta['closing_time']);
+
         $business->update(['metadata' => $updatedMeta]);
 
         if (isset($data['hours']) && is_array($data['hours'])) {
@@ -165,9 +185,9 @@ class WorkspaceService
                         'day_of_week' => $hourData['day_of_week'],
                     ],
                     [
-                        'open_time' => $hourData['open_time'] ?? '09:00:00',
-                        'close_time' => $hourData['close_time'] ?? '22:00:00',
-                        'is_closed' => $hourData['is_closed'] ?? false,
+                        'open_time' => $hourData['open_time'] ?? null,
+                        'close_time' => $hourData['close_time'] ?? null,
+                        'is_closed' => (bool) ($hourData['is_closed'] ?? false),
                     ]
                 );
             }

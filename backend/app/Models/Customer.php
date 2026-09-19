@@ -19,6 +19,8 @@ class Customer extends Model
         'whatsapp_jid',
         'email',
         'notes',
+        'delivery_address',
+        'delivery_area',
         'address',
         'area',
         'total_orders',
@@ -42,21 +44,25 @@ class Customer extends Model
 
     public function getAddressAttribute(): ?string
     {
-        return $this->attributes['address'] ?? $this->attributes['notes'] ?? null;
+        return $this->attributes['delivery_address']
+            ?? $this->attributes['address']
+            ?? null;
     }
 
     public function setAddressAttribute($value): void
     {
-        $this->attributes['notes'] = $value;
+        $this->attributes['delivery_address'] = $value;
     }
 
     public function getAreaAttribute(): ?string
     {
-        return $this->attributes['area'] ?? $this->attributes['notes'] ?? null;
+        return $this->attributes['delivery_area']
+            ?? $this->attributes['area']
+            ?? null;
     }
 
     public function setAreaAttribute($value): void
     {
-        $this->attributes['notes'] = $value;
+        $this->attributes['delivery_area'] = $value;
     }
 }

@@ -61,6 +61,7 @@ class SensitiveDataRedactorTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923001112233',
             'currency' => 'PKR',
+            'plan' => 'Pro',
             'ai_enabled' => true,
         ]);
 
@@ -76,6 +77,7 @@ class SensitiveDataRedactorTest extends TestCase
             'business_id' => $business->id,
             'customer_id' => $customer->id,
             'status' => 'active',
+            'handling_mode' => 'ai',
             'ai_status' => 'bot_active',
         ]);
 

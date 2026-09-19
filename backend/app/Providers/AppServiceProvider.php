@@ -35,17 +35,12 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(
             \App\Domain\AI\Contracts\ChatbotEngine::class,
-            function ($app) {
-                $engine = config('ai.engine', 'native');
-                return $engine === 'n8n'
-                    ? $app->make(\App\Domain\AI\Services\N8nChatbotEngine::class)
-                    : $app->make(\App\Domain\AI\Services\NativeChatbotEngine::class);
-            }
+            \App\Domain\AI\Services\NativeChatbotEngine::class
         );
 
         $this->app->bind(
             \App\Domain\Knowledge\Contracts\KnowledgeIndexer::class,
-            \App\Domain\Knowledge\Services\N8nKnowledgeIndexer::class
+            \App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class
         );
     }
 

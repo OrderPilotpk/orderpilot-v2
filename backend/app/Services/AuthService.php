@@ -29,6 +29,8 @@ class AuthService
             $businessName = $data['business_name'] ?? ($data['name'] . "'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
 
+            $defaultPlan = app(PlatformSettingsService::class)->getDefaultPlan();
+
             $business = Business::create([
                 'name' => $businessName,
                 'slug' => Str::slug($businessName) . '-' . Str::random(5),
@@ -36,6 +38,7 @@ class AuthService
                 'phone' => $data['phone'] ?? null,
                 'currency' => $data['currency'] ?? 'PKR',
                 'timezone' => $data['timezone'] ?? 'Asia/Karachi',
+                'plan' => $defaultPlan,
             ]);
 
             // Assign user as owner
@@ -46,15 +49,17 @@ class AuthService
                 'is_active' => true,
             ]);
 
-            // Create default business hours (7 days)
-            for ($day = 0; $day <= 6; $day++) {
-                BusinessHour::create([
-                    'business_id' => $business->id,
-                    'day_of_week' => $day,
-                    'open_time' => '09:00:00',
-                    'close_time' => '22:00:00',
-                    'is_closed' => false,
-                ]);
+            // Only create business hours if explicitly provided by user
+            if (!empty($data['hours']) && is_array($data['hours'])) {
+                foreach ($data['hours'] as $hourData) {
+                    BusinessHour::create([
+                        'business_id' => $business->id,
+                        'day_of_week' => $hourData['day_of_week'],
+                        'open_time' => $hourData['open_time'],
+                        'close_time' => $hourData['close_time'],
+                        'is_closed' => (bool) ($hourData['is_closed'] ?? false),
+                    ]);
+                }
             }
 
             $token = $user->createToken('auth-token')->plainTextToken;

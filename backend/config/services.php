@@ -33,13 +33,16 @@ return [
 
     'whatsapp_gateway' => [
         'url' => env('BAILEYS_GATEWAY_URL', 'http://localhost:3001'),
-        'secret' => env('GATEWAY_SECRET', 'orderpilot_gateway_secret_key_12345'),
+        'secret' => env('GATEWAY_SECRET'),
     ],
 
-    'n8n' => [
-        'chatbot_url' => env('N8N_CHATBOT_URL', 'https://ebadkhan.app.n8n.cloud/webhook/orderpilot-chat'),
-        'chatbot_timeout' => (int) env('N8N_CHATBOT_TIMEOUT', 20),
-        'webhook_secret' => env('N8N_WEBHOOK_SECRET'),
-        'api_key' => env('N8N_API_KEY'),
+    'internal_api_secret' => env('INTERNAL_API_SECRET'),
+
+
+    'meta' => [
+        'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
+        'app_secret' => env('META_APP_SECRET'),
+        'system_user_token' => env('META_SYSTEM_USER_TOKEN'),
     ],
 ];
+

@@ -23,6 +23,8 @@ class Business extends Model
         'timezone',
         'is_active',
         'ai_enabled',
+        'plan',
+        'payment_settings',
         'metadata',
     ];
 
@@ -54,6 +56,26 @@ class Business extends Model
         return '';
     }
 
+    public function setFeatureOverride(string $featureKey, ?bool $enabled, ?string $reason = null): void
+    {
+        $meta = $this->metadata ?? [];
+        $overrides = $meta['feature_overrides'] ?? [];
+
+        if ($enabled === null) {
+            unset($overrides[$featureKey]);
+        } else {
+            $overrides[$featureKey] = [
+                'enabled' => $enabled,
+                'reason' => $reason ?? '',
+                'updated_at' => now()->toIso8601String(),
+            ];
+        }
+
+        $meta['feature_overrides'] = $overrides;
+        $this->metadata = $meta;
+        $this->save();
+    }
+
     public function hasFeature(string $featureKey): bool
     {
         // 1. Explicit Admin Override has highest precedence
@@ -62,29 +84,28 @@ class Business extends Model
             return $override;
         }
 
-        // 2. Broadcast feature is hidden by default unless explicitly enabled by SuperAdmin override
+        // 2. Broadcast feature is hidden/disabled by default unless explicitly enabled by SuperAdmin override
         if ($featureKey === 'broadcast') {
             return false;
         }
 
-        // 3. Vertical capability or metadata capability fallback
-        if (in_array($featureKey, $this->capabilities(), true)) {
-            return true;
+        // 3. Subscription plan entitlement - missing plan or unknown plan MUST fail closed (Item 12)
+        $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
+        if ($plan === null) {
+            return false;
         }
 
-        // 4. Subscription plan fallback
-        $plan = $this->plan ?? ($this->metadata['plan'] ?? 'Pro');
         return match ($plan) {
-            'Starter' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement']),
-            'Pro' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics']),
-            'Business' => true,
-            default => true,
+            'Starter' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement'], true),
+            'Pro' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing'], true),
+            'Business' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'custom_branding'], true),
+            default => false,
         };
     }
 
     public function isAiEnabled(): bool
     {
-        // If AI bot feature is disabled via admin override, force disable AI
+        // AI bot feature must be entitled and not disabled via admin override
         if (!$this->hasFeature('ai_bot')) {
             return false;
         }
@@ -92,7 +113,49 @@ class Business extends Model
         if (isset($this->metadata['ai_active'])) {
             return (bool) $this->metadata['ai_active'];
         }
-        return (bool) ($this->ai_enabled ?? $this->metadata['ai_enabled'] ?? true);
+
+        return (bool) ($this->ai_enabled ?? $this->metadata['ai_enabled'] ?? false);
+    }
+
+    public function setMetadataAttribute($value): void
+    {
+        $current = is_array($this->metadata) ? $this->metadata : (is_string($this->attributes['metadata'] ?? null) ? (json_decode($this->attributes['metadata'], true) ?: []) : []);
+        $new = is_array($value) ? $value : (is_string($value) ? (json_decode($value, true) ?: []) : []);
+
+        if (isset($current['payment_settings']) && !array_key_exists('payment_settings', $new)) {
+            $new['payment_settings'] = $current['payment_settings'];
+        }
+        if (isset($current['feature_overrides']) && !array_key_exists('feature_overrides', $new)) {
+            $new['feature_overrides'] = $current['feature_overrides'];
+        }
+
+        $this->attributes['metadata'] = json_encode($new);
+    }
+
+    public function getPlanAttribute(): ?string
+    {
+        return $this->attributes['plan'] ?? ($this->metadata['plan'] ?? null);
+    }
+
+    public function setPlanAttribute(?string $value): void
+    {
+        $this->attributes['plan'] = $value;
+    }
+
+    public function getPaymentSettingsAttribute(): ?array
+    {
+        return $this->metadata['payment_settings'] ?? null;
+    }
+
+    public function setPaymentSettingsAttribute(?array $value): void
+    {
+        $meta = is_array($this->metadata) ? $this->metadata : (is_string($this->attributes['metadata'] ?? null) ? (json_decode($this->attributes['metadata'], true) ?: []) : []);
+        if ($value === null) {
+            unset($meta['payment_settings']);
+        } else {
+            $meta['payment_settings'] = $value;
+        }
+        $this->attributes['metadata'] = json_encode($meta);
     }
 
     public function members(): HasMany
@@ -160,6 +223,6 @@ class Business extends Model
 
     public function hasCapability(string $capability): bool
     {
-        return $this->hasFeature($capability);
+        return in_array($capability, $this->capabilities(), true);
     }
 }
