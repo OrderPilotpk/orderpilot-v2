@@ -10,12 +10,12 @@ use Illuminate\Support\Facades\Log;
 class BaileysWhatsAppGateway implements WhatsAppGateway
 {
     private string $baseUrl;
-    private string $secret;
+    private ?string $secret;
 
     public function __construct()
     {
-        $this->baseUrl = config('services.whatsapp_gateway.url', env('BAILEYS_GATEWAY_URL', 'http://localhost:3001'));
-        $this->secret = config('services.whatsapp_gateway.secret', env('GATEWAY_SECRET', 'orderpilot_gateway_secret_key_12345'));
+        $this->baseUrl = (string) (config('services.whatsapp_gateway.url') ?: env('BAILEYS_GATEWAY_URL', 'http://localhost:3001'));
+        $this->secret = config('services.whatsapp_gateway.secret') ?: env('GATEWAY_SECRET');
     }
 
     public function connect(WhatsAppConnection $connection): array

@@ -330,9 +330,9 @@ class ConversationService
             'id' => $conv->id,
             'customerId' => $customer?->id ?? 'test_customer',
             'customerName' => $customer?->name ?? 'Test Customer',
-            'customerPhone' => $customer?->phone ?? 'TEST-001',
-            'area' => $customer?->notes ?? ($isTest ? 'Test Mode' : 'General'),
+            'area' => $customer?->delivery_area ?? $customer?->area ?? ($isTest ? 'Test Mode' : null),
             'unreadCount' => $conv->unread_count,
+
             'lastMessage' => $conv->last_message_preview ?? ($conv->messages->last()?->content ?? ''),
             'lastMessageTime' => $conv->last_message_at ? $conv->last_message_at->diffForHumans() : 'Recently',
             'handlingMode' => $conv->handling_mode,

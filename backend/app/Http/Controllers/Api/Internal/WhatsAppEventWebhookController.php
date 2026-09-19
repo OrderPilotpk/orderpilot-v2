@@ -18,9 +18,9 @@ class WhatsAppEventWebhookController extends Controller
     public function handle(Request $request): JsonResponse
     {
         $secret = $request->header('X-Gateway-Secret');
-        $expectedSecret = config('services.whatsapp_gateway.secret') ?: env('GATEWAY_SECRET') ?: 'orderpilot_gateway_secret_key_12345';
+        $expectedSecret = config('services.whatsapp_gateway.secret') ?: env('GATEWAY_SECRET');
 
-        if (!$secret || $secret !== $expectedSecret) {
+        if (empty($expectedSecret) || empty($secret) || !hash_equals((string) $expectedSecret, (string) $secret)) {
             Log::warning('Unauthorized gateway webhook attempt', ['ip' => $request->ip()]);
             return ApiResponse::error('UNAUTHORIZED', 'Invalid gateway secret', 401);
         }

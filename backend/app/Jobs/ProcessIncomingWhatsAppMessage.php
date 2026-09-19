@@ -19,6 +19,6 @@ class ProcessIncomingWhatsAppMessage implements ShouldQueue
 
     public function handle(): void
     {
-        // Handled in Phase 2 with full deduplication, conversation matching, and n8n dispatch
+        // Handled with full deduplication, conversation matching, and Native AI dispatch
     }
 }

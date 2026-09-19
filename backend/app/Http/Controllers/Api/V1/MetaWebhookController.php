@@ -25,16 +25,20 @@ class MetaWebhookController extends Controller
         $token = $request->query('hub_verify_token', $request->query('hub.verify_token'));
         $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
 
-        $expectedToken = config('services.meta.webhook_verify_token', env('META_WEBHOOK_VERIFY_TOKEN', 'orderpilot_meta_webhook_secret_2026'));
+        $expectedToken = config('services.meta.webhook_verify_token') ?: env('META_WEBHOOK_VERIFY_TOKEN');
 
-        if ($mode === 'subscribe' && $token === $expectedToken) {
+        // Fail closed if verify token is not explicitly configured or token query is missing
+        if (empty($expectedToken) || empty($token)) {
+            Log::warning('Meta Webhook verification failed: verify token is not configured or missing');
+            return response('Forbidden', 403);
+        }
+
+        if ($mode === 'subscribe' && hash_equals((string) $expectedToken, (string) $token)) {
             Log::info('Meta Webhook verified successfully');
             return response($challenge, 200)->header('Content-Type', 'text/plain');
         }
 
-        Log::warning('Meta Webhook verification failed', [
-            'received_token' => $token,
-            'expected_token' => $expectedToken,
+        Log::warning('Meta Webhook verification failed: token mismatch or invalid mode', [
             'mode' => $mode,
         ]);
 
@@ -43,12 +47,45 @@ class MetaWebhookController extends Controller
 
     /**
      * Handle Meta Incoming Webhook Events (POST request).
+     * Cryptographically authenticated using X-Hub-Signature-256 over raw body.
      */
     public function handle(Request $request)
     {
-        $data = $request->all();
+        $appSecret = config('services.meta.app_secret') ?: env('META_APP_SECRET');
 
-        Log::info('Meta Webhook POST payload received', ['payload' => $data]);
+        // Fail closed if app secret is not explicitly configured
+        if (empty($appSecret)) {
+            Log::warning('Meta Webhook rejected: META_APP_SECRET is not configured.');
+            return response()->json(['error' => 'Webhook secret not configured'], 403);
+        }
+
+        $signature = $request->header('X-Hub-Signature-256');
+        if (empty($signature)) {
+            Log::warning('Meta Webhook rejected: Missing X-Hub-Signature-256 header.');
+            return response()->json(['error' => 'Missing signature'], 403);
+        }
+
+        $rawBody = $request->getContent();
+        $expectedSignature = 'sha256=' . hash_hmac('sha256', $rawBody, $appSecret);
+
+        if (!hash_equals($expectedSignature, $signature)) {
+            Log::warning('Meta Webhook rejected: Invalid signature.');
+            return response()->json(['error' => 'Invalid signature'], 403);
+        }
+
+        // Parse payload after cryptographic signature validation
+        $data = json_decode($rawBody, true);
+        if (!is_array($data)) {
+            $data = $request->all();
+        }
+
+        $requestId = (string) \Illuminate\Support\Str::uuid();
+        $eventType = $data['object'] ?? 'unknown';
+
+        Log::info('Meta Webhook authenticated', [
+            'request_id' => $requestId,
+            'event_type' => $eventType,
+        ]);
 
         if (($data['object'] ?? '') !== 'whatsapp_business_account') {
             return response()->json(['status' => 'ignored', 'reason' => 'invalid_object']);
@@ -86,6 +123,12 @@ class MetaWebhookController extends Controller
                     Log::info("Meta webhook ignored for unlinked or disconnected phone_number_id: {$phoneNumberId} / waba_id: {$wabaId}");
                     continue;
                 }
+
+                Log::info("Meta webhook resolved connection", [
+                    'request_id' => $requestId,
+                    'connection_id' => $connection->id,
+                    'business_id' => $connection->business_id,
+                ]);
 
                 if ($connection) {
                     $displayPhone = $connection->display_phone_number;

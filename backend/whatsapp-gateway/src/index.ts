@@ -8,9 +8,14 @@ import { SessionManager } from './sessionManager';
 dotenv.config();
 
 const port = Number(process.env.PORT) || 3001;
-const secret = process.env.GATEWAY_SECRET || 'orderpilot_gateway_secret_key_12345';
+const secret = process.env.GATEWAY_SECRET || '';
 const webhookUrl = process.env.LARAVEL_WEBHOOK_URL || 'http://localhost:8000/api/internal/v1/whatsapp/events';
 const sessionsDir = process.env.SESSIONS_DIR || './sessions';
+
+if (!secret) {
+  logger.error('CRITICAL: GATEWAY_SECRET environment variable is missing. Gateway cannot start securely. Exiting.');
+  process.exit(1);
+}
 
 const dispatcher = new WebhookDispatcher(webhookUrl, secret);
 const sessionManager = new SessionManager(sessionsDir, dispatcher);
@@ -38,6 +43,7 @@ app.use(authMiddleware);
 app.get('/internal/health', (_req: Request, res: Response) => {
   res.json({
     status: 'healthy',
+    gateway_secret_configured: !!secret,
     timestamp: new Date().toISOString(),
     service: 'orderpilot-whatsapp-gateway',
   });

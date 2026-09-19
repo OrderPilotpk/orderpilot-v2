@@ -13,11 +13,37 @@ class MetaCloudGatewayTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_meta_webhook_verification_returns_challenge(): void
+    private string $verifyToken = 'test_meta_verify_token_secure_456';
+    private string $appSecret = 'test_meta_app_secret_789';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'services.meta.webhook_verify_token' => $this->verifyToken,
+            'services.meta.app_secret' => $this->appSecret,
+        ]);
+    }
+
+    private function postMetaWebhook(array $payload, ?string $secret = null): \Illuminate\Testing\TestResponse
+    {
+        $rawBody = json_encode($payload);
+        $signingSecret = $secret !== null ? $secret : $this->appSecret;
+        $headers = [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ];
+        if ($signingSecret !== '') {
+            $headers['HTTP_X_HUB_SIGNATURE_256'] = 'sha256=' . hash_hmac('sha256', $rawBody, $signingSecret);
+        }
+        return $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], $headers, $rawBody);
+    }
+
+    public function test_verify_token_success(): void
     {
         $response = $this->get('/api/v1/whatsapp/meta-webhook?' . http_build_query([
             'hub_mode' => 'subscribe',
-            'hub_verify_token' => 'orderpilot_meta_webhook_secret_2026',
+            'hub_verify_token' => $this->verifyToken,
             'hub_challenge' => 'test_challenge_12345',
         ]));
 
@@ -25,7 +51,7 @@ class MetaCloudGatewayTest extends TestCase
         $this->assertEquals('test_challenge_12345', $response->getContent());
     }
 
-    public function test_meta_webhook_verification_fails_with_invalid_token(): void
+    public function test_incorrect_verify_token_failure(): void
     {
         $response = $this->get('/api/v1/whatsapp/meta-webhook?' . http_build_query([
             'hub_mode' => 'subscribe',
@@ -34,6 +60,100 @@ class MetaCloudGatewayTest extends TestCase
         ]));
 
         $response->assertStatus(403);
+    }
+
+    public function test_missing_verify_token_fails_closed(): void
+    {
+        config(['services.meta.webhook_verify_token' => null]);
+
+        $response = $this->get('/api/v1/whatsapp/meta-webhook?' . http_build_query([
+            'hub_mode' => 'subscribe',
+            'hub_verify_token' => 'some_token',
+            'hub_challenge' => 'test_challenge_12345',
+        ]));
+
+        $response->assertStatus(403);
+    }
+
+    public function test_correct_signature_accepted(): void
+    {
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [],
+        ];
+
+        $response = $this->postMetaWebhook($payload);
+        $response->assertStatus(200);
+    }
+
+    public function test_incorrect_signature_rejected(): void
+    {
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [],
+        ];
+
+        $rawBody = json_encode($payload);
+        $headers = [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256=invalid_hmac_signature_00000000',
+        ];
+
+        $response = $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], $headers, $rawBody);
+        $response->assertStatus(403);
+        $this->assertEquals('Invalid signature', $response->json('error'));
+    }
+
+    public function test_missing_signature_rejected(): void
+    {
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [],
+        ];
+
+        $rawBody = json_encode($payload);
+        $headers = [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ];
+
+        $response = $this->call('POST', '/api/v1/whatsapp/meta-webhook', [], [], [], $headers, $rawBody);
+        $response->assertStatus(403);
+        $this->assertEquals('Missing signature', $response->json('error'));
+    }
+
+    public function test_missing_app_secret_fails_closed(): void
+    {
+        config(['services.meta.app_secret' => null]);
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [],
+        ];
+
+        $response = $this->postMetaWebhook($payload);
+        $response->assertStatus(403);
+        $this->assertEquals('Webhook secret not configured', $response->json('error'));
+    }
+
+    public function test_no_secrets_present_in_logs(): void
+    {
+        \Illuminate\Support\Facades\Log::shouldReceive('warning')
+            ->atLeast()->once()
+            ->withArgs(function ($message, $context = []) {
+                // Ensure no verify token or secret appears in message or context
+                $serialized = json_encode([$message, $context]);
+                return !str_contains($serialized, 'secret_token_12345') &&
+                       !str_contains($serialized, 'test_meta_app_secret_789');
+            });
+
+        // Trigger verification failure
+        $this->get('/api/v1/whatsapp/meta-webhook?' . http_build_query([
+            'hub_mode' => 'subscribe',
+            'hub_verify_token' => 'secret_token_12345',
+            'hub_challenge' => 'test_challenge_12345',
+        ]));
     }
 
     public function test_meta_connect_saves_connection_and_enables_coex(): void
@@ -176,7 +296,7 @@ class MetaCloudGatewayTest extends TestCase
             ],
         ];
 
-        $response = $this->postJson('/api/v1/whatsapp/meta-webhook', $webhookPayload);
+        $response = $this->postMetaWebhook($webhookPayload);
 
         $response->assertStatus(200)
             ->assertJsonPath('status', 'success');
@@ -262,7 +382,7 @@ class MetaCloudGatewayTest extends TestCase
             ],
         ];
 
-        $response = $this->postJson('/api/v1/whatsapp/meta-webhook', $webhookPayload);
+        $response = $this->postMetaWebhook($webhookPayload);
 
         $response->assertStatus(200);
 
@@ -343,7 +463,7 @@ class MetaCloudGatewayTest extends TestCase
             ],
         ];
 
-        $response = $this->postJson('/api/v1/whatsapp/meta-webhook', $webhookPayload);
+        $response = $this->postMetaWebhook($webhookPayload);
 
         $response->assertStatus(200);
 
@@ -407,7 +527,7 @@ class MetaCloudGatewayTest extends TestCase
             ],
         ];
 
-        $response = $this->postJson('/api/v1/whatsapp/meta-webhook', $echoPayload);
+        $response = $this->postMetaWebhook($echoPayload);
 
         $response->assertStatus(200);
 

@@ -18,11 +18,13 @@ class GatewayEventIngestionTest extends TestCase
 
     private Business $business;
     private WhatsAppConnection $connection;
-    private string $secret = 'orderpilot_gateway_secret_key_12345';
+    private string $secret;
 
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->secret = (string) (config('services.whatsapp_gateway.secret') ?: 'testing_gateway_secret_key_12345');
 
         $this->business = Business::create([
             'name' => 'Testing Restaurant',
