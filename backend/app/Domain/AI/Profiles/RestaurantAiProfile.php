@@ -31,67 +31,68 @@ class RestaurantAiProfile implements AiProfileInterface
 
     public function getSystemInstructions(Business $business, array $extra = []): string
     {
-        $metadata = $business->metadata ?? [];
-        $deliveryFee = $metadata['delivery_fee'] ?? 0;
-        $deliveryZones = $metadata['delivery_zones'] ?? [];
+        $deliveryService = new \App\Services\DeliveryZoneService();
+        $defaultQuote = $deliveryService->quote($business);
+        $deliveryZones = $business->metadata['delivery_zones'] ?? [];
 
         $zonesListText = "";
         if (!empty($deliveryZones) && is_array($deliveryZones)) {
-            $zonesListText .= "CONFIGURED DELIVERY ZONES & AREA-SPECIFIC RATES (HIGHEST PRIORITY OVER BASE FEE):\n";
+            $zonesListText .= "CONFIGURED DELIVERY ZONES & AREA-SPECIFIC RATES:\n";
             foreach ($deliveryZones as $index => $z) {
                 $zName = $z['name'] ?? ('Zone ' . ($index + 1));
-                $zFee = isset($z['fee']) ? (float)$z['fee'] : 0.00;
-                $zMin = isset($z['min_order']) ? (float)$z['min_order'] : 0.00;
+                $zFee = isset($z['fee']) && $z['fee'] !== '' ? "PKR " . (float)$z['fee'] : "Not configured / confirmed by staff";
+                $zMin = isset($z['min_order']) && $z['min_order'] !== '' ? " (Min Order: PKR " . (float)$z['min_order'] . ")" : "";
                 $zKw = !empty($z['keywords']) && is_array($z['keywords']) ? implode(', ', $z['keywords']) : '';
                 $kwText = $zKw ? " [Keywords: {$zKw}]" : '';
-                $zonesListText .= "- {$zName}: Delivery Fee PKR {$zFee} (Min Order: PKR {$zMin}){$kwText}\n";
+                $zonesListText .= "- {$zName}: Delivery Fee {$zFee}{$zMin}{$kwText}\n";
             }
         } else {
-            $zonesListText = "No specific delivery zones configured. Use Base Delivery Fee.\n";
+            $zonesListText = $defaultQuote['fee'] !== null
+                ? "No specific delivery zones configured. Base Delivery Fee: PKR {$defaultQuote['fee']}.\n"
+                : "No delivery zones or base delivery fee configured. Delivery rates will be confirmed by staff.\n";
         }
 
-        $paymentSettings = $metadata['payment_settings'] ?? null;
+        $paymentService = new \App\Services\BusinessPaymentMethodService();
+        $paymentResolution = $paymentService->resolve($business);
+        $enabledMethods = $paymentResolution['methods'];
+
         $paymentInfoLines = [];
-        if (is_array($paymentSettings)) {
-            if (!empty($paymentSettings['cod_enabled'])) {
-                $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
-            }
-            if (!empty($paymentSettings['jazzcash']['enabled'])) {
-                $title = $paymentSettings['jazzcash']['account_title'] ?? '';
-                $num = $paymentSettings['jazzcash']['account_number'] ?? '';
-                $paymentInfoLines[] = "- JazzCash: Account Title: {$title}, Account Number: {$num}";
-            }
-            if (!empty($paymentSettings['easypaisa']['enabled'])) {
-                $title = $paymentSettings['easypaisa']['account_title'] ?? '';
-                $num = $paymentSettings['easypaisa']['account_number'] ?? '';
-                $paymentInfoLines[] = "- EasyPaisa: Account Title: {$title}, Account Number: {$num}";
-            }
-            if (!empty($paymentSettings['bank_transfer']['enabled'])) {
-                $bank = $paymentSettings['bank_transfer']['bank_name'] ?? '';
-                $title = $paymentSettings['bank_transfer']['account_title'] ?? '';
-                $num = $paymentSettings['bank_transfer']['account_number'] ?? '';
-                $iban = $paymentSettings['bank_transfer']['iban'] ?? '';
-                $paymentInfoLines[] = "- Bank Transfer: Bank: {$bank}, Account Title: {$title}, Account Number: {$num}, IBAN: {$iban}";
-            }
-            if (!empty($paymentSettings['instructions'])) {
-                $inst = trim($paymentSettings['instructions']);
-                $paymentInfoLines[] = "- Payment Instructions: {$inst}";
-            }
-            if (!empty($paymentSettings['receipt_required'])) {
-                $paymentInfoLines[] = "- Receipt Requirement: Customer must send payment receipt/screenshot on WhatsApp before confirmation.";
-            }
-        } else {
-            $paymentInfoLines[] = "- Cash on Delivery (COD): Pay cash upon delivery.";
-        }
+        $methodNames = [];
+        foreach ($enabledMethods as $m) {
+            $methodName = trim((string) ($m['name'] ?? ''));
+            $details = trim((string) ($m['details'] ?? ''));
 
-        if (empty($paymentInfoLines)) {
-            $paymentInfoLines[] = "- Cash on Delivery (COD)";
+            if ($methodName !== '') {
+                $paymentInfoLines[] = $details !== ''
+                    ? "- {$methodName}: {$details}"
+                    : "- {$methodName}";
+                $methodNames[] = $methodName;
+            }
         }
-        $paymentText = implode("\n", $paymentInfoLines);
+        if (!empty($paymentResolution['instructions'])) {
+            $paymentInfoLines[] = "- Payment Instructions: " . trim($paymentResolution['instructions']);
+        }
+        $paymentText = !empty($paymentInfoLines) ? implode("\n", $paymentInfoLines) : "No payment methods configured.";
+
+        if (empty($methodNames)) {
+            $paymentQuestion = "Hamare payment methods abhi update ho rahe hain, order confirm karne ke liye staff aapse rabta karega.";
+        } elseif (count($methodNames) === 1) {
+            $paymentQuestion = "Aap ka order {$methodNames[0]} ke zariye process hoga.";
+        } else {
+            $methodsList = implode(' ya ', $methodNames);
+            $paymentQuestion = "Aap payment {$methodsList} ke zariye karein ge?";
+        }
 
         $operatingStatus = $extra['operating_status'] ?? [];
-        $openingFormatted = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '12:00 PM');
-        $closingFormatted = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '02:00 AM');
+        $openingFormatted = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+        $closingFormatted = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+        $hoursNotice = ($openingFormatted && $closingFormatted)
+            ? "Hamari opening timing {$openingFormatted} se {$closingFormatted} tak hai."
+            : "Hamare operating hours jald update hon ge.";
+
+        $deliveryRateRule = $defaultQuote['fee'] !== null
+            ? "3. If the customer's area does NOT match any configured delivery zone, use the business's configured default delivery fee (PKR {$defaultQuote['fee']})."
+            : "3. If no delivery zones or default fee are configured, inform the customer that delivery rates will be confirmed by staff (delivery_fee is null). Never imply free delivery.";
 
         return <<<PROMPT
 RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES:
@@ -133,7 +134,7 @@ RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES:
    - When the customer provides their address or area:
      1. Call Get_Cart to get the food subtotal, exact area delivery fee, and grand total.
      2. Present the clear order breakdown stating the food subtotal, the resolved delivery fee for their area, and the total bill returned by Get_Cart.
-     3. If payment method is not specified, ask: "Aap payment Cash on Delivery (COD) karein ge ya Online (JazzCash/EasyPaisa/Bank Transfer)?"
+     3. If payment method is not specified, ask: "{$paymentQuestion}"
      4. If the customer selects a payment method and confirms to proceed:
         - Call Create_Order with delivery_address and payment_method ("cod", "jazzcash", "easypaisa", "bank_transfer").
    - STRICT RULE: Once Create_Order has been called, DO NOT ask "Kya main ab aap ka order confirm kar doon?".
@@ -163,13 +164,14 @@ DELIVERY RATE RULES FOR SPECIFIC AREA ENQUIRIES:
 - When a customer asks for the delivery fee or rates for a specific area:
   1. ALWAYS match the requested area against the CONFIGURED DELIVERY ZONES list above FIRST.
   2. If the requested area matches any configured delivery zone name or coverage keyword, ALWAYS reply with that zone's EXACT configured delivery fee.
-  3. If the customer's area does NOT match any configured delivery zone, use the business's configured default delivery fee (PKR {$deliveryFee}).
+  {$deliveryRateRule}
   4. NEVER invent delivery areas, zones, or rates. Never treat prompt examples as real business facts.
 
 RESTAURANT AFTER-HOURS INSTRUCTIONS:
 - If Store Status Right Now is CLOSED (OUT OF OPERATING HOURS):
-  Offer: 'Maazrat! Hamara restaurant abhi closed hai. Hamari opening timing {$openingFormatted} se {$closingFormatted} tak hai. Aap abhi se apna order pre-order / note karva sakte hain, store open hone par ({$openingFormatted}) sabse pehle aapka order process kar diya jaye ga!'
-  If the customer asks for the menu or prices while closed, you SHOULD still show the menu or answer FAQs so they can plan their order ahead of time.
+  Inform: 'Maazrat! Hamara restaurant abhi closed hai. {$hoursNotice} Store open hone par zaroor rabta kijiyega!'
+  If the customer asks for the menu, prices, or FAQs while closed, you SHOULD still answer their questions and share the menu.
 PROMPT;
     }
 }
+

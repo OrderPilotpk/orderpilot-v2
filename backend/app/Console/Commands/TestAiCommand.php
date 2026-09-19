@@ -3,9 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
-use App\Domain\AI\Services\AiToolTokenService;
-use App\Domain\AI\Services\NativeChatbotEngine;
-use App\Domain\AI\Services\N8nChatbotEngine;
+use App\Domain\AI\Tools\AiToolRegistry;
 use App\Models\AiRun;
 use App\Models\Conversation;
 use App\Models\Message;
@@ -21,7 +19,6 @@ class TestAiCommand extends Command
      */
     protected $signature = 'orderpilot:test-ai 
                             {conversation_id : The ID of the conversation} 
-                            {--engine= : Force specific engine (native or n8n)}
                             {--text= : Optional incoming customer message text to simulate}
                             {--persist : Persist test messages in real conversation history (default: false, isolated diagnostic mode)}';
 
@@ -30,38 +27,23 @@ class TestAiCommand extends Command
      *
      * @var string
      */
-    protected $description = 'Diagnostic command to test Native or n8n AI engine on a real conversation without sending to WhatsApp';
+    protected $description = 'Diagnostic command to test Native AI engine (Gemini function calling) on a real conversation without sending to WhatsApp';
 
     /**
      * Execute the console command.
      */
-    public function handle(AiToolTokenService $tokenService): int
+    public function handle(ChatbotEngine $engine, AiToolRegistry $toolRegistry): int
     {
         $conversationId = $this->argument('conversation_id');
         $customText = $this->option('text');
-        $engineOption = $this->option('engine');
 
         $this->info("==================================================");
-        $this->info(" OrderPilot AI Diagnostic Test");
+        $this->info(" OrderPilot Native AI Diagnostic Test");
         $this->info("==================================================");
 
-        // 1. Resolve Engine
-        $selectedEngine = strtolower((string) ($engineOption ?: Config::get('ai.engine', 'native')));
-        if ($selectedEngine === 'native') {
-            /** @var ChatbotEngine $engine */
-            $engine = app(NativeChatbotEngine::class);
-            $engineLabel = 'NativeChatbotEngine (Direct Gemini Function Calling)';
-        } elseif ($selectedEngine === 'n8n') {
-            /** @var ChatbotEngine $engine */
-            $engine = app(N8nChatbotEngine::class);
-            $engineLabel = 'N8nChatbotEngine (n8n Cloud Webhook)';
-        } else {
-            /** @var ChatbotEngine $engine */
-            $engine = app(ChatbotEngine::class);
-            $engineLabel = get_class($engine);
-        }
+        $engineLabel = 'NativeChatbotEngine (Direct Gemini Function Calling)';
 
-        // 2. Load Conversation
+        // 1. Load Conversation
         $conversation = Conversation::with(['business', 'customer'])->find($conversationId);
 
         if (!$conversation) {
@@ -69,7 +51,7 @@ class TestAiCommand extends Command
             return Command::FAILURE;
         }
 
-        // 3. Load Business & Customer
+        // 2. Load Business & Customer
         $business = $conversation->business;
         $customer = $conversation->customer;
 
@@ -80,9 +62,9 @@ class TestAiCommand extends Command
         $this->line("<comment>Customer:</comment> " . ($customer ? "{$customer->name} ({$customer->phone})" : 'None'));
 
         $isPersist = (bool) $this->option('persist');
-        $this->line("<comment>Diagnostic Isolation:</comment> " . ($isPersist ? '<comment>PERSIST (History will be saved)</comment>' : '<info>ISOLATED (History excluded from production)</info>'));
+        $this->line("<comment>Diagnostic Isolation:</comment> " . ($isPersist ? '<comment>PERSIST (History will be saved)</comment>' : '<info>ISOLATED (Message history excluded; diagnostic AI audit retained)</info>'));
 
-        // 4. Resolve or Create Incoming Message
+        // 3. Resolve or Create Incoming Message
         if (!empty($customText)) {
             $incomingMessage = Message::create([
                 'business_id' => $business->id,
@@ -116,27 +98,16 @@ class TestAiCommand extends Command
             }
         }
 
-        // 5. Config Information
-        if ($selectedEngine === 'n8n') {
-            $token = $tokenService->generateToken($business->id, $conversation->id);
-            $n8nUrl = Config::get('services.n8n.chatbot_url', 'https://ebadkhan.app.n8n.cloud/webhook/orderpilot-chat');
-            $baseUrl = Config::get('app.url', 'http://localhost:8000');
-            $toolBaseUrl = rtrim($baseUrl, '/') . '/api/internal/v1/ai/tools';
-
-            $this->line("<comment>N8N Chatbot URL:</comment> {$n8nUrl}");
-            $this->line("<comment>Tool Base URL:</comment> {$toolBaseUrl}");
-            $this->line("<comment>Generated Tool Token:</comment> " . substr($token, 0, 20) . "..." . substr($token, -10));
-        } else {
-            $this->line("<comment>Native Model:</comment> " . Config::get('ai.gemini.model', 'gemini-2.0-flash'));
-            $this->line("<comment>Tool Execution:</comment> Direct In-Memory (Zero HTTP Loopback)");
-            $toolsList = array_keys(app(\App\Domain\AI\Tools\AiToolRegistry::class)->all());
-            $this->line("<comment>Available Native Tools:</comment> [" . implode(', ', $toolsList) . "]");
-        }
+        // 4. Runtime Config Information
+        $this->line("<comment>Native Model:</comment> " . Config::get('ai.gemini.model', 'gemini-2.0-flash'));
+        $this->line("<comment>Tool Execution:</comment> Direct In-Memory (Zero HTTP Loopback)");
+        $toolsList = array_keys($toolRegistry->all());
+        $this->line("<comment>Available Native Tools:</comment> [" . implode(', ', $toolsList) . "]");
 
         $this->newLine();
         $this->info("Dispatching to {$engineLabel}...");
 
-        // 6. Call Engine
+        // 5. Call Engine
         $startTime = microtime(true);
         $result = $engine->respond($conversation, $incomingMessage);
         $durationMs = (int) ((microtime(true) - $startTime) * 1000);
@@ -144,9 +115,9 @@ class TestAiCommand extends Command
         $this->newLine();
         $this->info("------------------- Execution Result -------------------");
 
-        // 7. Print Diagnostic Information
+        // 6. Print Diagnostic Information
         $statusCode = $result['status_code'] ?? 'N/A';
-        $provider = $result['provider'] ?? ($selectedEngine === 'native' ? 'Gemini' : 'n8n');
+        $provider = $result['provider'] ?? 'Gemini';
         $model = $result['model'] ?? Config::get('ai.gemini.model', 'gemini-2.0-flash');
 
         $this->line("<comment>Provider:</comment> {$provider}");
@@ -196,7 +167,7 @@ class TestAiCommand extends Command
             ]);
         }
 
-        // 8. Verify AiRun & AiToolCall recorded in DB
+        // 7. Verify AiRun & AiToolCall recorded in DB
         $latestAiRun = AiRun::where('conversation_id', $conversation->id)
             ->latest('created_at')
             ->first();

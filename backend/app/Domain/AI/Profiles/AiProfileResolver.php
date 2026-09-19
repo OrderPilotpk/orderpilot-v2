@@ -39,8 +39,12 @@ class AiProfileResolver
             public function getSystemInstructions(Business $business, array $extra = []): string
             {
                 $operatingStatus = $extra['operating_status'] ?? [];
-                $openingFormatted = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '09:00 AM');
-                $closingFormatted = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '09:00 PM');
+                $openingFormatted = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+                $closingFormatted = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+
+                $hoursNotice = ($openingFormatted && $closingFormatted)
+                    ? "Hamari operating timing {$openingFormatted} se {$closingFormatted} tak hai."
+                    : "Hamare operating hours jald update hon ge.";
 
                 return <<<PROMPT
 UNIVERSAL BUSINESS CAPABILITIES:
@@ -49,9 +53,10 @@ UNIVERSAL BUSINESS CAPABILITIES:
 
 AFTER-HOURS INSTRUCTIONS:
 - If Business Status Right Now is CLOSED (OUT OF OPERATING HOURS):
-  Offer: 'Maazrat! Hamara business abhi closed hai. Hamari operating timing {$openingFormatted} se {$closingFormatted} tak hai. Aap apna message chhor dein, open hone par hamari team aap se rabta karegi.'
+  Offer: 'Maazrat! Hamara business abhi closed hai. {$hoursNotice} Aap apna message chhor dein, open hone par hamari team aap se rabta karegi.'
 PROMPT;
             }
         };
     }
 }
+

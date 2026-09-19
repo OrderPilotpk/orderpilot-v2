@@ -95,14 +95,23 @@ class AgentRuntime
                     $mTool = $lastSuccessfulMutation['tool'];
                     $mRes = $lastSuccessfulMutation['result'];
 
+                    $orderNum = !empty($mRes['order_number']) ? "Order #" . $mRes['order_number'] : "Order";
+                    $status = $mRes['status'] ?? 'new';
+                    $statusText = $status === 'confirmed' ? 'confirm ho gaya hai' : 'receive ho gaya hai';
+
+                    $itemName = $mRes['added_item']['name'] ?? ($mRes['deal_name'] ?? 'Item');
+                    $total = $mRes['total'] ?? '';
+
                     $finalReply = match ($mTool) {
                         'Create_Order' => !empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
-                            ? "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!"
-                            : "Aapka order confirm ho gaya hai! Order Number: " . ($mRes['order_number'] ?? 'OP-0001') . ". Total: " . ($mRes['total'] ?? '') . " PKR. Shukriya!",
-                        'Add_To_Cart' => ($mRes['added_item']['name'] ?? 'Item') . " aapke cart mein add ho gaya hai! Total: " . ($mRes['total'] ?? '') . " PKR. Order confirm karne ke liye apna delivery address bata dein.",
-                        'Update_Quantity' => "Aapka cart update ho gaya hai. Total: " . ($mRes['total'] ?? '') . " PKR.",
-                        'Remove_From_Cart' => ($mRes['removed_item']['name'] ?? 'Item') . " aapke cart se hata diya gaya hai.",
-                        default => "Aapka request process ho gaya hai.",
+                            ? "{$orderNum} {$statusText}. Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: {$total} PKR. Shukriya!"
+                            : "{$orderNum} {$statusText}. Total: {$total} PKR. Shukriya!",
+                        'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
+                        'Add_Deal_To_Cart' => "{$itemName} note kar li hai! Abhi tak ka total: {$total} PKR.",
+                        'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
+                        'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
+                        'Remove_From_Cart' => "Item order se hata diya gaya hai.",
+                        default => "Aap ki request process kar di gayi hai.",
                     };
                     $lastHttpStatus = 200;
                     break;
@@ -152,7 +161,7 @@ class AgentRuntime
                     }
 
                     // Track mutation tools for transactional safety
-                    if (in_array($toolName, ['Add_To_Cart', 'Update_Quantity', 'Remove_From_Cart', 'Create_Order'], true)) {
+                    if (in_array($toolName, ['Add_To_Cart', 'Add_Deal_To_Cart', 'Update_Quantity', 'Update_Cart_Addons', 'Remove_From_Cart', 'Create_Order'], true)) {
                         if (!empty($result['success'])) {
                             $lastSuccessfulMutation = [
                                 'tool' => $toolName,
@@ -160,6 +169,7 @@ class AgentRuntime
                             ];
                         }
                     }
+
 
                     $toolTraces[] = [
                         'tool' => $toolName,

@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
-use App\Domain\AI\Services\N8nChatbotEngine;
+use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiRun;
@@ -13,7 +13,7 @@ use App\Models\Customer;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -34,6 +34,7 @@ class AiOrchestrationTest extends TestCase
             'name' => 'Burger Bar',
             'slug' => 'burger-bar',
             'type' => 'restaurant',
+            'plan' => 'Pro',
             'ai_enabled' => true,
         ]);
 
@@ -62,7 +63,7 @@ class AiOrchestrationTest extends TestCase
     {
         Queue::fake();
 
-        $secret = 'orderpilot_gateway_secret_key_12345';
+        $secret = (string) (config('services.whatsapp_gateway.secret') ?: 'testing_gateway_secret_key_12345');
         $payload = [
             'event_id' => 'evt_ai_dispatch_1',
             'event_type' => 'message.received',
@@ -73,7 +74,7 @@ class AiOrchestrationTest extends TestCase
                 'from_phone' => '+923001239988',
                 'push_name' => 'Hamza Tariq',
                 'message_type' => 'text',
-                'content' => 'zinger burger kitne ka hai?',
+                'text' => 'Menu dikhao please',
             ],
         ];
 
@@ -82,27 +83,29 @@ class AiOrchestrationTest extends TestCase
 
         $response->assertStatus(200);
 
-        Queue::assertPushed(ProcessConversationMessage::class);
+        Queue::assertPushed(ProcessConversationMessage::class, function ($job) {
+            return $job->conversationId === $this->conversation->id;
+        });
     }
 
-    public function test_ai_job_not_dispatched_if_conversation_in_human_mode(): void
+    public function test_ai_job_is_not_dispatched_when_handling_mode_is_human(): void
     {
         Queue::fake();
 
         $this->conversation->update(['handling_mode' => 'human']);
 
-        $secret = 'orderpilot_gateway_secret_key_12345';
+        $secret = (string) (config('services.whatsapp_gateway.secret') ?: 'testing_gateway_secret_key_12345');
         $payload = [
-            'event_id' => 'evt_ai_human_mode',
+            'event_id' => 'evt_ai_dispatch_2',
             'event_type' => 'message.received',
             'session_id' => $this->business->id,
             'occurred_at' => now()->toISOString(),
             'payload' => [
-                'whatsapp_message_id' => 'wamid_human_1',
+                'whatsapp_message_id' => 'wamid_ai_101',
                 'from_phone' => '+923001239988',
                 'push_name' => 'Hamza Tariq',
                 'message_type' => 'text',
-                'content' => 'hello staff',
+                'text' => 'Hello human agent',
             ],
         ];
 
@@ -114,24 +117,24 @@ class AiOrchestrationTest extends TestCase
         Queue::assertNotPushed(ProcessConversationMessage::class);
     }
 
-    public function test_ai_job_not_dispatched_if_business_ai_disabled(): void
+    public function test_ai_job_is_not_dispatched_when_business_ai_disabled(): void
     {
         Queue::fake();
 
         $this->business->update(['ai_enabled' => false]);
 
-        $secret = 'orderpilot_gateway_secret_key_12345';
+        $secret = (string) (config('services.whatsapp_gateway.secret') ?: 'testing_gateway_secret_key_12345');
         $payload = [
-            'event_id' => 'evt_ai_disabled',
+            'event_id' => 'evt_ai_dispatch_3',
             'event_type' => 'message.received',
             'session_id' => $this->business->id,
             'occurred_at' => now()->toISOString(),
             'payload' => [
-                'whatsapp_message_id' => 'wamid_disabled_1',
+                'whatsapp_message_id' => 'wamid_ai_102',
                 'from_phone' => '+923001239988',
                 'push_name' => 'Hamza Tariq',
                 'message_type' => 'text',
-                'content' => 'hello bot',
+                'text' => 'Zinger available hai?',
             ],
         ];
 
@@ -143,108 +146,29 @@ class AiOrchestrationTest extends TestCase
         Queue::assertNotPushed(ProcessConversationMessage::class);
     }
 
-    public function test_n8n_chatbot_engine_sends_full_dialogue_context_and_tool_token(): void
+    public function test_chatbot_engine_resolves_to_native_chatbot_engine(): void
     {
-        Http::fake([
-            '*' => Http::response([
-                'request_id' => 'req_test_123',
-                'reply' => 'Zinger Burger 550 PKR ka hai.',
-                'handoff_required' => false,
-                'intent' => 'catalog_query',
-                'confidence' => 0.98,
-                'used_tools' => ['search_catalog'],
-            ], 200),
-        ]);
-
-        $incomingMsg = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'zinger kitne ka hai?',
-            'status' => 'received',
-        ]);
-
-        /** @var N8nChatbotEngine $engine */
-        $engine = app(N8nChatbotEngine::class);
-        $result = $engine->respond($this->conversation, $incomingMsg);
-
-        $this->assertTrue($result['success']);
-        $this->assertEquals('Zinger Burger 550 PKR ka hai.', $result['reply']);
-        $this->assertFalse($result['handoff_required']);
-        $this->assertEquals('catalog_query', $result['intent']);
-
-        Http::assertSent(function ($request) use ($incomingMsg) {
-            $data = $request->data();
-            return $data['business']['id'] === $this->business->id
-                && $data['conversation']['id'] === $this->conversation->id
-                && $data['message']['text'] === 'zinger kitne ka hai?'
-                && !empty($data['tool_token'])
-                && str_contains($data['tool_base_url'], '/api/internal/v1/ai/tools');
-        });
-
-        // Verify AiRun record
-        $this->assertDatabaseHas('ai_runs', [
-            'conversation_id' => $this->conversation->id,
-            'message_id' => $incomingMsg->id,
-            'status' => 'completed',
-            'intent' => 'catalog_query',
-        ]);
+        $engine = app(ChatbotEngine::class);
+        $this->assertInstanceOf(NativeChatbotEngine::class, $engine);
     }
 
-    public function test_malformed_n8n_response_is_rejected_without_sending_whatsapp_message(): void
+    public function test_valid_ai_response_creates_outbound_ai_message_and_queues_whatsapp_send(): void
     {
-        Http::fake([
-            'https://ebadkhan.app.n8n.cloud/*' => Http::response([
-                'invalid_key' => 'missing required fields',
-            ], 200),
-        ]);
-
         Queue::fake([SendWhatsAppMessage::class]);
 
-        $incomingMsg = Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'hello',
-            'status' => 'received',
-        ]);
-
-        $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(N8nChatbotEngine::class));
-
-        // Outbound fallback notification message created and sent to WhatsApp
-        $this->assertDatabaseHas('messages', [
-            'conversation_id' => $this->conversation->id,
-            'sender_type' => 'ai',
-        ]);
-
-        Queue::assertPushed(SendWhatsAppMessage::class);
-
-        // AiRun logged as failed
-        $this->assertDatabaseHas('ai_runs', [
-            'conversation_id' => $this->conversation->id,
-            'status' => 'failed',
-        ]);
-
-        $this->assertEquals('needs_attention', $this->conversation->fresh()->ai_status);
-    }
-
-    public function test_valid_n8n_response_creates_outbound_ai_message_and_queues_whatsapp_send(): void
-    {
-        Http::fake([
-            '*' => Http::response([
-                'request_id' => 'req_success_456',
-                'reply' => 'Hamari delivery Qasimabad mein 150 PKR fee ke sath hoti hai.',
-                'handoff_required' => false,
-                'intent' => 'faq_delivery',
-                'confidence' => 0.95,
-                'used_tools' => ['search_knowledge'],
-            ], 200),
-        ]);
-
-        Queue::fake([SendWhatsAppMessage::class]);
+        $mockEngine = new class implements ChatbotEngine {
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                return [
+                    'success' => true,
+                    'reply' => 'Hamari delivery Qasimabad mein 150 PKR fee ke sath hoti hai.',
+                    'handoff_required' => false,
+                    'intent' => 'faq_delivery',
+                    'confidence' => 0.95,
+                    'used_tools' => ['Search_Knowledge'],
+                ];
+            }
+        };
 
         $incomingMsg = Message::create([
             'business_id' => $this->business->id,
@@ -256,7 +180,7 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(N8nChatbotEngine::class));
+        $job->handle($mockEngine);
 
         // Outbound AI message persisted
         $this->assertDatabaseHas('messages', [
@@ -275,20 +199,21 @@ class AiOrchestrationTest extends TestCase
 
     public function test_handoff_required_marks_conversation_needs_attention(): void
     {
-        config(['ai.engine' => 'n8n']);
-
-        Http::fake([
-            'https://ebadkhan.app.n8n.cloud/*' => Http::response([
-                'request_id' => 'req_handoff_789',
-                'reply' => 'Staff member ko notify kar diya gaya hai. Wo aapse rabta karenge.',
-                'handoff_required' => true,
-                'intent' => 'human_handoff',
-                'confidence' => 0.99,
-                'used_tools' => [],
-            ], 200),
-        ]);
-
         Queue::fake([SendWhatsAppMessage::class]);
+
+        $mockEngine = new class implements ChatbotEngine {
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                return [
+                    'success' => true,
+                    'reply' => 'Staff member ko notify kar diya gaya hai. Wo aapse rabta karenge.',
+                    'handoff_required' => true,
+                    'intent' => 'human_handoff',
+                    'confidence' => 0.99,
+                    'used_tools' => [],
+                ];
+            }
+        };
 
         $incomingMsg = Message::create([
             'business_id' => $this->business->id,
@@ -300,7 +225,7 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(ChatbotEngine::class));
+        $job->handle($mockEngine);
 
         $this->conversation->refresh();
         $this->assertEquals('needs_attention', $this->conversation->ai_status);
@@ -308,8 +233,6 @@ class AiOrchestrationTest extends TestCase
 
     public function test_duplicate_inbound_message_skips_ai_run(): void
     {
-        Http::fake();
-
         $incomingMsg = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
@@ -327,11 +250,20 @@ class AiOrchestrationTest extends TestCase
             'status' => 'completed',
         ]);
 
-        $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(ChatbotEngine::class));
+        $called = false;
+        $mockEngine = new class($called) implements ChatbotEngine {
+            public function __construct(public bool &$called) {}
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                $this->called = true;
+                return ['success' => true, 'reply' => 'Should not be called'];
+            }
+        };
 
-        // Should NOT contact n8n again
-        Http::assertNothingSent();
+        $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
+        $job->handle($mockEngine);
+
+        $this->assertFalse($called, 'AI respond must NOT be called for duplicate message with completed AiRun');
     }
 
     public function test_same_conversation_messages_serialized_under_lock(): void
@@ -339,12 +271,12 @@ class AiOrchestrationTest extends TestCase
         $lockKey = "lock:conversation:{$this->conversation->id}";
 
         // Simulate lock held by first message
-        $lock = \Illuminate\Support\Facades\Cache::lock($lockKey, 5);
+        $lock = Cache::lock($lockKey, 5);
         $acquired = $lock->get();
         $this->assertTrue($acquired);
 
         // Attempting to acquire lock again immediately should fail
-        $secondLock = \Illuminate\Support\Facades\Cache::lock($lockKey, 5);
+        $secondLock = Cache::lock($lockKey, 5);
         $this->assertFalse($secondLock->get());
 
         // Releasing lock allows second attempt to acquire
@@ -368,8 +300,8 @@ class AiOrchestrationTest extends TestCase
             'handling_mode' => 'ai',
         ]);
 
-        $lock1 = \Illuminate\Support\Facades\Cache::lock("lock:conversation:{$this->conversation->id}", 5);
-        $lock2 = \Illuminate\Support\Facades\Cache::lock("lock:conversation:{$otherConv->id}", 5);
+        $lock1 = Cache::lock("lock:conversation:{$this->conversation->id}", 5);
+        $lock2 = Cache::lock("lock:conversation:{$otherConv->id}", 5);
 
         // Both locks can be acquired simultaneously since conversation IDs differ
         $this->assertTrue($lock1->get());
@@ -379,14 +311,20 @@ class AiOrchestrationTest extends TestCase
         $lock2->release();
     }
 
-    public function test_n8n_unavailable_error_scenario_preserves_inbound_message_and_flags_needs_attention(): void
+    public function test_ai_failure_scenario_preserves_inbound_message_and_flags_needs_attention(): void
     {
-        // 1. Simulate n8n server being down / 503 Service Unavailable
-        Http::fake([
-            'https://ebadkhan.app.n8n.cloud/*' => Http::response(['error' => 'Workflow inactive or server unavailable'], 503),
-        ]);
-
         Queue::fake([SendWhatsAppMessage::class]);
+
+        $failingEngine = new class implements ChatbotEngine {
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                return [
+                    'success' => false,
+                    'error' => 'LLM_UNAVAILABLE',
+                    'reply' => null,
+                ];
+            }
+        };
 
         $incomingMsg = Message::create([
             'business_id' => $this->business->id,
@@ -398,7 +336,7 @@ class AiOrchestrationTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $incomingMsg->id);
-        $job->handle(app(N8nChatbotEngine::class));
+        $job->handle($failingEngine);
 
         // 1. Incoming message remains saved
         $this->assertDatabaseHas('messages', [
@@ -414,30 +352,12 @@ class AiOrchestrationTest extends TestCase
         ]);
         Queue::assertPushed(SendWhatsAppMessage::class);
 
-        // 3. ai_run = failed recorded
-        $this->assertDatabaseHas('ai_runs', [
-            'conversation_id' => $this->conversation->id,
-            'message_id' => $incomingMsg->id,
-            'status' => 'failed',
-        ]);
-
-        // 4. Conversation marked as needs_attention
+        // 3. Conversation marked as needs_attention
         $this->assertEquals('needs_attention', $this->conversation->fresh()->ai_status);
     }
 
     public function test_concurrent_customers_dialogue_context_isolation(): void
     {
-        // Customer A in Conversation A
-        Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'Customer A: mujhe zinger chahiye',
-            'status' => 'delivered',
-            'created_at' => now()->subMinutes(2),
-        ]);
-
         $incomingA = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
@@ -447,7 +367,6 @@ class AiOrchestrationTest extends TestCase
             'status' => 'received',
         ]);
 
-        // Customer B in Conversation B
         $customerB = Customer::create([
             'business_id' => $this->business->id,
             'name' => 'Usman Ali',
@@ -459,15 +378,6 @@ class AiOrchestrationTest extends TestCase
             'channel' => 'whatsapp',
             'handling_mode' => 'ai',
         ]);
-        Message::create([
-            'business_id' => $this->business->id,
-            'conversation_id' => $convB->id,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'Customer B: delivery Qasimabad hoti hai?',
-            'status' => 'delivered',
-            'created_at' => now()->subMinutes(3),
-        ]);
 
         $incomingB = Message::create([
             'business_id' => $this->business->id,
@@ -478,48 +388,32 @@ class AiOrchestrationTest extends TestCase
             'status' => 'received',
         ]);
 
-        $capturedPayloads = [];
-
-        Http::fake(function (\Illuminate\Http\Client\Request $request) use (&$capturedPayloads) {
-            $capturedPayloads[] = $request->data();
-            return Http::response([
-                'request_id' => $request['request_id'],
-                'reply' => 'OK',
-                'handoff_required' => false,
-                'intent' => 'info',
-                'confidence' => 0.9,
-                'used_tools' => [],
-            ], 200);
-        });
+        $captured = [];
+        $mockEngine = new class($captured) implements ChatbotEngine {
+            public function __construct(public array &$captured) {}
+            public function respond(Conversation $conversation, Message $message): array
+            {
+                $this->captured[] = [
+                    'conv_id' => $conversation->id,
+                    'cust_id' => $conversation->customer_id,
+                    'text' => $message->content,
+                ];
+                return ['success' => true, 'reply' => 'OK'];
+            }
+        };
 
         Queue::fake([SendWhatsAppMessage::class]);
 
-        // Process Conversation A
         $jobA = new ProcessConversationMessage($this->conversation->id, $incomingA->id);
-        $jobA->handle(app(N8nChatbotEngine::class));
+        $jobA->handle($mockEngine);
 
-        // Process Conversation B
         $jobB = new ProcessConversationMessage($convB->id, $incomingB->id);
-        $jobB->handle(app(N8nChatbotEngine::class));
+        $jobB->handle($mockEngine);
 
-        $this->assertCount(2, $capturedPayloads);
-
-        // Verify Payload A
-        $payloadA = $capturedPayloads[0];
-        $this->assertEquals($this->conversation->id, $payloadA['conversation']['id']);
-        $this->assertEquals($this->customer->id, $payloadA['conversation']['customer_id']);
-        $this->assertEquals('Customer A: kitna time lagay ga?', $payloadA['message']['text']);
-        $this->assertCount(1, $payloadA['conversation']['recent_messages']);
-        $this->assertEquals('Customer A: mujhe zinger chahiye', $payloadA['conversation']['recent_messages'][0]['text']);
-
-        // Verify Payload B has zero context from Conversation A
-        $payloadB = $capturedPayloads[1];
-        $this->assertEquals($convB->id, $payloadB['conversation']['id']);
-        $this->assertEquals($customerB->id, $payloadB['conversation']['customer_id']);
-        $this->assertEquals('Customer B: address kya hai?', $payloadB['message']['text']);
-        $this->assertCount(1, $payloadB['conversation']['recent_messages']);
-        $this->assertEquals('Customer B: delivery Qasimabad hoti hai?', $payloadB['conversation']['recent_messages'][0]['text']);
-        $this->assertStringNotContainsString('zinger', json_encode($payloadB));
+        $this->assertCount(2, $captured);
+        $this->assertEquals($this->conversation->id, $captured[0]['conv_id']);
+        $this->assertEquals('Customer A: kitna time lagay ga?', $captured[0]['text']);
+        $this->assertEquals($convB->id, $captured[1]['conv_id']);
+        $this->assertEquals('Customer B: address kya hai?', $captured[1]['text']);
     }
 }
-

@@ -43,22 +43,23 @@ class GetCurrentOrderTool implements AiToolInterface
 
         $query = RestaurantOrder::where('business_id', $businessId);
 
+        // Secure tenant & customer ownership: customer-facing AI can NEVER query another customer's order
+        $query->where(function ($q) use ($conversationId, $customerId) {
+            if ($conversationId) {
+                $q->where('conversation_id', $conversationId);
+            }
+            if ($customerId) {
+                if ($conversationId) {
+                    $q->orWhere('customer_id', $customerId);
+                } else {
+                    $q->where('customer_id', $customerId);
+                }
+            }
+        });
+
         $orderNumber = trim((string) ($args['order_number'] ?? ''));
         if (!empty($orderNumber)) {
             $query->where('order_number', $orderNumber);
-        } else {
-            $query->where(function ($q) use ($conversationId, $customerId) {
-                if ($conversationId) {
-                    $q->where('conversation_id', $conversationId);
-                }
-                if ($customerId) {
-                    if ($conversationId) {
-                        $q->orWhere('customer_id', $customerId);
-                    } else {
-                        $q->where('customer_id', $customerId);
-                    }
-                }
-            });
         }
 
         /** @var RestaurantOrder|null $order */
@@ -67,7 +68,7 @@ class GetCurrentOrderTool implements AiToolInterface
         if (!$order) {
             return [
                 'found' => false,
-                'message' => 'No current order found.',
+                'message' => !empty($orderNumber) ? 'No order found matching your account records.' : 'No current order found.',
             ];
         }
 

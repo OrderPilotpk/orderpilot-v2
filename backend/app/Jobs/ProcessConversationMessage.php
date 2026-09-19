@@ -72,11 +72,11 @@ class ProcessConversationMessage implements ShouldQueue
                 app(\App\Domain\Restaurant\Services\RestaurantCartService::class)->resetCart($conversation->business_id, $conversation->id);
                 $conversation->update([
                     'ai_status' => 'idle',
-                    'last_message_preview' => 'Aap ka cart aur order reset kar diya gaya hai.',
+                    'last_message_preview' => 'Current cart reset ho gaya hai.',
                     'last_message_at' => now(),
                 ]);
 
-                $replyText = "Aap ka cart aur order reset kar diya gaya hai. ✅ Naya order place karne ke liye items batayein!";
+                $replyText = "Current cart reset ho gaya hai. ✅ Naya order place karne ke liye items batayein!";
                 $clientMessageId = (string) Str::uuid();
                 $aiMessage = Message::create([
                     'business_id' => $conversation->business_id,
@@ -126,23 +126,8 @@ class ProcessConversationMessage implements ShouldQueue
 
             if ($cart && $cart->items->isNotEmpty()) {
                 $deliveryAddress = $conversation->metadata['delivery_address'] 
-                    ?? $cart->customer?->notes 
+                    ?? $cart->customer?->delivery_address 
                     ?? null;
-
-                if (!$deliveryAddress) {
-                    $recentInbound = Message::where('conversation_id', $conversation->id)
-                        ->where('direction', 'inbound')
-                        ->latest()
-                        ->take(10)
-                        ->get();
-                    foreach ($recentInbound as $inboundMsg) {
-                        $cText = (string) $inboundMsg->content;
-                        if (preg_match('/(latifabad|qasimabad|autobhan|auto bhan|saddar|citizen colony|unit\s*\d+|street|house|h#|flat|block|phase|road|near|hyderabad|lahore|karachi|islamabad|rawalpindi)/i', $cText)) {
-                            $deliveryAddress = $cText;
-                            break;
-                        }
-                    }
-                }
 
                 if (!empty($deliveryAddress)) {
                     $canonicalMethod = \App\Domain\Restaurant\Services\PaymentMethodResolver::resolve($trimmedContent);
@@ -164,11 +149,13 @@ class ProcessConversationMessage implements ShouldQueue
                         $orderNumber = $orderResult['order_number'] ?? '';
                         $totalAmount = number_format($orderResult['total'] ?? $cart->total, 0);
                         $business = $conversation->business;
-                        $paymentSettings = $business?->metadata['payment_settings'] ?? [];
+                        $paymentService = app(\App\Services\BusinessPaymentMethodService::class);
+                        $paymentResolution = $paymentService->resolve($business);
+                        $methodConfig = collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
 
                         if ($canonicalMethod === 'easypaisa') {
-                            $accTitle = $paymentSettings['easypaisa']['account_title'] ?? '';
-                            $accNumber = $paymentSettings['easypaisa']['account_number'] ?? '';
+                            $accTitle = $methodConfig['account_title'] ?? '';
+                            $accNumber = $methodConfig['account_number'] ?? '';
                             $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
                                 . "EasyPaisa Account Details:\n"
                                 . "Account Title: {$accTitle}\n"
@@ -176,8 +163,8 @@ class ProcessConversationMessage implements ShouldQueue
                                 . "Payment ke baad receipt/screenshot bhej dein.\n"
                                 . "Payment verify hone ke baad order confirm hoga.";
                         } elseif ($canonicalMethod === 'jazzcash') {
-                            $accTitle = $paymentSettings['jazzcash']['account_title'] ?? '';
-                            $accNumber = $paymentSettings['jazzcash']['account_number'] ?? '';
+                            $accTitle = $methodConfig['account_title'] ?? '';
+                            $accNumber = $methodConfig['account_number'] ?? '';
                             $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
                                 . "JazzCash Account Details:\n"
                                 . "Account Title: {$accTitle}\n"
@@ -185,10 +172,10 @@ class ProcessConversationMessage implements ShouldQueue
                                 . "Payment ke baad receipt/screenshot bhej dein.\n"
                                 . "Payment verify hone ke baad order confirm hoga.";
                         } elseif ($canonicalMethod === 'bank_transfer') {
-                            $bankName = $paymentSettings['bank_transfer']['bank_name'] ?? '';
-                            $accTitle = $paymentSettings['bank_transfer']['account_title'] ?? '';
-                            $accNumber = $paymentSettings['bank_transfer']['account_number'] ?? '';
-                            $iban = $paymentSettings['bank_transfer']['iban'] ?? '';
+                            $bankName = $methodConfig['bank_name'] ?? '';
+                            $accTitle = $methodConfig['account_title'] ?? '';
+                            $accNumber = $methodConfig['account_number'] ?? '';
+                            $iban = $methodConfig['iban'] ?? '';
                             $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
                                 . "Bank Transfer Details:\n"
                                 . "Bank: {$bankName}\n"
@@ -254,7 +241,7 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // 6. Payment Receipt Interceptor for manual payments
+            // 6. Payment Receipt Interceptor for manual payments (P0-40)
             $isMediaMessage = ($message->message_type === 'image' 
                 || $message->message_type === 'document' 
                 || !empty($message->metadata['media_path']) 
@@ -263,23 +250,74 @@ class ProcessConversationMessage implements ShouldQueue
 
             if ($isMediaMessage) {
                 $manualPaymentMethods = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];
+                $cutoff = now()->subHours(48);
 
+                // 1. Prefer current conversation order
                 $pendingOrder = \App\Models\RestaurantOrder::where('business_id', $conversation->business_id)
                     ->where('conversation_id', $conversation->id)
                     ->whereIn('payment_method', $manualPaymentMethods)
                     ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
                     ->where('status', '!=', 'cancelled')
+                    ->where('created_at', '>=', $cutoff)
                     ->latest()
                     ->first();
 
+                // 2. Fallback to customer's unique eligible order within bounded 48h window
                 if (!$pendingOrder && !$conversation->isTest() && $conversation->customer_id) {
-                    $pendingOrder = \App\Models\RestaurantOrder::where('business_id', $conversation->business_id)
+                    $eligibleOrders = \App\Models\RestaurantOrder::where('business_id', $conversation->business_id)
                         ->where('customer_id', $conversation->customer_id)
                         ->whereIn('payment_method', $manualPaymentMethods)
                         ->whereIn('payment_status', ['awaiting_receipt', 'rejected', 'pending'])
                         ->where('status', '!=', 'cancelled')
+                        ->where('created_at', '>=', $cutoff)
                         ->latest()
-                        ->first();
+                        ->get();
+
+                    if ($eligibleOrders->count() === 1) {
+                        $pendingOrder = $eligibleOrders->first();
+                    } elseif ($eligibleOrders->count() > 1) {
+                        $orderNumbers = $eligibleOrders->pluck('order_number')->implode(', ');
+                        $replyText = "Aapke paas multiple pending orders hain ({$orderNumbers}). Barah-e-karam batayein yeh receipt kis order number ke liye hai?";
+                        $clientMessageId = (string) \Illuminate\Support\Str::uuid();
+                        $aiMessage = Message::create([
+                            'business_id' => $conversation->business_id,
+                            'conversation_id' => $conversation->id,
+                            'client_message_id' => $clientMessageId,
+                            'direction' => 'outbound',
+                            'sender_type' => 'ai',
+                            'content' => $replyText,
+                            'status' => $conversation->isTest() ? 'sent' : 'queued',
+                            'metadata' => [
+                                'action' => 'receipt_order_disambiguation',
+                                'eligible_order_numbers' => $eligibleOrders->pluck('order_number')->all(),
+                                'is_deterministic' => true,
+                            ],
+                        ]);
+
+                        event(new \App\Events\MessageCreated($aiMessage));
+                        event(new \App\Events\ConversationUpdated($conversation));
+
+                        if (!$conversation->isTest()) {
+                            $target = $conversation->canonical_reply_jid
+                                ?: $conversation->remote_jid
+                                ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+                                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+
+                            if ($target) {
+                                \App\Jobs\SendWhatsAppMessage::dispatch(
+                                    $conversation->business_id,
+                                    (string)$target,
+                                    $replyText,
+                                    [
+                                        'client_message_id' => $clientMessageId,
+                                        'to_jid' => (string)$target,
+                                    ]
+                                );
+                            }
+                        }
+
+                        return;
+                    }
                 }
 
                 if ($pendingOrder) {

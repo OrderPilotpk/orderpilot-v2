@@ -50,7 +50,7 @@ class GetCartTool implements AiToolInterface
 
         if ($deliveryAddress) {
             if ($cart->customer) {
-                $cart->customer->update(['notes' => $deliveryAddress]);
+                $cart->customer->update(['delivery_address' => $deliveryAddress]);
             }
             if ($cart->conversation) {
                 $meta = $cart->conversation->metadata ?? [];

@@ -56,6 +56,21 @@ class CreateOrderTool implements AiToolInterface
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
+        // 0. Check for existing order with stable idempotency key before active cart check (P0-14)
+        $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
+        if ($incomingMessageId) {
+            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+            $existingOrder = \App\Models\RestaurantOrder::where('business_id', $businessId)
+                ->where('idempotency_key', $idempotencyKey)
+                ->with(['items', 'customer'])
+                ->first();
+            if ($existingOrder) {
+                return array_merge([
+                    'success' => true,
+                ], $this->orderService->formatForAi($existingOrder, true));
+            }
+        }
+
         // 1. Verify active cart
         $cart = Cart::where('business_id', $businessId)
             ->where('conversation_id', $conversationId)
@@ -103,8 +118,15 @@ class CreateOrderTool implements AiToolInterface
             ];
         }
 
-        // 4. Place order via domain service
-        $idempotencyKey = (string) Str::uuid();
+        // 4. Place order via domain service with stable idempotency key (P0-14)
+        $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
+        if ($incomingMessageId) {
+            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+        } else {
+            $cartHash = $cart->id . '_v' . ($cart->version ?? 1);
+            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$cartHash}");
+        }
+
         $params = [
             'fulfillment_type' => 'delivery',
             'delivery_address' => $deliveryAddress,

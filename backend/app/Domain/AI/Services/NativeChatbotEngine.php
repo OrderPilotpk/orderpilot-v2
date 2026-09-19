@@ -17,7 +17,9 @@ class NativeChatbotEngine implements ChatbotEngine
     public function __construct(
         private readonly AgentRuntime $runtime,
         private readonly \App\Domain\AI\Profiles\AiProfileResolver $profileResolver,
-        private readonly \App\Services\BusinessOperatingHoursService $operatingHoursService = new \App\Services\BusinessOperatingHoursService()
+        private readonly \App\Services\BusinessOperatingHoursService $operatingHoursService = new \App\Services\BusinessOperatingHoursService(),
+        private readonly \App\Services\BusinessProfileService $businessProfileService = new \App\Services\BusinessProfileService(),
+        private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService()
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage): array
@@ -62,16 +64,21 @@ class NativeChatbotEngine implements ChatbotEngine
         $metadata = $business->metadata ?? [];
         $operatingStatus = $this->operatingHoursService->resolve($business);
         $statusText = $operatingStatus['status_text'] ?? ($operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)');
-        $currentLocalTime = $operatingStatus['current_local_time'] ?? '12:00 PM';
-        $todayOpenTime = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '10:00 AM');
-        $todayCloseTime = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : '10:00 PM');
+        $currentLocalTime = $operatingStatus['current_local_time'] ?? '';
+        $todayOpenTime = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : 'Not configured');
+        $todayCloseTime = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : 'Not configured');
 
-        $email = $metadata['email'] ?? $business->email ?? 'contact@orderpilot.pk';
-        $whatsappPhone = $metadata['whatsapp_phone'] ?? $business->phone;
-        $address = $metadata['address'] ?? 'Latifabad Unit 7, Hyderabad';
-        $city = $metadata['city'] ?? 'Hyderabad';
-        $area = $metadata['area'] ?? 'Latifabad';
-        $description = $metadata['description'] ?? "{$business->name} - Quality services and business solutions in {$city}.";
+        $canonicalProfile = $this->businessProfileService->resolve($business);
+        $email = $canonicalProfile['email'] ?? 'Not configured';
+        $whatsappPhone = $canonicalProfile['phone'] ?? 'Not configured';
+        $address = $canonicalProfile['address'] ?? 'Not configured';
+        $city = $canonicalProfile['city'] ?? 'Not configured';
+        $area = $canonicalProfile['area'] ?? 'Not configured';
+        $description = $canonicalProfile['description'] ?? "{$business->name} business profile.";
+
+        // 2. Authoritative Database State Snapshot for this conversation
+        $stateSnapshot = $this->stateSnapshotService->capture($business, $conversation);
+        $stateJson = json_encode($stateSnapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 
         $aiStyle = $metadata['ai_reply_style'] ?? 'friendly';
         $aiLength = $metadata['ai_response_length'] ?? 'balanced';
@@ -184,6 +191,9 @@ CRITICAL REAL-TIME OVERRIDE RULE (STRICT):
 - If previous messages in the chat history mention older business names, emails, addresses, or policies, DISREGARD the old values in the chat history completely.
 - ALWAYS answer using the EXACT live values and custom rules provided above.
 
+AUTHORITATIVE LIVE DATABASE CONVERSATION STATE SNAPSHOT (DO NOT CONTRADICT):
+{$stateJson}
+
 {$verticalInstructions}
 PROMPT;
 
@@ -255,7 +265,7 @@ PROMPT;
                 $result['used_tools']
             );
 
-            // Record tool calls with precise status
+            // Record tool calls with precise status & redacted inputs/outputs (P0-51)
             if (!empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
                     $toolName = (string) ($trace['tool'] ?? '');
@@ -264,6 +274,8 @@ PROMPT;
                         'ai_run_id' => $aiRun->id,
                         'tool_name' => $toolName,
                         'status' => $isError ? 'failed' : 'success',
+                        'input' => \App\Services\SensitiveDataRedactor::redactArray($trace['args'] ?? []),
+                        'output' => \App\Services\SensitiveDataRedactor::redactArray($trace['result'] ?? []),
                     ]);
                 }
             } else {
@@ -276,12 +288,23 @@ PROMPT;
                 }
             }
 
+            // Post-process Strict Short Mode (P0-65) - Enforce max 1 question mark
+            $reply = $result['reply'] ?? '';
+            if ($aiLength === 'short' && substr_count($reply, '?') > 1) {
+                // Keep only up to the first question mark
+                $qPos = strpos($reply, '?');
+                if ($qPos !== false) {
+                    $firstPart = substr($reply, 0, $qPos + 1);
+                    $reply = trim($firstPart);
+                }
+            }
+
             return [
                 'success' => true,
                 'status_code' => $result['http_status'] ?? 200,
                 'raw_body' => null,
                 'request_id' => $requestId,
-                'reply' => $result['reply'] ?? '',
+                'reply' => $reply,
                 'handoff_required' => (bool) ($result['handoff_required'] ?? false),
                 'intent' => $result['intent'] ?? null,
                 'confidence' => $result['confidence'] ?? null,
