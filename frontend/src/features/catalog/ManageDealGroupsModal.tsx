@@ -7,7 +7,8 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { toast as sonnerToast } from 'sonner';
 import { MenuDeal } from '../../types';
 import {
   Tag,
@@ -46,22 +47,9 @@ export function ManageDealGroupsModal({
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hiddenGroups, setHiddenGroups] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-
-  // Confirm Modal State
-  const [confirmModal, setConfirmModal] = useState<{
-    isOpen: boolean;
-    title: string;
-    description: string;
-    confirmText?: string;
-    onConfirm: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: async () => {},
-  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -69,7 +57,7 @@ export function ManageDealGroupsModal({
   };
 
   const filteredGroups = groups.filter((g) =>
-    g.toLowerCase().includes(searchQuery.toLowerCase())
+    !hiddenGroups.includes(g) && g.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleCreateGroup = (e: React.FormEvent) => {
@@ -122,25 +110,24 @@ export function ManageDealGroupsModal({
   };
 
   const handleDeleteGroupClick = (groupName: string) => {
-    const dealCount = deals.filter((d) => (d.group_name || 'Special Deals') === groupName).length;
+    // 1. Optimistic removal from UI
+    setHiddenGroups((prev) => [...prev, groupName]);
+    if (editingGroup === groupName) setEditingGroup(null);
 
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete Deal Group "${groupName}"?`,
-      description: dealCount > 0
-        ? `This group contains ${dealCount} deals. Deleting this group will reassign those deals to "Special Deals".`
-        : `Are you sure you want to remove the deal group "${groupName}"?`,
-      confirmText: 'Delete Group',
-      onConfirm: async () => {
-        setIsSubmitting(true);
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: groupName,
+      itemType: 'Deal Group',
+      onUndo: () => {
+        setHiddenGroups((prev) => prev.filter((g) => g !== groupName));
+      },
+      onCommit: async () => {
         try {
           await onDeleteGroup(groupName, false);
-          showToast(`Group "${groupName}" deleted.`);
-        } catch {
-          setError('Failed to delete group.');
-        } finally {
-          setIsSubmitting(false);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } catch (err) {
+          console.error('Failed to delete group:', err);
+          setHiddenGroups((prev) => prev.filter((g) => g !== groupName));
+          sonnerToast.error(`Failed to delete group "${groupName}". Restored.`);
         }
       },
     });
@@ -283,16 +270,6 @@ export function ManageDealGroupsModal({
             })
           )}
         </div>
-
-        {/* Confirm Modal */}
-        <ConfirmModal
-          isOpen={confirmModal.isOpen}
-          title={confirmModal.title}
-          description={confirmModal.description}
-          confirmText={confirmModal.confirmText}
-          onConfirm={confirmModal.onConfirm}
-          onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-        />
       </DialogContent>
     </Dialog>
   );

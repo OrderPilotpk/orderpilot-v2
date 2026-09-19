@@ -84,8 +84,8 @@ class Business extends Model
             return $override;
         }
 
-        // 2. Broadcast feature is hidden/disabled by default unless explicitly enabled by SuperAdmin override
-        if ($featureKey === 'broadcast') {
+        // 2. Broadcast and voice ordering features require explicit SuperAdmin override or add-on
+        if ($featureKey === 'broadcast' || $featureKey === 'voice_ordering') {
             return false;
         }
 
@@ -96,9 +96,9 @@ class Business extends Model
         }
 
         return match ($plan) {
-            'Starter' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement'], true),
-            'Pro' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing'], true),
-            'Business' => in_array($featureKey, ['whatsapp_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'custom_branding'], true),
+            'Starter' => in_array($featureKey, ['baileys_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
+            'Pro' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'whatsapp_gateway'], true),
+            'Business' => true,
             default => false,
         };
     }

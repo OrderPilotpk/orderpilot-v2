@@ -18,12 +18,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ClinicService } from '../../types';
+import { toast } from 'sonner';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 export function ClinicServicesPage() {
   const { services, staff, createService, updateService, deleteService } = useClinic();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [hiddenServiceIds, setHiddenServiceIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [serviceToEdit, setServiceToEdit] = useState<ClinicService | null>(null);
 
@@ -43,6 +46,7 @@ export function ClinicServicesPage() {
   ];
 
   const filteredServices = services.filter((s) => {
+    if (hiddenServiceIds.includes(s.id)) return false;
     if (selectedCategory !== 'all' && s.category !== selectedCategory) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
@@ -79,10 +83,30 @@ export function ClinicServicesPage() {
     await updateService({ id, updates: { isActive: !currentActive } });
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to remove this service from the active clinic catalog?')) {
-      await deleteService(id);
-    }
+  const handleDelete = (id: string) => {
+    const srv = services.find((s) => s.id === id);
+    const serviceName = srv?.name || 'Service';
+
+    // 1. Optimistic removal
+    setHiddenServiceIds((prev) => [...prev, id]);
+
+    // 2. 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: serviceName,
+      itemType: 'Service',
+      onUndo: () => {
+        setHiddenServiceIds((prev) => prev.filter((i) => i !== id));
+      },
+      onCommit: async () => {
+        try {
+          await deleteService(id);
+        } catch (err) {
+          console.error('Failed to delete service:', err);
+          setHiddenServiceIds((prev) => prev.filter((i) => i !== id));
+          toast.error(`Failed to delete "${serviceName}". Restored.`);
+        }
+      },
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

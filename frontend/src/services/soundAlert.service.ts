@@ -104,4 +104,15 @@ export const soundAlertService = {
   async triggerCustomerAttentionAlert(): Promise<void> {
     await this.playSoundOrSpeak('/sounds/customer_attention.mp3', 'Customer needs attention!');
   },
+
+  /**
+   * Trigger "New dine-in order received for Table X!" alert.
+   */
+  async triggerDineInOrderAlert(tableNumber: string = '1'): Promise<void> {
+    const tableText = tableNumber ? `Table ${tableNumber}` : 'a table';
+    await this.playSoundOrSpeak(
+      '/sounds/dine_in_order.mp3',
+      `New dine-in order received for ${tableText}!`
+    );
+  },
 };

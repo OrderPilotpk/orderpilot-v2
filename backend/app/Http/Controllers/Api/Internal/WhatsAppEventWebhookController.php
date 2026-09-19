@@ -30,7 +30,7 @@ class WhatsAppEventWebhookController extends Controller
             'event_type' => 'required|string',
             'session_id' => 'required|string',
             'occurred_at' => 'nullable|string',
-            'payload' => 'required|array',
+            'payload' => 'present|array',
         ]);
 
         $result = $this->processor->process($validated);

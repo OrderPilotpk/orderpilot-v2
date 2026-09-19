@@ -34,6 +34,7 @@ class RestaurantOrder extends Model
         'payment_verified_by',
         'payment_rejected_at',
         'payment_rejection_reason',
+        'table_number',
         'source',
         'idempotency_key',
         'notes',

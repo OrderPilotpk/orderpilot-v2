@@ -42,6 +42,16 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        $exceptions->render(function (\App\Exceptions\BusinessSuspendedException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'BUSINESS_SUSPENDED',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(

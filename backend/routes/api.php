@@ -40,6 +40,8 @@ Route::prefix('v1')->group(function () {
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
         Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
+        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder']);
+        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus']);
     });
 
     // Authenticated Routes
@@ -58,6 +60,9 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
+            Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
+            Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
+            Route::post('businesses/{id}/whatsapp/generate-qr', [SuperAdminController::class, 'generateQrWhatsApp']);
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
@@ -76,6 +81,10 @@ Route::prefix('v1')->group(function () {
             Route::get('workspace', [WorkspaceController::class, 'show']);
             Route::patch('workspace', [WorkspaceController::class, 'update']);
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo']);
+
+            // Table Ordering Settings (Restaurant QR Menu)
+            Route::get('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'tableSettings']);
+            Route::put('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateTableSettings']);
 
             // WhatsApp Gateway Connection
             Route::prefix('whatsapp')->group(function () {

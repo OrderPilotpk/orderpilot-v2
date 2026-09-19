@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
-import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 export function MenuPage() {
   const {
@@ -59,22 +59,9 @@ export function MenuPage() {
 
   // Deletion & Selection States
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [hiddenItemIds, setHiddenItemIds] = useState<Set<string>>(new Set());
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
-
-  // Custom Confirmation Dialog State
-  const [confirmModal, setConfirmModal] = useState<{
-    isOpen: boolean;
-    title: string;
-    description: string;
-    confirmText?: string;
-    onConfirm: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: async () => { },
-  });
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (type === 'success') {
@@ -85,6 +72,7 @@ export function MenuPage() {
   };
 
   const filteredItems = items.filter((item) => {
+    if (hiddenItemIds.has(item.id)) return false;
     if (
       selectedCategory !== 'cat_all' &&
       item.categoryId !== selectedCategory &&
@@ -111,52 +99,79 @@ export function MenuPage() {
     setFormOpen(true);
   };
 
-  // Single Item Delete with Custom Confirmation Dialog
+  // Single Item Delete with instant optimistic UI + 10s Undo Toast
   const handleDeleteSingle = (item: MenuItem) => {
-    if (deletingItemId || isBulkDeleting) return;
-    setConfirmModal({
-      isOpen: true,
-      title: 'Delete Menu Item',
-      description: `Are you sure you want to delete "${item.name}"? This action will remove the item from your menu catalog and AI ordering.`,
-      confirmText: 'Delete Item',
-      onConfirm: async () => {
-        setDeletingItemId(item.id);
+    // 1. Optimistically hide item immediately
+    setHiddenItemIds((prev) => new Set(prev).add(item.id));
+    setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: item.name,
+      itemType: 'Menu item',
+      durationSeconds: 10,
+      onUndo: () => {
+        setHiddenItemIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+      },
+      onCommit: async () => {
         try {
           await deleteItemAsync(item.id);
-          setSelectedItemIds((prev) => prev.filter((id) => id !== item.id));
-          showToast(`Menu item "${item.name}" deleted successfully.`);
         } catch (err) {
           console.error('Failed to delete menu item:', err);
           showToast(`Failed to delete "${item.name}". Please try again.`, 'error');
-        } finally {
-          setDeletingItemId(null);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setHiddenItemIds((prev) => {
+            const next = new Set(prev);
+            next.delete(item.id);
+            return next;
+          });
         }
       },
     });
   };
 
-  // Bulk Item Delete with Custom Confirmation Dialog
+  // Bulk Item Delete with instant optimistic UI + 10s Undo Toast
   const handleBulkDelete = () => {
-    if (selectedItemIds.length === 0 || isBulkDeleting) return;
-    const count = selectedItemIds.length;
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete ${count} Menu Items`,
-      description: `Are you sure you want to delete ${count} selected menu items from your catalog? This action cannot be undone.`,
-      confirmText: `Delete ${count} Items`,
-      onConfirm: async () => {
-        setIsBulkDeleting(true);
+    if (selectedItemIds.length === 0) return;
+    const idsToDelete = [...selectedItemIds];
+    const count = idsToDelete.length;
+
+    // 1. Optimistically hide all selected items immediately
+    setHiddenItemIds((prev) => {
+      const next = new Set(prev);
+      idsToDelete.forEach((id) => next.add(id));
+      return next;
+    });
+    setSelectedItemIds([]);
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: `${count} menu items`,
+      itemType: 'Selected',
+      durationSeconds: 10,
+      onUndo: () => {
+        setHiddenItemIds((prev) => {
+          const next = new Set(prev);
+          idsToDelete.forEach((id) => next.delete(id));
+          return next;
+        });
+        setSelectedItemIds(idsToDelete);
+      },
+      onCommit: async () => {
         try {
-          await bulkDeleteItems(selectedItemIds);
-          setSelectedItemIds([]);
-          showToast(`Successfully deleted ${count} menu items.`);
+          await bulkDeleteItems(idsToDelete);
         } catch (err) {
           console.error('Failed bulk delete:', err);
           showToast('Failed to delete selected items.', 'error');
-        } finally {
-          setIsBulkDeleting(false);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          setHiddenItemIds((prev) => {
+            const next = new Set(prev);
+            idsToDelete.forEach((id) => next.delete(id));
+            return next;
+          });
+          setSelectedItemIds(idsToDelete);
         }
       },
     });
@@ -571,18 +586,6 @@ export function MenuPage() {
 
       {/* Add-ons Management Modal */}
       <AddOnsManagementModal isOpen={addOnsModalOpen} onClose={() => setAddOnsModalOpen(false)} />
-
-      {/* Custom Confirmation Dialog */}
-      <ConfirmModal
-        isOpen={confirmModal.isOpen}
-        onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-        onConfirm={confirmModal.onConfirm}
-        title={confirmModal.title}
-        description={confirmModal.description}
-        confirmText={confirmModal.confirmText}
-        variant="danger"
-        isLoading={deletingItemId !== null || isBulkDeleting}
-      />
     </div>
   );
 }

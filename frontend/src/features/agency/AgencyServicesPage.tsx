@@ -17,11 +17,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AgencyService } from '../../types';
+import { toast } from 'sonner';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
 
 export function AgencyServicesPage() {
   const { services, createService, updateService, deleteService } = useAgency();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [hiddenServiceIds, setHiddenServiceIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [serviceToEdit, setServiceToEdit] = useState<AgencyService | null>(null);
 
@@ -33,6 +36,7 @@ export function AgencyServicesPage() {
   const [formFaqNotes, setFormFaqNotes] = useState('');
 
   const filteredServices = services.filter((s) => {
+    if (hiddenServiceIds.includes(s.id)) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -66,10 +70,30 @@ export function AgencyServicesPage() {
     await updateService(id, { isActive: !currentActive });
   };
 
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to remove this service from the agency catalog?')) {
-      await deleteService(id);
-    }
+  const handleDelete = (id: string) => {
+    const srv = services.find((s) => s.id === id);
+    const serviceName = srv?.name || 'Service';
+
+    // 1. Optimistic removal
+    setHiddenServiceIds((prev) => [...prev, id]);
+
+    // 2. 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: serviceName,
+      itemType: 'Service',
+      onUndo: () => {
+        setHiddenServiceIds((prev) => prev.filter((i) => i !== id));
+      },
+      onCommit: async () => {
+        try {
+          await deleteService(id);
+        } catch (err) {
+          console.error('Failed to delete agency service:', err);
+          setHiddenServiceIds((prev) => prev.filter((i) => i !== id));
+          toast.error(`Failed to delete "${serviceName}". Restored.`);
+        }
+      },
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

@@ -61,7 +61,15 @@ class AuthController extends Controller
             'password' => 'required|string',
         ]);
 
-        $result = $this->authService->login($validated['email'], $validated['password']);
+        try {
+            $result = $this->authService->login($validated['email'], $validated['password']);
+        } catch (\App\Exceptions\BusinessSuspendedException $e) {
+            return ApiResponse::error(
+                'BUSINESS_SUSPENDED',
+                $e->getMessage(),
+                403
+            );
+        }
 
         if (!$result) {
             return ApiResponse::error(
@@ -90,7 +98,9 @@ class AuthController extends Controller
                     'broadcast' => $result['business']->hasFeature('broadcast'),
                     'analytics' => $result['business']->hasFeature('analytics'),
                     'ai_bot' => $result['business']->hasFeature('ai_bot'),
-                    'whatsapp_gateway' => $result['business']->hasFeature('whatsapp_gateway'),
+                    'baileys_gateway' => $result['business']->hasFeature('baileys_gateway'),
+                    'meta_cloud_api' => $result['business']->hasFeature('meta_cloud_api'),
+                    'whatsapp_gateway' => $result['business']->hasFeature('baileys_gateway') || $result['business']->hasFeature('meta_cloud_api'),
                 ],
             ] : null,
             'token' => $result['token'],
@@ -100,7 +110,35 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         $user = $request->user();
+
+        if (!$user->isSuperAdmin()) {
+            $hasActiveBusiness = $user->businesses()
+                ->wherePivot('is_active', true)
+                ->where('businesses.is_active', true)
+                ->exists();
+
+            if (!$hasActiveBusiness) {
+                return ApiResponse::error(
+                    'BUSINESS_SUSPENDED',
+                    'Your business account has been suspended by administration. Access is disabled.',
+                    403
+                );
+            }
+        }
+
         $businesses = $user->businesses()->wherePivot('is_active', true)->get();
+
+        // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
+        $targetBusinessId = $request->header('X-Business-Id') 
+            ?? $request->header('X-Workspace-Id') 
+            ?? $request->query('business_id');
+
+        if ($user->isSuperAdmin() && $targetBusinessId) {
+            $targetBusiness = \App\Models\Business::find($targetBusinessId);
+            if ($targetBusiness && !$businesses->contains('id', $targetBusiness->id)) {
+                $businesses->prepend($targetBusiness);
+            }
+        }
 
         return ApiResponse::success([
             'user' => [
@@ -115,13 +153,16 @@ class AuthController extends Controller
                 'id' => $b->id,
                 'name' => $b->name,
                 'type' => $b->type->value,
-                'role' => $b->pivot->role,
+                'role' => $b->pivot?->role ?? 'owner',
+                'is_active' => (bool) $b->is_active,
                 'currency' => $b->currency,
                 'features' => [
                     'broadcast' => $b->hasFeature('broadcast'),
                     'analytics' => $b->hasFeature('analytics'),
                     'ai_bot' => $b->hasFeature('ai_bot'),
-                    'whatsapp_gateway' => $b->hasFeature('whatsapp_gateway'),
+                    'baileys_gateway' => $b->hasFeature('baileys_gateway'),
+                    'meta_cloud_api' => $b->hasFeature('meta_cloud_api'),
+                    'whatsapp_gateway' => $b->hasFeature('baileys_gateway') || $b->hasFeature('meta_cloud_api'),
                 ],
             ]),
         ]);

@@ -266,5 +266,29 @@ export const superAdminApi = {
     });
     return res.data;
   },
+
+  disconnectWhatsApp: async (businessId: string) => {
+    const res = await apiClient<ApiResponse<{ message: string; success: boolean }>>(
+      `/superadmin/businesses/${businessId}/whatsapp/disconnect`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  reconnectWhatsApp: async (businessId: string) => {
+    const res = await apiClient<ApiResponse<{ message: string; result: any }>>(
+      `/superadmin/businesses/${businessId}/whatsapp/reconnect`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  generateQrWhatsApp: async (businessId: string) => {
+    const res = await apiClient<ApiResponse<{ message: string; status: string; qr_code?: string }>>(
+      `/superadmin/businesses/${businessId}/whatsapp/generate-qr`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
 };
 

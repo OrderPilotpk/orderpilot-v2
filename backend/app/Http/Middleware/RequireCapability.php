@@ -21,6 +21,11 @@ class RequireCapability
             return ApiResponse::error('TENANT_NOT_FOUND', 'Workspace context required.', 400);
         }
 
+        $user = $request->user();
+        if ($user && $user->isSuperAdmin()) {
+            return $next($request);
+        }
+
         if (!$business->hasCapability($capability)) {
             return ApiResponse::error(
                 'CAPABILITY_UNSUPPORTED',

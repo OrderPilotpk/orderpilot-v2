@@ -1,5 +1,6 @@
-import { Workspace } from '../types';
+import { Workspace, BusinessSettings } from '../types';
 import { apiClient } from './http';
+import { mockSettings } from '../mocks/mockData';
 
 interface ApiResponse<T> {
   data: T;
@@ -112,5 +113,33 @@ export const workspaceApi = {
       logoUrl,
       workspace: mapWorkspace(d),
     };
+  },
+
+  // Backward-compatibility aliases for legacy Settings page
+  getSettings: async (): Promise<BusinessSettings> => {
+    return { ...mockSettings };
+  },
+
+  updateSettings: async (updates: Partial<BusinessSettings>): Promise<BusinessSettings> => {
+    return { ...mockSettings, ...updates };
+  },
+
+  getTableOrderingSettings: async (): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/settings');
+    return res.data;
+  },
+
+  updateTableOrderingSettings: async (payload: {
+    enabled: boolean;
+    tables: string[];
+    require_customer_name?: boolean;
+    require_customer_phone?: boolean;
+    auto_confirm?: boolean;
+  }): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
   },
 };

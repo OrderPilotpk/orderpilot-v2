@@ -13,7 +13,9 @@ import { useWorkspaceStore } from '../../store/workspace.store';
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [apiError, setApiError] = useState<string | null>(null);
+  const searchParams = new URLSearchParams(location.search);
+  const initialError = searchParams.get('error') || (location.state as any)?.error;
+  const [apiError, setApiError] = useState<string | null>(initialError || null);
   const [showPassword, setShowPassword] = useState(false);
   const { setUser, setWorkspace } = useWorkspaceStore();
 

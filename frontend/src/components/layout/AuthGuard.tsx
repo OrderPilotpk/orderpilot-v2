@@ -61,6 +61,13 @@ export function AuthGuard({ children }: AuthGuardProps) {
 
         if (activeBiz) {
           localStorage.setItem('orderpilot_business_id', activeBiz.id);
+          setWorkspace({
+            id: activeBiz.id,
+            name: activeBiz.name,
+            vertical: activeBiz.type,
+            currency: activeBiz.currency || 'PKR',
+            features: activeBiz.features || { broadcast: false },
+          });
         }
       }
 

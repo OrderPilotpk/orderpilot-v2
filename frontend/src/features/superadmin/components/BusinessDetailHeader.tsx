@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, ExternalLink, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User } from 'lucide-react';
+import { ArrowLeft, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Business } from '../mock/mockAdminData';
 import { StatusBadge } from './StatusBadge';
@@ -17,7 +17,14 @@ export function BusinessDetailHeader({
   onChangePlanClick,
 }: BusinessDetailHeaderProps) {
   const navigate = useNavigate();
-  const [viewAsNotice, setViewAsNotice] = useState(false);
+
+  const handleViewAsBusiness = () => {
+    localStorage.setItem('orderpilot_business_id', business.id);
+    localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
+    localStorage.setItem('orderpilot_impersonated_business_name', business.name);
+    
+    window.location.href = '/dashboard';
+  };
 
   return (
     <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4 mb-6">
@@ -50,22 +57,12 @@ export function BusinessDetailHeader({
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
-            onClick={() => {
-              setViewAsNotice(true);
-              setTimeout(() => setViewAsNotice(false), 4000);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border shadow-xs"
+            onClick={handleViewAsBusiness}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl border border-purple-200 shadow-xs transition-colors"
+            title="Access this business dashboard directly without login"
           >
             <Eye className="w-3.5 h-3.5 text-purple-600" />
             View as Business
-          </button>
-
-          <button
-            onClick={() => navigate(`/dashboard`)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-xl border border-brand-border shadow-xs"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-brand-primary" />
-            Open Dashboard
           </button>
 
           <button
@@ -79,18 +76,6 @@ export function BusinessDetailHeader({
           </button>
         </div>
       </div>
-
-      {/* Simulated View-As Toast Notification */}
-      {viewAsNotice && (
-        <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl text-xs text-purple-800 flex items-center justify-between animate-in fade-in duration-150">
-          <span className="font-semibold">
-            Simulating Read-Only Admin Persona for <strong>{business.name}</strong>. Real impersonation tokens can be integrated in Backend Phase.
-          </span>
-          <button onClick={() => setViewAsNotice(false)} className="font-bold text-purple-900 hover:underline ml-2">
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Business Metadata Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs pt-1">

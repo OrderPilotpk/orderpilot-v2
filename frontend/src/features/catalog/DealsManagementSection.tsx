@@ -5,7 +5,8 @@ import { MenuDeal, MenuDealItem } from '../../types';
 import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
 import { SearchInput } from '../../components/shared/SearchInput';
-import { ConfirmModal } from '../../components/ui/confirm-modal';
+import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+import { toast as sonnerToast } from 'sonner';
 import { ManageDealGroupsModal } from './ManageDealGroupsModal';
 import { formatPKR, cn } from '../../lib/utils';
 import {
@@ -102,23 +103,10 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDealIds, setSelectedDealIds] = useState<string[]>([]);
+  const [hiddenDealIds, setHiddenDealIds] = useState<string[]>([]);
   const [deletingDealId, setDeletingDealId] = useState<string | null>(null);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-
-  // Confirm Modal State
-  const [confirmModal, setConfirmModal] = useState<{
-    isOpen: boolean;
-    title: string;
-    description: string;
-    confirmText?: string;
-    onConfirm: () => Promise<void>;
-  }>({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: async () => {},
-  });
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -249,32 +237,31 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
       showToast('Please enter a Deal Name.', 'error');
       return;
     }
-    if (!price || parseFloat(price) < 0) {
-      showToast('Please enter a valid Deal Selling Price.', 'error');
+
+    if (numPrice <= 0) {
+      showToast('Deal price must be greater than zero.', 'error');
       return;
     }
+
     if (selectedItems.length === 0) {
-      showToast('Please attach at least 1 menu item to this deal bundle.', 'error');
+      showToast('Please add at least one item to this deal.', 'error');
       return;
     }
 
-    const finalGroupName = groupName.trim() || 'Special Deals';
-
-    const payload: Partial<MenuDeal> = {
-      group_name: finalGroupName,
+    const payload = {
       name: dealName.trim(),
-      description: description.trim(),
+      description: description.trim() || undefined,
       price: numPrice,
       original_price: numOrigPrice > numPrice ? numOrigPrice : undefined,
       is_available: isAvailable,
+      group_name: groupName.trim() || 'Special Deals',
       ai_aliases: aiAliases
-        .split(',')
-        .map((a) => a.trim())
-        .filter(Boolean),
-      items: selectedItems.map((i) => ({
-        menu_item_id: i.menu_item_id,
-        quantity: i.quantity,
-      })),
+        ? aiAliases
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined,
+      items: selectedItems,
     };
 
     try {
@@ -294,22 +281,25 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   };
 
   const handleDeleteSingle = (deal: MenuDeal) => {
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete Deal "${deal.name}"?`,
-      description: 'Are you sure you want to delete this deal? This action cannot be undone.',
-      confirmText: 'Delete Deal',
-      onConfirm: async () => {
+    // 1. Optimistic instant removal from UI (0ms delay!)
+    setHiddenDealIds((prev) => [...prev, deal.id]);
+    setSelectedDealIds((prev) => prev.filter((id) => id !== deal.id));
+    if (editingDeal?.id === deal.id) resetForm();
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: deal.name,
+      itemType: 'Deal',
+      onUndo: () => {
+        setHiddenDealIds((prev) => prev.filter((id) => id !== deal.id));
+      },
+      onCommit: async () => {
         try {
-          setDeletingDealId(deal.id);
           await deleteDealAsync(deal.id);
-          showToast(`Deal "${deal.name}" deleted.`);
-          if (editingDeal?.id === deal.id) resetForm();
-        } catch {
-          showToast('Failed to delete deal.', 'error');
-        } finally {
-          setDeletingDealId(null);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+        } catch (err) {
+          console.error('Failed to delete deal:', err);
+          setHiddenDealIds((prev) => prev.filter((id) => id !== deal.id));
+          sonnerToast.error(`Failed to delete deal "${deal.name}". Restored.`);
         }
       },
     });
@@ -317,29 +307,35 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
 
   const handleBulkDelete = () => {
     if (selectedDealIds.length === 0) return;
-    setConfirmModal({
-      isOpen: true,
-      title: `Delete ${selectedDealIds.length} Selected Deals?`,
-      description: `Are you sure you want to permanently delete these ${selectedDealIds.length} deals?`,
-      confirmText: `Delete ${selectedDealIds.length} Deals`,
-      onConfirm: async () => {
+    const targetIds = [...selectedDealIds];
+    const count = targetIds.length;
+
+    // 1. Optimistic instant removal from UI (0ms delay!)
+    setHiddenDealIds((prev) => [...prev, ...targetIds]);
+    setSelectedDealIds([]);
+    if (editingDeal && targetIds.includes(editingDeal.id)) resetForm();
+
+    // 2. Trigger 10-second countdown undo toaster
+    showDeleteUndoToast({
+      itemName: `${count} deals`,
+      itemType: 'Bulk',
+      onUndo: () => {
+        setHiddenDealIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+      },
+      onCommit: async () => {
         try {
-          setIsBulkDeleting(true);
-          await bulkDeleteDeals(selectedDealIds);
-          showToast(`Successfully deleted ${selectedDealIds.length} deals.`);
-          setSelectedDealIds([]);
-          resetForm();
-        } catch {
-          showToast('Failed to delete selected deals.', 'error');
-        } finally {
-          setIsBulkDeleting(false);
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          await bulkDeleteDeals(targetIds);
+        } catch (err) {
+          console.error('Failed bulk delete deals:', err);
+          setHiddenDealIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+          sonnerToast.error('Failed to delete selected deals. Restored.');
         }
       },
     });
   };
 
   const filteredDeals = deals.filter((d) => {
+    if (hiddenDealIds.includes(d.id)) return false;
     if (selectedGroupFilter !== 'all' && (d.group_name || 'Special Deals') !== selectedGroupFilter) {
       return false;
     }
@@ -989,16 +985,6 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
           </div>
         </div>
       </div>
-
-      {/* Confirmation Modal */}
-      <ConfirmModal
-        isOpen={confirmModal.isOpen}
-        title={confirmModal.title}
-        description={confirmModal.description}
-        confirmText={confirmModal.confirmText}
-        onConfirm={confirmModal.onConfirm}
-        onClose={() => setConfirmModal((prev) => ({ ...prev, isOpen: false }))}
-      />
 
       {/* Manage Deal Groups Modal */}
       <ManageDealGroupsModal

@@ -103,6 +103,37 @@ export function useSuperAdminMutations() {
       superAdminApi.updateFeatureOverride(params),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', variables.id] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace'] });
+    },
+  });
+
+  const disconnectWhatsAppMutation = useMutation({
+    mutationFn: (businessId: string) => superAdminApi.disconnectWhatsApp(businessId),
+    onSuccess: (_data, businessId) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-gateway-sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+    },
+  });
+
+  const reconnectWhatsAppMutation = useMutation({
+    mutationFn: (businessId: string) => superAdminApi.reconnectWhatsApp(businessId),
+    onSuccess: (_data, businessId) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-gateway-sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+    },
+  });
+
+  const generateQrWhatsAppMutation = useMutation({
+    mutationFn: (businessId: string) => superAdminApi.generateQrWhatsApp(businessId),
+    onSuccess: (_data, businessId) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-gateway-sessions'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
     },
   });
 
@@ -115,5 +146,11 @@ export function useSuperAdminMutations() {
     isImpersonating: impersonateMutation.isPending,
     updateFeatureOverride: featureOverrideMutation.mutateAsync,
     isUpdatingOverride: featureOverrideMutation.isPending,
+    disconnectWhatsApp: disconnectWhatsAppMutation.mutateAsync,
+    isDisconnectingWhatsApp: disconnectWhatsAppMutation.isPending,
+    reconnectWhatsApp: reconnectWhatsAppMutation.mutateAsync,
+    isReconnectingWhatsApp: reconnectWhatsAppMutation.isPending,
+    generateQrWhatsApp: generateQrWhatsAppMutation.mutateAsync,
+    isGeneratingQrWhatsApp: generateQrWhatsAppMutation.isPending,
   };
 }

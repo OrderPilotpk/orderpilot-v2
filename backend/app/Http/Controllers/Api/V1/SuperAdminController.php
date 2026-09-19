@@ -9,6 +9,7 @@ use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
+use App\Services\WhatsAppService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ class SuperAdminController extends Controller
 
         $totalUsers = User::count();
         $totalOrders = RestaurantOrder::count();
-        $totalRevenue = (float) RestaurantOrder::where('status', 'completed')->sum('total');
+        $totalRevenue = (float) RestaurantOrder::where('status', '!=', 'cancelled')->sum('total');
 
         $totalMessages = Message::count();
         $aiMessages = Message::where('sender_type', 'ai')->count();
@@ -152,7 +153,7 @@ class SuperAdminController extends Controller
         $items = collect($businesses->items())->map(function ($b) {
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
-            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total');
+            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             $waConn = $b->whatsappConnection;
 
             return [
@@ -206,10 +207,10 @@ class SuperAdminController extends Controller
         }
 
         $orderCount = RestaurantOrder::where('business_id', $business->id)->count();
-        $completedOrders = RestaurantOrder::where('business_id', $business->id)->where('status', 'completed')->count();
-        $pendingOrders = RestaurantOrder::where('business_id', $business->id)->whereIn('status', ['new', 'pending'])->count();
+        $completedOrders = RestaurantOrder::where('business_id', $business->id)->whereIn('status', ['completed', 'delivered'])->count();
+        $pendingOrders = RestaurantOrder::where('business_id', $business->id)->whereIn('status', ['pending', 'new', 'confirmed', 'preparing', 'ready'])->count();
         $cancelledOrders = RestaurantOrder::where('business_id', $business->id)->where('status', 'cancelled')->count();
-        $totalRevenue = (float) RestaurantOrder::where('business_id', $business->id)->where('status', 'completed')->sum('total');
+        $totalRevenue = (float) RestaurantOrder::where('business_id', $business->id)->where('status', '!=', 'cancelled')->sum('total');
         $customersCount = DB::table('customers')->where('business_id', $business->id)->count();
 
         // 1. Users List
@@ -277,7 +278,7 @@ class SuperAdminController extends Controller
                 'actorName' => $o->customer_name ?? 'Customer',
                 'actorRole' => 'Customer',
                 'action' => 'Order ' . strtoupper($o->status),
-                'details' => "Order #ORD-" . substr($o->id, 0, 6) . " for PKR " . number_format((float) $o->total),
+                'details' => "Order #ORD-" . substr($o->id, 0, 6) . " for PKR " . number_format((float) ($o->total ?? 0)),
                 'timestamp' => $o->created_at?->diffForHumans() ?? 'Just now',
                 'created_at' => $o->created_at?->toIso8601String(),
             ]);
@@ -294,7 +295,7 @@ class SuperAdminController extends Controller
                 'code' => 'ORD-' . substr($o->id, 0, 6),
                 'title' => 'Order (' . strtoupper($o->status) . ')',
                 'customerName' => $o->customer_name ?? 'Customer',
-                'amount' => (float) $o->total,
+                'amount' => (float) ($o->total ?? 0),
                 'status' => $o->status,
                 'type' => $o->type ?? 'delivery',
                 'timestamp' => $o->created_at?->diffForHumans() ?? 'Just now',
@@ -326,9 +327,10 @@ class SuperAdminController extends Controller
             'whatsapp' => [
                 'id' => $waConn?->id,
                 'status' => $waConn?->status ?? 'disconnected',
-                'number' => $waConn?->display_phone_number ?? $waConn?->phone ?? $business->phone ?? 'N/A',
+                'number' => $waConn?->status === 'connected' ? ($waConn->display_phone_number ?? $waConn->phone ?? 'Linked') : 'Not Connected',
                 'connectionMethod' => $waConn?->isMetaCloud() ? 'Meta WhatsApp Cloud API' : 'Baileys Multi-Device',
-                'connectedSince' => $waConn?->connected_at?->diffForHumans() ?? 'N/A',
+                'connectedSince' => $waConn?->status === 'connected' && $waConn->connected_at ? $waConn->connected_at->diffForHumans() : 'N/A',
+                'qr_code' => $waConn?->qr_code,
                 'lastIncomingAt' => $lastIncomingMsg?->created_at?->diffForHumans() ?? 'Never',
                 'incomingCount' => $waIncoming,
                 'outgoingCount' => $waOutgoing,
@@ -363,16 +365,27 @@ class SuperAdminController extends Controller
             ] : null,
             'feature_access' => [
                 [
-                    'featureKey' => 'whatsapp_gateway',
-                    'featureName' => 'WhatsApp Gateway Integration',
+                    'featureKey' => 'baileys_gateway',
+                    'featureName' => 'Baileys Web Gateway (QR Scan)',
+                    'description' => 'Direct QR scan connection via Baileys socket for personal or business numbers without Meta Developer setup.',
                     'planAccess' => true,
-                    'adminOverride' => $business->getFeatureOverride('whatsapp_gateway'),
-                    'finalAccess' => $business->hasFeature('whatsapp_gateway'),
-                    'overrideReason' => $business->getFeatureOverrideReason('whatsapp_gateway'),
+                    'adminOverride' => $business->getFeatureOverride('baileys_gateway'),
+                    'finalAccess' => $business->hasFeature('baileys_gateway'),
+                    'overrideReason' => $business->getFeatureOverrideReason('baileys_gateway'),
+                ],
+                [
+                    'featureKey' => 'meta_cloud_api',
+                    'featureName' => 'WhatsApp Cloud API (Meta Coexistence)',
+                    'description' => 'Official Meta Cloud API integration with phone WhatsApp coexistence, permanent tokens, and WABA templates.',
+                    'planAccess' => true,
+                    'adminOverride' => $business->getFeatureOverride('meta_cloud_api'),
+                    'finalAccess' => $business->hasFeature('meta_cloud_api'),
+                    'overrideReason' => $business->getFeatureOverrideReason('meta_cloud_api'),
                 ],
                 [
                     'featureKey' => 'ai_bot',
                     'featureName' => 'AI Customer Service Bot',
+                    'description' => 'Autonomous Gemini AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('ai_bot'),
                     'finalAccess' => $business->hasFeature('ai_bot'),
@@ -381,6 +394,7 @@ class SuperAdminController extends Controller
                 [
                     'featureKey' => 'catalog_sync',
                     'featureName' => 'Product & Catalog Sync',
+                    'description' => 'Exposes live menu items, categories, variants, and pricing to AI search and customer browsing in chat.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('catalog_sync'),
                     'finalAccess' => $business->hasFeature('catalog_sync'),
@@ -389,6 +403,7 @@ class SuperAdminController extends Controller
                 [
                     'featureKey' => 'order_placement',
                     'featureName' => 'Automated Order Placement',
+                    'description' => 'Allows AI and table-ordering to create, calculate totals, and record live orders into the kitchen dashboard.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('order_placement'),
                     'finalAccess' => $business->hasFeature('order_placement'),
@@ -397,6 +412,7 @@ class SuperAdminController extends Controller
                 [
                     'featureKey' => 'voice_ordering',
                     'featureName' => 'Voice Order Processing',
+                    'description' => 'Speech-to-text multimodal AI transcription for Urdu/English customer voice notes sent in WhatsApp.',
                     'planAccess' => false,
                     'adminOverride' => $business->getFeatureOverride('voice_ordering'),
                     'finalAccess' => $business->hasFeature('voice_ordering'),
@@ -405,6 +421,7 @@ class SuperAdminController extends Controller
                 [
                     'featureKey' => 'analytics',
                     'featureName' => 'Advanced Business Analytics',
+                    'description' => 'In-depth reporting on revenue, order conversion rates, peak rush hours, and customer trends.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('analytics'),
                     'finalAccess' => $business->hasFeature('analytics'),
@@ -413,6 +430,7 @@ class SuperAdminController extends Controller
                 [
                     'featureKey' => 'broadcast',
                     'featureName' => 'WhatsApp Broadcast Campaigns',
+                    'description' => 'Bulk promotional messaging and deals distribution to opted-in customer contact lists.',
                     'planAccess' => false,
                     'adminOverride' => $business->getFeatureOverride('broadcast'),
                     'finalAccess' => $business->hasFeature('broadcast'),
@@ -420,7 +438,7 @@ class SuperAdminController extends Controller
                 ],
             ],
             'metrics' => [
-                'customersCount' => max($customersCount, 1),
+                'customersCount' => $customersCount,
                 'newCustomersCount' => max(0, (int)($customersCount * 0.2)),
                 'returningCustomersCount' => max(0, (int)($customersCount * 0.8)),
                 'revenue' => $totalRevenue,
@@ -443,6 +461,23 @@ class SuperAdminController extends Controller
         $business = Business::findOrFail($id);
         $business->is_active = !$business->is_active;
         $business->save();
+
+        // If the business was just suspended, revoke active user sessions
+        if (!$business->is_active) {
+            foreach ($business->users as $user) {
+                if (!$user->isSuperAdmin()) {
+                    $hasOtherActive = $user->businesses()
+                        ->where('businesses.id', '!=', $business->id)
+                        ->where('businesses.is_active', true)
+                        ->wherePivot('is_active', true)
+                        ->exists();
+
+                    if (!$hasOtherActive) {
+                        $user->tokens()->delete();
+                    }
+                }
+            }
+        }
 
         return ApiResponse::success([
             'id' => $business->id,
@@ -488,7 +523,16 @@ class SuperAdminController extends Controller
             'business' => [
                 'id' => $business->id,
                 'name' => $business->name,
+                'slug' => $business->slug,
                 'type' => $business->type?->value ?? (is_string($business->type) ? $business->type : 'restaurant'),
+                'currency' => $business->currency ?? 'PKR',
+                'is_active' => (bool) $business->is_active,
+                'features' => [
+                    'broadcast' => $business->hasFeature('broadcast'),
+                    'analytics' => $business->hasFeature('analytics'),
+                    'ai_bot' => $business->hasFeature('ai_bot'),
+                    'whatsapp_gateway' => $business->hasFeature('whatsapp_gateway'),
+                ],
             ],
             'owner' => $owner ? [
                 'id' => $owner->id,
@@ -496,6 +540,57 @@ class SuperAdminController extends Controller
                 'email' => $owner->email,
             ] : null,
             'message' => 'Impersonation context prepared successfully.',
+        ]);
+    }
+
+    /**
+     * Disconnect WhatsApp connection for a business
+     */
+    public function disconnectWhatsApp(string $id, WhatsAppService $whatsAppService): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+        $success = $whatsAppService->disconnect($business);
+
+        return ApiResponse::success([
+            'message' => 'WhatsApp disconnected successfully for ' . $business->name,
+            'success' => $success,
+        ]);
+    }
+
+    /**
+     * Reconnect WhatsApp connection for a business
+     */
+    public function reconnectWhatsApp(string $id, WhatsAppService $whatsAppService): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+        $result = $whatsAppService->reconnect($business);
+
+        return ApiResponse::success([
+            'message' => 'WhatsApp reconnection initiated for ' . $business->name,
+            'result' => $result,
+        ]);
+    }
+
+    /**
+     * Generate fresh QR code for WhatsApp connection for a business
+     */
+    public function generateQrWhatsApp(string $id, WhatsAppService $whatsAppService): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+        $connection = $whatsAppService->getConnection($business);
+
+        // If currently connected or has existing session, clean disconnect first
+        if ($connection->status === 'connected') {
+            $whatsAppService->disconnect($business);
+        }
+
+        $result = $whatsAppService->connect($business);
+        $connection->refresh();
+
+        return ApiResponse::success([
+            'message' => 'Fresh QR code generated for ' . $business->name,
+            'status' => $connection->status,
+            'qr_code' => $connection->qr_code ?? $result['qr_code'] ?? null,
         ]);
     }
 
@@ -843,7 +938,7 @@ class SuperAdminController extends Controller
                 'actionType' => 'user',
                 'businessId' => (string) $ord->business_id,
                 'businessName' => $ord->business?->name ?? 'System Store',
-                'details' => "Order #ORD-" . substr($ord->id, 0, 6) . " for PKR " . number_format((float) $ord->total) . " placed (" . ($ord->type ?? 'delivery') . ")",
+                'details' => "Order #ORD-" . substr($ord->id, 0, 6) . " for PKR " . number_format((float) ($ord->total ?? 0)) . " placed (" . ($ord->type ?? 'delivery') . ")",
                 'status' => $ord->status === 'cancelled' ? 'warning' : 'success',
             ]);
         }
@@ -976,7 +1071,7 @@ class SuperAdminController extends Controller
 
         $subscriptions = $businesses->map(function ($b) {
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
-            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total');
+            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             return [
                 'id' => 'sub-' . $b->id,
                 'businessId' => (string) $b->id,
@@ -1061,6 +1156,25 @@ class SuperAdminController extends Controller
         $metadata['feature_overrides'] = $overrides;
         $business->metadata = $metadata;
         $business->save();
+
+        if ($validated['feature_key'] === 'baileys_gateway' && $validated['admin_override'] === false) {
+            try {
+                $whatsAppService = app(\App\Services\WhatsAppService::class);
+                $whatsAppService->disconnect($business);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to disconnect Baileys on feature override: ' . $e->getMessage());
+            }
+        }
+
+        if (($validated['feature_key'] === 'baileys_gateway' || $validated['feature_key'] === 'meta_cloud_api') && $validated['admin_override'] === false) {
+            $conn = $business->whatsappConnection;
+            if ($conn && $conn->status !== 'connected') {
+                $conn->update([
+                    'status' => 'disconnected',
+                    'qr_code' => null,
+                ]);
+            }
+        }
 
         return ApiResponse::success([
             'message' => 'Feature override updated successfully',

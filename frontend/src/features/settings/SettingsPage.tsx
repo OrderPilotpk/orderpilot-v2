@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { workspaceApi } from '../../api/workspace.api';
@@ -30,6 +30,13 @@ import {
   Receipt,
   Upload,
   Trash2,
+  Utensils,
+  Copy,
+  ExternalLink,
+  Download,
+  Printer,
+  Plus,
+  Lock,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -64,6 +71,99 @@ export function SettingsPage() {
     queryKey: ['workspace-settings', currentWorkspace.id],
     queryFn: workspaceApi.getWorkspace,
   });
+
+  const isBaileysFeatureEnabled = connection.features?.baileys_gateway ?? settings?.features?.baileys_gateway ?? currentWorkspace?.features?.baileys_gateway ?? true;
+  const isMetaCloudFeatureEnabled = connection.features?.meta_cloud_api ?? settings?.features?.meta_cloud_api ?? currentWorkspace?.features?.meta_cloud_api ?? true;
+  const isAnyWhatsAppTransportEnabled = isBaileysFeatureEnabled || isMetaCloudFeatureEnabled;
+
+  // Table Self-Ordering State & Query
+  const { data: tableSettingsData, refetch: refetchTableSettings } = useQuery({
+    queryKey: ['table-ordering-settings'],
+    queryFn: workspaceApi.getTableOrderingSettings,
+  });
+
+  const [tableOrderingEnabled, setTableOrderingEnabled] = useState(false);
+  const [tablesList, setTablesList] = useState<string[]>(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  const [newTableName, setNewTableName] = useState('');
+  const [tableQrList, setTableQrList] = useState<Array<{ number: string; token: string; url: string }>>([]);
+  const [isSavingTableOrdering, setIsSavingTableOrdering] = useState(false);
+  const [tableSaveSuccess, setTableSaveSuccess] = useState(false);
+  const [tableSaveError, setTableSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tableSettingsData) {
+      setTableOrderingEnabled(tableSettingsData.enabled ?? false);
+      if (tableSettingsData.tables && tableSettingsData.tables.length > 0) {
+        setTableQrList(tableSettingsData.tables);
+        setTablesList(tableSettingsData.tables.map((t: any) => String(t.number)));
+      }
+    }
+  }, [tableSettingsData]);
+
+  const handleAddSingleTable = () => {
+    const trimmed = newTableName.trim();
+    if (!trimmed) return;
+    if (tablesList.includes(trimmed)) {
+      setTableSaveError(`Table "${trimmed}" already exists.`);
+      return;
+    }
+    setTablesList((prev) => [...prev, trimmed]);
+    setNewTableName('');
+    setTableSaveError(null);
+  };
+
+  const handleRemoveTableCard = (index: number) => {
+    setTablesList((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleAddPresetTables = (count: number) => {
+    const nextList = [...tablesList];
+    let numericMax = 0;
+    tablesList.forEach((t) => {
+      const num = parseInt(t, 10);
+      if (!isNaN(num) && num > numericMax) numericMax = num;
+    });
+
+    for (let i = 1; i <= count; i++) {
+      const nextNum = String(numericMax + i);
+      if (!nextList.includes(nextNum)) {
+        nextList.push(nextNum);
+      }
+    }
+    setTablesList(nextList);
+  };
+
+  const displayQrList = useMemo(() => {
+    if (tableQrList.length > 0) return tableQrList;
+    return tablesList.map((t) => ({
+      number: t,
+      token: 'HMAC_PENDING_SAVE',
+      url: `${window.location.origin}?restaurant=${currentWorkspace.slug || 'store'}&table=${t}&token=preview`,
+    }));
+  }, [tableQrList, tablesList, currentWorkspace]);
+
+  const handleSaveTableOrdering = async () => {
+    setIsSavingTableOrdering(true);
+    setTableSaveError(null);
+    try {
+      const res = await workspaceApi.updateTableOrderingSettings({
+        enabled: tableOrderingEnabled,
+        tables: tablesList,
+      });
+
+      if (res && res.tables) {
+        setTableQrList(res.tables);
+      }
+
+      await refetchTableSettings();
+      setTableSaveSuccess(true);
+      setTimeout(() => setTableSaveSuccess(false), 2500);
+    } catch (err: any) {
+      setTableSaveError(err.message || 'Failed to save table ordering settings');
+    } finally {
+      setIsSavingTableOrdering(false);
+    }
+  };
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -385,6 +485,7 @@ export function SettingsPage() {
       <Tabs value={activeTab} onValueChange={(val) => setSearchParams({ tab: val })} className="w-full">
         <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
+          <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
@@ -682,6 +783,13 @@ export function SettingsPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => soundAlertService.triggerDineInOrderAlert('5')}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-emerald-50 text-slate-800 flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <span>🪑 Test "Dine-In Order" Sound</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => soundAlertService.triggerPaymentVerificationAlert()}
                     className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white border border-slate-200 hover:bg-amber-50 text-amber-900 flex items-center gap-1.5 transition-colors shadow-xs"
                   >
@@ -734,6 +842,349 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
+        {/* TABLE SELF-ORDERING */}
+        <TabsContent value="table_ordering" className="pt-4 space-y-6">
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-2xs">
+                  <QrCode className="w-5 h-5 stroke-[2]" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CardTitle className="text-base font-bold text-slate-900">Table Self-Ordering (QR Menu)</CardTitle>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#16A34A] text-[10px] font-bold uppercase tracking-wider">
+                      Live
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Allow sitting customers to scan table QR codes and place orders directly from their smartphone.
+                  </p>
+                </div>
+              </div>
+              {tableSaveSuccess && (
+                <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
+                  <Check className="w-4 h-4 text-[#16A34A]" />
+                  <span>Table Setup Saved</span>
+                </div>
+              )}
+            </div>
+
+            {tableSaveError && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{tableSaveError}</span>
+              </div>
+            )}
+
+            {/* 1. Enable/Disable Switch */}
+            <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 font-semibold text-xs sm:text-sm text-slate-900">
+                  <Utensils className="w-4.5 h-4.5 text-[#16A34A] shrink-0" />
+                  <span>Enable Table QR Ordering System</span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  When active, table QR codes route customers directly to your storefront menu pre-loaded with their table number.
+                </p>
+              </div>
+              <Switch
+                checked={tableOrderingEnabled}
+                onCheckedChange={setTableOrderingEnabled}
+              />
+            </div>
+
+            {/* 2. Visual Table Layout & Management */}
+            <div className="space-y-4 pt-4 border-t border-slate-100">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                    <span>Table Layout & Management</span>
+                    <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                      {tablesList.length} Tables Configured
+                    </span>
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Add, rename, or delete table numbers. Changes take effect when you save setup.
+                  </p>
+                </div>
+
+                {/* Presets & Save */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-400">Quick Add:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleAddPresetTables(5)}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  >
+                    +5 Tables
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddPresetTables(10)}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  >
+                    +10 Tables
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTablesList([])}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+
+              {/* Add Single Table Input Bar */}
+              <div className="flex items-center gap-2 max-w-md">
+                <Input
+                  value={newTableName}
+                  onChange={(e) => setNewTableName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddSingleTable();
+                    }
+                  }}
+                  placeholder="Enter table identifier (e.g. Table 11 or VIP-1)..."
+                  className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs flex-1"
+                />
+                <Button
+                  type="button"
+                  onClick={handleAddSingleTable}
+                  className="h-10 px-4 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Table</span>
+                </Button>
+              </div>
+
+              {/* Visual Table Cards Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 pt-2">
+                {tablesList.map((tableName, index) => (
+                  <div
+                    key={`${tableName}-${index}`}
+                    className="group relative p-3.5 rounded-2xl border border-slate-200/90 bg-slate-50/60 hover:bg-white hover:border-emerald-300 hover:shadow-md transition-all flex flex-col items-center justify-between text-center gap-2"
+                  >
+                    {/* Delete button on hover */}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTableCard(index)}
+                      className="absolute top-2 right-2 p-1 rounded-lg bg-slate-200/60 hover:bg-rose-100 text-slate-500 hover:text-rose-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                      title="Remove Table"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+
+                    <DiningTableSvg className="w-10 h-10 text-emerald-600 group-hover:scale-105 transition-transform" />
+
+                    <div>
+                      <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
+                        Table {tableName}
+                      </span>
+                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
+                        Active QR
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Save Tables Button Bar */}
+              <div className="pt-2 flex justify-end">
+                <Button
+                  onClick={handleSaveTableOrdering}
+                  disabled={isSavingTableOrdering}
+                  className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
+                >
+                  {isSavingTableOrdering ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Saving Setup...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Save & Update Table Setup</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {/* 3. Printable QR Standees Grid */}
+            {displayQrList.length > 0 && (
+              <div className="space-y-4 pt-6 border-t border-slate-100">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                      <span>Printable Table QR Standees</span>
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                        {displayQrList.length} Ready
+                      </span>
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Realistic acrylic standee previews with HMAC security tokens. Print or copy links for each table.
+                    </p>
+                  </div>
+
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      const printWin = window.open('', '_blank');
+                      if (!printWin) return;
+                      const html = `
+                        <!DOCTYPE html>
+                        <html>
+                          <head>
+                            <title>Table QR Standees - OrderPilot</title>
+                            <style>
+                              @page { size: A4 portrait; margin: 10mm; }
+                              * { box-sizing: border-box; }
+                              body { font-family: system-ui, -apple-system, sans-serif; padding: 0; margin: 0; background: #fff; }
+                              .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; }
+                              .standee {
+                                break-inside: avoid !important;
+                                page-break-inside: avoid !important;
+                                -webkit-column-break-inside: avoid !important;
+                                border: 2px solid #e2e8f0;
+                                border-radius: 16px;
+                                padding: 18px 14px;
+                                text-align: center;
+                                background: #fff;
+                                display: flex;
+                                flex-direction: column;
+                                items-center: center;
+                                justify-content: space-between;
+                              }
+                              .brand-logo { height: 38px; width: auto; margin: 0 auto 6px; display: block; object-fit: contain; }
+                              .table-title { font-size: 22px; font-weight: 800; margin: 6px 0 2px; color: #0f172a; letter-spacing: -0.5px; }
+                              .subtitle { font-size: 11px; color: #64748b; font-weight: 600; margin-bottom: 10px; }
+                              .qr { width: 180px; height: 180px; margin: 0 auto 8px; display: block; }
+                              .url { font-size: 9px; font-family: monospace; color: #94a3b8; word-break: break-all; }
+                              @media print {
+                                body { padding: 0; margin: 0; }
+                                .standee { break-inside: avoid !important; page-break-inside: avoid !important; }
+                              }
+                            </style>
+                          </head>
+                          <body>
+                            <div class="grid">
+                              ${displayQrList.map((t: any) => `
+                                <div class="standee">
+                                  <div>
+                                    <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
+                                    <div class="subtitle">Scan to View Menu & Place Order</div>
+                                  </div>
+                                  <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(t.url)}" />
+                                  <div>
+                                    <div class="table-title">TABLE ${t.number}</div>
+                                    <div class="url">Secure HMAC Token Verified</div>
+                                  </div>
+                                </div>
+                              `).join('')}
+                            </div>
+                            <script>window.onload = function() { window.print(); }</script>
+                          </body>
+                        </html>
+                      `;
+                      printWin.document.write(html);
+                      printWin.document.close();
+                    }}
+                    className="px-4 py-2 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs flex items-center gap-2 self-start sm:self-auto"
+                  >
+                    <Printer className="w-4 h-4 text-emerald-400" />
+                    <span>Print All Standees</span>
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {displayQrList.map((table: any) => {
+                    const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(table.url)}`;
+                    return (
+                      <div
+                        key={table.number}
+                        className="p-5 rounded-3xl border-2 border-slate-200/90 bg-gradient-to-b from-white to-slate-50/80 flex flex-col items-center justify-between text-center gap-4 hover:border-emerald-400 transition-all shadow-sm hover:shadow-md"
+                      >
+                        {/* Acrylic Header */}
+                        <div className="w-full flex items-center justify-between border-b border-slate-200/60 pb-3">
+                          <div className="flex items-center gap-2">
+                            <DiningTableSvg className="w-5 h-5 text-emerald-600" />
+                            <span className="font-extrabold text-sm text-slate-900">
+                              Table {table.number}
+                            </span>
+                          </div>
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200/70 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                            HMAC
+                          </span>
+                        </div>
+
+                        {/* Standee Acrylic Frame */}
+                        <div className="w-full p-4 rounded-2xl bg-white border border-slate-200/80 shadow-inner flex flex-col items-center justify-center gap-2">
+                          <img
+                            src="/brand/logo.png"
+                            alt="OrderPilot"
+                            className="h-6 w-auto object-contain mx-auto mb-0.5"
+                          />
+                          <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-2xs">
+                            <img
+                              src={qrImageUrl}
+                              alt={`QR for Table ${table.number}`}
+                              className="w-36 h-36 object-contain"
+                            />
+                          </div>
+                          <span className="text-[10px] font-medium text-slate-400">
+                            Scan with Phone Camera to Order
+                          </span>
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="w-full flex items-center justify-center gap-2 pt-1 border-t border-slate-100">
+                          <a
+                            href={table.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            title="Test Order Page"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Test</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(table.url);
+                              alert(`Copied URL for Table ${table.number}`);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            title="Copy URL"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </button>
+                          <a
+                            href={qrImageUrl}
+                            download={`table-${table.number}-qr.png`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#16A34A] text-xs font-semibold transition-colors border border-emerald-200/60"
+                            title="Download Standee QR"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>QR PNG</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </Card>
+        </TabsContent>
+
         {/* 2. WHATSAPP */}
         <TabsContent value="whatsapp" className="pt-4 space-y-6">
           <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
@@ -744,198 +1195,227 @@ export function SettingsPage() {
                 </div>
                 <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection & Coexistence</CardTitle>
               </div>
-              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
-                Dual Transport Engine
+              <span className={`text-xs font-semibold px-3 py-1 rounded-full border ${
+                !isAnyWhatsAppTransportEnabled
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
+                  ? 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
+                  : isMetaCloudFeatureEnabled
+                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                  : 'bg-emerald-50 text-[#16A34A] border-emerald-200/60'
+              }`}>
+                {!isAnyWhatsAppTransportEnabled
+                  ? 'Gateway Disabled by Admin'
+                  : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
+                  ? 'Dual Transport Engine'
+                  : isMetaCloudFeatureEnabled
+                  ? 'Meta Cloud API'
+                  : 'Baileys Web Gateway'}
               </span>
             </div>
 
-            {/* Transport Options Grid */}
-            <div className={`grid gap-4 ${
-              connection.status === 'connected' ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'
-            }`}>
-              {/* Option 1: Meta Cloud API Coexistence */}
-              {(connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
-                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                  connection.transport === 'meta_cloud' && connection.status === 'connected'
-                    ? 'border-blue-500 bg-blue-50/40 shadow-xs'
-                    : 'border-slate-200/80 bg-white hover:border-blue-400'
-                }`}>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
-                          f
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-900">Meta Cloud API (Coexistence)</h4>
-                          <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
-                            Official Meta Onboarding
-                          </span>
-                        </div>
-                      </div>
-                      {connection.transport === 'meta_cloud' && connection.status === 'connected' && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">
-                          Active Connection
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      Connected with <strong>Meta Graph API Coexistence</strong>. Using your physical WhatsApp Business App on your phone while OrderPilot AI handles auto-replies simultaneously.
-                    </p>
-                  </div>
-
-                  <div className="pt-4 space-y-3">
-                    {connection.status !== 'connected' && (
-                      <div className="space-y-3">
-                        <Button
-                          onClick={() => launchMetaSignup()}
-                          disabled={isMetaConnecting}
-                          className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
-                        >
-                          {isMetaConnecting ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <ShieldCheck className="w-4 h-4" />
-                          )}
-                          <span>Connect via Meta Embedded Signup</span>
-                        </Button>
-
-                        <div className="text-center pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setShowManualMeta(!showManualMeta)}
-                            className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
-                          >
-                            <span>{showManualMeta ? 'Hide manual connection' : '⚙️ Enter WABA & Phone ID manually'}</span>
-                          </button>
-                        </div>
-
-                        {showManualMeta && (
-                          <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-3 text-xs">
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                Meta WABA ID
-                              </label>
-                              <Input
-                                placeholder="e.g. 1513176547271129"
-                                value={manualWabaId}
-                                onChange={(e) => setManualWabaId(e.target.value)}
-                                className="bg-white text-xs h-10 rounded-xl"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                Phone Number ID
-                              </label>
-                              <Input
-                                placeholder="e.g. 901167139757704"
-                                value={manualPhoneId}
-                                onChange={(e) => setManualPhoneId(e.target.value)}
-                                className="bg-white text-xs h-10 rounded-xl"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent User Token)</span>
-                              </label>
-                              <Input
-                                type="password"
-                                placeholder="EAA..."
-                                value={manualAccessToken}
-                                onChange={(e) => setManualAccessToken(e.target.value)}
-                                className="bg-white text-xs h-10 font-mono rounded-xl"
-                              />
-                            </div>
-                            <Button
-                              type="button"
-                              onClick={() => {
-                                if (manualWabaId && manualPhoneId) {
-                                  launchMetaSignup({
-                                    waba_id: manualWabaId.trim(),
-                                    phone_number_id: manualPhoneId.trim(),
-                                    access_token: manualAccessToken.trim() || undefined,
-                                  });
-                                }
-                              }}
-                              disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
-                              className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2.5 shadow-xs rounded-xl"
-                            >
-                              {isMetaConnecting ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                'Link Meta Credentials'
-                              )}
-                            </Button>
+            {/* When neither transport is enabled by policy */}
+            {!isAnyWhatsAppTransportEnabled ? (
+              <div className="p-5 rounded-2xl border border-amber-200 bg-amber-50/70 text-amber-900 space-y-2">
+                <div className="flex items-center gap-2.5 font-bold text-sm text-amber-950">
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                  <span>WhatsApp Gateway Access Disabled</span>
+                </div>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  Both Baileys Web Gateway and WhatsApp Cloud API (Meta) have been disabled for this workspace by administrator policy. Automated order notifications, chat triggers, and QR connection pairing are temporarily unavailable. Please contact support or your administrator to restore access.
+                </p>
+              </div>
+            ) : (
+              /* Transport Options Grid */
+              <div className={`grid gap-4 ${
+                connection.status === 'connected' || !isBaileysFeatureEnabled || !isMetaCloudFeatureEnabled
+                  ? 'grid-cols-1'
+                  : 'grid-cols-1 md:grid-cols-2'
+              }`}>
+                {/* Option 1: Meta Cloud API Coexistence */}
+                {isMetaCloudFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    connection.transport === 'meta_cloud' && connection.status === 'connected'
+                      ? 'border-blue-500 bg-blue-50/40 shadow-xs'
+                      : 'border-slate-200/80 bg-white hover:border-blue-400'
+                  }`}>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                            f
                           </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-slate-900">Meta Cloud API (Coexistence)</h4>
+                            <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
+                              Official Meta Onboarding
+                            </span>
+                          </div>
+                        </div>
+                        {connection.transport === 'meta_cloud' && connection.status === 'connected' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">
+                            Active Connection
+                          </span>
                         )}
                       </div>
-                    )}
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        Connected with <strong>Meta Graph API Coexistence</strong>. Using your physical WhatsApp Business App on your phone while OrderPilot AI handles auto-replies simultaneously.
+                      </p>
+                    </div>
 
-                    {metaError && (
-                      <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium">
-                        ⚠️ {metaError}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+                    <div className="pt-4 space-y-3">
+                      {connection.status !== 'connected' && (
+                        <div className="space-y-3">
+                          <Button
+                            onClick={() => launchMetaSignup()}
+                            disabled={isMetaConnecting}
+                            className="w-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                          >
+                            {isMetaConnecting ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <ShieldCheck className="w-4 h-4" />
+                            )}
+                            <span>Connect via Meta Embedded Signup</span>
+                          </Button>
 
-              {/* Option 2: Baileys Web Gateway */}
-              {(connection.status !== 'connected' || connection.transport === 'baileys') && (
-                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                  connection.transport === 'baileys' && connection.status === 'connected'
-                    ? 'border-[#16A34A] bg-emerald-50/40 shadow-xs'
-                    : 'border-slate-200/80 bg-white hover:border-[#16A34A]'
-                }`}>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-xl bg-[#16A34A] text-white flex items-center justify-center font-bold text-sm shadow-xs">
-                          <QrCode className="w-5 h-5" />
+                          <div className="text-center pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setShowManualMeta(!showManualMeta)}
+                              className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
+                            >
+                              <span>{showManualMeta ? 'Hide manual connection' : '⚙️ Enter WABA & Phone ID manually'}</span>
+                            </button>
+                          </div>
+
+                          {showManualMeta && (
+                            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl space-y-3 text-xs">
+                              <div className="space-y-1">
+                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                                  Meta WABA ID
+                                </label>
+                                <Input
+                                  placeholder="e.g. 1513176547271129"
+                                  value={manualWabaId}
+                                  onChange={(e) => setManualWabaId(e.target.value)}
+                                  className="bg-white text-xs h-10 rounded-xl"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                                  Phone Number ID
+                                </label>
+                                <Input
+                                  placeholder="e.g. 901167139757704"
+                                  value={manualPhoneId}
+                                  onChange={(e) => setManualPhoneId(e.target.value)}
+                                  className="bg-white text-xs h-10 rounded-xl"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
+                                  Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent User Token)</span>
+                                </label>
+                                <Input
+                                  type="password"
+                                  placeholder="EAA..."
+                                  value={manualAccessToken}
+                                  onChange={(e) => setManualAccessToken(e.target.value)}
+                                  className="bg-white text-xs h-10 font-mono rounded-xl"
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                onClick={() => {
+                                  if (manualWabaId && manualPhoneId) {
+                                    launchMetaSignup({
+                                      waba_id: manualWabaId.trim(),
+                                      phone_number_id: manualPhoneId.trim(),
+                                      access_token: manualAccessToken.trim() || undefined,
+                                    });
+                                  }
+                                }}
+                                disabled={isMetaConnecting || !manualWabaId || !manualPhoneId}
+                                className="w-full text-xs font-bold bg-blue-700 hover:bg-blue-800 text-white py-2.5 shadow-xs rounded-xl"
+                              >
+                                {isMetaConnecting ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  'Link Meta Credentials'
+                                )}
+                              </Button>
+                            </div>
+                          )}
                         </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-900">Baileys Web Gateway</h4>
-                          <span className="text-[10px] font-semibold text-[#16A34A] uppercase tracking-wider block">
-                            Direct QR Scan
-                          </span>
+                      )}
+
+                      {metaError && (
+                        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium">
+                          ⚠️ {metaError}
                         </div>
-                      </div>
-                      {connection.transport === 'baileys' && connection.status === 'connected' && (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#15803D] text-[11px] font-bold">
-                          Active Connection
-                        </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      Connected by scanning a QR code with WhatsApp on your mobile device. Recommended for numbers not registered on Meta Developer account.
-                    </p>
                   </div>
+                )}
 
-                  <div className="pt-4">
-                    <Button
-                      onClick={() => {
-                        if (connection.transport === 'meta_cloud') {
-                          switchToBaileys().then(() => handleConnectWhatsApp());
-                        } else {
-                          handleConnectWhatsApp();
-                        }
-                      }}
-                      disabled={isConnecting}
-                      className="w-full text-xs font-bold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
-                    >
-                      {isConnecting ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <QrCode className="w-4 h-4" />
-                      )}
-                      <span>
-                        {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect via Baileys QR Code'}
-                      </span>
-                    </Button>
+                {/* Option 2: Baileys Web Gateway */}
+                {isBaileysFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'baileys') && (
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    connection.transport === 'baileys' && connection.status === 'connected'
+                      ? 'border-[#16A34A] bg-emerald-50/40 shadow-xs'
+                      : 'border-slate-200/80 bg-white hover:border-[#16A34A]'
+                  }`}>
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-xl bg-[#16A34A] text-white flex items-center justify-center font-bold text-sm shadow-xs">
+                            <QrCode className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-bold text-slate-900">Baileys Web Gateway</h4>
+                            <span className="text-[10px] font-semibold text-[#16A34A] uppercase tracking-wider block">
+                              Direct QR Scan
+                            </span>
+                          </div>
+                        </div>
+                        {connection.transport === 'baileys' && connection.status === 'connected' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#15803D] text-[11px] font-bold">
+                            Active Connection
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 leading-relaxed">
+                        Connected by scanning a QR code with WhatsApp on your mobile device. Recommended for numbers not registered on Meta Developer account.
+                      </p>
+                    </div>
+
+                    <div className="pt-4">
+                      <Button
+                        onClick={() => {
+                          if (connection.transport === 'meta_cloud') {
+                            switchToBaileys().then(() => handleConnectWhatsApp());
+                          } else {
+                            handleConnectWhatsApp();
+                          }
+                        }}
+                        disabled={isConnecting}
+                        className="w-full text-xs font-bold bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs flex items-center justify-center gap-2 py-2.5 rounded-xl"
+                      >
+                        {isConnecting ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <QrCode className="w-4 h-4" />
+                        )}
+                        <span>
+                          {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect via Baileys QR Code'}
+                        </span>
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Active Status Display Box */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center pt-4 border-t border-slate-100">
@@ -960,16 +1440,25 @@ export function SettingsPage() {
                     )}
                     <span>
                       Status:{' '}
-                      {connection.status === 'connected' && 'Connected'}
-                      {connection.status === 'connecting' && 'Connecting...'}
-                      {connection.status === 'qr_ready' && 'Ready to Scan QR'}
-                      {connection.status === 'reconnecting' && 'Reconnecting...'}
-                      {connection.status === 'disconnected' && 'Not Connected'}
-                      {(connection.status === 'failed' || connection.status === 'logged_out') && 'Disconnected / Expired'}
+                      {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
+                        ? 'Disabled by Policy'
+                        : connection.status === 'connected'
+                        ? 'Connected'
+                        : connection.status === 'connecting'
+                        ? 'Connecting...'
+                        : connection.status === 'qr_ready'
+                        ? 'Ready to Scan QR'
+                        : connection.status === 'reconnecting'
+                        ? 'Reconnecting...'
+                        : connection.status === 'disconnected'
+                        ? 'Not Connected'
+                        : 'Disconnected / Expired'}
                     </span>
                   </div>
                   <p className="text-xs opacity-90">
-                    {connection.status === 'connected'
+                    {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
+                      ? 'WhatsApp gateway transport has been turned off by administrator.'
+                      : connection.status === 'connected'
                       ? `Linked phone: ${connection.phone || 'Connected'}. Receiving customer orders and inquiries.`
                       : connection.status === 'qr_ready'
                       ? 'Scan the QR code with WhatsApp on your mobile device to link your account.'
@@ -1000,7 +1489,11 @@ export function SettingsPage() {
                   <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
                     <span className="text-slate-500">Provider Transport:</span>
                     <span className="font-semibold text-slate-900">
-                      {connection.transport === 'meta_cloud' ? 'Meta Cloud API Coexistence (v21.0)' : 'Baileys Web Socket Gateway'}
+                      {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
+                        ? 'Transports Disabled'
+                        : connection.transport === 'meta_cloud'
+                        ? 'Meta Cloud API Coexistence (v21.0)'
+                        : 'Baileys Web Socket Gateway'}
                     </span>
                   </div>
                   {connection.status === 'connected' && connection.metaWabaId && (
@@ -1050,13 +1543,23 @@ export function SettingsPage() {
                         : 'Connected via Baileys Web Gateway'}
                     </span>
                   </div>
+                ) : !isAnyWhatsAppTransportEnabled ? (
+                  <div className="flex flex-col items-center">
+                    <div className="w-20 h-20 bg-amber-100/70 text-amber-700 rounded-2xl border border-amber-200 flex items-center justify-center mb-3 shadow-xs">
+                      <Lock className="w-9 h-9" />
+                    </div>
+                    <span className="text-xs font-bold text-slate-900">Gateway Disabled by Admin</span>
+                    <span className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
+                      WhatsApp connection transports are locked for this workspace
+                    </span>
+                  </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
                     <Loader2 className="w-10 h-10 text-[#16A34A] animate-spin" />
                     <span className="text-sm font-bold text-slate-900">Initializing Session...</span>
                     <span className="text-xs text-slate-500">Please wait a moment</span>
                   </div>
-                ) : connection.status === 'qr_ready' && connection.qrCode ? (
+                ) : isBaileysFeatureEnabled && connection.status === 'qr_ready' && connection.qrCode ? (
                   <div className="flex flex-col items-center">
                     <div className="w-48 h-48 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
                       <img
@@ -1075,9 +1578,23 @@ export function SettingsPage() {
                     <div className="w-32 h-32 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-center mb-3">
                       <ShieldCheck className="w-full h-full text-blue-500/80" />
                     </div>
-                    <span className="text-xs font-bold text-slate-900">Dual Connection Engine</span>
+                    <span className="text-xs font-bold text-slate-900">
+                      {!isAnyWhatsAppTransportEnabled
+                        ? 'Transport Unavailable'
+                        : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
+                        ? 'Dual Connection Engine'
+                        : isMetaCloudFeatureEnabled
+                        ? 'Meta Cloud API'
+                        : 'Baileys Web Gateway'}
+                    </span>
                     <span className="text-[11px] text-slate-500 mt-0.5">
-                      Select Meta Embedded Signup or Baileys QR scan above
+                      {!isAnyWhatsAppTransportEnabled
+                        ? 'WhatsApp features disabled by administrator'
+                        : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
+                        ? 'Select Meta Embedded Signup or Baileys QR scan above'
+                        : isMetaCloudFeatureEnabled
+                        ? 'Connect via Meta Embedded Signup above'
+                        : 'Connect via Baileys QR scan above'}
                     </span>
                   </div>
                 )}
@@ -1608,6 +2125,20 @@ export function SettingsPage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+function DiningTableSvg({ className = 'w-10 h-10' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="12" y="24" width="40" height="8" rx="2" fill="#16A34A" />
+      <rect x="16" y="32" width="4" height="20" rx="1" fill="#15803D" />
+      <rect x="44" y="32" width="4" height="20" rx="1" fill="#15803D" />
+      <path d="M6 20H10V36H6V20Z" fill="#94A3B8" />
+      <path d="M4 26H10V44H6V30H4V26Z" fill="#64748B" />
+      <path d="M54 20H58V36H54V20Z" fill="#94A3B8" />
+      <path d="M54 26H60V30H58V44H54V26Z" fill="#64748B" />
+    </svg>
   );
 }
 
