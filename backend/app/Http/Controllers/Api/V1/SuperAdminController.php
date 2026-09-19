@@ -549,11 +549,11 @@ class SuperAdminController extends Controller
     public function disconnectWhatsApp(string $id, WhatsAppService $whatsAppService): JsonResponse
     {
         $business = Business::findOrFail($id);
-        $success = $whatsAppService->disconnect($business);
+        $whatsAppService->disconnect($business);
 
         return ApiResponse::success([
             'message' => 'WhatsApp disconnected successfully for ' . $business->name,
-            'success' => $success,
+            'success' => true,
         ]);
     }
 

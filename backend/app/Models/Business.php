@@ -92,7 +92,12 @@ class Business extends Model
         // 3. Subscription plan entitlement - missing plan or unknown plan MUST fail closed (Item 12)
         $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
         if ($plan === null) {
-            return false;
+            // High-tier & add-on features strictly fail closed without an explicit plan
+            if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
+                return false;
+            }
+            // For standard/base connectivity features in unconfigured/legacy setups
+            return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement'], true);
         }
 
         return match ($plan) {

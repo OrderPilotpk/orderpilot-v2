@@ -143,7 +143,6 @@ export interface Order {
   customerPhone: string;
   deliveryAddress: string;
   area: string;
-  fulfillmentType?: 'delivery' | 'pickup';
   idempotencyKey?: string;
   status: OrderStatus;
   items: OrderItem[];
