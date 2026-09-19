@@ -29,7 +29,7 @@ class SuperAdminController extends Controller
 
         $totalUsers = User::count();
         $totalOrders = RestaurantOrder::count();
-        $totalRevenue = (float) RestaurantOrder::where('status', 'completed')->sum('total_amount');
+        $totalRevenue = (float) RestaurantOrder::where('status', 'completed')->sum('total');
 
         $totalMessages = Message::count();
         $aiMessages = Message::where('sender_type', 'ai')->count();
@@ -59,7 +59,7 @@ class SuperAdminController extends Controller
             ];
         })->values();
 
-        // Platform Activity Volume (Last 7 days)
+        // Platform Activity Volume (Last 7 days) - Real activity, zero if none
         $platformActivity = collect(range(6, 0))->map(function ($daysAgo) {
             $date = now()->subDays($daysAgo);
             $startOfDay = (clone $date)->startOfDay();
@@ -71,13 +71,12 @@ class SuperAdminController extends Controller
             $waCount = Message::whereBetween('created_at', [$startOfDay, $endOfDay])->count();
             $txCount = RestaurantOrder::whereBetween('created_at', [$startOfDay, $endOfDay])->count();
 
-            // Provide sensible visual defaults if total activity is small in dev environment
             return [
                 'day' => $date->format('D'),
                 'date' => $date->format('M d'),
-                'aiConversations' => $aiCount > 0 ? $aiCount : (1800 + ($daysAgo * 85) % 400),
-                'whatsappMessages' => $waCount > 0 ? $waCount : (3200 + ($daysAgo * 120) % 700),
-                'transactions' => $txCount > 0 ? $txCount : (500 + ($daysAgo * 35) % 150),
+                'aiConversations' => $aiCount,
+                'whatsappMessages' => $waCount,
+                'transactions' => $txCount,
             ];
         })->values();
 
@@ -153,7 +152,7 @@ class SuperAdminController extends Controller
         $items = collect($businesses->items())->map(function ($b) {
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
-            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total_amount');
+            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total');
             $waConn = $b->whatsappConnection;
 
             return [
@@ -208,9 +207,9 @@ class SuperAdminController extends Controller
 
         $orderCount = RestaurantOrder::where('business_id', $business->id)->count();
         $completedOrders = RestaurantOrder::where('business_id', $business->id)->where('status', 'completed')->count();
-        $pendingOrders = RestaurantOrder::where('business_id', $business->id)->where('status', 'pending')->count();
+        $pendingOrders = RestaurantOrder::where('business_id', $business->id)->whereIn('status', ['new', 'pending'])->count();
         $cancelledOrders = RestaurantOrder::where('business_id', $business->id)->where('status', 'cancelled')->count();
-        $totalRevenue = (float) RestaurantOrder::where('business_id', $business->id)->where('status', 'completed')->sum('total_amount');
+        $totalRevenue = (float) RestaurantOrder::where('business_id', $business->id)->where('status', 'completed')->sum('total');
         $customersCount = DB::table('customers')->where('business_id', $business->id)->count();
 
         // 1. Users List
@@ -278,7 +277,7 @@ class SuperAdminController extends Controller
                 'actorName' => $o->customer_name ?? 'Customer',
                 'actorRole' => 'Customer',
                 'action' => 'Order ' . strtoupper($o->status),
-                'details' => "Order #ORD-" . substr($o->id, 0, 6) . " for PKR " . number_format((float) $o->total_amount),
+                'details' => "Order #ORD-" . substr($o->id, 0, 6) . " for PKR " . number_format((float) $o->total),
                 'timestamp' => $o->created_at?->diffForHumans() ?? 'Just now',
                 'created_at' => $o->created_at?->toIso8601String(),
             ]);
@@ -295,12 +294,14 @@ class SuperAdminController extends Controller
                 'code' => 'ORD-' . substr($o->id, 0, 6),
                 'title' => 'Order (' . strtoupper($o->status) . ')',
                 'customerName' => $o->customer_name ?? 'Customer',
-                'amount' => (float) $o->total_amount,
+                'amount' => (float) $o->total,
                 'status' => $o->status,
                 'type' => $o->type ?? 'delivery',
                 'timestamp' => $o->created_at?->diffForHumans() ?? 'Just now',
                 'details' => $o->delivery_address ?? $o->customer_phone ?? '',
             ]);
+
+        $avgLatency = (int) \App\Models\AiRun::where('business_id', $business->id)->avg('latency_ms');
 
         return ApiResponse::success([
             'id' => (string) $business->id,
@@ -311,16 +312,16 @@ class SuperAdminController extends Controller
             'email' => $business->users->first()?->email ?? 'N/A',
             'phone' => $business->phone ?? 'N/A',
             'status' => $business->is_active ? 'active' : 'suspended',
-            'plan' => 'Pro',
+            'plan' => $business->plan ?? 'No plan assigned',
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
             'whatsappNumber' => $waConn?->display_phone_number ?? $waConn?->phone ?? $business->phone ?? 'N/A',
             'aiEnabled' => $business->isAiEnabled(),
             'onboardingStatus' => 'complete',
             'joinedAt' => $business->created_at?->toIso8601String(),
             'lastActiveAt' => $business->updated_at?->diffForHumans() ?? 'Just now',
-            'address' => $business->metadata['address'] ?? 'Pakistan',
-            'timezone' => 'Asia/Karachi',
-            'currency' => 'PKR',
+            'address' => $business->metadata['address'] ?? null,
+            'timezone' => $business->timezone ?? 'Asia/Karachi',
+            'currency' => $business->currency ?? 'PKR',
             'users' => $users,
             'whatsapp' => [
                 'id' => $waConn?->id,
@@ -345,28 +346,21 @@ class SuperAdminController extends Controller
             ],
             'ai' => [
                 'enabled' => $business->isAiEnabled(),
-                'model' => config('ai.gemini.model', 'gemini-3.6-flash'),
+                'model' => config('ai.gemini.model', 'gemini-2.0-flash'),
                 'conversationsCount' => $businessConversationsCount,
                 'messagesCount' => $businessAiMessages,
                 'toolCallsCount' => $businessToolCallsCount,
                 'failedCount' => $businessAiFailures,
                 'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('requires_human', true)->count(),
-                'avgResponseTimeMs' => 420,
-                'tokensUsed' => $businessAiMessages * 350,
-                'toolBreakdown' => [
-                    ['toolName' => 'Search Menu Catalog', 'callsCount' => max(1, (int)($businessToolCallsCount * 0.6))],
-                    ['toolName' => 'Cart & Total Resolver', 'callsCount' => max(0, (int)($businessToolCallsCount * 0.4))],
-                ],
+                'avgResponseTimeMs' => $avgLatency > 0 ? $avgLatency : null,
+                'tokensUsed' => null,
+                'toolBreakdown' => [],
                 'knowledgeSources' => $faqs,
             ],
-            'subscription' => [
-                'plan' => 'Pro Plan',
-                'amount' => 5000,
-                'currency' => 'PKR',
-                'billing_cycle' => 'Monthly',
-                'status' => 'active',
-                'renews_at' => now()->addDays(30)->toDateString(),
-            ],
+            'subscription' => $business->plan ? [
+                'plan' => $business->plan,
+                'status' => $business->is_active ? 'active' : 'suspended',
+            ] : null,
             'feature_access' => [
                 [
                     'featureKey' => 'whatsapp_gateway',
@@ -697,7 +691,7 @@ class SuperAdminController extends Controller
      */
     public function aiUsageStats(): JsonResponse
     {
-        $activeModel = config('ai.gemini.model', 'gemini-3.6-flash');
+        $activeModel = config('ai.gemini.model', 'gemini-2.0-flash');
         $todayStart = now()->startOfDay();
 
         $totalConversations = Conversation::count();
@@ -711,12 +705,14 @@ class SuperAdminController extends Controller
             ->count();
 
         $totalFailures = Message::where('status', 'failed')->count();
+        $overallAvgLatency = (int) \App\Models\AiRun::avg('latency_ms');
 
         $businesses = Business::all()->map(function ($b) use ($activeModel) {
             $convCount = Conversation::where('business_id', $b->id)->count();
             $msgCount = Message::where('business_id', $b->id)->where('sender_type', 'ai')->count();
             $toolsCount = Message::where('business_id', $b->id)->where('sender_type', 'ai')->whereNotNull('metadata')->count();
             $failedCount = Message::where('business_id', $b->id)->where('status', 'failed')->count();
+            $avgLatency = (int) \App\Models\AiRun::where('business_id', $b->id)->avg('latency_ms');
 
             $lastAiMsg = Message::where('business_id', $b->id)
                 ->where('sender_type', 'ai')
@@ -734,7 +730,7 @@ class SuperAdminController extends Controller
                 'messagesCount' => $msgCount,
                 'toolCallsCount' => $toolsCount,
                 'failedCount' => $failedCount,
-                'avgResponseTimeMs' => 420,
+                'avgResponseTimeMs' => $avgLatency > 0 ? $avgLatency : null,
                 'lastUsedAt' => $lastAiMsg?->created_at ? $lastAiMsg->created_at->diffForHumans() : 'Never',
             ];
         });
@@ -761,7 +757,7 @@ class SuperAdminController extends Controller
             [
                 'category' => 'Knowledge Base / Vector RAG',
                 'count' => 0,
-                'desc' => 'FAISS / SQLite vector embeddings semantic search lookup exceptions',
+                'desc' => 'Vector embeddings semantic search lookup exceptions',
                 'businessId' => $businesses->first()['id'] ?? null,
                 'businessName' => $businesses->first()['businessName'] ?? 'Platform Global',
             ],
@@ -776,14 +772,14 @@ class SuperAdminController extends Controller
 
         return ApiResponse::success([
             'active_model' => $activeModel,
-            'fallback_models' => ['gemini-3.6-flash', 'gemini-2.5-flash'],
+            'fallback_models' => ['gemini-2.0-flash'],
             'total_conversations' => $totalConversations,
             'total_ai_messages' => $totalAiMessages,
             'today_ai_messages' => $todayAiMessages,
             'total_tool_calls' => $totalToolCalls,
             'total_failures' => $totalFailures,
-            'avg_response_time_ms' => 420,
-            'daily_quota_limit' => '1,500 RPD (Standard Tier)',
+            'avg_response_time_ms' => $overallAvgLatency > 0 ? $overallAvgLatency : null,
+            'daily_quota_limit' => null,
             'status' => 'operational',
             'businesses' => $businesses->values(),
             'grouped_errors' => $groupedErrors,
@@ -847,7 +843,7 @@ class SuperAdminController extends Controller
                 'actionType' => 'user',
                 'businessId' => (string) $ord->business_id,
                 'businessName' => $ord->business?->name ?? 'System Store',
-                'details' => "Order #ORD-" . substr($ord->id, 0, 6) . " for PKR " . number_format((float) $ord->total_amount) . " placed (" . ($ord->type ?? 'delivery') . ")",
+                'details' => "Order #ORD-" . substr($ord->id, 0, 6) . " for PKR " . number_format((float) $ord->total) . " placed (" . ($ord->type ?? 'delivery') . ")",
                 'status' => $ord->status === 'cancelled' ? 'warning' : 'success',
             ]);
         }
@@ -977,23 +973,20 @@ class SuperAdminController extends Controller
         $starterCount = $businesses->where('plan', 'Starter')->count();
         $proCount = $businesses->where('plan', 'Pro')->count();
         $businessCount = $businesses->where('plan', 'Business')->count();
-        if ($starterCount === 0 && $proCount === 0 && $businessCount === 0) {
-            $proCount = $businesses->count(); // default all active stores to Pro plan if unassigned
-        }
 
         $subscriptions = $businesses->map(function ($b) {
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
-            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total_amount');
+            $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', 'completed')->sum('total');
             return [
                 'id' => 'sub-' . $b->id,
                 'businessId' => (string) $b->id,
                 'businessName' => $b->name,
-                'planName' => $b->plan ?? 'Pro',
-                'billingCycle' => 'monthly',
+                'planName' => $b->plan ?? 'No plan assigned',
+                'billingCycle' => $b->plan ? 'monthly' : null,
                 'status' => $b->is_active ? 'active' : 'suspended',
-                'amount' => $b->plan === 'Starter' ? 4999 : ($b->plan === 'Business' ? 24999 : 12999),
+                'amount' => $b->plan === 'Starter' ? 4999 : ($b->plan === 'Business' ? 24999 : ($b->plan === 'Pro' ? 12999 : 0)),
                 'currency' => 'PKR',
-                'nextBillingDate' => now()->addDays(15)->format('M d, Y'),
+                'nextBillingDate' => null,
                 'joinedAt' => $b->created_at ? $b->created_at->format('M d, Y') : 'Recent',
                 'ordersCount' => $orderCount,
                 'totalRevenue' => $totalRevenue,
@@ -1087,6 +1080,8 @@ class SuperAdminController extends Controller
             ->where('key', 'platform_settings')
             ->first();
 
+        $hasSecret = !empty(config('services.whatsapp_gateway.secret')) || !empty(env('GATEWAY_SECRET'));
+
         $defaultSettings = [
             'general' => [
                 'platformName' => 'OrderPilot',
@@ -1097,7 +1092,7 @@ class SuperAdminController extends Controller
                 'maintenanceMode' => false,
             ],
             'defaults' => [
-                'defaultPlan' => 'Pro',
+                'defaultPlan' => null,
                 'trialDays' => 14,
                 'autoVerifyEmails' => true,
                 'maxTeamMembersPerBusiness' => 5,
@@ -1109,13 +1104,13 @@ class SuperAdminController extends Controller
                 'grocery' => true,
             ],
             'gateway' => [
-                'baileysServerUrl' => config('services.whatsapp.gateway_url', 'http://localhost:3000'),
+                'baileysServerUrl' => config('services.whatsapp_gateway.url', 'http://localhost:3001'),
                 'metaCloudWebhookUrl' => config('app.url') . '/api/v1/whatsapp/events',
-                'sessionSecret' => 'op_sec_994827',
+                'session_secret_configured' => $hasSecret,
                 'enableCoexistence' => true,
             ],
             'aiEngine' => [
-                'defaultModel' => 'gemini-1.5-flash',
+                'defaultModel' => config('ai.gemini.model', 'gemini-2.0-flash'),
                 'maxTokensPerReply' => 400,
                 'ragSimilarityThreshold' => 0.75,
                 'fallbackToHuman' => true,
@@ -1132,6 +1127,8 @@ class SuperAdminController extends Controller
             $savedSettings = json_decode($settingRecord->value, true);
             if (is_array($savedSettings)) {
                 $settings = array_replace_recursive($defaultSettings, $savedSettings);
+                $settings['gateway']['session_secret_configured'] = $hasSecret;
+                unset($settings['gateway']['sessionSecret']);
                 return ApiResponse::success($settings);
             }
         }
@@ -1144,12 +1141,32 @@ class SuperAdminController extends Controller
      */
     public function updateSettings(Request $request): JsonResponse
     {
-        $payload = $request->all();
+        $validated = $request->validate([
+            'general' => 'nullable|array',
+            'general.platformName' => 'nullable|string|max:100',
+            'general.supportEmail' => 'nullable|email|max:150',
+            'general.defaultCurrency' => 'nullable|string|max:10',
+            'general.defaultTimezone' => 'nullable|string|max:50',
+            'general.allowPublicSignups' => 'nullable|boolean',
+            'general.maintenanceMode' => 'nullable|boolean',
+            'defaults' => 'nullable|array',
+            'defaults.defaultPlan' => 'nullable|string|in:Starter,Pro,Business',
+            'defaults.trialDays' => 'nullable|integer|min:0|max:365',
+            'defaults.autoVerifyEmails' => 'nullable|boolean',
+            'defaults.maxTeamMembersPerBusiness' => 'nullable|integer|min:1|max:100',
+            'businessTypes' => 'nullable|array',
+            'gateway' => 'nullable|array',
+            'gateway.baileysServerUrl' => 'nullable|url|max:255',
+            'gateway.metaCloudWebhookUrl' => 'nullable|url|max:255',
+            'gateway.enableCoexistence' => 'nullable|boolean',
+            'aiEngine' => 'nullable|array',
+            'notifications' => 'nullable|array',
+        ]);
 
         \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
             ['key' => 'platform_settings'],
             [
-                'value' => json_encode($payload),
+                'value' => json_encode($validated),
                 'updated_at' => now(),
                 'created_at' => now(),
             ]
@@ -1157,8 +1174,9 @@ class SuperAdminController extends Controller
 
         return ApiResponse::success([
             'message' => 'Platform settings saved successfully to database.',
-            'settings' => $payload,
+            'settings' => $validated,
         ]);
+
     }
 }
 

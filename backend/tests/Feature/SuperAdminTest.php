@@ -59,6 +59,7 @@ class SuperAdminTest extends TestCase
             'type' => 'restaurant',
             'phone' => '+923001234567',
             'is_active' => true,
+            'plan' => 'Pro',
             'ai_enabled' => true,
         ]);
 

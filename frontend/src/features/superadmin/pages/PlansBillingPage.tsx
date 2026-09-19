@@ -1,11 +1,10 @@
 import { useState, useMemo } from 'react';
-import { CreditCard, CheckCircle2, XCircle, Sparkles, Building2, RefreshCw } from 'lucide-react';
+import { CreditCard, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { AdminHeader } from '../components/AdminHeader';
 import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
-import { MOCK_PLAN_FEATURES } from '../mock/mockAdminData';
 import { useSuperAdminPlans } from '../../../hooks/useSuperAdmin';
 
 export function PlansBillingPage() {
@@ -20,11 +19,7 @@ export function PlansBillingPage() {
     if (apiResponse?.plans && Array.isArray(apiResponse.plans)) {
       return apiResponse.plans;
     }
-    return [
-      { id: 'plan-starter', name: 'Starter', priceMonthly: 4999, description: 'Essential ordering and WhatsApp gateway', activeBusinesses: 0, maxStaffUsers: 1 },
-      { id: 'plan-pro', name: 'Pro', priceMonthly: 12999, description: 'Full AI automated bot and analytics', activeBusinesses: 0, maxStaffUsers: 5 },
-      { id: 'plan-business', name: 'Business', priceMonthly: 24999, description: 'Enterprise features and multi-store management', activeBusinesses: 0, maxStaffUsers: 99 },
-    ];
+    return [];
   }, [apiResponse]);
 
   const subscriptionsList = useMemo(() => {
@@ -33,13 +28,13 @@ export function PlansBillingPage() {
         id: s.id,
         businessId: s.businessId,
         businessName: s.businessName,
-        businessType: 'restaurant' as const,
-        plan: s.planName || 'Pro',
-        amount: s.amount || 12999,
-        status: (s.status || 'active') as any,
-        paymentStatus: 'paid' as const,
-        startedAt: s.joinedAt || 'Recent',
-        nextBillingAt: s.nextBillingDate || 'In 30 days',
+        businessType: (s.businessType || 'restaurant') as any,
+        plan: s.planName || 'Unassigned',
+        amount: s.amount ?? 0,
+        status: (s.status || 'suspended') as any,
+        paymentStatus: s.paymentStatus || 'pending',
+        startedAt: s.joinedAt || 'N/A',
+        nextBillingAt: s.nextBillingDate || 'N/A',
       }));
     }
     return [];
@@ -68,91 +63,59 @@ export function PlansBillingPage() {
       />
 
       {/* Plan Tiers Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {plansList.map((plan: any) => (
-          <div
-            key={plan.id}
-            className={`bg-white rounded-2xl border p-5 shadow-xs space-y-4 relative ${
-              plan.name === 'Pro' ? 'border-brand-primary ring-1 ring-brand-primary/40' : 'border-brand-border/80'
-            }`}
-          >
-            {plan.name === 'Pro' && (
-              <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-primary text-white uppercase tracking-wider shadow-xs">
-                Most Popular
-              </span>
-            )}
-
-            <div>
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-brand-navy">{plan.name}</h3>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-brand-bg text-brand-navy border border-brand-border">
-                  {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
-                </span>
-              </div>
-              <p className="text-xs text-brand-muted mt-1">{plan.description || `${plan.name} Tier`}</p>
-            </div>
-
-            <div className="pt-2 border-t border-brand-border/50">
-              <div className="text-2xl font-bold text-brand-navy">
-                Rs. {(plan.priceMonthly || plan.price || 0).toLocaleString()}{' '}
-                <span className="text-xs font-normal text-brand-muted">/ month</span>
-              </div>
-              <p className="text-[11px] text-brand-muted mt-0.5">Staff user seats included</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Feature Entitlement Matrix Table */}
-      <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-        <h2 className="text-base font-bold text-brand-navy">Feature Comparison Matrix</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
-                <th className="py-3 px-4">Feature Name</th>
-                <th className="py-3 px-4">Starter Plan</th>
-                <th className="py-3 px-4 font-bold text-brand-primary">Pro Plan</th>
-                <th className="py-3 px-4">Business Plan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-brand-border/50">
-              {MOCK_PLAN_FEATURES.map((pf) => (
-                <tr key={pf.featureKey} className="hover:bg-brand-bg/40">
-                  <td className="py-3 px-4 font-semibold text-brand-navy">{pf.featureName}</td>
-
-                  {/* Starter */}
-                  <td className="py-3 px-4 text-brand-muted">
-                    {typeof pf.starter === 'boolean' ? (
-                      pf.starter ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.starter}</span>
-                    )}
-                  </td>
-
-                  {/* Pro */}
-                  <td className="py-3 px-4 font-semibold text-brand-navy">
-                    {typeof pf.pro === 'boolean' ? (
-                      pf.pro ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.pro}</span>
-                    )}
-                  </td>
-
-                  {/* Business */}
-                  <td className="py-3 px-4 font-semibold text-brand-navy">
-                    {typeof pf.business === 'boolean' ? (
-                      pf.business ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <XCircle className="w-4 h-4 text-slate-300" />
-                    ) : (
-                      <span>{pf.business}</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {plansList.length === 0 && !isLoading ? (
+        <div className="bg-white rounded-2xl border border-brand-border/80 p-8 shadow-xs text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+          <h3 className="text-base font-bold text-brand-navy">No billing plans configured</h3>
+          <p className="text-xs text-brand-muted max-w-md mx-auto">
+            There are currently no platform subscription tiers active. Configure canonical subscription plans in system settings.
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {plansList.map((plan: any) => (
+            <div
+              key={plan.id}
+              className={`bg-white rounded-2xl border p-5 shadow-xs space-y-4 relative ${
+                plan.name === 'Pro' ? 'border-brand-primary ring-1 ring-brand-primary/40' : 'border-brand-border/80'
+              }`}
+            >
+              {plan.name === 'Pro' && (
+                <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-primary text-white uppercase tracking-wider shadow-xs">
+                  Most Popular
+                </span>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-bold text-brand-navy">{plan.name}</h3>
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-brand-bg text-brand-navy border border-brand-border">
+                    {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
+                  </span>
+                </div>
+                <p className="text-xs text-brand-muted mt-1">{plan.description || `${plan.name} Tier`}</p>
+              </div>
+
+              <div className="pt-2 border-t border-brand-border/50">
+                <div className="text-2xl font-bold text-brand-navy">
+                  Rs. {(plan.priceMonthly || plan.price || 0).toLocaleString()}{' '}
+                  <span className="text-xs font-normal text-brand-muted">/ month</span>
+                </div>
+                {Array.isArray(plan.features) && (
+                  <ul className="mt-3 space-y-1 text-xs text-brand-muted">
+                    {plan.features.map((feat: string, idx: number) => (
+                      <li key={idx} className="flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-brand-primary" />
+                        {feat}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Subscriptions Table */}
       <div className="space-y-3">
@@ -192,7 +155,7 @@ export function PlansBillingPage() {
                   <BusinessTypeBadge type={sub.businessType} />
                 </div>
               </td>
-              <td className="px-4 py-3 font-bold text-purple-700">{sub.plan} Plan</td>
+              <td className="px-4 py-3 font-bold text-purple-700">{sub.plan}</td>
               <td className="px-4 py-3 font-bold text-brand-navy">Rs. {sub.amount.toLocaleString()} / mo</td>
               <td className="px-4 py-3">
                 <StatusBadge status={sub.status} />
@@ -209,3 +172,4 @@ export function PlansBillingPage() {
     </div>
   );
 }
+

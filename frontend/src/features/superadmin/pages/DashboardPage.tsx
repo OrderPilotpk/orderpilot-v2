@@ -33,11 +33,6 @@ import { AdminStatCard } from '../components/AdminStatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import {
-  MOCK_BUSINESSES,
-  MOCK_USERS,
-  MOCK_WHATSAPP_CONNECTIONS,
-  MOCK_AI_USAGES,
-  MOCK_ACTIVITY_LOGS,
   BusinessType,
 } from '../mock/mockAdminData';
 
@@ -66,10 +61,10 @@ export function DashboardPage() {
         name: b.name,
         type: (b.type || 'restaurant') as BusinessType,
         ownerName: b.owner_name || 'N/A',
-        plan: 'Pro',
+        plan: (b.plan || 'Unassigned') as any,
         whatsappStatus: (b.whatsapp_status || 'disconnected') as any,
         status: b.is_active ? ('active' as const) : ('suspended' as const),
-        joinedAt: b.created_at ? new Date(b.created_at).toLocaleDateString() : 'Recent',
+        joinedAt: b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
       }));
     }
     return [];
