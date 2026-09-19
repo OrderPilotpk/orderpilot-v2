@@ -15,6 +15,9 @@ class KnowledgeChunk extends Model
     protected $fillable = [
         'business_id',
         'source_id',
+        'generation_id',
+        'embedding_provider',
+        'embedding_model',
         'content',
         'chunk_index',
         'metadata',

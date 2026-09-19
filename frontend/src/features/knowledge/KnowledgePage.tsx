@@ -65,23 +65,25 @@ export function KnowledgePage() {
 
   // Business Info Edit Modal
   const [bizModalOpen, setBizModalOpen] = useState(false);
+  const [bizError, setBizError] = useState<string | null>(null);
   const [editAddress, setEditAddress] = useState(currentWorkspace.address || '');
-  const [editCity, setEditCity] = useState(currentWorkspace.city || 'Hyderabad');
-  const [editArea, setEditArea] = useState(currentWorkspace.area || 'Latifabad');
+  const [editCity, setEditCity] = useState(currentWorkspace.city || '');
+  const [editArea, setEditArea] = useState(currentWorkspace.area || '');
   const [editPhone, setEditPhone] = useState(currentWorkspace.phone || '');
   const [editWhatsappPhone, setEditWhatsappPhone] = useState(currentWorkspace.whatsappPhone || '');
   const [editEmail, setEditEmail] = useState(currentWorkspace.email || '');
   const [editDescription, setEditDescription] = useState(currentWorkspace.description || '');
-  const [editDeliveryFee, setEditDeliveryFee] = useState<number>(currentWorkspace.deliveryFee ?? 150);
-  const [editMinOrder, setEditMinOrder] = useState<number>(currentWorkspace.minOrder ?? 500);
+  const [editDeliveryFee, setEditDeliveryFee] = useState<number | ''>(currentWorkspace.deliveryFee ?? '');
+  const [editMinOrder, setEditMinOrder] = useState<number | ''>(currentWorkspace.minOrder ?? '');
 
   // Delivery Zone Modal
   const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [zoneError, setZoneError] = useState<string | null>(null);
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [zoneName, setZoneName] = useState('');
   const [zoneKeywords, setZoneKeywords] = useState('');
-  const [zoneFee, setZoneFee] = useState<number>(100);
-  const [zoneMinOrder, setZoneMinOrder] = useState<number>(500);
+  const [zoneFee, setZoneFee] = useState<number | ''>('');
+  const [zoneMinOrder, setZoneMinOrder] = useState<number | ''>('');
 
   // FAQ Modal
   const [faqModalOpen, setFaqModalOpen] = useState(false);
@@ -122,21 +124,23 @@ export function KnowledgePage() {
   const deliveryZones = currentWorkspace.deliveryZones || [];
 
   const handleOpenBizModal = () => {
+    setBizError(null);
     setEditAddress(currentWorkspace.address || '');
-    setEditCity(currentWorkspace.city || 'Hyderabad');
-    setEditArea(currentWorkspace.area || 'Latifabad');
+    setEditCity(currentWorkspace.city || '');
+    setEditArea(currentWorkspace.area || '');
     setEditPhone(currentWorkspace.phone || '');
     setEditWhatsappPhone(currentWorkspace.whatsappPhone || '');
     setEditEmail(currentWorkspace.email || '');
     setEditDescription(currentWorkspace.description || '');
-    setEditDeliveryFee(currentWorkspace.deliveryFee ?? 150);
-    setEditMinOrder(currentWorkspace.minOrder ?? 500);
+    setEditDeliveryFee(currentWorkspace.deliveryFee ?? '');
+    setEditMinOrder(currentWorkspace.minOrder ?? '');
     setBizModalOpen(true);
   };
 
   const handleSaveBizInfo = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingBiz(true);
+    setBizError(null);
     const payload = {
       address: editAddress,
       city: editCity,
@@ -145,16 +149,15 @@ export function KnowledgePage() {
       whatsappPhone: editWhatsappPhone,
       email: editEmail,
       description: editDescription,
-      deliveryFee: Number(editDeliveryFee),
-      minOrder: Number(editMinOrder),
+      deliveryFee: editDeliveryFee !== '' && editDeliveryFee !== null && editDeliveryFee !== undefined ? Number(editDeliveryFee) : null,
+      minOrder: editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined ? Number(editMinOrder) : null,
     };
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
       setBizModalOpen(false);
-    } catch {
-      setWorkspace(payload);
-      setBizModalOpen(false);
+    } catch (err: any) {
+      setBizError(err?.message || 'Failed to update business information. Please try again.');
     } finally {
       setIsSavingBiz(false);
     }
@@ -162,10 +165,11 @@ export function KnowledgePage() {
 
   const handleOpenAddZone = () => {
     setEditingZoneId(null);
+    setZoneError(null);
     setZoneName('');
     setZoneKeywords('');
-    setZoneFee(100);
-    setZoneMinOrder(500);
+    setZoneFee('');
+    setZoneMinOrder('');
     setZoneModalOpen(true);
   };
 
@@ -183,6 +187,7 @@ export function KnowledgePage() {
     if (!zoneName.trim()) return;
 
     setIsSavingZone(true);
+    setZoneError(null);
     const keywordsArr = zoneKeywords
       .split(',')
       .map((k) => k.trim().toLowerCase())
@@ -196,18 +201,18 @@ export function KnowledgePage() {
               ...z,
               name: zoneName.trim(),
               keywords: keywordsArr,
-              fee: Number(zoneFee),
-              min_order: Number(zoneMinOrder),
+              fee: Number(zoneFee) || 0,
+              min_order: Number(zoneMinOrder) || 0,
             }
           : z
       );
     } else {
       const newZoneObj: DeliveryZone = {
-        id: `zone_${Date.now()}`,
+        id: crypto.randomUUID ? crypto.randomUUID() : `zone_${Date.now()}`,
         name: zoneName.trim(),
         keywords: keywordsArr,
-        fee: Number(zoneFee),
-        min_order: Number(zoneMinOrder),
+        fee: Number(zoneFee) || 0,
+        min_order: Number(zoneMinOrder) || 0,
       };
       newZones = [...deliveryZones, newZoneObj];
     }
@@ -215,11 +220,11 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
-    } catch {
-      setWorkspace({ deliveryZones: newZones });
+      setZoneModalOpen(false);
+    } catch (err: any) {
+      setZoneError(err?.message || 'Failed to save delivery zone. Please try again.');
     } finally {
       setIsSavingZone(false);
-      setZoneModalOpen(false);
     }
   };
 
@@ -228,8 +233,8 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
-    } catch {
-      setWorkspace({ deliveryZones: newZones });
+    } catch (err: any) {
+      alert(err?.message || 'Failed to delete delivery zone. Please try again.');
     }
   };
 
@@ -339,15 +344,18 @@ export function KnowledgePage() {
     }
   };
 
+  const [instructionsError, setInstructionsError] = useState<string | null>(null);
+
   const handleSaveInstructions = async () => {
+    setInstructionsError(null);
     try {
       const updated = await workspaceApi.updateWorkspace({ aiInstructions: instructions });
       setWorkspace(updated);
-    } catch {
-      setWorkspace({ aiInstructions: instructions });
+      setSavedInstructions(true);
+      setTimeout(() => setSavedInstructions(false), 2500);
+    } catch (err: any) {
+      setInstructionsError(err?.message || 'Failed to save instructions. Please try again.');
     }
-    setSavedInstructions(true);
-    setTimeout(() => setSavedInstructions(false), 2500);
   };
 
   return (
@@ -394,7 +402,9 @@ export function KnowledgePage() {
               </button>
             </div>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {format12HourTime(currentWorkspace.openingTime) || '10:00 AM'} – {format12HourTime(currentWorkspace.closingTime) || '10:00 PM'}
+              {currentWorkspace.openingTime && currentWorkspace.closingTime
+                ? `${format12HourTime(currentWorkspace.openingTime)} – ${format12HourTime(currentWorkspace.closingTime)}`
+                : 'Not configured'}
             </p>
             <span className="text-[10px] text-slate-400 block">Managed from Business Settings</span>
           </div>
@@ -405,7 +415,7 @@ export function KnowledgePage() {
               WhatsApp / Phone
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.whatsappPhone || currentWorkspace.phone || '0312-3456789'}
+              {currentWorkspace.whatsappPhone || currentWorkspace.phone || 'Not configured'}
             </p>
           </div>
 
@@ -415,7 +425,7 @@ export function KnowledgePage() {
               Email Address
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.email || 'support@orderpilot.pk'}
+              {currentWorkspace.email || 'Not configured'}
             </p>
           </div>
 
@@ -425,7 +435,7 @@ export function KnowledgePage() {
               Store Address
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm truncate">
-              {currentWorkspace.address || 'Latifabad Unit 7, Hyderabad'}
+              {currentWorkspace.address || 'Not configured'}
             </p>
           </div>
 
@@ -435,7 +445,12 @@ export function KnowledgePage() {
               Default Delivery & Min. Order
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.currency || 'PKR'} {currentWorkspace.deliveryFee ?? 150} (Min. Order {currentWorkspace.currency || 'PKR'} {currentWorkspace.minOrder ?? 500})
+              {currentWorkspace.deliveryFee != null
+                ? `${currentWorkspace.currency || 'PKR'} ${currentWorkspace.deliveryFee}`
+                : 'Not configured'}
+              {currentWorkspace.minOrder != null
+                ? ` (Min. Order ${currentWorkspace.currency || 'PKR'} ${currentWorkspace.minOrder})`
+                : ''}
             </p>
           </div>
 
@@ -445,7 +460,9 @@ export function KnowledgePage() {
               Primary Coverage Area
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.city || 'Hyderabad'} ({currentWorkspace.area || 'Latifabad'})
+              {currentWorkspace.city
+                ? `${currentWorkspace.city}${currentWorkspace.area ? ` (${currentWorkspace.area})` : ''}`
+                : 'Not configured'}
             </p>
           </div>
 
@@ -455,7 +472,7 @@ export function KnowledgePage() {
               Business Description / Bio
             </span>
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">
-              {currentWorkspace.description || 'Fast food & burgers takeaway'}
+              {currentWorkspace.description || 'Not configured'}
             </p>
           </div>
 
@@ -467,7 +484,7 @@ export function KnowledgePage() {
             <p className="font-semibold text-slate-900 text-xs sm:text-sm">
               {(() => {
                 const ps = currentWorkspace.paymentSettings;
-                if (!ps) return 'Cash on Delivery (COD)';
+                if (!ps) return 'None configured';
                 const methods: string[] = [];
                 if (ps.cod_enabled) methods.push('Cash on Delivery (COD)');
                 if (ps.jazzcash?.enabled) methods.push('JazzCash');
@@ -770,6 +787,17 @@ export function KnowledgePage() {
           className="w-full text-sm p-3.5 rounded-xl border border-slate-200 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] font-mono text-slate-900 leading-relaxed shadow-xs"
         />
 
+        {savedInstructions && (
+          <div className="text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+            AI instructions saved successfully.
+          </div>
+        )}
+        {instructionsError && (
+          <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
+            {instructionsError}
+          </div>
+        )}
+
         <div className="flex justify-end pt-1">
           <Button onClick={handleSaveInstructions} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             Save Instructions
@@ -785,6 +813,11 @@ export function KnowledgePage() {
           </DialogHeader>
 
           <form onSubmit={handleSaveBizInfo} className="space-y-3">
+            {bizError && (
+              <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
+                {bizError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-xs font-semibold uppercase text-brand-slate">
@@ -945,6 +978,11 @@ export function KnowledgePage() {
           </DialogHeader>
 
           <form onSubmit={handleSaveZone} className="space-y-4">
+            {zoneError && (
+              <div className="text-xs text-red-600 font-semibold bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg">
+                {zoneError}
+              </div>
+            )}
             <div className="space-y-1">
               <label className="text-xs font-semibold uppercase text-brand-slate">
                 Zone Name

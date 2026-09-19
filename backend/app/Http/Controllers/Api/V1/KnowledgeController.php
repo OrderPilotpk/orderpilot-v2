@@ -185,21 +185,24 @@ class KnowledgeController extends Controller
             $fileName = $file->getClientOriginalName();
             $fileSize = $file->getSize();
 
-            $ext = strtolower($file->getClientOriginalExtension());
-            if (in_array($ext, ['txt', 'md', 'json', 'csv'])) {
-                $content = file_get_contents($file->getRealPath()) ?: $content;
-            } else {
-                $raw = @file_get_contents($file->getRealPath());
-                if (empty($content) && !empty($raw)) {
-                    preg_match_all('/[a-zA-Z0-9\s,\.\?\!\:\'\-]{4,}/', $raw, $matches);
-                    $extracted = implode(' ', $matches[0] ?? []);
-                    $content = strlen($extracted) > 50 ? substr($extracted, 0, 5000) : "Document: {$fileName}";
-                }
+            $extractor = new \App\Domain\Knowledge\Services\DocumentTextExtractor();
+            $extraction = $extractor->extractText($file->getRealPath(), $file->getClientOriginalExtension());
+
+            if ($extraction['error']) {
+                return ApiResponse::error(
+                    $extraction['error'],
+                    $extraction['error'] === 'EMPTY_OR_SCANNED_PDF'
+                        ? 'The uploaded PDF contains no extractable text (it may be a scanned image or encrypted). Please upload a text-based document.'
+                        : 'Failed to extract text from the uploaded document.',
+                    422
+                );
             }
+
+            $content = $extraction['text'];
         }
 
-        if (empty(trim((string)$content))) {
-            $content = $validated['title'];
+        if (empty(trim((string) $content))) {
+            return ApiResponse::error('EMPTY_CONTENT', 'Document content cannot be empty.', 422);
         }
 
         $source = KnowledgeSource::create([

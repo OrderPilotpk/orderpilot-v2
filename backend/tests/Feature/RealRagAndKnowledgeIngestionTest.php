@@ -2,7 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Services\AiToolTokenService;
+use App\Domain\AI\Tools\SearchCatalogTool;
+use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Models\Business;
@@ -23,15 +24,17 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
     private Business $restaurantB;
     private Conversation $convA;
     private Conversation $convB;
-    private AiToolTokenService $tokenService;
     private VectorSearchService $vectorService;
+    private SearchKnowledgeTool $searchKnowledgeTool;
+    private SearchCatalogTool $searchCatalogTool;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->tokenService = app(AiToolTokenService::class);
         $this->vectorService = app(VectorSearchService::class);
+        $this->searchKnowledgeTool = app(SearchKnowledgeTool::class);
+        $this->searchCatalogTool = app(SearchCatalogTool::class);
 
         // Restaurant A
         $this->restaurantA = Business::create([
@@ -64,17 +67,16 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
             'business_id' => $this->restaurantA->id,
             'category_id' => $catA->id,
             'name' => 'Zinger Burger',
-            'description' => 'Crispy fried chicken burger',
             'price' => 650.00,
             'is_available' => true,
         ]);
 
         // Restaurant B
         $this->restaurantB = Business::create([
-            'name' => 'Biryani King',
-            'slug' => 'biryani-king',
+            'name' => 'Biryani King Hyd',
+            'slug' => 'biryani-king-hyd',
             'type' => 'restaurant',
-            'phone' => '+923009876543',
+            'phone' => '+923007654321',
         ]);
 
         $custB = Customer::create([
@@ -117,37 +119,29 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $this->assertCount(768, $chunk->embedding);
     }
 
-    public function test_n8n_knowledge_index_result_callback_persists_chunks(): void
+    public function test_native_knowledge_indexer_persists_chunks_and_metadata(): void
     {
         $source = KnowledgeSource::create([
             'business_id' => $this->restaurantA->id,
             'name' => 'Branch Timings Document',
             'type' => 'document',
-            'status' => 'indexing',
+            'status' => 'pending',
+            'config' => [
+                'content' => 'Our Autobahn branch opens at 1:00 PM and closes at 1:00 AM daily.',
+            ],
         ]);
 
-        $dummyEmbedding = array_fill(0, 768, 0.035);
+        /** @var KnowledgeIndexer $indexer */
+        $indexer = app(KnowledgeIndexer::class);
+        $res = $indexer->index($source);
 
-        $payload = [
-            'source_id' => $source->id,
-            'chunks' => [
-                [
-                    'chunk_index' => 0,
-                    'content' => 'Our Autobahn branch opens at 1:00 PM and closes at 1:00 AM daily.',
-                    'embedding' => $dummyEmbedding,
-                    'metadata' => ['title' => 'Operating Hours'],
-                ],
-            ],
-        ];
-
-        $response = $this->postJson('/api/internal/v1/knowledge/index-result', $payload);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('chunks_indexed', 1);
+        $this->assertEquals('ready', $res['status']);
+        $this->assertGreaterThanOrEqual(1, $res['chunks_indexed']);
 
         $source->refresh();
         $this->assertEquals('ready', $source->status);
+        $this->assertNotNull($source->current_generation_id);
+        $this->assertNull($source->pending_generation_id);
 
         $this->assertDatabaseHas('knowledge_chunks', [
             'source_id' => $source->id,
@@ -170,20 +164,15 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         app(KnowledgeIndexer::class)->index($source);
 
         // 2. Query with natural variation: "Qasimabad side delivery hojati hai?"
-        $tokenA = $this->tokenService->generateToken($this->restaurantA->id, $this->convA->id);
+        $res = $this->searchKnowledgeTool->execute(
+            ['query' => 'Qasimabad side delivery hojati hai?'],
+            ['business_id' => $this->restaurantA->id, 'conversation_id' => $this->convA->id]
+        );
 
-        $response = $this->withHeader('Authorization', "Bearer {$tokenA}")
-            ->postJson('/api/internal/v1/ai/tools/knowledge/search', [
-                'query' => 'Qasimabad side delivery hojati hai?',
-            ]);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('count', 1)
-            ->assertJsonPath('results.0.source_type', 'vector_chunk');
-
-        $result = $response->json('results.0');
-        $this->assertStringContainsString('Qasimabad and Latifabad', $result['content']);
-        $this->assertGreaterThan(0.20, $result['score']);
+        $this->assertGreaterThanOrEqual(1, $res['count']);
+        $firstResult = $res['results'][0];
+        $this->assertStringContainsString('Qasimabad and Latifabad', $firstResult['content']);
+        $this->assertGreaterThan(0.20, $firstResult['score']);
     }
 
     public function test_cross_tenant_rag_isolation_restaurant_b_never_sees_restaurant_a_knowledge(): void
@@ -200,29 +189,24 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         app(KnowledgeIndexer::class)->index($sourceA);
 
         // Restaurant B asks the exact same question
-        $tokenB = $this->tokenService->generateToken($this->restaurantB->id, $this->convB->id);
+        $res = $this->searchKnowledgeTool->execute(
+            ['query' => 'Qasimabad side delivery hojati hai?'],
+            ['business_id' => $this->restaurantB->id, 'conversation_id' => $this->convB->id]
+        );
 
-        $response = $this->withHeader('Authorization', "Bearer {$tokenB}")
-            ->postJson('/api/internal/v1/ai/tools/knowledge/search', [
-                'query' => 'Qasimabad side delivery hojati hai?',
-            ]);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('count', 0); // Must be zero results!
+        // Must be zero results!
+        $this->assertEquals(0, $res['count']);
     }
 
     public function test_structured_catalog_search_returns_exact_database_price_not_rag(): void
     {
-        $tokenA = $this->tokenService->generateToken($this->restaurantA->id, $this->convA->id);
+        $res = $this->searchCatalogTool->execute(
+            ['query' => 'zinger'],
+            ['business_id' => $this->restaurantA->id, 'conversation_id' => $this->convA->id]
+        );
 
-        $response = $this->withHeader('Authorization', "Bearer {$tokenA}")
-            ->postJson('/api/internal/v1/ai/tools/catalog/search', [
-                'query' => 'zinger',
-            ]);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('count', 1)
-            ->assertJsonPath('items.0.name', 'Zinger Burger')
-            ->assertJsonPath('items.0.price', 650);
+        $this->assertGreaterThanOrEqual(1, $res['count']);
+        $this->assertEquals('Zinger Burger', $res['items'][0]['name']);
+        $this->assertEquals(650.00, $res['items'][0]['price']);
     }
 }

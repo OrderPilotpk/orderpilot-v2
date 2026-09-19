@@ -17,6 +17,8 @@ class KnowledgeSource extends Model
         'name',
         'type',
         'status',
+        'current_generation_id',
+        'pending_generation_id',
         'config',
     ];
 
