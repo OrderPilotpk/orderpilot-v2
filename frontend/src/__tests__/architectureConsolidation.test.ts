@@ -131,7 +131,7 @@ describe('Architecture Consolidation & Capability System Audit', () => {
       expect(getCustomerContextAdapter('agency')).toBe(agencyCustomerAdapter);
       expect(getCustomerContextAdapter('other')).toBe(otherCustomerAdapter);
       // Fallback for unconfigured verticals
-      expect(getCustomerContextAdapter('unknown_vertical' as any)).toBe(restaurantCustomerAdapter);
+      expect(getCustomerContextAdapter('unknown_vertical' as any)).toBe(otherCustomerAdapter);
     });
 
     it('Restaurant adapter returns delivery location formatting and food-relevant notes', () => {
@@ -162,45 +162,53 @@ describe('Architecture Consolidation & Capability System Audit', () => {
 
       const loc = adapter.getLocation(sampleCustomer);
       expect(loc.label).toBe('Shipping Address');
-      expect(loc.primary).toContain('Hyderabad');
+      expect(loc.primary).toBe(sampleCustomer.area);
       expect(loc.secondary).toBe(sampleCustomer.address);
     });
   });
 
   describe('3. Workspace Source-of-Truth Integrity', () => {
-    it('dynamically adapts workspace identity across vertical switches', () => {
+    it('dynamically adapts workspace vertical across vertical switches without injecting fake data (P0-3)', () => {
       const store = useWorkspaceStore.getState();
+
+      // Set initial real business details
+      store.setWorkspace({
+        name: 'My Real Store',
+        address: 'Real Physical Address',
+        currency: 'PKR',
+      });
 
       // Restaurant
       store.setVertical('restaurant');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('Burger House Hyd');
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Latifabad');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('restaurant');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
+      expect(useWorkspaceStore.getState().currentWorkspace.address).toBe('Real Physical Address');
       expect(useWorkspaceStore.getState().currentWorkspace.currency).toBe('PKR');
 
       // Salon
       store.setVertical('salon');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe("King's Barber Studio");
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Autobahn');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('salon');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
 
       // Ecommerce
       store.setVertical('ecommerce');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('UrbanCart');
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Qasimabad');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('ecommerce');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
 
       // Clinic
       store.setVertical('clinic');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('Smile Dental');
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Qasimabad');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('clinic');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
 
       // Agency
       store.setVertical('agency');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('StudioFlow Agency');
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Autobahn');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('agency');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
 
       // Other
       store.setVertical('other');
-      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('PrimeFix Services');
-      expect(useWorkspaceStore.getState().currentWorkspace.address).toContain('Latifabad');
+      expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('other');
+      expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('My Real Store');
     });
   });
 

@@ -29,5 +29,8 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="INTERNAL_API_SECRET" value="testing_internal_secret_key_64_bits_secure"/>
+        <env name="GATEWAY_SECRET" value="testing_gateway_secret_key_12345"/>
     </php>
 </phpunit>
+
