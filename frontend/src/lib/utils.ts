@@ -48,7 +48,7 @@ export function timeAgo(timestamp: string | Date): string {
 /**
  * Format 24-hour time string (e.g. "12:00" or "03:00" or "15:00") into 12-hour format with AM/PM (e.g. "12:00 PM", "3:00 AM", "3:00 PM")
  */
-export function format12HourTime(timeStr?: string): string {
+export function format12HourTime(timeStr?: string | null): string {
   if (!timeStr) return '';
   const trimmed = timeStr.trim();
   if (!trimmed) return '';

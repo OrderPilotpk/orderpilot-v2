@@ -61,11 +61,12 @@ export function SettingsPage() {
   } = useMetaEmbeddedSignup();
 
   const { data: settings } = useQuery({
-    queryKey: ['workspace-settings'],
+    queryKey: ['workspace-settings', currentWorkspace.id],
     queryFn: workspaceApi.getWorkspace,
   });
 
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   // Logo upload state
@@ -83,20 +84,20 @@ export function SettingsPage() {
   const [businessName, setBusinessName] = useState(settings?.name || currentWorkspace.name);
   const [phone, setPhone] = useState(settings?.phone || currentWorkspace.phone || '');
   const [whatsappPhone, setWhatsappPhone] = useState(settings?.whatsappPhone || currentWorkspace.phone || '');
-  const [email, setEmail] = useState('contact@orderpilot.pk');
+  const [email, setEmail] = useState(settings?.email || currentWorkspace.email || '');
   const [address, setAddress] = useState(settings?.address || currentWorkspace.address);
   const [area, setArea] = useState(settings?.area || currentWorkspace.area);
   const [city, setCity] = useState(settings?.city || currentWorkspace.city);
   const [description, setDescription] = useState(
-    `${currentWorkspace.name} - Quality services and customer assistance in ${currentWorkspace.city}.`
+    settings?.description || currentWorkspace.description || ''
   );
-  const [openingTime, setOpeningTime] = useState('10:00');
-  const [closingTime, setClosingTime] = useState('22:00');
-  const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? 150);
-  const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? 500);
+  const [openingTime, setOpeningTime] = useState(settings?.openingTime || currentWorkspace.openingTime || '');
+  const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
+  const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
+  const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
 
   // Payment Settings Form states
-  const [codEnabled, setCodEnabled] = useState(settings?.paymentSettings?.cod_enabled ?? true);
+  const [codEnabled, setCodEnabled] = useState(settings?.paymentSettings?.cod_enabled ?? currentWorkspace.paymentSettings?.cod_enabled ?? false);
   const [jazzCashEnabled, setJazzCashEnabled] = useState(settings?.paymentSettings?.jazzcash?.enabled ?? false);
   const [jazzCashTitle, setJazzCashTitle] = useState(settings?.paymentSettings?.jazzcash?.account_title || '');
   const [jazzCashNumber, setJazzCashNumber] = useState(settings?.paymentSettings?.jazzcash?.account_number || '');
@@ -113,7 +114,7 @@ export function SettingsPage() {
 
   const [receiptRequired, setReceiptRequired] = useState(settings?.paymentSettings?.receipt_required ?? false);
   const [paymentInstructions, setPaymentInstructions] = useState(
-    settings?.paymentSettings?.instructions || 'Payment karne ke baad receipt/screenshot WhatsApp par bhej dein.'
+    settings?.paymentSettings?.instructions || ''
   );
 
   // Audio Alerts state
@@ -175,22 +176,22 @@ export function SettingsPage() {
       setBusinessName(settings.name || currentWorkspace.name);
       setPhone(settings.phone || currentWorkspace.phone || '');
       setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
-      setEmail(settings.email || 'contact@orderpilot.pk');
+      setEmail(settings.email || currentWorkspace.email || '');
       setAddress(settings.address || currentWorkspace.address);
       setArea(settings.area || currentWorkspace.area);
       setCity(settings.city || currentWorkspace.city);
-      setDescription(settings.description || `${currentWorkspace.name} - Quality services in ${currentWorkspace.city}.`);
-      setOpeningTime(settings.openingTime || '10:00');
-      setClosingTime(settings.closingTime || '22:00');
-      setDeliveryFee(settings.deliveryFee ?? 150);
-      setMinOrder(settings.minOrder ?? 500);
+      setDescription(settings.description || '');
+      setOpeningTime(settings.openingTime || '');
+      setClosingTime(settings.closingTime || '');
+      setDeliveryFee(settings.deliveryFee !== undefined ? settings.deliveryFee : null);
+      setMinOrder(settings.minOrder !== undefined ? settings.minOrder : null);
 
       if (settings.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
         setWorkspace({ logoUrl: settings.logoUrl });
       }
 
       if (settings.paymentSettings) {
-        setCodEnabled(settings.paymentSettings.cod_enabled ?? true);
+        setCodEnabled(settings.paymentSettings.cod_enabled ?? false);
         setJazzCashEnabled(settings.paymentSettings.jazzcash?.enabled ?? false);
         setJazzCashTitle(settings.paymentSettings.jazzcash?.account_title || '');
         setJazzCashNumber(settings.paymentSettings.jazzcash?.account_number || '');
@@ -214,15 +215,18 @@ export function SettingsPage() {
       if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
       if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
       if (settings.aiLanguages) setAiLanguages(settings.aiLanguages);
-      if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
-      if (settings.allowHumanTakeover !== undefined) setAllowHumanTakeover(settings.allowHumanTakeover);
-      if (settings.fallbackMessage) setFallbackMessage(settings.fallbackMessage);
+      if (settings.aiRequestedActive !== undefined) setAiActive(settings.aiRequestedActive);
+      else if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
+      if (settings.allowHumanTakeover !== undefined && settings.allowHumanTakeover !== null) {
+        setAllowHumanTakeover(settings.allowHumanTakeover);
+      }
+      if (settings.fallbackMessage !== undefined) setFallbackMessage(settings.fallbackMessage || '');
     }
   }, [settings, currentWorkspace]);
 
   // Account states
   const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
-  const [accountEmail, setAccountEmail] = useState(currentUser.email || 'admin@orderpilot.pk');
+  const [accountEmail, setAccountEmail] = useState(currentUser.email || '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -247,10 +251,14 @@ export function SettingsPage() {
     urdu: false,
     romanUrdu: true,
   });
-  const [aiActive, setAiActive] = useState(true);
-  const [allowHumanTakeover, setAllowHumanTakeover] = useState(true);
+  const [aiActive, setAiActive] = useState(
+    settings?.aiRequestedActive ?? settings?.aiActive ?? currentWorkspace.aiRequestedActive ?? currentWorkspace.aiActive ?? false
+  );
+  const [allowHumanTakeover, setAllowHumanTakeover] = useState(
+    settings?.allowHumanTakeover ?? currentWorkspace.allowHumanTakeover ?? true
+  );
   const [fallbackMessage, setFallbackMessage] = useState(
-    'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.'
+    settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
 
   const handleSave = async () => {
@@ -278,6 +286,17 @@ export function SettingsPage() {
       instructions: paymentInstructions,
     };
 
+    setSaveError(null);
+
+    const hoursPayload = (openingTime && closingTime)
+      ? Array.from({ length: 7 }, (_, day) => ({
+          day_of_week: day,
+          open_time: openingTime.length === 5 ? `${openingTime}:00` : openingTime,
+          close_time: closingTime.length === 5 ? `${closingTime}:00` : closingTime,
+          is_closed: false,
+        }))
+      : undefined;
+
     const payload = {
       name: businessName,
       phone,
@@ -287,10 +306,9 @@ export function SettingsPage() {
       area,
       city,
       description,
-      openingTime,
-      closingTime,
-      deliveryFee: Number(deliveryFee),
-      minOrder: Number(minOrder),
+      deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
+      minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
+      hours: hoursPayload,
       paymentSettings,
       aiReplyStyle,
       aiResponseLength,
@@ -302,13 +320,11 @@ export function SettingsPage() {
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 2500);
     } catch (e: any) {
-      setWorkspace(payload);
-      setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 2500);
+      setSaveError(e?.message || 'Failed to save settings. Please try again.');
     } finally {
       setIsSaving(false);
     }
@@ -357,6 +373,11 @@ export function SettingsPage() {
           <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-xs">
             <Check className="w-4 h-4 text-[#16A34A]" />
             <span>Settings Saved</span>
+          </div>
+        )}
+        {saveError && (
+          <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-50 border border-red-200/60 text-red-600 text-xs font-semibold shadow-xs">
+            <span>{saveError}</span>
           </div>
         )}
       </div>
@@ -608,8 +629,8 @@ export function SettingsPage() {
                 </label>
                 <Input
                   type="number"
-                  value={deliveryFee}
-                  onChange={(e) => setDeliveryFee(Number(e.target.value))}
+                  value={deliveryFee ?? ''}
+                  onChange={(e) => setDeliveryFee(e.target.value === '' ? null : Number(e.target.value))}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -620,8 +641,8 @@ export function SettingsPage() {
                 </label>
                 <Input
                   type="number"
-                  value={minOrder}
-                  onChange={(e) => setMinOrder(Number(e.target.value))}
+                  value={minOrder ?? ''}
+                  onChange={(e) => setMinOrder(e.target.value === '' ? null : Number(e.target.value))}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -1401,12 +1422,27 @@ export function SettingsPage() {
               {/* AI Handling & Human Handoff Toggles */}
               <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 space-y-4">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
-                      AI Active
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      OrderPilot AI automatically responds to customer inquiries on WhatsApp.
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-xs sm:text-sm text-slate-900 block">
+                        AI Automation (Requested)
+                      </span>
+                      {(settings?.aiEffectiveEnabled ?? currentWorkspace.aiEffectiveEnabled) ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          AI Active &amp; Running
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                          {!(settings?.plan ?? currentWorkspace.plan) ? 'Unavailable — Plan not configured' :
+                           !(settings?.aiEntitled ?? currentWorkspace.aiEntitled) ? 'Unavailable — Feature not entitled' :
+                           !aiActive ? 'Turned Off' :
+                           (settings?.aiDisabledReason ?? currentWorkspace.aiDisabledReason) === 'ADMIN_OVERRIDE_DISABLED' ? 'Disabled by Admin Override' :
+                           'Unavailable'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-slate-500 block">
+                      OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
                     </span>
                   </div>
                   <Switch checked={aiActive} onCheckedChange={setAiActive} />

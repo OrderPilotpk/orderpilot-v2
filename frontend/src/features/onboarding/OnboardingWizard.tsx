@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { workspaceApi } from '../../api/workspace.api';
 import { cn } from '../../lib/utils';
 
 // Business type is fixed as 'restaurant' until other verticals are ready.
@@ -39,7 +40,7 @@ export function OnboardingWizard() {
   const [businessName, setBusinessName] = useState(
     currentWorkspace.name || (currentUser.name ? `${currentUser.name}'s Business` : '')
   );
-  const [city, setCity] = useState(currentWorkspace.city || 'Hyderabad');
+  const [city, setCity] = useState(currentWorkspace.city || '');
   const [area, setArea] = useState(currentWorkspace.area || '');
   const [phone, setPhone] = useState(
     currentWorkspace.phone
@@ -55,29 +56,48 @@ export function OnboardingWizard() {
   const [delivery, setDelivery] = useState(true);
   const [takeaway, setTakeaway] = useState(true);
   const [dineIn, setDineIn] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleFinish = () => {
-    setVertical(BUSINESS_TYPE);
-    setWorkspace({
-      name: businessName,
-      city,
-      area,
-      phone: `+92 ${phone}`,
-      whatsappPhone: `+92 ${phone}`,
-      prepTimeMinutes: prepTime,
-      whatsappConnected: true,
-    });
-    navigate('/dashboard');
+  const handleFinish = async () => {
+    setIsSubmitting(true);
+    setErrorMessage(null);
+
+    const formattedPhone = phone ? `+92 ${phone}` : '';
+
+    try {
+      // Persist to backend first (P0-4)
+      const updated = await workspaceApi.updateWorkspace({
+        name: businessName,
+        city,
+        area,
+        phone: formattedPhone,
+        whatsappPhone: formattedPhone,
+        vertical: BUSINESS_TYPE,
+      });
+
+      // Hydrate state from backend response (P0-4, P0-5)
+      setVertical(BUSINESS_TYPE);
+      setWorkspace({
+        ...updated,
+        prepTimeMinutes: prepTime,
+      });
+
+      navigate('/dashboard');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to persist workspace onboarding. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleBackToSignup = () => {
-    // Preserve current entered workspace state before returning to signup
     setWorkspace({
       name: businessName,
       city,
       area,
-      phone: `+92 ${phone}`,
-      whatsappPhone: `+92 ${phone}`,
+      phone: phone ? `+92 ${phone}` : '',
+      whatsappPhone: phone ? `+92 ${phone}` : '',
     });
     navigate('/signup');
   };
@@ -224,11 +244,16 @@ export function OnboardingWizard() {
                 </span>
               </div>
             </div>
+            {errorMessage && (
+              <div className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-xs font-medium border border-red-200">
+                {errorMessage}
+              </div>
+            )}
             <div className="flex flex-col gap-3 max-w-md mx-auto">
-              <Button variant="default" size="lg" onClick={handleFinish} className="w-full h-12 text-base font-bold shadow-md hover:shadow-lg">
-                Launch OrderPilot Workspace
+              <Button variant="default" size="lg" onClick={handleFinish} disabled={isSubmitting} className="w-full h-12 text-base font-bold shadow-md hover:shadow-lg">
+                {isSubmitting ? 'Saving Workspace...' : 'Launch OrderPilot Workspace'}
               </Button>
-              <Button variant="outline" onClick={() => setStep(2)} className="w-full gap-2">
+              <Button variant="outline" onClick={() => setStep(2)} disabled={isSubmitting} className="w-full gap-2">
                 <ArrowLeft className="w-4 h-4" /><span>Back</span>
               </Button>
             </div>

@@ -233,7 +233,7 @@ export function EcommerceAnalytics() {
         </CardHeader>
         <CardContent className="p-0">
           <div className="divide-y divide-slate-100">
-            {topProducts.map((p, idx) => (
+            {topProducts.map((p: any, idx: number) => (
               <div key={idx} className="py-3.5 flex items-center justify-between hover:bg-slate-50/60 px-2 rounded-xl transition-colors">
                 <div className="flex items-center gap-3">
                   <span className="w-6 text-center font-bold text-xs text-slate-400 font-mono">

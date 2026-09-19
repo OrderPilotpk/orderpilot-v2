@@ -120,7 +120,7 @@ export function ClinicAppointmentDetailDrawer() {
 
             <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 text-xs text-slate-600">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>{appointment.area}, Hyderabad</span>
+              <span>{appointment.area || '—'}</span>
             </div>
           </div>
 

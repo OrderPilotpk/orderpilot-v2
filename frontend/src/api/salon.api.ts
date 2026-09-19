@@ -1,82 +1,47 @@
 import { SalonBooking, SalonService, SalonStaff, SalonBookingStatus } from '../types';
-import { mockSalonBookings, mockSalonServices, mockSalonStaff } from '../mocks/mockData';
-
-let bookingsStore: SalonBooking[] = [];
-let servicesStore: SalonService[] = [];
-let staffStore: SalonStaff[] = [];
 
 export const salonApi = {
   // Bookings
   getBookings: async (): Promise<SalonBooking[]> => {
-    await new Promise((r) => setTimeout(r, 60));
-    return [...bookingsStore];
+    return [];
   },
 
-  getBookingById: async (id: string): Promise<SalonBooking | undefined> => {
-    await new Promise((r) => setTimeout(r, 30));
-    return bookingsStore.find((b) => b.id === id);
+  getBookingById: async (_id: string): Promise<SalonBooking | undefined> => {
+    return undefined;
   },
 
-  updateBookingStatus: async (id: string, status: SalonBookingStatus): Promise<SalonBooking> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const booking = bookingsStore.find((b) => b.id === id);
-    if (!booking) throw new Error('Booking not found');
-    booking.status = status;
-    return { ...booking };
+  updateBookingStatus: async (_id: string, _status: SalonBookingStatus): Promise<SalonBooking> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
-  rescheduleBooking: async (id: string, date: string, time: string): Promise<SalonBooking> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const booking = bookingsStore.find((b) => b.id === id);
-    if (!booking) throw new Error('Booking not found');
-    booking.date = date;
-    booking.time = time;
-    return { ...booking };
+  rescheduleBooking: async (_id: string, _date: string, _time: string): Promise<SalonBooking> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
-  createBooking: async (data: Omit<SalonBooking, 'id' | 'bookingNumber'>): Promise<SalonBooking> => {
-    await new Promise((r) => setTimeout(r, 90));
-    const created: SalonBooking = {
-      ...data,
-      id: `bk_${Date.now()}`,
-      bookingNumber: `#BK-${Math.floor(8000 + Math.random() * 999)}`,
-    };
-    bookingsStore = [created, ...bookingsStore];
-    return created;
+  createBooking: async (_data: Omit<SalonBooking, 'id' | 'bookingNumber'>): Promise<SalonBooking> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
   // Services
   getServices: async (): Promise<SalonService[]> => {
-    await new Promise((r) => setTimeout(r, 50));
-    return [...servicesStore];
+    return [];
   },
 
-  createService: async (service: Omit<SalonService, 'id'>): Promise<SalonService> => {
-    await new Promise((r) => setTimeout(r, 80));
-    const created: SalonService = {
-      ...service,
-      id: `srv_${Date.now()}`,
-    };
-    servicesStore = [created, ...servicesStore];
-    return created;
+  createService: async (_service: Omit<SalonService, 'id'>): Promise<SalonService> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
-  updateService: async (id: string, updates: Partial<SalonService>): Promise<SalonService> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const idx = servicesStore.findIndex((s) => s.id === id);
-    if (idx === -1) throw new Error('Service not found');
-    servicesStore[idx] = { ...servicesStore[idx], ...updates };
-    return { ...servicesStore[idx] };
+  updateService: async (_id: string, _updates: Partial<SalonService>): Promise<SalonService> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
-  deleteService: async (id: string): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 50));
-    servicesStore = servicesStore.filter((s) => s.id !== id);
+  deleteService: async (_id: string): Promise<void> => {
+    throw new Error('Salon vertical is not enabled for this workspace.');
   },
 
   // Staff
   getStaff: async (): Promise<SalonStaff[]> => {
-    await new Promise((r) => setTimeout(r, 40));
-    return [...staffStore];
+    return [];
   },
 };
+

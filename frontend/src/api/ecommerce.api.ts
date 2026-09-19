@@ -1,136 +1,89 @@
 import { Product, EcommerceOrder, EcommerceOrderStatus, PaymentStatus } from '../types';
-import {
-  mockProducts,
-  mockEcommerceOrders,
-  mockEcommerceAnalytics,
-  mockEcommerceCategories,
-} from '../mocks/mockData';
-
-let productsStore: Product[] = [];
-let ordersStore: EcommerceOrder[] = [];
 
 export const ecommerceApi = {
-  // ==========================================
   // Categories API
-  // ==========================================
   getCategories: async (): Promise<string[]> => {
-    await new Promise((r) => setTimeout(r, 20));
-    return [...mockEcommerceCategories];
+    return [];
   },
 
-  // ==========================================
   // Products API
-  // ==========================================
   getProducts: async (): Promise<Product[]> => {
-    await new Promise((r) => setTimeout(r, 60));
-    return [...productsStore];
+    return [];
   },
 
-  getProductById: async (id: string): Promise<Product | undefined> => {
-    await new Promise((r) => setTimeout(r, 30));
-    return productsStore.find((p) => p.id === id);
+  getProductById: async (_id: string): Promise<Product | undefined> => {
+    return undefined;
   },
 
-  createProduct: async (product: Omit<Product, 'id'>): Promise<Product> => {
-    await new Promise((r) => setTimeout(r, 80));
-    const created: Product = {
-      ...product,
-      id: `prod_${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    productsStore = [created, ...productsStore];
-    return created;
+  createProduct: async (_product: Omit<Product, 'id'>): Promise<Product> => {
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
-  updateProduct: async (id: string, updates: Partial<Product>): Promise<Product> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const idx = productsStore.findIndex((p) => p.id === id);
-    if (idx === -1) throw new Error('Product not found');
-    productsStore[idx] = {
-      ...productsStore[idx],
-      ...updates,
-      updatedAt: new Date().toISOString(),
-    };
-    return { ...productsStore[idx] };
+  updateProduct: async (_id: string, _updates: Partial<Product>): Promise<Product> => {
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
-  deleteProduct: async (id: string): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 50));
-    productsStore = productsStore.filter((p) => p.id !== id);
+  deleteProduct: async (_id: string): Promise<void> => {
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
   bulkImportProducts: async (
-    newProducts: Omit<Product, 'id'>[]
+    _newProducts: Omit<Product, 'id'>[]
   ): Promise<{ imported: number }> => {
-    await new Promise((r) => setTimeout(r, 120));
-    const createdItems: Product[] = newProducts.map((item, idx) => ({
-      ...item,
-      id: `prod_csv_${Date.now()}_${idx}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }));
-    productsStore = [...createdItems, ...productsStore];
-    return { imported: createdItems.length };
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
-  // ==========================================
   // Ecommerce Orders API
-  // ==========================================
   getOrders: async (): Promise<EcommerceOrder[]> => {
-    await new Promise((r) => setTimeout(r, 60));
-    return [...ordersStore];
+    return [];
   },
 
-  getOrderById: async (id: string): Promise<EcommerceOrder | undefined> => {
-    await new Promise((r) => setTimeout(r, 30));
-    return ordersStore.find((o) => o.id === id);
+  getOrderById: async (_id: string): Promise<EcommerceOrder | undefined> => {
+    return undefined;
   },
 
   updateOrderStatus: async (
-    id: string,
-    status: EcommerceOrderStatus
+    _id: string,
+    _status: EcommerceOrderStatus
   ): Promise<EcommerceOrder> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const order = ordersStore.find((o) => o.id === id);
-    if (!order) throw new Error('Order not found');
-    order.status = status;
-    order.updatedAt = new Date().toISOString();
-    return { ...order };
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
   updateOrderPaymentStatus: async (
-    id: string,
-    paymentStatus: PaymentStatus
+    _id: string,
+    _paymentStatus: PaymentStatus
   ): Promise<EcommerceOrder> => {
-    await new Promise((r) => setTimeout(r, 70));
-    const order = ordersStore.find((o) => o.id === id);
-    if (!order) throw new Error('Order not found');
-    order.paymentStatus = paymentStatus;
-    order.updatedAt = new Date().toISOString();
-    return { ...order };
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
   createOrder: async (
-    data: Omit<EcommerceOrder, 'id' | 'orderNumber'>
+    _data: Omit<EcommerceOrder, 'id' | 'orderNumber'>
   ): Promise<EcommerceOrder> => {
-    await new Promise((r) => setTimeout(r, 90));
-    const created: EcommerceOrder = {
-      ...data,
-      id: `ord_ec_${Date.now()}`,
-      orderNumber: `#ORD-EC-${Math.floor(1000 + Math.random() * 8999)}`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    ordersStore = [created, ...ordersStore];
-    return created;
+    throw new Error('Ecommerce vertical is not enabled for this workspace.');
   },
 
-  // ==========================================
   // Analytics API
-  // ==========================================
   getAnalytics: async (_timeframe: 'today' | '7days' | '30days' = 'today') => {
-    await new Promise((r) => setTimeout(r, 50));
-    return { ...mockEcommerceAnalytics };
+    return {
+      revenueToday: 0,
+      ordersToday: 0,
+      conversionRate: 0,
+      avgOrderValue: 0,
+      averageOrderValue: 0,
+      customersToday: 0,
+      aiHandledPercentage: 0,
+      humanTakeoverPercentage: 0,
+      revenueChange: 0,
+      ordersChange: 0,
+      conversionChange: 0,
+      aovChange: 0,
+      revenueOverTime: [] as Array<{ date: string; revenue: number; orders: number }>,
+      topSellingProducts: [] as Array<{ name: string; unitsSold: number; revenue: number }>,
+      revenueData: [] as Array<{ date: string; revenue: number; orders: number }>,
+      topProducts: [] as Array<{ name: string; unitsSold: number; revenue: number }>,
+      ordersByStatus: [] as any[],
+    };
   },
 };
+
+

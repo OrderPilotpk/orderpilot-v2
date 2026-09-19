@@ -34,27 +34,12 @@ export function ClinicAnalytics() {
   const { analytics } = useClinic();
   const [timeframe, setTimeframe] = useState<'today' | '7days' | '30days'>('7days');
 
-  const timelineData = analytics?.timeline || [
-    { day: 'Mon', count: 12, revenue: 19500 },
-    { day: 'Tue', count: 15, revenue: 24000 },
-    { day: 'Wed', count: 14, revenue: 21500 },
-    { day: 'Thu', count: 18, revenue: 29000 },
-    { day: 'Fri', count: 22, revenue: 38500 },
-    { day: 'Sat', count: 26, revenue: 46000 },
-    { day: 'Sun', count: 10, revenue: 15000 },
-  ];
-
-  const topServicesData = analytics?.topServices || [
-    { name: 'Teeth Cleaning', count: 48, revenue: 168000 },
-    { name: 'Dental Consultation', count: 42, revenue: 63000 },
-    { name: 'Ultrasonic Scaling', count: 28, revenue: 140000 },
-    { name: 'Laser Whitening', count: 16, revenue: 32000 },
-    { name: 'Follow-up Visit', count: 24, revenue: 19200 },
-  ];
+  const timelineData = analytics?.timeline || [];
+  const topServicesData = analytics?.topServices || [];
 
   const aiDistribution = [
-    { name: 'AI Handled (Autonomous)', value: analytics?.aiHandledPct || 91, color: '#16A34A' },
-    { name: 'Staff Takeover', value: analytics?.staffTakeoverPct || 9, color: '#F59E0B' },
+    { name: 'AI Handled (Autonomous)', value: analytics?.aiHandledPct || 0, color: '#16A34A' },
+    { name: 'Staff Takeover', value: analytics?.staffTakeoverPct || 0, color: '#F59E0B' },
   ];
 
   return (
@@ -98,9 +83,9 @@ export function ClinicAnalytics() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <KPIStatCard
           title="Appointments"
-          value={analytics?.appointmentsCount || 18}
-          change="+12% vs prev"
-          changeType="positive"
+          value={analytics?.appointmentsCount || 0}
+          change="+0% vs prev"
+          changeType="neutral"
           subtitle="Consultations scheduled"
           icon={CalendarDays}
           iconColor="text-[#16A34A]"
@@ -108,9 +93,9 @@ export function ClinicAnalytics() {
 
         <KPIStatCard
           title="Total Patients"
-          value={analytics?.customersCount || 14}
-          change="+18% new patients"
-          changeType="positive"
+          value={analytics?.customersCount || 0}
+          change="+0% new patients"
+          changeType="neutral"
           subtitle="Unique individuals"
           icon={Users}
           iconColor="text-blue-600"
@@ -118,9 +103,9 @@ export function ClinicAnalytics() {
 
         <KPIStatCard
           title="Completed Visits"
-          value={analytics?.completedCount || 11}
-          change="92% show rate"
-          changeType="positive"
+          value={analytics?.completedCount || 0}
+          change="0% show rate"
+          changeType="neutral"
           subtitle="Procedures done"
           icon={CheckCircle2}
           iconColor="text-[#16A34A]"
@@ -128,9 +113,9 @@ export function ClinicAnalytics() {
 
         <KPIStatCard
           title="Cancellation Rate"
-          value={`${analytics?.cancellationRate || 5.5}%`}
-          change="-1.2% this month"
-          changeType="positive"
+          value={`${analytics?.cancellationRate || 0}%`}
+          change="0% this month"
+          changeType="neutral"
           subtitle="Low no-show rate"
           icon={AlertCircle}
           iconColor="text-amber-500"
@@ -254,14 +239,14 @@ export function ClinicAnalytics() {
                 <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
                 AI Autonomous Bookings:
               </span>
-              <span className="font-bold text-slate-900">{analytics?.aiHandledPct || 91}%</span>
+              <span className="font-bold text-slate-900">{analytics?.aiHandledPct || 0}%</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-slate-600">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                 Staff Takeover:
               </span>
-              <span className="font-bold text-slate-900">{analytics?.staffTakeoverPct || 9}%</span>
+              <span className="font-bold text-slate-900">{analytics?.staffTakeoverPct || 0}%</span>
             </div>
           </div>
         </Card>
@@ -276,7 +261,7 @@ export function ClinicAnalytics() {
           </div>
 
           <div className="divide-y divide-slate-100 text-xs">
-            {topServicesData.map((s, idx) => (
+            {topServicesData.map((s: { name: string; count: number; revenue: number }, idx: number) => (
               <div key={idx} className="py-3 flex items-center justify-between">
                 <div>
                   <h4 className="font-bold text-slate-900">{s.name}</h4>

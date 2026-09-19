@@ -113,7 +113,7 @@ export function RestaurantDashboard() {
   const { conversations } = useInbox();
   const { openOrderDetail } = useUIStore();
 
-  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : 'Ali';
+  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
 
   // Dynamic real-time metrics directly from API or current state
   const ordersTodayCount = analytics?.orders_today?.count 
@@ -184,7 +184,7 @@ export function RestaurantDashboard() {
       {/* Top Greeting Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-          Assalam-o-Alaikum, {firstName}! 👋
+          Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋
         </h1>
         <p className="text-sm text-slate-500 mt-1">
           Here's what's happening with your business today.
@@ -325,7 +325,7 @@ export function RestaurantDashboard() {
                                 {order.customerName || 'Customer'}
                               </div>
                               <div className="text-xs text-slate-400">
-                                {order.area || order.deliveryAddress || 'Latifabad, Hyderabad'}
+                                {order.area || order.deliveryAddress || '—'}
                               </div>
                             </td>
                             <td className="py-3.5 font-bold text-slate-900 whitespace-nowrap text-xs sm:text-sm">

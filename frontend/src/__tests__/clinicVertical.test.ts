@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { clinicConfig } from '../verticals/clinic/config';
 import { verticalRegistry, getVerticalConfig } from '../verticals/registry';
-import { mockClinicAppointments, mockClinicServices, mockClinicStaff } from '../api/clinic.api';
+import { clinicApi } from '../api/clinic.api';
 import { ClinicAppointmentStatus } from '../types';
 import { getCustomerContextAdapter, clinicCustomerAdapter } from '../verticals/adapters/customerContextAdapter';
 
@@ -81,35 +81,20 @@ describe('Clinic Vertical Configuration & Unit Tests', () => {
     expect(validTransitions['pending']).toContain('cancelled');
   });
 
-  it('should verify realistic Smile Dental mock data (services, doctors, appointments)', () => {
-    // Doctors/Staff
-    expect(mockClinicStaff.length).toBeGreaterThanOrEqual(3);
-    expect(mockClinicStaff.map((s) => s.name)).toContain('Dr. Ahmed Raza');
-    expect(mockClinicStaff.map((s) => s.role)).toContain('Lead Dental Surgeon');
+  it('should verify clinic api returns empty/unavailable state and contains zero in-memory mutations (P0-15)', async () => {
+    const services = await clinicApi.getServices();
+    expect(services).toEqual([]);
 
-    // Services
-    expect(mockClinicServices.length).toBeGreaterThanOrEqual(5);
-    const consultation = mockClinicServices.find((s) => s.name === 'Dental Consultation');
-    expect(consultation).toBeDefined();
-    expect(consultation?.durationMinutes).toBe(30);
-    expect(consultation?.price).toBe(1500);
+    const staff = await clinicApi.getStaff();
+    expect(staff).toEqual([]);
 
-    const cleaning = mockClinicServices.find((s) => s.name === 'Teeth Cleaning');
-    expect(cleaning).toBeDefined();
-    expect(cleaning?.durationMinutes).toBe(45);
-    expect(cleaning?.price).toBe(3500);
+    const appointments = await clinicApi.getAppointments();
+    expect(appointments).toEqual([]);
 
-    // Appointments
-    expect(mockClinicAppointments.length).toBeGreaterThanOrEqual(5);
-    const saraAhmed = mockClinicAppointments.find((a) => a.customerName === 'Sara Ahmed');
-    expect(saraAhmed).toBeDefined();
-    expect(saraAhmed?.serviceName).toBe('Dental Consultation');
-    expect(saraAhmed?.staffName).toBe('Dr. Ahmed Raza');
-    expect(saraAhmed?.status).toBe('confirmed');
-    expect(saraAhmed?.time).toBe('04:30 PM');
+    await expect(clinicApi.updateAppointmentStatus('app_1', 'confirmed')).rejects.toThrow(/not enabled/);
   });
 
-  it('should verify clinic customer context adapter output without medical charting fields', () => {
+  it('should verify clinic customer context adapter output without medical charting fields (P0-16)', () => {
     const adapter = getCustomerContextAdapter('clinic');
     expect(adapter).toBe(clinicCustomerAdapter);
     expect(adapter.locationLabel).toBe('Patient Neighborhood & Area');

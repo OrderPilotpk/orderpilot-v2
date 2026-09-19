@@ -82,7 +82,7 @@ export function BroadcastPage() {
           <div>
             <h4 className="font-bold text-sm">Campaign Dispatched Successfully!</h4>
             <p className="text-xs text-emerald-700">
-              Sent to {recipientCount} customer WhatsApp numbers in Hyderabad.
+              Sent to {recipientCount} customer WhatsApp numbers.
             </p>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { otherConfig } from '../verticals/other/config';
 import { verticalRegistry, getVerticalConfig } from '../verticals/registry';
-import { mockOtherInquiries, mockOtherServices } from '../api/other.api';
+import { otherApi } from '../api/other.api';
 import { AgencyInquiryStatus } from '../types';
 import { getCustomerContextAdapter, otherCustomerAdapter } from '../verticals/adapters/customerContextAdapter';
 
@@ -85,32 +85,21 @@ describe('Generic "Other" Business Vertical Configuration & Unit Tests', () => {
     expect(validTransitions['lost']).toContain('new');
   });
 
-  it('should verify realistic PrimeFix Services mock data (services and inquiries)', () => {
-    // Services
-    expect(mockOtherServices.length).toBeGreaterThanOrEqual(5);
-    const acRepair = mockOtherServices.find((s) => s.name.includes('AC Repair'));
-    expect(acRepair).toBeDefined();
-    expect(acRepair?.startingPrice).toBe(2500);
+  it('should verify other api returns empty/unavailable state and contains zero in-memory mutations (P0-15)', async () => {
+    const services = await otherApi.getServices();
+    expect(services).toEqual([]);
 
-    const fridgeRepair = mockOtherServices.find((s) => s.name === 'Refrigerator Repair');
-    expect(fridgeRepair).toBeDefined();
-    expect(fridgeRepair?.startingPrice).toBe(3000);
+    const inquiries = await otherApi.getInquiries();
+    expect(inquiries).toEqual([]);
 
-    // Inquiries
-    expect(mockOtherInquiries.length).toBeGreaterThanOrEqual(5);
-    const inq1 = mockOtherInquiries[0];
-    expect(inq1.id).toBe('inq_ot_1');
-    expect(inq1.customerName).toBe('Tariq Mehmood');
-    expect(inq1.serviceName).toContain('AC Repair');
-    expect(inq1.status).toBe('new');
-    expect(inq1.messageSummary).toContain('Latifabad Unit 8');
+    await expect(otherApi.updateInquiryStatus('inq_1', 'contacted')).rejects.toThrow(/not enabled/);
   });
 
-  it('should verify other customer context adapter formats neutral service metrics', () => {
+  it('should verify other customer context adapter formats neutral service metrics (P0-16)', () => {
     const adapter = getCustomerContextAdapter('other');
     expect(adapter).toBe(otherCustomerAdapter);
-    expect(adapter.locationLabel).toBe('Customer Area & Address');
-    expect(adapter.notesPlaceholder).toContain('operational customer notes');
+    expect(adapter.locationLabel).toBe('Service Location & Address');
+    expect(adapter.notesPlaceholder).toContain('technician access instructions');
 
     const sampleCustomer = {
       id: 'cust_sample',
@@ -126,7 +115,7 @@ describe('Generic "Other" Business Vertical Configuration & Unit Tests', () => {
     };
 
     const location = adapter.getLocation(sampleCustomer);
-    expect(location.label).toBe('Customer Location');
+    expect(location.label).toBe('Service Location');
     expect(location.primary).toBe('Latifabad Unit 8');
     expect(location.secondary).toBe('House 14, Street 2');
   });

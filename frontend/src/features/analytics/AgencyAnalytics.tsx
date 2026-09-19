@@ -32,27 +32,12 @@ export function AgencyAnalytics() {
   const { analytics } = useAgency();
   const [timeframe, setTimeframe] = useState<'today' | '7days' | '30days'>('7days');
 
-  const timelineData = analytics?.timeline || [
-    { day: 'Mon', count: 4, qualified: 3 },
-    { day: 'Tue', count: 6, qualified: 4 },
-    { day: 'Wed', count: 5, qualified: 3 },
-    { day: 'Thu', count: 8, qualified: 6 },
-    { day: 'Fri', count: 9, qualified: 7 },
-    { day: 'Sat', count: 7, qualified: 5 },
-    { day: 'Sun', count: 3, qualified: 2 },
-  ];
-
-  const topServicesData = analytics?.topServices || [
-    { name: 'Website Development', count: 18, share: 38 },
-    { name: 'Ecommerce Dev', count: 12, share: 25 },
-    { name: 'AI Automation', count: 9, share: 19 },
-    { name: 'Mobile App', count: 6, share: 12 },
-    { name: 'UI Design', count: 3, share: 6 },
-  ];
+  const timelineData = analytics?.timeline || [];
+  const topServicesData = analytics?.topServices || [];
 
   const aiDistribution = [
-    { name: 'AI Handled (Autonomous)', value: analytics?.aiHandledPct || 88, color: '#16A34A' },
-    { name: 'Staff Takeover', value: analytics?.humanTakeoverPct || 12, color: '#F59E0B' },
+    { name: 'AI Handled (Autonomous)', value: analytics?.aiHandledPct || 0, color: '#16A34A' },
+    { name: 'Staff Takeover', value: analytics?.humanTakeoverPct || 0, color: '#F59E0B' },
   ];
 
   return (
@@ -96,9 +81,9 @@ export function AgencyAnalytics() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPIStatCard
           title="New Inquiries"
-          value={analytics?.newInquiriesCount || 8}
-          change="+18% vs prev period"
-          changeType="positive"
+          value={analytics?.inquiriesCount || 0}
+          change="+0% vs prev period"
+          changeType="neutral"
           subtitle="Incoming client requests"
           icon={FileText}
           iconColor="text-blue-600"
@@ -106,9 +91,9 @@ export function AgencyAnalytics() {
 
         <KPIStatCard
           title="Customers"
-          value={analytics?.customersCount || 19}
-          change="+12% new leads"
-          changeType="positive"
+          value={analytics?.customersCount || 0}
+          change="+0% new leads"
+          changeType="neutral"
           subtitle="Active clients"
           icon={Users}
           iconColor="text-slate-800"
@@ -116,9 +101,9 @@ export function AgencyAnalytics() {
 
         <KPIStatCard
           title="Qualified"
-          value={analytics?.qualifiedCount || 12}
+          value={analytics?.qualifiedCount || 0}
           change="High intent"
-          changeType="positive"
+          changeType="neutral"
           subtitle="Ready for scope & proposal"
           icon={CheckCircle2}
           iconColor="text-[#16A34A]"
@@ -126,9 +111,9 @@ export function AgencyAnalytics() {
 
         <KPIStatCard
           title="Closed"
-          value={analytics?.closedCount || 5}
+          value={analytics?.closedCount || 0}
           change="Won projects"
-          changeType="positive"
+          changeType="neutral"
           subtitle="Active client engagements"
           icon={Sparkles}
           iconColor="text-purple-600"
@@ -238,7 +223,7 @@ export function AgencyAnalytics() {
               </CardTitle>
             </div>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
-              {analytics?.aiConversations || 46} AI Chats
+              {analytics?.aiConversations || 0} AI Chats
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -286,7 +271,7 @@ export function AgencyAnalytics() {
                   </div>
                 </div>
                 <span className="text-base font-bold text-[#16A34A]">
-                  {analytics?.aiHandledPct || 88}%
+                  {analytics?.aiHandledPct || 0}%
                 </span>
               </div>
 
@@ -301,7 +286,7 @@ export function AgencyAnalytics() {
                   </div>
                 </div>
                 <span className="text-base font-bold text-amber-600">
-                  {analytics?.humanTakeoverPct || 12}%
+                  {analytics?.humanTakeoverPct || 0}%
                 </span>
               </div>
             </div>

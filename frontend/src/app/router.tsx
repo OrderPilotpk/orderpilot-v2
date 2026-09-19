@@ -194,8 +194,20 @@ function DynamicDashboard() {
   if (currentUser?.is_superadmin) {
     return <Navigate to="/admin" replace />;
   }
-  const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
-  const DashboardComponent = verticalModules[vertical]?.dashboard || RestaurantDashboard;
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
+  if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
+    return <RouteLoadingFallback />;
+  }
+  const module = verticalModules[currentWorkspace.vertical];
+  if (!module || !module.dashboard) {
+    return (
+      <div className="p-8 text-center bg-white rounded-xl border border-red-200 text-red-700">
+        <h3 className="font-bold text-lg mb-1">Configuration Error</h3>
+        <p className="text-sm">Unknown or unsupported business vertical: &quot;{currentWorkspace.vertical}&quot;.</p>
+      </div>
+    );
+  }
+  const DashboardComponent = module.dashboard;
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <DashboardComponent />
@@ -203,10 +215,21 @@ function DynamicDashboard() {
   );
 }
 
-
 function DynamicOrders() {
-  const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
-  const OrdersComponent = verticalModules[vertical]?.orders || OrdersPage;
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
+  if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
+    return <RouteLoadingFallback />;
+  }
+  const module = verticalModules[currentWorkspace.vertical];
+  if (!module || !module.orders) {
+    return (
+      <div className="p-8 text-center bg-white rounded-xl border border-red-200 text-red-700">
+        <h3 className="font-bold text-lg mb-1">Configuration Error</h3>
+        <p className="text-sm">Orders module not available for vertical: &quot;{currentWorkspace.vertical}&quot;.</p>
+      </div>
+    );
+  }
+  const OrdersComponent = module.orders;
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <OrdersComponent />
@@ -215,8 +238,20 @@ function DynamicOrders() {
 }
 
 function DynamicServices() {
-  const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
-  const ServicesComponent = verticalModules[vertical]?.services || ServicesPage;
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
+  if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
+    return <RouteLoadingFallback />;
+  }
+  const module = verticalModules[currentWorkspace.vertical];
+  if (!module || !module.services) {
+    return (
+      <div className="p-8 text-center bg-white rounded-xl border border-red-200 text-red-700">
+        <h3 className="font-bold text-lg mb-1">Configuration Error</h3>
+        <p className="text-sm">Services/catalog module not available for vertical: &quot;{currentWorkspace.vertical}&quot;.</p>
+      </div>
+    );
+  }
+  const ServicesComponent = module.services;
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <ServicesComponent />
@@ -225,8 +260,20 @@ function DynamicServices() {
 }
 
 function DynamicAnalytics() {
-  const vertical = useWorkspaceStore((s) => s.currentWorkspace.vertical);
-  const AnalyticsComponent = verticalModules[vertical]?.analytics || RestaurantAnalytics;
+  const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
+  if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
+    return <RouteLoadingFallback />;
+  }
+  const module = verticalModules[currentWorkspace.vertical];
+  if (!module || !module.analytics) {
+    return (
+      <div className="p-8 text-center bg-white rounded-xl border border-red-200 text-red-700">
+        <h3 className="font-bold text-lg mb-1">Configuration Error</h3>
+        <p className="text-sm">Analytics module not available for vertical: &quot;{currentWorkspace.vertical}&quot;.</p>
+      </div>
+    );
+  }
+  const AnalyticsComponent = module.analytics;
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <AnalyticsComponent />

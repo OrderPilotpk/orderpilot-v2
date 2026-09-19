@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { agencyConfig } from '../verticals/agency/config';
 import { verticalRegistry, getVerticalConfig } from '../verticals/registry';
-import { mockAgencyInquiries, mockAgencyServices } from '../api/agency.api';
+import { agencyApi } from '../api/agency.api';
 import { AgencyInquiryStatus } from '../types';
 import { getCustomerContextAdapter, agencyCustomerAdapter } from '../verticals/adapters/customerContextAdapter';
 
@@ -85,37 +85,21 @@ describe('Agency & Professional Services Vertical Configuration & Unit Tests', (
     expect(validTransitions['lost']).toContain('new');
   });
 
-  it('should verify realistic StudioFlow Agency mock data (services and inquiries)', () => {
-    // Services
-    expect(mockAgencyServices.length).toBeGreaterThanOrEqual(5);
-    const webDev = mockAgencyServices.find((s) => s.name === 'Website Development');
-    expect(webDev).toBeDefined();
-    expect(webDev?.startingPrice).toBe(75000);
-    expect(webDev?.turnaroundTime).toBe('2-3 weeks');
+  it('should verify agency api returns empty/unavailable state and contains zero in-memory mutations (P0-15)', async () => {
+    const services = await agencyApi.getServices();
+    expect(services).toEqual([]);
 
-    const mobileApp = mockAgencyServices.find((s) => s.name === 'Mobile App Development');
-    expect(mobileApp).toBeDefined();
-    expect(mobileApp?.startingPrice).toBe(150000);
+    const inquiries = await agencyApi.getInquiries();
+    expect(inquiries).toEqual([]);
 
-    // Inquiries
-    expect(mockAgencyInquiries.length).toBeGreaterThanOrEqual(5);
-    const ahmedRaza = mockAgencyInquiries.find((i) => i.customerName === 'Ahmed Raza');
-    expect(ahmedRaza).toBeDefined();
-    expect(ahmedRaza?.serviceName).toBe('Website Development');
-    expect(ahmedRaza?.status).toBe('qualified');
-    expect(ahmedRaza?.lastContactDate).toBe('12 min ago');
-
-    const saraKhan = mockAgencyInquiries.find((i) => i.customerName === 'Sara Khan');
-    expect(saraKhan).toBeDefined();
-    expect(saraKhan?.serviceName).toBe('Ecommerce Development');
-    expect(saraKhan?.status).toBe('new');
+    await expect(agencyApi.updateInquiryStatus('inq_1', 'contacted')).rejects.toThrow(/not enabled/);
   });
 
-  it('should verify agency customer context adapter output without CRM scope creep', () => {
+  it('should verify agency customer context adapter output without CRM scope creep (P0-16)', () => {
     const adapter = getCustomerContextAdapter('agency');
     expect(adapter).toBe(agencyCustomerAdapter);
-    expect(adapter.locationLabel).toBe('Office / Business Location');
-    expect(adapter.notesPlaceholder).toContain('project scope notes');
+    expect(adapter.locationLabel).toBe('Client Location & Organization');
+    expect(adapter.notesPlaceholder).toContain('business requirements');
 
     const sampleCustomer = {
       id: 'cust_ahmed',
@@ -133,7 +117,7 @@ describe('Agency & Professional Services Vertical Configuration & Unit Tests', (
     const location = adapter.getLocation(sampleCustomer);
     expect(location.label).toBe('Client Location');
     expect(location.primary).toBe('Autobahn Road');
-    expect(location.secondary).toBe('Suite 12, Executive Tower');
+    expect(location.secondary).toBeUndefined();
 
     // Provides renderInboxContext and renderDrawerContext
     expect(typeof adapter.renderInboxContext).toBe('function');

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useInbox } from '../../hooks/useInbox';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
@@ -225,10 +226,13 @@ export function WhatsAppInbox() {
     }
   }, [sortedMessages]);
 
-  // Mark read when selecting an unread conversation
+  // Mark read when selecting an unread conversation safely handling rejections
   useEffect(() => {
     if (activeConv?.id && activeConv.unreadCount > 0) {
-      markAsRead(activeConv.id);
+      markAsRead(activeConv.id).catch((err) => {
+        // Log safely without noisy toast loop or fabricating unreadCount = 0
+        console.warn(`[Inbox] Auto markAsRead rejected for conversation ${activeConv.id}:`, err);
+      });
     }
   }, [activeConv?.id, activeConv?.unreadCount, markAsRead]);
 
@@ -239,8 +243,9 @@ export function WhatsAppInbox() {
         setActiveConvId(newConv.id);
         setShowMobileChat(true);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to create test conversation:', err);
+      toast.error(err.message || 'Failed to create test conversation');
     }
   };
 
@@ -297,34 +302,58 @@ export function WhatsAppInbox() {
     // Operator sends in human mode, or simulates customer message in test mode if chosen
     const sender = isHumanMode ? 'operator' : (activeConv.isTest ? 'customer' : 'operator');
 
-    await sendMessage({
-      conversationId: activeConv.id,
-      content: text,
-      sender,
-      image: imageToSend,
-    });
-
-    scrollToBottom(false);
+    try {
+      await sendMessage({
+        conversationId: activeConv.id,
+        content: text,
+        sender,
+        image: imageToSend,
+      });
+      scrollToBottom(false);
+    } catch (err: any) {
+      setInputText(text);
+      if (imageToSend) {
+        setSelectedImage(imageToSend);
+        setImagePreviewUrl(URL.createObjectURL(imageToSend));
+      }
+      toast.error(err.message || 'Failed to send message. Please try again.');
+    }
   };
 
   const handleTakeover = async () => {
     if (!activeConv) return;
-    await takeover(activeConv.id);
+    try {
+      await takeover(activeConv.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to take over conversation');
+    }
   };
 
   const handleReturnToAi = async () => {
     if (!activeConv) return;
-    await returnToAi(activeConv.id);
+    try {
+      await returnToAi(activeConv.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to return conversation to AI');
+    }
   };
 
   const handlePauseAi = async () => {
     if (!activeConv) return;
-    await pauseAi(activeConv.id);
+    try {
+      await pauseAi(activeConv.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to pause AI');
+    }
   };
 
   const handleResumeAi = async () => {
     if (!activeConv) return;
-    await resumeAi(activeConv.id);
+    try {
+      await resumeAi(activeConv.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to resume AI');
+    }
   };
 
   const filteredConversations = conversations.filter((c) => {
@@ -391,7 +420,9 @@ export function WhatsAppInbox() {
                   setActiveConvId(conv.id);
                   setShowMobileChat(true);
                   if (conv.unreadCount > 0) {
-                    markAsRead(conv.id);
+                    markAsRead(conv.id).catch((err) => {
+                      console.warn(`[Inbox] markAsRead rejected for conversation ${conv.id}:`, err);
+                    });
                   }
                 }}
                 type="button"

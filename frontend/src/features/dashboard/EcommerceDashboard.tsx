@@ -90,7 +90,7 @@ export function EcommerceDashboard() {
       icon: Bot,
       iconBg: 'bg-status-success-bg text-status-success',
       title: 'AI shared return & exchange policy',
-      desc: 'Customer inquired about 7-day doorstep size exchanges in Hyderabad.',
+      desc: 'Customer inquired about 7-day doorstep size exchanges.',
       time: '2 hrs ago',
     },
   ];
@@ -385,7 +385,7 @@ export function EcommerceDashboard() {
         </CardHeader>
         <CardContent className="p-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {topProducts.map((prod, idx) => (
+            {topProducts.map((prod: any, idx: number) => (
               <div
                 key={idx}
                 className="p-3.5 rounded-xl border border-brand-border bg-brand-bg/30 flex items-center justify-between"

@@ -8,14 +8,18 @@ import { ecommerceConfig } from '../verticals/ecommerce/config';
 describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce → Restaurant → Ecommerce', () => {
   beforeEach(() => {
     // Reset to restaurant baseline before each test
+    useWorkspaceStore.getState().setWorkspace({
+      name: 'OrderPilot Primary Store',
+      city: 'Hyderabad',
+      area: 'Latifabad',
+    });
     useWorkspaceStore.getState().setVertical('restaurant');
   });
 
   it('Phase 1: Baseline Restaurant Vertical', () => {
     const state = useWorkspaceStore.getState();
     expect(state.currentWorkspace.vertical).toBe('restaurant');
-    expect(state.currentWorkspace.name).toBe('Burger House Hyd');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('restaurant');
@@ -45,9 +49,7 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('salon');
-    expect(state.currentWorkspace.name).toBe("King's Barber Studio");
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Autobahn Road');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('salon');
@@ -73,15 +75,12 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     expect(navHrefs).toContain('/settings');
   });
 
-  it('Phase 3: Transition to Ecommerce Vertical (UrbanCart)', () => {
+  it('Phase 3: Transition to Ecommerce Vertical', () => {
     useWorkspaceStore.getState().setVertical('ecommerce');
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('ecommerce');
-    expect(state.currentWorkspace.name).toBe('UrbanCart');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Qasimabad');
-    expect(state.currentWorkspace.currency).toBe('PKR');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('ecommerce');
@@ -107,15 +106,12 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     expect(navHrefs).toContain('/settings');
   });
 
-  it('Phase 4: Transition to Clinic Vertical (Smile Dental)', () => {
+  it('Phase 4: Transition to Clinic Vertical', () => {
     useWorkspaceStore.getState().setVertical('clinic');
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('clinic');
-    expect(state.currentWorkspace.name).toBe('Smile Dental');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Qasimabad');
-    expect(state.currentWorkspace.currency).toBe('PKR');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('clinic');
@@ -142,15 +138,12 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     expect(navHrefs).toContain('/settings');
   });
 
-  it('Phase 5: Transition to Agency Vertical (StudioFlow Agency)', () => {
+  it('Phase 5: Transition to Agency Vertical', () => {
     useWorkspaceStore.getState().setVertical('agency');
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('agency');
-    expect(state.currentWorkspace.name).toBe('StudioFlow Agency');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Autobahn Road');
-    expect(state.currentWorkspace.currency).toBe('PKR');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('agency');
@@ -178,15 +171,12 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     expect(navHrefs).toContain('/settings');
   });
 
-  it('Phase 6: Transition to Other Vertical (PrimeFix Services)', () => {
+  it('Phase 6: Transition to Other Vertical', () => {
     useWorkspaceStore.getState().setVertical('other');
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('other');
-    expect(state.currentWorkspace.name).toBe('PrimeFix Services');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Latifabad');
-    expect(state.currentWorkspace.currency).toBe('PKR');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('other');
@@ -220,9 +210,7 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     const state = useWorkspaceStore.getState();
 
     expect(state.currentWorkspace.vertical).toBe('restaurant');
-    expect(state.currentWorkspace.name).toBe('Burger House Hyd');
-    expect(state.currentWorkspace.city).toBe('Hyderabad');
-    expect(state.currentWorkspace.area).toBe('Latifabad Unit 7');
+    expect(state.currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     const config = getVerticalConfig(state.currentWorkspace.vertical);
     expect(config.id).toBe('restaurant');
@@ -245,37 +233,37 @@ describe('Vertical Switching Regression Test: Restaurant → Salon → Ecommerce
     // 1. Restaurant
     store.setVertical('restaurant');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('restaurant');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('Burger House Hyd');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 2. Salon
     store.setVertical('salon');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('salon');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe("King's Barber Studio");
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 3. Ecommerce
     store.setVertical('ecommerce');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('ecommerce');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('UrbanCart');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 4. Clinic
     store.setVertical('clinic');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('clinic');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('Smile Dental');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 5. Agency
     store.setVertical('agency');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('agency');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('StudioFlow Agency');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 6. Other
     store.setVertical('other');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('other');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('PrimeFix Services');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
 
     // 7. Back to Restaurant
     store.setVertical('restaurant');
     expect(useWorkspaceStore.getState().currentWorkspace.vertical).toBe('restaurant');
-    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('Burger House Hyd');
+    expect(useWorkspaceStore.getState().currentWorkspace.name).toBe('OrderPilot Primary Store');
   });
 
   it('Capability Guard logic: correctly discriminates vertical-restricted operations across 6 verticals', () => {

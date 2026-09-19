@@ -296,18 +296,18 @@ export function OtherDashboard() {
             <CardContent className="p-6 space-y-4">
               <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-100 space-y-2 text-xs">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold text-slate-900">Tariq Mehmood</span>
-                  <span>5 min ago</span>
+                  <span className="font-semibold text-slate-900">Recent Customer</span>
+                  <span>Just now</span>
                 </div>
                 <p className="text-slate-600 text-[11px] leading-relaxed">
                   "Split AC thanda nhi kr raha, gas leak ya servicing check kar dein"
                 </p>
                 <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between">
                   <span className="text-[10px] font-semibold text-[#16A34A]">
-                    ✓ Inquiry Captured (#INQ-OT-1)
+                    ✓ Inquiry Captured
                   </span>
                   <span className="text-[10px] bg-white px-2 py-0.5 rounded-md border border-slate-200/60 font-medium text-slate-500">
-                    Latifabad Unit 8
+                    Location Captured
                   </span>
                 </div>
               </div>

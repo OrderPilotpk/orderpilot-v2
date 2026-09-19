@@ -113,7 +113,7 @@ export function SalonAnalytics() {
                 Weekly Bookings & Peak Days
               </CardTitle>
               <p className="text-xs text-slate-400 mt-0.5">
-                Friday & Saturday show highest grooming demand in Hyderabad.
+                Friday & Saturday show highest grooming demand.
               </p>
             </div>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
