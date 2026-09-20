@@ -37,8 +37,44 @@
           "valueFrom": "SECRET_ARNS:APP_KEY::"
         },
         {
-          "name": "DATABASE_URL",
-          "valueFrom": "SECRET_ARNS:DATABASE_URL::"
+          "name": "DB_CONNECTION",
+          "valueFrom": "SECRET_ARNS:DB_CONNECTION::"
+        },
+        {
+          "name": "DB_HOST",
+          "valueFrom": "SECRET_ARNS:DB_HOST::"
+        },
+        {
+          "name": "DB_PORT",
+          "valueFrom": "SECRET_ARNS:DB_PORT::"
+        },
+        {
+          "name": "DB_DATABASE",
+          "valueFrom": "SECRET_ARNS:DB_DATABASE::"
+        },
+        {
+          "name": "DB_USERNAME",
+          "valueFrom": "SECRET_ARNS:DB_USERNAME::"
+        },
+        {
+          "name": "DB_PASSWORD",
+          "valueFrom": "SECRET_ARNS:DB_PASSWORD::"
+        },
+        {
+          "name": "DB_URL",
+          "valueFrom": "SECRET_ARNS:DB_URL::"
+        },
+        {
+          "name": "REDIS_HOST",
+          "valueFrom": "SECRET_ARNS:REDIS_HOST::"
+        },
+        {
+          "name": "REDIS_PORT",
+          "valueFrom": "SECRET_ARNS:REDIS_PORT::"
+        },
+        {
+          "name": "REDIS_PASSWORD",
+          "valueFrom": "SECRET_ARNS:REDIS_PASSWORD::"
         },
         {
           "name": "REDIS_URL",
