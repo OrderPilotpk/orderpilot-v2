@@ -157,7 +157,7 @@ class AiOrchestrationTest extends TestCase
         Queue::fake([SendWhatsAppMessage::class]);
 
         $mockEngine = new class implements ChatbotEngine {
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return [
                     'success' => true,
@@ -202,7 +202,7 @@ class AiOrchestrationTest extends TestCase
         Queue::fake([SendWhatsAppMessage::class]);
 
         $mockEngine = new class implements ChatbotEngine {
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return [
                     'success' => true,
@@ -253,7 +253,7 @@ class AiOrchestrationTest extends TestCase
         $called = false;
         $mockEngine = new class($called) implements ChatbotEngine {
             public function __construct(public bool &$called) {}
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->called = true;
                 return ['success' => true, 'reply' => 'Should not be called'];
@@ -316,7 +316,7 @@ class AiOrchestrationTest extends TestCase
         Queue::fake([SendWhatsAppMessage::class]);
 
         $failingEngine = new class implements ChatbotEngine {
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return [
                     'success' => false,
@@ -391,7 +391,7 @@ class AiOrchestrationTest extends TestCase
         $captured = [];
         $mockEngine = new class($captured) implements ChatbotEngine {
             public function __construct(public array &$captured) {}
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->captured[] = [
                     'conv_id' => $conversation->id,

@@ -112,6 +112,7 @@ class CartAddOnQuantityTest extends TestCase
         $context = [
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // 1. Initial cart: 1x Chicken Malai Boti @ 720
@@ -178,6 +179,7 @@ class CartAddOnQuantityTest extends TestCase
         $context = [
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // 1x Chicken Malai Boti + 1x Naan (legacy add_on_ids) = 720 + 30 = 750

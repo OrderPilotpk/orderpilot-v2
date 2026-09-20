@@ -103,6 +103,7 @@ class DeliveryAddressGroundingTest extends TestCase
         $context = [
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // 1. Add item to cart
@@ -134,6 +135,7 @@ class DeliveryAddressGroundingTest extends TestCase
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
             'customer_id' => (string) $this->customer->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // 1. Add item and create order

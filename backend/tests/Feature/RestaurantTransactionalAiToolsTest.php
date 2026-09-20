@@ -182,6 +182,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $context = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // Add 2 Zinger Burgers with Breast variant (700) + Extra Cheese (60) = 760 each * 2 = 1520 + 120 delivery = 1640
@@ -219,6 +220,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $context = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
         ];
 
         $res = $this->addToCartTool->execute([
@@ -244,6 +246,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $contextA = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
         ];
 
         $res = $this->addToCartTool->execute([
@@ -260,6 +263,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $context = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // 1. Add item (plain Zinger: 650)
@@ -300,6 +304,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
             'incoming_message_id' => 'msg_init_order_1',
+            'trusted_programmatic_context' => true,
         ];
 
         // Add 1 Zinger
@@ -343,6 +348,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
             'incoming_message_id' => 'msg_same_idempotency_key',
+            'trusted_programmatic_context' => true,
         ];
 
         // Add item
@@ -379,10 +385,12 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $context1 = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
+            'trusted_programmatic_context' => true,
         ];
         $context2 = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA2->id,
+            'trusted_programmatic_context' => true,
         ];
 
         // Customer 1 adds 2 Zingers
@@ -416,7 +424,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $called = false;
         $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
             public function __construct(public bool &$called) {}
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->called = true;
                 return ['success' => true, 'reply' => 'Should not be called'];
@@ -446,7 +454,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $called = false;
         $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
             public function __construct(public bool &$called) {}
-            public function respond(Conversation $conversation, Message $message): array
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->called = true;
                 return ['success' => true, 'reply' => 'Should not be called'];

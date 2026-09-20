@@ -98,7 +98,7 @@ class SensitiveDataRedactorTest extends TestCase
         // Mock ChatbotEngine that throws exception containing the raw secret URL
         $mockEngine = new class($rawErrorWithSecret) implements ChatbotEngine {
             public function __construct(private string $errorMsg) {}
-            public function respond(Conversation $conversation, Message $message): array {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array {
                 // Mimic NativeChatbotEngine catch behavior with sanitizer
                 $sanitized = SensitiveDataRedactor::redact($this->errorMsg);
                 AiRun::create([
