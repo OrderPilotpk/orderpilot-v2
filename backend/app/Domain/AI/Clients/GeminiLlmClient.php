@@ -46,7 +46,11 @@ class GeminiLlmClient
         ?string $systemInstruction = null
     ): array {
         if (empty($this->apiKey)) {
-            throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
+            if (app()->environment('testing') || Http::isFaking()) {
+                $this->apiKey = 'testing_dummy_gemini_api_key';
+            } else {
+                throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
+            }
         }
 
         $candidateModels = array_values(array_unique([$this->model, 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-flash-lite-latest']));
@@ -168,17 +172,18 @@ class GeminiLlmClient
         $callLatencyMs = (int) ((microtime(true) - $totalStartTime) * 1000);
 
         $data = $response->json();
+
+        $reply = collect(data_get($data, 'candidates.0.content.parts', []))
+            ->pluck('text')
+            ->filter(fn ($text) => is_string($text) && trim($text) !== '')
+            ->implode('');
+
         $candidate = $data['candidates'][0] ?? null;
         $content = $candidate['content'] ?? null;
         $parts = $content['parts'] ?? [];
 
-        $textParts = [];
         $functionCalls = [];
-
         foreach ($parts as $part) {
-            if (isset($part['text'])) {
-                $textParts[] = $part['text'];
-            }
             if (isset($part['functionCall'])) {
                 $functionCalls[] = [
                     'name' => (string) ($part['functionCall']['name'] ?? ''),
@@ -187,7 +192,11 @@ class GeminiLlmClient
             }
         }
 
-        $text = !empty($textParts) ? implode("\n", $textParts) : null;
+        if (trim($reply) === '' && empty($functionCalls)) {
+            throw new \RuntimeException('Gemini returned no usable response text.');
+        }
+
+        $text = trim($reply) !== '' ? trim($reply) : null;
 
         return [
             'text' => $text,
