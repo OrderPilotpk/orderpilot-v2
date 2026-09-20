@@ -22,7 +22,7 @@ class MetaConnectController extends Controller
             'code' => 'nullable|string',
             'access_token' => 'nullable|string',
             'waba_id' => 'required|string',
-            'phone_number_id' => 'required|string',
+            'phone_number_id' => 'nullable|string',
         ]);
 
         $business = CurrentBusinessResolver::get();
@@ -87,32 +87,70 @@ class MetaConnectController extends Controller
             ], 422);
         }
 
-        // 2. Fetch and Validate Phone Number details from Meta Graph API
+        // 2. Resolve and Validate Phone Number details from Meta Graph API
+        $phoneNumberId = $validated['phone_number_id'] ?? null;
         $displayPhoneNumber = null;
-        try {
-            $phoneRes = Http::timeout(8)
-                ->withToken($accessToken)
-                ->get("https://graph.facebook.com/{$graphApiVersion}/{$validated['phone_number_id']}");
 
-            if ($phoneRes->successful()) {
-                $displayPhoneNumber = $phoneRes->json('display_phone_number') ?? $phoneRes->json('verified_name');
-            } else {
-                $errorMessage = $phoneRes->json('error.message') ?? 'Invalid Meta Cloud credentials or phone number ID';
-                Log::error('Meta Cloud API phone number validation failed', [
-                    'phone_number_id' => $validated['phone_number_id'],
-                    'status' => $phoneRes->status(),
-                    'error' => $phoneRes->json(),
-                ]);
+        // Auto-fetch phone_number_id from WABA if not provided
+        if (empty($phoneNumberId)) {
+            try {
+                $wabaPhoneRes = Http::timeout(10)
+                    ->withToken($accessToken)
+                    ->get("https://graph.facebook.com/{$graphApiVersion}/{$validated['waba_id']}/phone_numbers");
 
+                if ($wabaPhoneRes->successful() && !empty($wabaPhoneRes->json('data.0.id'))) {
+                    $phoneNumberId = $wabaPhoneRes->json('data.0.id');
+                    $displayPhoneNumber = $wabaPhoneRes->json('data.0.display_phone_number') ?? $wabaPhoneRes->json('data.0.verified_name');
+                    Log::info('Meta Cloud API auto-resolved phone_number_id from WABA', [
+                        'waba_id' => $validated['waba_id'],
+                        'phone_number_id' => $phoneNumberId,
+                        'phone' => $displayPhoneNumber,
+                    ]);
+                } else {
+                    Log::warning('Meta WABA phone numbers query failed or returned empty', [
+                        'waba_id' => $validated['waba_id'],
+                        'status' => $wabaPhoneRes->status(),
+                        'response' => $wabaPhoneRes->json(),
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                Log::error('Meta WABA phone numbers query exception', ['error' => $e->getMessage()]);
+            }
+        }
+
+        if (empty($phoneNumberId)) {
+            return response()->json([
+                'error' => 'Could not resolve phone number ID for WABA. Please ensure phone number is registered on Meta.',
+            ], 422);
+        }
+
+        // Validate phone number if display phone number not fetched yet
+        if (empty($displayPhoneNumber)) {
+            try {
+                $phoneRes = Http::timeout(8)
+                    ->withToken($accessToken)
+                    ->get("https://graph.facebook.com/{$graphApiVersion}/{$phoneNumberId}");
+
+                if ($phoneRes->successful()) {
+                    $displayPhoneNumber = $phoneRes->json('display_phone_number') ?? $phoneRes->json('verified_name');
+                } else {
+                    $errorMessage = $phoneRes->json('error.message') ?? 'Invalid Meta Cloud credentials or phone number ID';
+                    Log::error('Meta Cloud API phone number validation failed', [
+                        'phone_number_id' => $phoneNumberId,
+                        'status' => $phoneRes->status(),
+                        'error' => $phoneRes->json(),
+                    ]);
+
+                    return response()->json([
+                        'error' => "Meta connection validation failed: {$errorMessage}",
+                    ], 422);
+                }
+            } catch (\Throwable $e) {
+                Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
                 return response()->json([
-                    'error' => "Meta connection validation failed: {$errorMessage}",
+                    'error' => 'Could not connect to Meta Graph API: ' . $e->getMessage(),
                 ], 422);
             }
-        } catch (\Throwable $e) {
-            Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
-            return response()->json([
-                'error' => 'Could not connect to Meta Graph API: ' . $e->getMessage(),
-            ], 422);
         }
 
         // 3. Save or update WhatsAppConnection model
@@ -127,9 +165,9 @@ class MetaConnectController extends Controller
         $connection->update([
             'transport' => 'meta_cloud',
             'meta_waba_id' => $validated['waba_id'],
-            'meta_phone_number_id' => $validated['phone_number_id'],
+            'meta_phone_number_id' => $phoneNumberId,
             'meta_access_token' => $accessToken,
-            'phone_number_id' => $validated['phone_number_id'],
+            'phone_number_id' => $phoneNumberId,
             'display_phone_number' => $displayPhoneNumber ?? 'Meta Cloud Number',
             'coex_enabled' => true,
             'coex_status' => 'linked',

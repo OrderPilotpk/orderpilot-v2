@@ -1,0 +1,86 @@
+name: Deploy Backend to AWS ECS Fargate
+
+# OrderPilot AWS ECS Backend Deployment Workflow
+#
+# REQUIRED GITHUB VARIABLES (Settings -> Secrets and variables -> Actions -> Variables):
+#   - AWS_REGION          : Target AWS Region (e.g., us-east-1)
+#   - AWS_ACCOUNT_ID      : 12-digit AWS Account ID (e.g., 123456789012)
+#   - ECR_REPOSITORY      : AWS ECR Repository Name (e.g., orderpilot-backend)
+#   - ECS_CLUSTER         : AWS ECS Cluster Name (e.g., orderpilot-cluster)
+#   - ECS_API_SERVICE     : AWS ECS API Service Name (e.g., orderpilot-api-service)
+#   - ECS_WORKER_SERVICE  : AWS ECS Worker Service Name (e.g., orderpilot-worker-service)
+#
+# REQUIRED GITHUB SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
+#   - AWS_ROLE_ARN        : IAM Role ARN with GitHub OIDC trust relationship
+#                           (e.g., arn:aws:iam::123456789012:role/GitHubActionsECRDeployRole)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-backend:
+    name: Build & Deploy Backend to AWS ECS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          audience: sts.amazonaws.com
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, Tag, and Push Docker Image to ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:latest backend
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      - name: Render Amazon ECS Task Definition for API
+        id: render-api-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: infra/aws/ecs/backend-api-task-definition.json
+          container-name: orderpilot-api
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy API Service to ECS Fargate
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-api-task-def.outputs.task-definition }}
+          service: ${{ vars.ECS_API_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Render Amazon ECS Task Definition for Worker
+        id: render-worker-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: infra/aws/ecs/backend-worker-task-definition.json
+          container-name: orderpilot-worker
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Worker Service to ECS Fargate
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-worker-task-def.outputs.task-definition }}
+          service: ${{ vars.ECS_WORKER_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true

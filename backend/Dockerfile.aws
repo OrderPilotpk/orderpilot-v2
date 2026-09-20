@@ -1,0 +1,57 @@
+FROM php:8.3-fpm-alpine
+
+WORKDIR /var/www/html
+
+RUN apk add --no-cache \
+    bash \
+    curl \
+    icu-dev \
+    libpng-dev \
+    libzip-dev \
+    nginx \
+    oniguruma-dev \
+    libpq-dev \
+    supervisor \
+    zip \
+    unzip \
+    $PHPIZE_DEPS \
+    && docker-php-ext-install \
+        bcmath \
+        intl \
+        mbstring \
+        pcntl \
+        pdo \
+        pdo_pgsql \
+        zip \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apk del $PHPIZE_DEPS
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --no-progress \
+    --prefer-dist \
+    --optimize-autoloader \
+    --no-scripts
+
+COPY . .
+
+RUN composer dump-autoload --optimize \
+    && mkdir -p storage/logs storage/framework/cache storage/framework/sessions storage/framework/views bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+COPY docker/php.ini /usr/local/etc/php/conf.d/orderpilot.ini
+COPY docker/nginx.conf /etc/nginx/nginx.conf
+COPY docker/supervisord.conf /etc/supervisord.conf
+COPY docker/entrypoint.sh /usr/local/bin/orderpilot-entrypoint
+
+RUN chmod +x /usr/local/bin/orderpilot-entrypoint
+
+EXPOSE 8080
+
+ENTRYPOINT ["orderpilot-entrypoint"]
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf"]

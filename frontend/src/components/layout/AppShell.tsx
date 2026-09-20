@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react';
 import { Outlet } from 'react-router-dom';
-import { Eye, ArrowLeft } from 'lucide-react';
+import { Eye, ArrowLeft, AlertTriangle } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 import { RouteLoadingFallback } from '../shared/RouteLoadingFallback';
 import { useSoundAlerts } from '../../hooks/useSoundAlerts';
 import { useWorkspaceStore } from '../../store/workspace.store';
+import { useSubscription } from '../../hooks/useSubscription';
 
 // Lazy-loaded global operational drawers
 const OrderDetailDrawer = lazy(() =>
@@ -36,6 +37,7 @@ const InquiryDetailDrawer = lazy(() =>
 export function AppShell() {
   useSoundAlerts();
   const { currentWorkspace, currentUser } = useWorkspaceStore();
+  const { subscription } = useSubscription();
   const isImpersonating = Boolean(
     currentUser?.is_superadmin && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true'
   );
@@ -47,6 +49,28 @@ export function AppShell() {
 
       {/* Main App Container */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+        {subscription && (subscription.status === 'grace_period' || subscription.status === 'expired') && !isImpersonating && (
+          <div className={`px-4 py-2 text-xs flex items-center justify-between z-40 sticky top-0 border-b font-medium shadow-xs ${
+            subscription.status === 'expired'
+              ? 'bg-rose-600 text-white border-rose-700'
+              : 'bg-amber-500 text-white border-amber-600'
+          }`}>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {subscription.status === 'expired'
+                  ? 'Your SaaS subscription has expired. AI automation is paused.'
+                  : 'Your subscription is in grace period. Please renew to avoid service disruption.'}
+              </span>
+            </div>
+            <a
+              href="/settings?tab=billing"
+              className="px-3 py-1 bg-white text-slate-900 rounded-lg text-xs font-bold hover:bg-slate-100 transition-colors shrink-0 shadow-xs"
+            >
+              Renew / Manage Plan
+            </a>
+          </div>
+        )}
         {isImpersonating && (
           <div className="bg-gradient-to-r from-purple-800 via-indigo-800 to-purple-900 text-white px-4 py-2 text-xs flex flex-wrap items-center justify-between shadow-md z-40 sticky top-0 border-b border-purple-700/50">
             <div className="flex items-center gap-2 font-medium">

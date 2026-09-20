@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { X, Building2 } from 'lucide-react';
-import { BusinessType, PlanType } from '../mock/mockAdminData';
+import { X, Building2, Lock } from 'lucide-react';
 
 interface AddBusinessModalProps {
   isOpen: boolean;
@@ -10,50 +9,30 @@ interface AddBusinessModalProps {
 
 export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalProps) {
   const [name, setName] = useState('');
-  const [type, setType] = useState<BusinessType>('restaurant');
+  const [type, setType] = useState('restaurant');
   const [ownerName, setOwnerName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [plan, setPlan] = useState<PlanType>('Starter');
-  const [address, setAddress] = useState('');
+  const [password, setPassword] = useState('Password123!');
+  const [plan, setPlan] = useState('business');
+  const [activateImmediately, setActivateImmediately] = useState(true);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !ownerName || !email) return;
+    if (!name || !ownerName || !email || !password) return;
 
     onAdd({
-      id: `biz-${Date.now().toString().slice(-4)}`,
-      name,
-      type,
-      ownerName,
-      email,
-      phone: phone || '+92 300 0000000',
-      status: 'active',
-      plan,
-      whatsappStatus: 'setup_pending',
-      whatsappNumber: phone || '+92 300 0000000',
-      aiEnabled: true,
-      onboardingStatus: 'complete',
-      joinedAt: new Date().toISOString().split('T')[0],
-      lastActiveAt: 'Just now',
-      address: address || 'Main Commercial Area, Lahore',
-      timezone: 'Asia/Karachi',
+      name: ownerName.trim(),
+      email: email.trim(),
+      phone: phone.trim() || undefined,
+      password: password,
+      business_name: name.trim(),
+      business_type: type,
       currency: 'PKR',
-      metrics: {
-        customersCount: 0,
-        newCustomersCount: 0,
-        returningCustomersCount: 0,
-        revenue: 0,
-        totalTransactions: 0,
-        completedTransactions: 0,
-        pendingTransactions: 0,
-        cancelledTransactions: 0,
-      },
-      operationalConfig: {
-        orderingEnabled: true,
-      },
+      plan_id: plan,
+      activate_immediately: activateImmediately,
     });
     onClose();
   };
@@ -67,8 +46,8 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-brand-navy">Add New Business</h2>
-              <p className="text-xs text-brand-muted">Onboard a new store or business tenant</p>
+              <h2 className="text-lg font-bold text-brand-navy">Add New Business Store</h2>
+              <p className="text-xs text-brand-muted">Onboard a new business tenant directly from admin panel</p>
             </div>
           </div>
           <button onClick={onClose} className="p-1 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg">
@@ -94,7 +73,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
               <label className="block text-xs font-semibold text-brand-navy mb-1">Business Type *</label>
               <select
                 value={type}
-                onChange={(e) => setType(e.target.value as BusinessType)}
+                onChange={(e) => setType(e.target.value)}
                 className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy capitalize"
               >
                 <option value="restaurant">Restaurant</option>
@@ -102,12 +81,12 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
                 <option value="clinic">Clinic</option>
                 <option value="ecommerce">Ecommerce</option>
                 <option value="agency">Agency</option>
-                <option value="other">Other</option>
+                <option value="other">Other Services</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-brand-navy mb-1">Owner Name *</label>
+              <label className="block text-xs font-semibold text-brand-navy mb-1">Owner Full Name *</label>
               <input
                 type="text"
                 required
@@ -142,28 +121,44 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-brand-navy mb-1">Initial Plan *</label>
-              <select
-                value={plan}
-                onChange={(e) => setPlan(e.target.value as PlanType)}
-                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy"
-              >
-                <option value="Starter">Starter (Rs. 3,000/mo)</option>
-                <option value="Pro">Pro (Rs. 7,500/mo)</option>
-                <option value="Business">Business (Rs. 18,000/mo)</option>
-              </select>
+              <label className="block text-xs font-semibold text-brand-navy mb-1">Owner Password *</label>
+              <input
+                type="text"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password123!"
+                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-mono"
+              />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-brand-navy mb-1">Business Address</label>
-            <input
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="e.g. Commercial Market, Rawalpindi"
-              className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+            <div>
+              <label className="block text-xs font-semibold text-brand-navy mb-1">Plan Tier *</label>
+              <select
+                value={plan}
+                onChange={(e) => setPlan(e.target.value)}
+                className="w-full px-3 py-1.5 text-xs border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy"
+              >
+                <option value="trial">3-Day Free Trial (Business Plan)</option>
+                <option value="starter">Starter (Rs. 9,999/mo)</option>
+                <option value="pro">Pro (Rs. 12,999/mo)</option>
+                <option value="business">Business (Rs. 24,999/mo)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center pt-5">
+              <label className="flex items-center gap-2 text-xs font-semibold text-brand-navy cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={activateImmediately}
+                  onChange={(e) => setActivateImmediately(e.target.checked)}
+                  className="h-4 w-4 rounded border-brand-border text-brand-primary focus:ring-brand-primary/20"
+                />
+                <span>Approve & Activate 3-Day Trial Immediately</span>
+              </label>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-brand-border/60">
@@ -178,7 +173,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
               type="submit"
               className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs"
             >
-              Onboard Business
+              Onboard & Activate Business
             </button>
           </div>
         </form>

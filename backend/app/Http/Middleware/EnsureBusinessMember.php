@@ -46,9 +46,25 @@ class EnsureBusinessMember
         }
 
         if (!$business->is_active && !$user->isSuperAdmin()) {
+            if ($business->isPendingApproval()) {
+                return ApiResponse::error(
+                    'REGISTRATION_PENDING',
+                    "Your account registration for '{$business->name}' is pending SuperAdmin approval. Access will be enabled once approved.",
+                    403
+                );
+            }
+
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
                 'This business account has been suspended by administration. Access is disabled.',
+                403
+            );
+        }
+
+        if ($business->isTrialExpired() && !$user->isSuperAdmin()) {
+            return ApiResponse::error(
+                'TRIAL_EXPIRED',
+                "Your 3-day trial period for '{$business->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan.",
                 403
             );
         }

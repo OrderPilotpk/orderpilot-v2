@@ -37,10 +37,12 @@ import {
   Printer,
   Plus,
   Lock,
+  Sparkles,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
+import { useSubscription } from '../../hooks/useSubscription';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
 
@@ -65,7 +67,10 @@ export function SettingsPage() {
     error: metaError,
     launchSignup: launchMetaSignup,
     switchToBaileys,
+    revokeMetaSession,
   } = useMetaEmbeddedSignup();
+
+  const { subscription, usage } = useSubscription();
 
   const { data: settings } = useQuery({
     queryKey: ['workspace-settings', currentWorkspace.id],
@@ -490,6 +495,7 @@ export function SettingsPage() {
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
+          <TabsTrigger value="billing">Subscription & Billing</TabsTrigger>
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}
@@ -1193,7 +1199,7 @@ export function SettingsPage() {
                 <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
                   <MessageSquare className="w-4.5 h-4.5 stroke-[2]" />
                 </div>
-                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection & Coexistence</CardTitle>
+                <CardTitle className="text-base font-bold text-slate-900">WhatsApp Connection Methods</CardTitle>
               </div>
               <span className={`text-xs font-semibold px-3 py-1 rounded-full border ${
                 !isAnyWhatsAppTransportEnabled
@@ -1207,10 +1213,10 @@ export function SettingsPage() {
                 {!isAnyWhatsAppTransportEnabled
                   ? 'Gateway Disabled by Admin'
                   : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
-                  ? 'Dual Transport Engine'
+                  ? '2 Connection Methods Available'
                   : isMetaCloudFeatureEnabled
-                  ? 'Meta Cloud API'
-                  : 'Baileys Web Gateway'}
+                  ? 'Meta Official Account'
+                  : 'Instant QR Scan'}
               </span>
             </div>
 
@@ -1222,7 +1228,7 @@ export function SettingsPage() {
                   <span>WhatsApp Gateway Access Disabled</span>
                 </div>
                 <p className="text-xs text-amber-800 leading-relaxed">
-                  Both Baileys Web Gateway and WhatsApp Cloud API (Meta) have been disabled for this workspace by administrator policy. Automated order notifications, chat triggers, and QR connection pairing are temporarily unavailable. Please contact support or your administrator to restore access.
+                  Both WhatsApp connection options (Meta Official and QR Scan) have been disabled for this workspace by administrator policy. Automated order notifications and chat auto-replies are temporarily unavailable. Please contact support or your administrator to restore access.
                 </p>
               </div>
             ) : (
@@ -1232,7 +1238,7 @@ export function SettingsPage() {
                   ? 'grid-cols-1'
                   : 'grid-cols-1 md:grid-cols-2'
               }`}>
-                {/* Option 1: Meta Cloud API Coexistence */}
+                {/* Option 1: Official Meta Business Connection */}
                 {isMetaCloudFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'meta_cloud') && (
                   <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
                     connection.transport === 'meta_cloud' && connection.status === 'connected'
@@ -1243,10 +1249,10 @@ export function SettingsPage() {
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
                           <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-xs">
-                            f
+                            <ShieldCheck className="w-5 h-5" />
                           </div>
                           <div>
-                            <h4 className="text-sm font-bold text-slate-900">Meta Cloud API (Coexistence)</h4>
+                            <h4 className="text-sm font-bold text-slate-900">Official Meta Business</h4>
                             <span className="text-[10px] font-semibold text-blue-700 uppercase tracking-wider block">
                               Official Meta Onboarding
                             </span>
@@ -1259,7 +1265,7 @@ export function SettingsPage() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 leading-relaxed">
-                        Connected with <strong>Meta Graph API Coexistence</strong>. Using your physical WhatsApp Business App on your phone while OrderPilot AI handles auto-replies simultaneously.
+                        Connect using your official Meta WhatsApp Business account. Perfect for established restaurants with high customer message volume.
                       </p>
                     </div>
 
@@ -1276,7 +1282,7 @@ export function SettingsPage() {
                             ) : (
                               <ShieldCheck className="w-4 h-4" />
                             )}
-                            <span>Connect via Meta Embedded Signup</span>
+                            <span>Connect Meta Account</span>
                           </Button>
 
                           <div className="text-center pt-0.5">
@@ -1285,7 +1291,7 @@ export function SettingsPage() {
                               onClick={() => setShowManualMeta(!showManualMeta)}
                               className="text-[11px] font-semibold text-blue-600 hover:underline inline-flex items-center gap-1"
                             >
-                              <span>{showManualMeta ? 'Hide manual connection' : '⚙️ Enter WABA & Phone ID manually'}</span>
+                              <span>{showManualMeta ? 'Hide manual credentials' : '⚙️ Enter WABA & Phone ID manually'}</span>
                             </button>
                           </div>
 
@@ -1315,7 +1321,7 @@ export function SettingsPage() {
                               </div>
                               <div className="space-y-1">
                                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-600 block">
-                                  Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent User Token)</span>
+                                  Meta Access Token <span className="normal-case font-normal text-slate-400">(Optional / Permanent Token)</span>
                                 </label>
                                 <Input
                                   type="password"
@@ -1359,7 +1365,7 @@ export function SettingsPage() {
                   </div>
                 )}
 
-                {/* Option 2: Baileys Web Gateway */}
+                {/* Option 2: Instant Phone QR Code Scan */}
                 {isBaileysFeatureEnabled && (connection.status !== 'connected' || connection.transport === 'baileys') && (
                   <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
                     connection.transport === 'baileys' && connection.status === 'connected'
@@ -1373,9 +1379,9 @@ export function SettingsPage() {
                             <QrCode className="w-5 h-5" />
                           </div>
                           <div>
-                            <h4 className="text-sm font-bold text-slate-900">Baileys Web Gateway</h4>
+                            <h4 className="text-sm font-bold text-slate-900">Direct QR Scan Pairing</h4>
                             <span className="text-[10px] font-semibold text-[#16A34A] uppercase tracking-wider block">
-                              Direct QR Scan
+                              Instant Mobile QR Scan
                             </span>
                           </div>
                         </div>
@@ -1386,7 +1392,7 @@ export function SettingsPage() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 leading-relaxed">
-                        Connected by scanning a QR code with WhatsApp on your mobile device. Recommended for numbers not registered on Meta Developer account.
+                        Connect instantly by scanning a QR code with WhatsApp on your mobile phone. Quick and simple setup for any mobile phone number.
                       </p>
                     </div>
 
@@ -1408,7 +1414,7 @@ export function SettingsPage() {
                           <QrCode className="w-4 h-4" />
                         )}
                         <span>
-                          {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect via Baileys QR Code'}
+                          {connection.status === 'qr_ready' ? 'Refresh QR Code' : 'Connect via QR Code Scan'}
                         </span>
                       </Button>
                     </div>
@@ -1487,13 +1493,13 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-white">
-                    <span className="text-slate-500">Provider Transport:</span>
+                    <span className="text-slate-500">Connection Method:</span>
                     <span className="font-semibold text-slate-900">
                       {!isAnyWhatsAppTransportEnabled && connection.status !== 'connected'
-                        ? 'Transports Disabled'
+                        ? 'Disabled by Policy'
                         : connection.transport === 'meta_cloud'
-                        ? 'Meta Cloud API Coexistence (v21.0)'
-                        : 'Baileys Web Socket Gateway'}
+                        ? 'Official Meta Business'
+                        : 'Direct Phone QR Scan'}
                     </span>
                   </div>
                   {connection.status === 'connected' && connection.metaWabaId && (
@@ -1518,7 +1524,12 @@ export function SettingsPage() {
                   <div className="pt-2 flex flex-wrap gap-2">
                     <Button
                       variant="outline"
-                      onClick={() => handleDisconnectWhatsApp()}
+                      onClick={() => {
+                        if (connection.transport === 'meta_cloud') {
+                          revokeMetaSession();
+                        }
+                        handleDisconnectWhatsApp();
+                      }}
                       disabled={isDisconnecting}
                       className="text-xs font-semibold border-red-200 text-red-700 hover:bg-red-50 rounded-xl"
                     >
@@ -1539,8 +1550,8 @@ export function SettingsPage() {
                     <span className="text-sm font-bold text-slate-900">WhatsApp Connected</span>
                     <span className="text-xs text-slate-500">
                       {connection.transport === 'meta_cloud'
-                        ? 'Connected via Meta Cloud API Coexistence'
-                        : 'Connected via Baileys Web Gateway'}
+                        ? 'Connected via Official Meta Business'
+                        : 'Connected via Mobile QR Code Scan'}
                     </span>
                   </div>
                 ) : !isAnyWhatsAppTransportEnabled ? (
@@ -1550,13 +1561,13 @@ export function SettingsPage() {
                     </div>
                     <span className="text-xs font-bold text-slate-900">Gateway Disabled by Admin</span>
                     <span className="text-[11px] text-slate-500 mt-0.5 max-w-[220px]">
-                      WhatsApp connection transports are locked for this workspace
+                      WhatsApp connection options are locked for this workspace
                     </span>
                   </div>
                 ) : connection.status === 'connecting' || connection.status === 'reconnecting' ? (
                   <div className="flex flex-col items-center justify-center space-y-2">
                     <Loader2 className="w-10 h-10 text-[#16A34A] animate-spin" />
-                    <span className="text-sm font-bold text-slate-900">Initializing Session...</span>
+                    <span className="text-sm font-bold text-slate-900">Initializing Connection...</span>
                     <span className="text-xs text-slate-500">Please wait a moment</span>
                   </div>
                 ) : isBaileysFeatureEnabled && connection.status === 'qr_ready' && connection.qrCode ? (
@@ -1582,19 +1593,19 @@ export function SettingsPage() {
                       {!isAnyWhatsAppTransportEnabled
                         ? 'Transport Unavailable'
                         : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
-                        ? 'Dual Connection Engine'
+                        ? 'Ready to Connect'
                         : isMetaCloudFeatureEnabled
-                        ? 'Meta Cloud API'
-                        : 'Baileys Web Gateway'}
+                        ? 'Official Meta Business'
+                        : 'Direct QR Code Scan'}
                     </span>
                     <span className="text-[11px] text-slate-500 mt-0.5">
                       {!isAnyWhatsAppTransportEnabled
                         ? 'WhatsApp features disabled by administrator'
                         : isBaileysFeatureEnabled && isMetaCloudFeatureEnabled
-                        ? 'Select Meta Embedded Signup or Baileys QR scan above'
+                        ? 'Select Meta Business Signup or Phone QR scan above'
                         : isMetaCloudFeatureEnabled
-                        ? 'Connect via Meta Embedded Signup above'
-                        : 'Connect via Baileys QR scan above'}
+                        ? 'Connect via Meta Business Signup above'
+                        : 'Connect via QR Code scan above'}
                     </span>
                   </div>
                 )}
@@ -2121,6 +2132,143 @@ export function SettingsPage() {
                 </Button>
               </div>
             </form>
+          </Card>
+        </TabsContent>
+
+        {/* 6. SUBSCRIPTION & BILLING */}
+        <TabsContent value="billing" className="pt-4">
+          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
+                  <CreditCard className="w-4.5 h-4.5 stroke-[2]" />
+                </div>
+                <div>
+                  <CardTitle className="text-base font-bold text-slate-900">Subscription & Plan Entitlements</CardTitle>
+                  <p className="text-xs text-slate-500 mt-0.5">Your current platform plan tier, feature capabilities, and staff seats quota.</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Subscription Summary */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2 md:col-span-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Current Plan Tier</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#16A34A] text-white uppercase tracking-wider shadow-xs">
+                    {subscription?.plan?.name || 'Pro'} Plan
+                  </span>
+                </div>
+                <div className="text-3xl font-extrabold text-slate-900 pt-1">
+                  Rs. {(subscription?.plan?.price_monthly || subscription?.amount || 12999).toLocaleString()}{' '}
+                  <span className="text-xs font-normal text-slate-500">/ month</span>
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {subscription?.plan?.description || 'Full AI automated bot, WhatsApp Cloud integration, and analytics engine.'}
+                </p>
+
+                <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
+                    <span>Billing Status: <strong className="text-slate-900 uppercase font-semibold">{subscription?.status || 'Active'}</strong></span>
+                  </div>
+                  <div className="text-slate-500">
+                    Next Renewal Date: <strong className="text-slate-900 font-semibold">{subscription?.current_period_ends_at ? new Date(subscription.current_period_ends_at).toLocaleDateString() : 'In 30 Days'}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Staff Quota Card */}
+              <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3 flex flex-col justify-between">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
+                    Staff User Quota
+                  </span>
+                  <div className="text-2xl font-bold text-slate-900">
+                    {usage?.staff_users?.used ?? 1} / {usage?.staff_users?.max ?? 5}{' '}
+                    <span className="text-xs font-normal text-slate-500">Seats Used</span>
+                  </div>
+                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mt-3">
+                    <div
+                      className="bg-[#16A34A] h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.min(100, (((usage?.staff_users?.used ?? 1) / (usage?.staff_users?.max ?? 5)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {usage?.staff_users?.available ?? 4} staff seats available on your current plan tier.
+                </p>
+              </div>
+            </div>
+
+            {/* Included Capabilities Matrix */}
+            <div className="space-y-3 pt-2">
+              <h4 className="text-xs font-bold uppercase text-slate-900 tracking-wider">
+                Active Feature Entitlements
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {[
+                  { name: 'Direct WhatsApp QR Connection', key: 'baileys_gateway' },
+                  { name: 'WhatsApp Cloud API Integration', key: 'meta_cloud_api' },
+                  { name: 'Smart AI Assistant Engine', key: 'ai_bot' },
+                  { name: 'Menu & Catalog Sync', key: 'catalog_sync' },
+                  { name: 'Order Placement & Carts', key: 'order_placement' },
+                  { name: 'Knowledge Base & Smart Search', key: 'knowledge_faqs' },
+                  { name: 'Operational Analytics Dashboard', key: 'analytics' },
+                  { name: 'Table-Side QR Ordering', key: 'table_ordering' },
+                  { name: 'Broadcast Campaigns', key: 'broadcast' },
+                ].map((feat) => {
+                  const planFeatures = subscription?.plan?.features;
+                  let isEnabled = true;
+                  if (planFeatures) {
+                    if (Array.isArray(planFeatures)) {
+                      isEnabled = planFeatures.includes(feat.key);
+                    } else if (typeof planFeatures === 'object') {
+                      isEnabled = Boolean((planFeatures as Record<string, boolean>)[feat.key]);
+                    }
+                  }
+                  return (
+                    <div
+                      key={feat.key}
+                      className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
+                        isEnabled
+                          ? 'border-emerald-200/80 bg-emerald-50/40 text-slate-900 font-medium'
+                          : 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
+                      }`}
+                    >
+                      <span>{feat.name}</span>
+                      {isEnabled ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+                      ) : (
+                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Upgrade Banner */}
+            <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                  <span className="font-bold text-sm">Need More Staff Seats or Custom Limits?</span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  Contact SuperAdmin or upgrade your plan tier for enterprise WhatsApp capabilities.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                onClick={() => window.open('https://orderpilot.pk', '_blank')}
+                className="text-xs font-semibold bg-white text-slate-900 hover:bg-slate-100 border-none rounded-xl shrink-0"
+              >
+                Contact SuperAdmin
+              </Button>
+            </div>
           </Card>
         </TabsContent>
       </Tabs>

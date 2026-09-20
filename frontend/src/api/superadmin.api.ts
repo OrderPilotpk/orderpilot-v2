@@ -191,10 +191,71 @@ export const superAdminApi = {
     return res.data;
   },
 
+  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number }) => {
+    const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; is_active: boolean; message: string }>>(
+      `/superadmin/businesses/${id}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(params || {}),
+      }
+    );
+    return res.data;
+  },
+
+  rejectBusiness: async (id: string) => {
+    const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; message: string }>>(
+      `/superadmin/businesses/${id}/reject`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  createBusiness: async (payload: {
+    name: string;
+    email: string;
+    phone?: string;
+    password: string;
+    business_name: string;
+    business_type: string;
+    currency?: string;
+    plan_id?: string;
+    activate_immediately?: boolean;
+  }) => {
+    const res = await apiClient<ApiResponse<any>>('/superadmin/businesses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
   impersonateStore: async (id: string) => {
     const res = await apiClient<ApiResponse<{ business: any; owner: any; message: string }>>(
       `/superadmin/businesses/${id}/impersonate`,
       { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  archiveBusiness: async (id: string) => {
+    const res = await apiClient<ApiResponse<{ message: string }>>(
+      `/superadmin/businesses/${id}`,
+      { method: 'DELETE' }
+    );
+    return res.data;
+  },
+
+  restoreBusiness: async (id: string) => {
+    const res = await apiClient<ApiResponse<{ message: string }>>(
+      `/superadmin/businesses/${id}/restore`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  purgeBusiness: async (id: string) => {
+    const res = await apiClient<ApiResponse<{ message: string }>>(
+      `/superadmin/businesses/${id}/purge`,
+      { method: 'DELETE' }
     );
     return res.data;
   },
@@ -251,6 +312,26 @@ export const superAdminApi = {
 
   getPlans: async () => {
     const res = await apiClient<{ success: boolean; data: { plans: any[]; subscriptions: any[] } }>('/superadmin/plans');
+    return res.data;
+  },
+
+  updatePlan: async (params: { id: string; price_monthly?: number; price_yearly?: number; max_staff_users?: number; description?: string }) => {
+    const res = await apiClient<{ success: boolean; data: any }>(`/superadmin/plans/${params.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(params),
+    });
+    return res.data;
+  },
+
+  assignPlan: async (params: { businessId: string; plan_id: string; billing_cycle?: string; status?: string }) => {
+    const res = await apiClient<{ success: boolean; data: any }>(`/superadmin/businesses/${params.businessId}/assign-plan`, {
+      method: 'POST',
+      body: JSON.stringify({
+        plan_id: params.plan_id,
+        billing_cycle: params.billing_cycle || 'monthly',
+        status: params.status || 'active',
+      }),
+    });
     return res.data;
   },
 

@@ -34,6 +34,26 @@ class AuthController extends Controller
 
         $result = $this->authService->signup($validated);
 
+        if (!empty($result['approval_pending'])) {
+            return ApiResponse::success([
+                'user' => [
+                    'id' => $result['user']->id,
+                    'name' => $result['user']->name,
+                    'email' => $result['user']->email,
+                    'phone' => $result['user']->phone,
+                ],
+                'business' => [
+                    'id' => $result['business']->id,
+                    'name' => $result['business']->name,
+                    'type' => $result['business']->type->value,
+                    'currency' => $result['business']->currency,
+                    'timezone' => $result['business']->timezone,
+                ],
+                'approval_pending' => true,
+                'message' => $result['message'],
+            ], [], 201);
+        }
+
         return ApiResponse::success([
             'user' => [
                 'id' => $result['user']->id,

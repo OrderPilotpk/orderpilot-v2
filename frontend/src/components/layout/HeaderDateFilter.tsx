@@ -15,6 +15,7 @@ export function HeaderDateFilter() {
     setCustomRange,
     resetFilter,
     getDisplayLabel,
+    getCompactDisplayLabel,
     setActiveScope,
   } = useDateFilterStore();
 
@@ -87,21 +88,22 @@ export function HeaderDateFilter() {
         type="button"
         onClick={() => setIsOpen(!isOpen)}
         className={cn(
-          'hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 shadow-xs',
+          'flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all duration-150 shadow-xs shrink-0',
           isCustomOrNonToday
             ? 'bg-brand-primary-light/40 border-brand-primary/40 text-brand-primary hover:bg-brand-primary-light/60'
             : 'bg-brand-bg border-brand-border text-brand-slate hover:bg-slate-100 hover:border-brand-border-dark'
         )}
         title={isAnalytics ? 'Filter Analytics by Date Range' : 'Filter Orders by Date Range'}
       >
-        <Calendar className={cn('w-3.5 h-3.5', isCustomOrNonToday ? 'text-brand-primary' : 'text-brand-muted')} />
-        <span>{getDisplayLabel(scope)}</span>
-        <ChevronDown className={cn('w-3 h-3 transition-transform', isOpen && 'rotate-180')} />
+        <Calendar className={cn('w-3.5 h-3.5 shrink-0', isCustomOrNonToday ? 'text-brand-primary' : 'text-brand-muted')} />
+        <span className="hidden sm:inline">{getDisplayLabel(scope)}</span>
+        <span className="sm:hidden">{getCompactDisplayLabel(scope)}</span>
+        <ChevronDown className={cn('w-3 h-3 shrink-0 transition-transform', isOpen && 'rotate-180')} />
       </button>
 
       {/* Popover Dropdown */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-72 max-w-[calc(100vw-2.5rem)] bg-white rounded-xl shadow-modal border border-brand-border z-50 p-3.5 animate-in fade-in zoom-in-95 duration-100">
           <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-brand-border">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-brand-navy">

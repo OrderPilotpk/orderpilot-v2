@@ -7,15 +7,21 @@ use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Models\Plan;
+use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
 use App\Services\WhatsAppService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Models\BusinessMember;
+use App\Models\BusinessHour;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class SuperAdminController extends Controller
 {
@@ -142,9 +148,15 @@ class SuperAdminController extends Controller
         if ($request->filled('status')) {
             $status = $request->query('status');
             if ($status === 'active') {
-                $query->where('is_active', true);
+                $query->where('is_active', true)->where('approval_status', 'approved');
+            } elseif ($status === 'pending') {
+                $query->where('approval_status', 'pending');
             } elseif ($status === 'suspended') {
-                $query->where('is_active', false);
+                $query->where('is_active', false)->where('approval_status', 'approved');
+            } elseif ($status === 'rejected') {
+                $query->where('approval_status', 'rejected');
+            } elseif ($status === 'archived') {
+                $query = Business::onlyTrashed()->with(['users', 'whatsappConnection']);
             }
         }
 
@@ -155,6 +167,7 @@ class SuperAdminController extends Controller
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             $waConn = $b->whatsappConnection;
+            $activeSub = $b->activeSubscription()->with('plan')->first();
 
             return [
                 'id' => $b->id,
@@ -163,6 +176,11 @@ class SuperAdminController extends Controller
                 'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
                 'phone' => $b->phone,
                 'is_active' => (bool) $b->is_active,
+                'approval_status' => $b->approval_status ?? 'approved',
+                'requested_plan' => $b->requested_plan ?? 'trial',
+                'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
+                'is_trial_expired' => $b->isTrialExpired(),
+                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,
@@ -200,7 +218,7 @@ class SuperAdminController extends Controller
      */
     public function showBusiness(string $id): JsonResponse
     {
-        $business = Business::with(['users', 'whatsappConnection'])->find($id);
+        $business = Business::withTrashed()->with(['users', 'whatsappConnection'])->find($id);
 
         if (!$business) {
             return ApiResponse::error('Business not found', 404);
@@ -304,6 +322,41 @@ class SuperAdminController extends Controller
 
         $avgLatency = (int) \App\Models\AiRun::where('business_id', $business->id)->avg('latency_ms');
 
+        $activeSub = $business->activeSubscription()->with('plan')->first();
+
+        $computedStatus = match ($business->approval_status) {
+            'pending' => 'pending',
+            'rejected' => 'rejected',
+            default => $business->is_active ? 'active' : 'suspended',
+        };
+
+        if ($business->approval_status === 'pending') {
+            $computedPlan = '3-Day Free Trial';
+            $subPlanName = '3-Day Free Trial (Pending Review)';
+            $subAmount = 0;
+            $subStatus = 'pending';
+            $subRenewsAt = 'Pending Approval';
+        } elseif ($business->trial_ends_at && $business->trial_ends_at->isFuture() && !$activeSub) {
+            $computedPlan = '3-Day Free Trial';
+            $subPlanName = '3-Day Free Trial (Business Plan)';
+            $subAmount = 0;
+            $subStatus = 'trial';
+            $subRenewsAt = $business->trial_ends_at->toFormattedDateString();
+        } elseif ($activeSub?->plan) {
+            $computedPlan = $activeSub->plan->name;
+            $subPlanName = $activeSub->plan->name;
+            $subAmount = (float) $activeSub->plan->price;
+            $subStatus = 'active';
+            $subRenewsAt = $activeSub->current_period_ends_at ? $activeSub->current_period_ends_at->toFormattedDateString() : 'N/A';
+        } else {
+            $reqPlan = ucfirst($business->requested_plan ?? 'Business');
+            $computedPlan = "{$reqPlan} Plan";
+            $subPlanName = "{$reqPlan} Plan";
+            $subAmount = $reqPlan === 'Starter' ? 9999 : ($reqPlan === 'Pro' ? 12999 : 24999);
+            $subStatus = $business->is_active ? 'active' : 'expired';
+            $subRenewsAt = $business->trial_ends_at ? $business->trial_ends_at->toFormattedDateString() : 'Expired';
+        }
+
         return ApiResponse::success([
             'id' => (string) $business->id,
             'name' => $business->name,
@@ -312,8 +365,12 @@ class SuperAdminController extends Controller
             'ownerName' => $business->users->first()?->name ?? 'N/A',
             'email' => $business->users->first()?->email ?? 'N/A',
             'phone' => $business->phone ?? 'N/A',
-            'status' => $business->is_active ? 'active' : 'suspended',
-            'plan' => $business->plan ?? 'No plan assigned',
+            'status' => $computedStatus,
+            'approval_status' => $business->approval_status ?? 'approved',
+            'requested_plan' => $business->requested_plan ?? 'trial',
+            'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+            'is_trial_expired' => $business->isTrialExpired(),
+            'plan' => $computedPlan,
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
             'whatsappNumber' => $waConn?->display_phone_number ?? $waConn?->phone ?? $business->phone ?? 'N/A',
             'aiEnabled' => $business->isAiEnabled(),
@@ -359,15 +416,19 @@ class SuperAdminController extends Controller
                 'toolBreakdown' => [],
                 'knowledgeSources' => $faqs,
             ],
-            'subscription' => $business->plan ? [
-                'plan' => $business->plan,
-                'status' => $business->is_active ? 'active' : 'suspended',
-            ] : null,
+            'subscription' => [
+                'plan' => $subPlanName,
+                'amount' => $subAmount,
+                'currency' => 'PKR',
+                'billing_cycle' => 'Monthly',
+                'status' => $subStatus,
+                'renews_at' => $subRenewsAt,
+            ],
             'feature_access' => [
                 [
                     'featureKey' => 'baileys_gateway',
-                    'featureName' => 'Baileys Web Gateway (QR Scan)',
-                    'description' => 'Direct QR scan connection via Baileys socket for personal or business numbers without Meta Developer setup.',
+                    'featureName' => 'Direct WhatsApp QR Connection',
+                    'description' => 'Direct QR scan connection for personal or business numbers without developer setup.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('baileys_gateway'),
                     'finalAccess' => $business->hasFeature('baileys_gateway'),
@@ -375,8 +436,8 @@ class SuperAdminController extends Controller
                 ],
                 [
                     'featureKey' => 'meta_cloud_api',
-                    'featureName' => 'WhatsApp Cloud API (Meta Coexistence)',
-                    'description' => 'Official Meta Cloud API integration with phone WhatsApp coexistence, permanent tokens, and WABA templates.',
+                    'featureName' => 'WhatsApp Cloud API Integration',
+                    'description' => 'Official Cloud API integration with phone WhatsApp coexistence, permanent tokens, and WABA templates.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('meta_cloud_api'),
                     'finalAccess' => $business->hasFeature('meta_cloud_api'),
@@ -384,8 +445,8 @@ class SuperAdminController extends Controller
                 ],
                 [
                     'featureKey' => 'ai_bot',
-                    'featureName' => 'AI Customer Service Bot',
-                    'description' => 'Autonomous Gemini AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.',
+                    'featureName' => 'Smart AI Customer Assistant',
+                    'description' => 'Autonomous AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.',
                     'planAccess' => true,
                     'adminOverride' => $business->getFeatureOverride('ai_bot'),
                     'finalAccess' => $business->hasFeature('ai_bot'),
@@ -485,6 +546,265 @@ class SuperAdminController extends Controller
             'is_active' => (bool) $business->is_active,
             'message' => $business->is_active ? 'Business store activated.' : 'Business store suspended.',
         ]);
+    }
+
+    /**
+     * Approve business registration request and initiate 3-day free trial or chosen plan
+     */
+    public function approveBusiness(Request $request, string $id): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+
+        $planSlug = strtolower($request->input('plan_id', $business->requested_plan ?: 'business'));
+        if ($planSlug === 'trial') {
+            $planSlug = 'business';
+        }
+
+        $plan = Plan::where('id', $planSlug)
+            ->orWhere('slug', $planSlug)
+            ->orWhere('id', 'plan-' . $planSlug)
+            ->first() ?: Plan::where('slug', 'business')->first();
+
+        $trialDays = (int) $request->input('trial_days', 3);
+
+        $business->approval_status = 'approved';
+        $business->is_active = true;
+        $business->trial_ends_at = now()->addDays($trialDays);
+        $business->save();
+
+        // Create or update active subscription for the 3-day trial or plan
+        Subscription::updateOrCreate(
+            ['business_id' => $business->id],
+            [
+                'plan_id' => $plan ? $plan->id : 'plan-business',
+                'status' => $trialDays > 0 ? 'trialing' : 'active',
+                'billing_cycle' => 'monthly',
+                'amount' => $trialDays > 0 ? 0.00 : ($plan ? $plan->price_monthly : 0.00),
+                'currency' => $business->currency ?? 'PKR',
+                'starts_at' => now(),
+                'trial_ends_at' => now()->addDays($trialDays),
+                'current_period_ends_at' => now()->addDays($trialDays),
+            ]
+        );
+
+        return ApiResponse::success([
+            'id' => $business->id,
+            'name' => $business->name,
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
+            'message' => "Registration approved! 3-day free trial on Business Plan activated for {$business->name}.",
+        ]);
+    }
+
+    /**
+     * Reject business registration request
+     */
+    public function rejectBusiness(Request $request, string $id): JsonResponse
+    {
+        $business = Business::findOrFail($id);
+        $business->approval_status = 'rejected';
+        $business->is_active = false;
+        $business->save();
+
+        return ApiResponse::success([
+            'id' => $business->id,
+            'name' => $business->name,
+            'approval_status' => 'rejected',
+            'is_active' => false,
+            'message' => "Registration request for {$business->name} has been rejected.",
+        ]);
+    }
+
+    /**
+     * Soft delete / Archive a business
+     */
+    public function destroyBusiness(string $id): JsonResponse
+    {
+        $business = Business::withTrashed()->findOrFail($id);
+        $name = $business->name;
+
+        $business->update([
+            'is_active' => false,
+            'approval_status' => 'archived',
+        ]);
+        $business->delete(); // soft delete
+
+        // Revoke tokens for member users
+        foreach ($business->users as $u) {
+            $u->tokens()->delete();
+        }
+
+        return ApiResponse::success([
+            'id' => $business->id,
+            'approval_status' => 'archived',
+            'message' => "Business '{$name}' has been safely archived. You can restore it anytime.",
+        ]);
+    }
+
+    /**
+     * Restore an archived soft-deleted business
+     */
+    public function restoreBusiness(string $id): JsonResponse
+    {
+        $business = Business::onlyTrashed()->findOrFail($id);
+        $name = $business->name;
+
+        $business->restore();
+        $business->update([
+            'approval_status' => 'pending',
+            'is_active' => false,
+        ]);
+
+        return ApiResponse::success([
+            'id' => $business->id,
+            'approval_status' => 'pending',
+            'message' => "Business '{$name}' has been restored to Pending status successfully.",
+        ]);
+    }
+
+    /**
+     * Permanently delete / Purge business from database
+     */
+    public function purgeBusiness(string $id): JsonResponse
+    {
+        $business = Business::withTrashed()->findOrFail($id);
+        $name = $business->name;
+
+        // 1. Revoke member user tokens
+        foreach ($business->users as $u) {
+            $u->tokens()->delete();
+        }
+
+        // 2. Delete physical voice note audio files from disk
+        $messages = \App\Models\Message::where('business_id', $business->id)->get();
+        foreach ($messages as $msg) {
+            $voicePath = $msg->metadata['voice_file_path'] ?? null;
+            if (!empty($voicePath) && file_exists($voicePath)) {
+                @unlink($voicePath);
+            }
+        }
+
+        // 3. Delete physical uploaded menu flyer documents from disk
+        $flyers = \App\Models\MenuFlyer::where('business_id', $business->id)->get();
+        foreach ($flyers as $flyer) {
+            if ($flyer->file_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($flyer->file_path)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($flyer->file_path);
+            }
+        }
+
+        // 4. Delete physical business logo file if custom uploaded
+        if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
+            $logoPath = 'business-logos/' . basename($business->logo_url);
+            if (\Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($logoPath);
+            }
+        }
+
+        $business->forceDelete(); // Hard delete from database (cascades to all database tables)
+
+        return ApiResponse::success([
+            'id' => $id,
+            'message' => "Business '{$name}' and all associated database records, WhatsApp voice notes, and media files have been permanently purged.",
+        ]);
+    }
+
+    /**
+     * SuperAdmin Direct Business Creation (matching signup fields)
+     */
+    public function storeBusiness(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|email|max:255|unique:users,email',
+            'phone' => 'nullable|string|max:50',
+            'password' => 'required|string|min:8',
+            'business_name' => 'required|string|max:255',
+            'business_type' => 'required|string|in:restaurant,salon,clinic,ecommerce,agency,other',
+            'currency' => 'nullable|string|max:10',
+            'plan_id' => 'nullable|string',
+            'activate_immediately' => 'nullable|boolean',
+        ]);
+
+        $result = DB::transaction(function () use ($validated) {
+            $user = User::create([
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'phone' => $validated['phone'] ?? null,
+                'password' => Hash::make($validated['password']),
+                'is_superadmin' => false,
+            ]);
+
+            $businessName = $validated['business_name'];
+            $businessType = $validated['business_type'];
+            $activateImmediately = $validated['activate_immediately'] ?? true;
+            $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
+
+            $business = Business::create([
+                'name' => $businessName,
+                'slug' => Str::slug($businessName) . '-' . Str::random(5),
+                'type' => $businessType,
+                'phone' => $validated['phone'] ?? null,
+                'currency' => $validated['currency'] ?? 'PKR',
+                'timezone' => 'Asia/Karachi',
+                'is_active' => $activateImmediately,
+                'approval_status' => $activateImmediately ? 'approved' : 'pending',
+                'requested_plan' => $requestedPlan,
+                'trial_ends_at' => $activateImmediately ? now()->addDays(3) : null,
+            ]);
+
+            BusinessMember::create([
+                'business_id' => $business->id,
+                'user_id' => $user->id,
+                'role' => 'owner',
+                'is_active' => true,
+            ]);
+
+            for ($day = 0; $day <= 6; $day++) {
+                BusinessHour::create([
+                    'business_id' => $business->id,
+                    'day_of_week' => $day,
+                    'open_time' => '09:00:00',
+                    'close_time' => '22:00:00',
+                    'is_closed' => false,
+                ]);
+            }
+
+            if ($activateImmediately) {
+                $planSlug = $requestedPlan === 'trial' ? 'business' : $requestedPlan;
+                $plan = Plan::where('id', $planSlug)
+                    ->orWhere('slug', $planSlug)
+                    ->orWhere('id', 'plan-' . $planSlug)
+                    ->first() ?: Plan::where('slug', 'business')->first();
+
+                Subscription::create([
+                    'business_id' => $business->id,
+                    'plan_id' => $plan ? $plan->id : 'plan-business',
+                    'status' => 'trialing',
+                    'billing_cycle' => 'monthly',
+                    'amount' => 0.00,
+                    'currency' => $business->currency ?? 'PKR',
+                    'starts_at' => now(),
+                    'trial_ends_at' => now()->addDays(3),
+                    'current_period_ends_at' => now()->addDays(3),
+                ]);
+            }
+
+            return [
+                'user' => $user,
+                'business' => $business,
+            ];
+        });
+
+        return ApiResponse::success([
+            'id' => $result['business']->id,
+            'name' => $result['business']->name,
+            'owner_name' => $result['user']->name,
+            'email' => $result['user']->email,
+            'approval_status' => $result['business']->approval_status,
+            'is_active' => (bool) $result['business']->is_active,
+            'message' => 'New business store onboarded successfully by SuperAdmin.',
+        ], [], 201);
     }
 
     /**
@@ -1063,64 +1383,142 @@ class SuperAdminController extends Controller
      */
     public function plans(): JsonResponse
     {
-        $businesses = Business::with(['users', 'whatsappConnection'])->get();
+        $dbPlans = Plan::where('is_active', true)->get();
+        if ($dbPlans->isEmpty()) {
+            (new \Database\Seeders\PlanSeeder())->run();
+            $dbPlans = Plan::where('is_active', true)->get();
+        }
 
-        $starterCount = $businesses->where('plan', 'Starter')->count();
-        $proCount = $businesses->where('plan', 'Pro')->count();
-        $businessCount = $businesses->where('plan', 'Business')->count();
+        $businesses = Business::with(['activeSubscription.plan', 'users'])->get();
+
+        $plansList = $dbPlans->map(function ($p) use ($businesses) {
+            $activeCount = $businesses->filter(function ($b) use ($p) {
+                if ($b->activeSubscription && $b->activeSubscription->plan_id === $p->id) {
+                    return true;
+                }
+                $metaPlan = $b->metadata['plan'] ?? 'Pro';
+                return strtolower($metaPlan) === strtolower($p->name);
+            })->count();
+
+            return [
+                'id' => $p->id,
+                'name' => $p->name,
+                'slug' => $p->slug,
+                'priceMonthly' => (float) $p->price_monthly,
+                'priceYearly' => (float) $p->price_yearly,
+                'currency' => $p->currency,
+                'maxStaffUsers' => $p->max_staff_users,
+                'activeBusinesses' => $activeCount,
+                'activeSubscribers' => $activeCount,
+                'description' => $p->description,
+                'features' => $p->features,
+                'isPublic' => (bool) $p->is_public,
+            ];
+        });
 
         $subscriptions = $businesses->map(function ($b) {
+            $sub = $b->activeSubscription;
+            $planName = $sub?->plan?->name ?? ($b->metadata['plan'] ?? 'Pro');
+            $amount = (float) ($sub?->plan?->price_monthly ?? $sub?->amount ?? ($planName === 'Starter' ? 4999 : ($planName === 'Business' ? 24999 : 12999)));
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
+
             return [
-                'id' => 'sub-' . $b->id,
+                'id' => $sub?->id ?? ('sub-' . $b->id),
                 'businessId' => (string) $b->id,
                 'businessName' => $b->name,
-                'planName' => $b->plan ?? 'No plan assigned',
-                'billingCycle' => $b->plan ? 'monthly' : null,
-                'status' => $b->is_active ? 'active' : 'suspended',
-                'amount' => $b->plan === 'Starter' ? 4999 : ($b->plan === 'Business' ? 24999 : ($b->plan === 'Pro' ? 12999 : 0)),
-                'currency' => 'PKR',
-                'nextBillingDate' => null,
+                'planName' => $planName,
+                'planId' => $sub?->plan_id ?? ('plan-' . strtolower($planName)),
+                'billingCycle' => $sub?->billing_cycle ?? 'monthly',
+                'status' => $sub?->status ?? ($b->is_active ? 'active' : 'suspended'),
+                'amount' => $amount,
+                'currency' => $sub?->currency ?? 'PKR',
+                'nextBillingDate' => $sub?->current_period_ends_at?->format('M d, Y') ?? now()->addDays(15)->format('M d, Y'),
                 'joinedAt' => $b->created_at ? $b->created_at->format('M d, Y') : 'Recent',
                 'ordersCount' => $orderCount,
                 'totalRevenue' => $totalRevenue,
             ];
         });
 
-        $plans = [
-            [
-                'id' => 'plan-starter',
-                'name' => 'Starter',
-                'price' => 4999,
-                'currency' => 'PKR',
-                'billingCycle' => 'monthly',
-                'activeSubscribers' => $starterCount,
-                'features' => ['Up to 500 WhatsApp Messages', 'Basic AI Bot', '1 Staff Account', 'Standard Support'],
-            ],
-            [
-                'id' => 'plan-pro',
-                'name' => 'Pro',
-                'price' => 12999,
-                'currency' => 'PKR',
-                'billingCycle' => 'monthly',
-                'activeSubscribers' => $proCount,
-                'features' => ['Unlimited WhatsApp Messages', 'Gemini AI Assistant', 'Up to 5 Staff Accounts', 'Priority Support', 'Full Analytics'],
-            ],
-            [
-                'id' => 'plan-business',
-                'name' => 'Business',
-                'price' => 24999,
-                'currency' => 'PKR',
-                'billingCycle' => 'monthly',
-                'activeSubscribers' => $businessCount,
-                'features' => ['Custom Integrations', 'Dedicated AI Bot Tuning', 'Unlimited Staff Accounts', '24/7 VIP Support', 'Multi-location Management'],
-            ],
-        ];
+        return ApiResponse::success([
+            'plans' => $plansList,
+            'subscriptions' => $subscriptions,
+        ]);
+    }
+
+    /**
+     * Update plan details (price, limits, features)
+     */
+    public function updatePlan(Request $request, string $id): JsonResponse
+    {
+        $plan = Plan::findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => 'sometimes|string',
+            'price_monthly' => 'sometimes|numeric|min:0',
+            'price_yearly' => 'sometimes|numeric|min:0',
+            'max_staff_users' => 'sometimes|integer|min:1',
+            'description' => 'nullable|string',
+            'features' => 'nullable|array',
+            'is_active' => 'sometimes|boolean',
+            'is_public' => 'sometimes|boolean',
+        ]);
+
+        $plan->update($validated);
+
+        if (isset($validated['price_monthly'])) {
+            Subscription::where('plan_id', $plan->id)
+                ->update(['amount' => $plan->price_monthly]);
+        }
 
         return ApiResponse::success([
-            'plans' => $plans,
-            'subscriptions' => $subscriptions,
+            'message' => 'Subscription plan updated successfully.',
+            'plan' => $plan,
+        ]);
+    }
+
+    /**
+     * Assign or change plan for a business
+     */
+    public function assignPlan(Request $request, string $businessId): JsonResponse
+    {
+        $business = Business::findOrFail($businessId);
+
+        $validated = $request->validate([
+            'plan_id' => 'required|string|exists:plans,id',
+            'billing_cycle' => 'nullable|string|in:monthly,yearly',
+            'status' => 'nullable|string|in:trialing,active,grace_period,expired,cancelled',
+        ]);
+
+        $plan = Plan::findOrFail($validated['plan_id']);
+        $cycle = $validated['billing_cycle'] ?? 'monthly';
+        $amount = $cycle === 'yearly' ? $plan->price_yearly : $plan->price_monthly;
+        $status = $validated['status'] ?? 'active';
+
+        // Update metadata plan for fallback compatibility
+        $metadata = $business->metadata ?? [];
+        $metadata['plan'] = $plan->name;
+        $business->metadata = $metadata;
+        $business->save();
+
+        // Create or update subscription
+        $subscription = Subscription::updateOrCreate(
+            ['business_id' => $business->id],
+            [
+                'plan_id' => $plan->id,
+                'status' => $status,
+                'billing_cycle' => $cycle,
+                'amount' => $amount,
+                'currency' => $plan->currency,
+                'starts_at' => now(),
+                'current_period_ends_at' => $cycle === 'yearly' ? now()->addYear() : now()->addMonth(),
+                'payment_method' => 'admin_assigned',
+            ]
+        );
+
+        return ApiResponse::success([
+            'message' => "Plan '{$plan->name}' successfully assigned to {$business->name}.",
+            'subscription' => $subscription->load('plan'),
         ]);
     }
 
@@ -1293,4 +1691,6 @@ class SuperAdminController extends Controller
 
     }
 }
+
+
 

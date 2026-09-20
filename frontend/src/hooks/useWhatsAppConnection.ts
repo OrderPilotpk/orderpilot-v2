@@ -35,6 +35,25 @@ export function useWhatsAppConnection() {
   const disconnectMutation = useMutation({
     mutationFn: whatsappApi.disconnect,
     onSuccess: () => {
+      queryClient.setQueryData(['whatsapp-connection'], {
+        status: 'disconnected',
+        transport: 'baileys',
+        coex_enabled: false,
+        coex_status: null,
+        meta_waba_id: null,
+        meta_phone_number_id: null,
+        phone: null,
+        display_phone_number: null,
+        phone_number_id: null,
+        qr_code: null,
+        connected_at: null,
+        last_seen_at: null,
+        session_id: null,
+        features: {
+          baileys_gateway: true,
+          meta_cloud_api: true,
+        },
+      });
       queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
     },
   });
