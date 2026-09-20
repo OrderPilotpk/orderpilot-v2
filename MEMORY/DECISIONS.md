@@ -244,4 +244,13 @@
   14. **Scanned PDF Error Semantics**: Document extraction maps empty text stream PDFs to `EMPTY_OR_SCANNED_PDF`, which `KnowledgeController` exposes as `SCANNED_PDF_UNSUPPORTED` with explicit message `"No extractable text was found. Scanned/image-only PDFs are not currently supported."`.
   15. **Repair Command Concurrency Safety**: `RepairKnowledgeCommand` checks `source->updated_at` before resetting stale `pending_generation_id` values, skipping any source modified in the last 10 minutes to protect active queue workers from being corrupted by manual repairs.
 
+---
 
+### ADR-017: Semantic Integration of Dev 2 SaaS Capabilities (Subscriptions, Trials, SuperAdmin, AWS) with Native Hardened AI & RAG Architecture
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-20
+- **Valid-To**: Indefinite
+- **Decision**: Full semantic merge and reconciliation between Dev 2's SaaS platform capabilities and the hardened native AI & RAG core:
+  1. **Dev 2 SaaS Ownership Preserved**: Database subscription plans (`plans`, `subscriptions`), 3-day trial approval workflows (`RegistrationPendingException`, `RegistrationRejectedException`, `TrialExpiredException`), SuperAdmin 360 inspection and store management, soft-deleting business archives, and AWS production ECS/Docker infrastructure configs were integrated cleanly without regressions.
+  2. **AI & RAG Architecture Preserved**: Native Gemini orchestration, `CustomerChoiceGrounder`, `SystemPromptComposer`, server-side transactional quantity and identity conservation, atomic RAG generation management, DNS-pinned SSRF protection, and structured operational truth precedence remain authoritative.
+  3. **Verification**: 100% test pass rate across 343 backend tests (1799 assertions) and 18 frontend test suites (125 tests), with clean frontend production build.
