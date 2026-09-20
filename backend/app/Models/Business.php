@@ -9,10 +9,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Business extends Model
 {
-    use HasFactory, HasUuid;
+    use HasFactory, HasUuid, SoftDeletes;
 
     protected $fillable = [
         'name',
@@ -22,6 +23,9 @@ class Business extends Model
         'currency',
         'timezone',
         'is_active',
+        'approval_status',
+        'requested_plan',
+        'trial_ends_at',
         'ai_enabled',
         'plan',
         'payment_settings',
@@ -34,8 +38,32 @@ class Business extends Model
             'type' => BusinessType::class,
             'is_active' => 'boolean',
             'ai_enabled' => 'boolean',
+            'trial_ends_at' => 'datetime',
             'metadata' => 'array',
         ];
+    }
+
+    public function isPendingApproval(): bool
+    {
+        return ($this->approval_status ?? 'approved') === 'pending';
+    }
+
+    public function isTrialExpired(): bool
+    {
+        if (!$this->trial_ends_at) {
+            return false;
+        }
+
+        // If there's an active paid subscription, trial expiration doesn't block access
+        $activeSub = $this->relationLoaded('activeSubscription')
+            ? $this->activeSubscription
+            : $this->activeSubscription()->with('plan')->first();
+
+        if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
+            return false;
+        }
+
+        return now()->greaterThan($this->trial_ends_at);
     }
 
     public function getFeatureOverride(string $featureKey): ?bool
@@ -76,6 +104,23 @@ class Business extends Model
         $this->save();
     }
 
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(Subscription::class);
+    }
+
+    public function latestSubscription(): HasOne
+    {
+        return $this->hasOne(Subscription::class)->latestOfMany();
+    }
+
+    public function activeSubscription(): HasOne
+    {
+        return $this->hasOne(Subscription::class)
+            ->whereIn('status', ['active', 'trialing', 'grace_period'])
+            ->latestOfMany();
+    }
+
     public function hasFeature(string $featureKey): bool
     {
         // 1. Explicit Admin Override has highest precedence
@@ -84,25 +129,37 @@ class Business extends Model
             return $override;
         }
 
-        // 2. Broadcast and voice ordering features require explicit SuperAdmin override or add-on
+        // 2. Dynamic DB Active Subscription Plan check
+        $activeSub = $this->relationLoaded('activeSubscription')
+            ? $this->activeSubscription
+            : $this->activeSubscription()->with('plan')->first();
+
+        if ($activeSub && $activeSub->plan) {
+            return $activeSub->plan->hasFeature($featureKey);
+        }
+
+        // 3. Broadcast and voice ordering require explicit plan support or override
         if ($featureKey === 'broadcast' || $featureKey === 'voice_ordering') {
             return false;
         }
 
-        // 3. Subscription plan entitlement - missing plan or unknown plan MUST fail closed (Item 12)
+        // 4. Vertical capability or metadata capability fallback
+        if (in_array($featureKey, $this->capabilities(), true)) {
+            return true;
+        }
+
+        // 5. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
         $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
         if ($plan === null) {
-            // High-tier & add-on features strictly fail closed without an explicit plan
             if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
                 return false;
             }
-            // For standard/base connectivity features in unconfigured/legacy setups
             return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement'], true);
         }
 
         return match ($plan) {
             'Starter' => in_array($featureKey, ['baileys_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
-            'Pro' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'whatsapp_gateway'], true),
+            'Pro' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'knowledge_faqs', 'whatsapp_gateway'], true),
             'Business' => true,
             default => false,
         };
@@ -110,7 +167,16 @@ class Business extends Model
 
     public function isAiEnabled(): bool
     {
-        // AI bot feature must be entitled and not disabled via admin override
+        // 1. If subscription is expired, auto-pause AI bot
+        $latestSub = $this->relationLoaded('latestSubscription')
+            ? $this->latestSubscription
+            : $this->latestSubscription()->first();
+
+        if ($latestSub && $latestSub->status === 'expired') {
+            return false;
+        }
+
+        // 2. AI bot feature must be entitled and not disabled via admin override
         if (!$this->hasFeature('ai_bot')) {
             return false;
         }

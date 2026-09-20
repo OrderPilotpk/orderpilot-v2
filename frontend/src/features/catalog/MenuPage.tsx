@@ -252,43 +252,51 @@ export function MenuPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full sm:w-auto mt-2 sm:mt-0">
           {activeView === 'menu' ? (
             <Button
               variant="outline"
               onClick={() => setActiveView('deals')}
-              className="gap-2 border-amber-300/80 bg-amber-50/70 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-xs rounded-xl"
+              className="gap-2 border-amber-300/80 bg-amber-50/70 text-amber-900 hover:bg-amber-100 hover:border-amber-400 font-semibold transition-all shadow-xs rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
             >
-              <Flame className="w-4 h-4 text-amber-600 fill-amber-500 animate-pulse" />
+              <Flame className="w-4 h-4 text-amber-600 fill-amber-500 animate-pulse shrink-0" />
               <span>Manage Deals</span>
             </Button>
           ) : (
             <Button
               variant="outline"
               onClick={() => setActiveView('menu')}
-              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl"
+              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 shrink-0" />
               <span>Back to Menu Catalog</span>
             </Button>
           )}
 
-          <Button variant="outline" onClick={() => setCategoryModalOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
-            <FolderPlus className="w-4 h-4 text-[#16A34A]" />
+          <Button
+            variant="outline"
+            onClick={() => setCategoryModalOpen(true)}
+            className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
+          >
+            <FolderPlus className="w-4 h-4 text-[#16A34A] shrink-0" />
             <span>Manage Categories</span>
           </Button>
 
           <Button
             variant="outline"
             onClick={() => setAddOnsModalOpen(true)}
-            className="gap-2 border-emerald-300/80 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-xs rounded-xl"
+            className="gap-2 border-emerald-300/80 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 hover:border-emerald-400 font-semibold transition-all shadow-xs rounded-xl text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
           >
-            <Sparkles className="w-4 h-4 text-[#16A34A]" />
+            <Sparkles className="w-4 h-4 text-[#16A34A] shrink-0" />
             <span>Manage Add-ons</span>
           </Button>
 
-          <Button variant="outline" onClick={() => setCsvOpen(true)} className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold">
-            <Upload className="w-4 h-4" />
+          <Button
+            variant="outline"
+            onClick={() => setCsvOpen(true)}
+            className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start"
+          >
+            <Upload className="w-4 h-4 shrink-0" />
             <span>Import CSV</span>
           </Button>
 
@@ -296,18 +304,21 @@ export function MenuPage() {
             variant="outline"
             onClick={() => setShowFlyerSection(!showFlyerSection)}
             className={cn(
-              'gap-2 transition-all rounded-xl font-semibold',
+              'gap-2 transition-all rounded-xl font-semibold text-xs sm:text-sm py-2 sm:py-2.5 justify-center sm:justify-start col-span-2 sm:col-span-1',
               showFlyerSection
                 ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
                 : 'border-slate-200 text-slate-700 hover:bg-slate-50'
             )}
           >
-            <FileText className="w-4 h-4" />
+            <FileText className="w-4 h-4 shrink-0" />
             <span>Upload Flyer</span>
           </Button>
 
-          <Button onClick={handleNew} className="gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Plus className="w-4 h-4" />
+          <Button
+            onClick={handleNew}
+            className="col-span-2 sm:col-span-1 gap-1.5 font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs text-xs sm:text-sm py-2.5 justify-center sm:justify-start"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
             <span>Add Menu Item</span>
           </Button>
         </div>

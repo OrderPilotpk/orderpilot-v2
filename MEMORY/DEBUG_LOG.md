@@ -24,6 +24,59 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-20] Entry ID: ERR-030 | Component: @w-backend / @w-frontend / @w-multi-tenancy
+- **Symptom / User Problem**:
+  Orders were visible when viewing "The Karachi Spice Grill" via SuperAdmin Impersonation view, but when logging in directly as the business owner (`owner@karachispice.com`), the Orders page showed 0 active orders despite date filter being set to "All Dates".
+- **Root Cause**:
+  1. API endpoint `/api/v1/restaurant/orders` uses route middleware `capability:orders`, which invokes `RequireCapability` middleware.
+  2. `RequireCapability` calls `$business->hasCapability('orders')`, which delegates to `$business->hasFeature('orders')`.
+  3. For businesses with an active subscription (e.g. Pro plan), `$business->hasFeature()` checks `$activeSub->plan->hasFeature('orders')`.
+  4. The `Plan` features array stored in the database contained `'order_placement'` (and `'catalog_sync'`, `'whatsapp_gateway'`) instead of `'orders'`.
+  5. `$plan->hasFeature('orders')` returned `false`, triggering a `403 CAPABILITY_UNSUPPORTED` error for regular business owner logins.
+  6. SuperAdmin users bypassed `RequireCapability` via an explicit `$user->isSuperAdmin()` check, which is why impersonation worked while direct login failed.
+- **Resolution [SUCCESS]**:
+  1. Updated `Plan::hasFeature()` in `app/Models/Plan.php` to include capability alias mappings (`'orders' => ['order_placement', 'orders']`, `'menu' => ['catalog_sync', 'menu']`, `'inbox' => ['whatsapp_gateway', 'ai_bot', 'inbox']`, `'knowledge' => ['knowledge_faqs', 'knowledge']`).
+  2. Verified via direct HTTP execution (`test_http_orders.php`) that direct business logins (`owner@karachispice.com`) now return HTTP 200 OK with full order lists matching SuperAdmin view.
+- **Anti-Pattern / Rule Learned**:
+  Plan feature keys (`order_placement`, `catalog_sync`) must be mapped to route capability keys (`orders`, `menu`) inside `Plan::hasFeature()` so that subscription feature checks match middleware capability checks identically for all users.
+
+### [2026-09-19] Entry ID: FEAT-029 | Component: @w-backend / @w-frontend / @w-saas
+- **Symptom / User Requirement**:
+  Build a complete, production-ready SaaS Subscription & Plans System for OrderPilot v2 (Starter, Pro, Business tiers, dynamic pricing, feature gating, staff user seat quotas, SuperAdmin plan management, tenant billing dashboard, grace period, and subscription expiration enforcement).
+- **Root Cause**:
+  Earlier plans relied on static fallback strings (`metadata.plan`) without dedicated database tables (`plans` and `subscriptions`), missing dynamic SuperAdmin plan editing, tenant quota tracking, and automated expiration handling.
+- **Resolution [SUCCESS]**:
+  1. Executed migration `2026_09_19_170000_create_plans_and_subscriptions_tables.php` creating `plans` and `subscriptions` database tables.
+  2. Created Eloquent models `Plan` and `Subscription` and seeded Starter (PKR 4,999), Pro (PKR 12,999), and Business (PKR 24,999) tiers via `PlanSeeder.php`.
+  3. Updated `Business.php` model with `subscriptions()` and `activeSubscription()` relations and connected `hasFeature($key)` to the active database plan.
+  4. Built `SubscriptionController.php` for tenant `/api/v1/subscription` & `/api/v1/subscription/plans`.
+  5. Updated `SuperAdminController.php` connecting `/plans` to database models and adding `updatePlan` (price/limit editor) and `assignPlan` (store reassignment).
+  6. Enhanced SuperAdmin `PlansBillingPage.tsx` with `EditPlanModal.tsx` and `ChangePlanModal.tsx` for dynamic plan customization and store reassignment.
+  7. Built tenant Subscription & Billing tab in `SettingsPage.tsx` (`/settings?tab=billing`) displaying active plan tier, price, renewal date, staff user seat quota progress bar, and feature entitlement matrix badges.
+  8. Created `app:check-subscription-expirations` console command and updated `Business::isAiEnabled()` to auto-pause AI bot when subscription expires, rendering a sticky warning banner in `AppShell.tsx` for grace period & expired states.
+  9. Created and passed `SubscriptionPlanTest.php` (5 tests, 21 assertions, 100% pass) and verified all 159 backend tests (100% pass) and frontend build (0 errors).
+- **Anti-Pattern / Rule Learned**:
+  SaaS subscription feature gating must check dynamic database subscription records first before falling back to default tier metadata, and auto-pause AI bots on expired contracts to enforce business boundaries cleanly.
+
+### [2026-09-19] Entry ID: ERR-028 | Component: @w-backend / @w-frontend / @w-meta
+- **Symptom / User Requirement**:
+  1. Clicking "Disconnect WhatsApp" did not remove the phone number or Meta credentials, or the number reappeared.
+  2. Completing Meta Embedded Signup required the user to manually click and re-fill WABA/Phone ID forms instead of auto-connecting instantly.
+- **Root Cause**:
+  1. `MetaCloudGateway::disconnect()` previously only cleared status without revoking Meta permissions or unsubscribing WABA apps on `business.facebook.com`.
+  2. `MetaWebhookController.php` received `PARTNER_APP_UNINSTALLED` / `PARTNER_REMOVED` events and mistakenly re-set the connection status back to `connected`.
+  3. `WhatsAppConnectionController::show()` returned non-null `display_phone_number` and Meta IDs even when connection status was `disconnected`.
+  4. `MetaConnectController.php` strictly required `phone_number_id` in request validation, rejecting Embedded Signup payloads where Meta Graph API v21.0 only provided `session_info.waba_id`.
+  5. `useWhatsAppConnection.ts` and `useMetaEmbeddedSignup.ts` lacked immediate React Query `setQueryData` cache updates on disconnect/connect completion.
+- **Resolution [SUCCESS]**:
+  1. Updated `MetaCloudGateway::disconnect()` to send `DELETE /{waba_id}/subscribed_apps`, `DELETE /{phone_id}/subscribed_apps`, `POST /{phone_id}/deregister`, and `DELETE /me/permissions` to revoke Meta access completely on `business.facebook.com`, and wiped all Meta DB columns (`phone_number_id`, `display_phone_number`, `meta_waba_id`, `meta_phone_number_id`, `meta_access_token`).
+  2. Updated `MetaWebhookController.php` to handle `PARTNER_APP_UNINSTALLED` and `PARTNER_REMOVED` webhook events by marking status as `disconnected` and wiping Meta IDs.
+  3. Updated `WhatsAppConnectionController::show()` to strictly return `null` for `display_phone_number`, `phone`, `phone_number_id`, `meta_waba_id`, and `meta_phone_number_id` whenever `status !== 'connected'`.
+  4. Updated `MetaConnectController.php` to make `phone_number_id` optional and auto-resolve the first phone number ID via `GET /{waba_id}/phone_numbers` if missing.
+  5. Updated `useMetaEmbeddedSignup.ts` and `useWhatsAppConnection.ts` with immediate `setQueryData` React Query cache updates for 0-latency UI state transitions.
+- **Anti-Pattern / Rule Learned**:
+  When disconnecting Meta integrations, always revoke permissions via `DELETE /me/permissions` and clear all database credentials; never return residual phone attributes in connection status endpoints when status is `disconnected`.
+
 ### [2026-09-19] Entry ID: ERR-024 | Component: @w-backend / @w-frontend / @w-architecture
 - **Task: Phase A Final Cleanup — n8n artifact removal & doc sync**
 - **Changes [SUCCESS]**:
@@ -197,6 +250,60 @@
   - `npm test -- --run`: 14 passed (97 tests)
   - `npm run build`: Clean Vite production build in 43.75s (0 TypeScript errors)
 - **Anti-Pattern / Rule Learned**: Never let client applications or AI prompts invent local business defaults. Database + Canonical Domain Services are the single source of truth; unconfigured data must remain `null` / `not_configured`.
+=======
+### [2026-09-20] Entry ID: ERR-030 | Component: @w-backend / @w-frontend / @w-multi-tenancy
+- **Symptom / User Problem**:
+  Orders were visible when viewing "The Karachi Spice Grill" via SuperAdmin Impersonation view, but when logging in directly as the business owner (`owner@karachispice.com`), the Orders page showed 0 active orders despite date filter being set to "All Dates".
+- **Root Cause**:
+  1. API endpoint `/api/v1/restaurant/orders` uses route middleware `capability:orders`, which invokes `RequireCapability` middleware.
+  2. `RequireCapability` calls `$business->hasCapability('orders')`, which delegates to `$business->hasFeature('orders')`.
+  3. For businesses with an active subscription (e.g. Pro plan), `$business->hasFeature()` checks `$activeSub->plan->hasFeature('orders')`.
+  4. The `Plan` features array stored in the database contained `'order_placement'` (and `'catalog_sync'`, `'whatsapp_gateway'`) instead of `'orders'`.
+  5. `$plan->hasFeature('orders')` returned `false`, triggering a `403 CAPABILITY_UNSUPPORTED` error for regular business owner logins.
+  6. SuperAdmin users bypassed `RequireCapability` via an explicit `$user->isSuperAdmin()` check, which is why impersonation worked while direct login failed.
+- **Resolution [SUCCESS]**:
+  1. Updated `Plan::hasFeature()` in `app/Models/Plan.php` to include capability alias mappings (`'orders' => ['order_placement', 'orders']`, `'menu' => ['catalog_sync', 'menu']`, `'inbox' => ['whatsapp_gateway', 'ai_bot', 'inbox']`, `'knowledge' => ['knowledge_faqs', 'knowledge']`).
+  2. Verified via direct HTTP execution (`test_http_orders.php`) that direct business logins (`owner@karachispice.com`) now return HTTP 200 OK with full order lists matching SuperAdmin view.
+- **Anti-Pattern / Rule Learned**:
+  Plan feature keys (`order_placement`, `catalog_sync`) must be mapped to route capability keys (`orders`, `menu`) inside `Plan::hasFeature()` so that subscription feature checks match middleware capability checks identically for all users.
+
+### [2026-09-19] Entry ID: FEAT-029 | Component: @w-backend / @w-frontend / @w-saas
+- **Symptom / User Requirement**:
+  Build a complete, production-ready SaaS Subscription & Plans System for OrderPilot v2 (Starter, Pro, Business tiers, dynamic pricing, feature gating, staff user seat quotas, SuperAdmin plan management, tenant billing dashboard, grace period, and subscription expiration enforcement).
+- **Root Cause**:
+  Earlier plans relied on static fallback strings (`metadata.plan`) without dedicated database tables (`plans` and `subscriptions`), missing dynamic SuperAdmin plan editing, tenant quota tracking, and automated expiration handling.
+- **Resolution [SUCCESS]**:
+  1. Executed migration `2026_09_19_170000_create_plans_and_subscriptions_tables.php` creating `plans` and `subscriptions` database tables.
+  2. Created Eloquent models `Plan` and `Subscription` and seeded Starter (PKR 4,999), Pro (PKR 12,999), and Business (PKR 24,999) tiers via `PlanSeeder.php`.
+  3. Updated `Business.php` model with `subscriptions()` and `activeSubscription()` relations and connected `hasFeature($key)` to the active database plan.
+  4. Built `SubscriptionController.php` for tenant `/api/v1/subscription` & `/api/v1/subscription/plans`.
+  5. Updated `SuperAdminController.php` connecting `/plans` to database models and adding `updatePlan` (price/limit editor) and `assignPlan` (store reassignment).
+  6. Enhanced SuperAdmin `PlansBillingPage.tsx` with `EditPlanModal.tsx` and `ChangePlanModal.tsx` for dynamic plan customization and store reassignment.
+  7. Built tenant Subscription & Billing tab in `SettingsPage.tsx` (`/settings?tab=billing`) displaying active plan tier, price, renewal date, staff user seat quota progress bar, and feature entitlement matrix badges.
+  8. Created `app:check-subscription-expirations` console command and updated `Business::isAiEnabled()` to auto-pause AI bot when subscription expires, rendering a sticky warning banner in `AppShell.tsx` for grace period & expired states.
+  9. Created and passed `SubscriptionPlanTest.php` (5 tests, 21 assertions, 100% pass) and verified all 159 backend tests (100% pass) and frontend build (0 errors).
+- **Anti-Pattern / Rule Learned**:
+  SaaS subscription feature gating must check dynamic database subscription records first before falling back to default tier metadata, and auto-pause AI bots on expired contracts to enforce business boundaries cleanly.
+
+### [2026-09-19] Entry ID: ERR-028 | Component: @w-backend / @w-frontend / @w-meta
+- **Symptom / User Requirement**:
+  1. Clicking "Disconnect WhatsApp" did not remove the phone number or Meta credentials, or the number reappeared.
+  2. Completing Meta Embedded Signup required the user to manually click and re-fill WABA/Phone ID forms instead of auto-connecting instantly.
+- **Root Cause**:
+  1. `MetaCloudGateway::disconnect()` previously only cleared status without revoking Meta permissions or unsubscribing WABA apps on `business.facebook.com`.
+  2. `MetaWebhookController.php` received `PARTNER_APP_UNINSTALLED` / `PARTNER_REMOVED` events and mistakenly re-set the connection status back to `connected`.
+  3. `WhatsAppConnectionController::show()` returned non-null `display_phone_number` and Meta IDs even when connection status was `disconnected`.
+  4. `MetaConnectController.php` strictly required `phone_number_id` in request validation, rejecting Embedded Signup payloads where Meta Graph API v21.0 only provided `session_info.waba_id`.
+  5. `useWhatsAppConnection.ts` and `useMetaEmbeddedSignup.ts` lacked immediate React Query `setQueryData` cache updates on disconnect/connect completion.
+- **Resolution [SUCCESS]**:
+  1. Updated `MetaCloudGateway::disconnect()` to send `DELETE /{waba_id}/subscribed_apps`, `DELETE /{phone_id}/subscribed_apps`, `POST /{phone_id}/deregister`, and `DELETE /me/permissions` to revoke Meta access completely on `business.facebook.com`, and wiped all Meta DB columns (`phone_number_id`, `display_phone_number`, `meta_waba_id`, `meta_phone_number_id`, `meta_access_token`).
+  2. Updated `MetaWebhookController.php` to handle `PARTNER_APP_UNINSTALLED` and `PARTNER_REMOVED` webhook events by marking status as `disconnected` and wiping Meta IDs.
+  3. Updated `WhatsAppConnectionController::show()` to strictly return `null` for `display_phone_number`, `phone`, `phone_number_id`, `meta_waba_id`, and `meta_phone_number_id` whenever `status !== 'connected'`.
+  4. Updated `MetaConnectController.php` to make `phone_number_id` optional and auto-resolve the first phone number ID via `GET /{waba_id}/phone_numbers` if missing.
+  5. Updated `useMetaEmbeddedSignup.ts` and `useWhatsAppConnection.ts` with immediate `setQueryData` React Query cache updates for 0-latency UI state transitions.
+- **Anti-Pattern / Rule Learned**:
+  When disconnecting Meta integrations, always revoke permissions via `DELETE /me/permissions` and clear all database credentials; never return residual phone attributes in connection status endpoints when status is `disconnected`.
+>>>>>>> main
 
 ### [2026-09-18] Entry ID: FEAT-027 | Component: @w-backend / @w-frontend
 - **Symptom / User Requirement**:
@@ -1547,4 +1654,25 @@
   6. Wrapped auto mark-read and click mark-read in `.catch(...)` in `WhatsAppInbox.tsx`, logging error without mutating unread count.
   7. Removed `'Ali'` fallback in `RestaurantDashboard.tsx` (renders `Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋`). Removed fake defaults in `workspace.api.ts` (`aiReplyStyle`, `aiResponseLength`, `aiLanguages`, `allowHumanTakeover` preserve `null`).
 - **Anti-Pattern / Rule Learned**: Async callbacks must strictly validate against `pending_generation_id` and be idempotent for `current_generation_id`; domain services must never derive privileges from payload fields; frontend must never replicate backend quotation engines; manual orders must always use stable idempotency keys.
+
+### [2026-09-20] Entry ID: FEAT-030 | Component: @w-backend / @w-frontend / @w-saas
+- **Symptom / User Requirement**:
+  1. White-labeling: Eliminate internal module/technology names (e.g. `Baileys`, `Meta Cloud API`, `Gemini`, `RAG`) from user-facing frontend UI.
+  2. Pricing Mismatch: SuperAdmin console showed `Starter Plan = Rs. 9,999 / mo` while tenant restaurant settings (`Subscription & Billing` tab for *The Karachi Spice Grill*) displayed `Rs. 4,999 / month`.
+- **Root Cause**:
+  1. `SettingsPage.tsx`, `mockAdminData.ts`, and `SuperAdminController.php` exposed raw technology names in entitlement matrix badges and descriptions.
+  2. `SubscriptionController.php` returned `$activeSubPayload['amount'] = $activeSub->amount` (the initial snapshot amount stored in `subscriptions` table when assigned), while `Plan::price_monthly` was updated to `9999` by SuperAdmin. `SettingsPage.tsx` prioritized `subscription.amount` (4999) over `subscription.plan.price_monthly`.
+- **Resolution [SUCCESS]**:
+  1. **White-labeling**:
+     - `Baileys WhatsApp QR Gateway` -> `Direct WhatsApp QR Connection`
+     - `Official Meta Cloud API (Co-Ex)` -> `WhatsApp Cloud API Integration`
+     - `Gemini AI Assistant Engine` -> `Smart AI Assistant Engine`
+     - `Knowledge FAQs & RAG Search` -> `Knowledge Base & Smart Search`
+     - Updated `SettingsPage.tsx`, `mockAdminData.ts`, `SuperAdminController.php`, and Cypress `saas_plans.cy.ts`.
+  2. **Pricing Synchronization**:
+     - Updated `SuperAdminController::updatePlan()` to auto-update active `Subscription::where('plan_id', $plan->id)->update(['amount' => $plan->price_monthly])` when plan price is changed.
+     - Updated `SubscriptionController::show()` to return `'amount' => $plan ? $plan->price_monthly : $activeSub->amount`.
+     - Updated `SettingsPage.tsx` to prioritize `subscription?.plan?.price_monthly || subscription?.amount`.
+- **Anti-Pattern / Rule Learned**:
+  When updating subscription plan pricing in SuperAdmin, synchronize active subscription records and resolve live plan prices in tenant APIs so all SuperAdmin and tenant interfaces show unified live pricing.
 

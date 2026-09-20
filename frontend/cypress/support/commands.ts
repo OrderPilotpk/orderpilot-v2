@@ -1,0 +1,2 @@
+// Cypress support commands
+export {};

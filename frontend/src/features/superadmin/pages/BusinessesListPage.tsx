@@ -10,6 +10,12 @@ import {
   Sliders,
   RefreshCw,
   Building,
+  Check,
+  X,
+  Clock,
+  Trash2,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 import { AdminHeader } from '../components/AdminHeader';
 import { FilterBar } from '../components/FilterBar';
@@ -20,6 +26,7 @@ import { AddBusinessModal } from '../modals/AddBusinessModal';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { ResetWhatsAppModal } from '../modals/ResetWhatsAppModal';
+import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
 import {
   Business,
   BusinessType,
@@ -36,7 +43,7 @@ export function BusinessesListPage() {
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
-  const [selectedStatus, setSelectedStatus] = useState<BusinessStatus | 'all'>('all');
+  const [selectedStatus, setSelectedStatus] = useState<BusinessStatus | 'archived' | 'all'>('all');
   const [selectedPlan, setSelectedPlan] = useState<PlanType | 'all'>('all');
   const [selectedWhatsapp, setSelectedWhatsapp] = useState<WhatsAppStatus | 'all'>('all');
   const [selectedAi, setSelectedAi] = useState<'all' | 'enabled' | 'disabled'>('all');
@@ -51,7 +58,18 @@ export function BusinessesListPage() {
     page: currentPage,
   });
 
-  const { toggleStatus, toggleAi, impersonate } = useSuperAdminMutations();
+  const {
+    toggleStatus,
+    toggleAi,
+    approveBusiness,
+    rejectBusiness,
+    createBusiness,
+    archiveBusiness,
+    restoreBusiness,
+    purgeBusiness,
+    isArchivingBusiness,
+    isPurgingBusiness,
+  } = useSuperAdminMutations();
 
   // Active Action Menu Dropdown State
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
@@ -61,9 +79,10 @@ export function BusinessesListPage() {
   const [suspendModalTarget, setSuspendModalTarget] = useState<Business | null>(null);
   const [planModalTarget, setPlanModalTarget] = useState<Business | null>(null);
   const [resetWaModalTarget, setResetWaModalTarget] = useState<Business | null>(null);
+  const [deleteModalTarget, setDeleteModalTarget] = useState<{ business: { id: string; name: string }; mode: 'archive' | 'purge' } | null>(null);
 
   // Derived Display List (Live API Data mapped to UI)
-  const displayBusinesses = useMemo<Business[]>(() => {
+  const displayBusinesses = useMemo<any[]>(() => {
     if (apiResponse?.data) {
       return apiResponse.data.map((item: any) => ({
         id: item.id,
@@ -74,8 +93,10 @@ export function BusinessesListPage() {
         email: item.owner?.email || 'N/A',
         phone: item.phone || item.whatsapp?.phone || 'N/A',
         whatsappNumber: item.whatsapp?.phone || item.phone || 'N/A',
-        plan: (item.subscription?.plan?.name || item.plan || 'Unassigned') as PlanType,
-        status: (item.is_active ? 'active' : 'suspended') as BusinessStatus,
+        plan: (item.subscription?.plan?.name || item.plan || 'Business Plan') as PlanType,
+        status: (item.approval_status === 'archived' ? 'archived' : (item.approval_status === 'pending' ? 'pending' : (item.is_active ? 'active' : 'suspended'))) as any,
+        approvalStatus: item.approval_status || 'approved',
+        requestedPlan: item.requested_plan || 'trial',
         whatsappStatus: (item.whatsapp?.status || 'disconnected') as WhatsAppStatus,
         aiEnabled: Boolean(item.ai_enabled),
         onboardingStatus: (item.onboarding_status || 'pending') as any,
@@ -127,8 +148,54 @@ export function BusinessesListPage() {
   const totalItemsCount = apiResponse?.meta?.total ?? displayBusinesses.length;
 
   // Handlers
-  const handleAddBusiness = (_newBiz: Business) => {
-    // Stores update via query invalidation after create mutation
+  const handleAddBusiness = async (payload: any) => {
+    try {
+      await createBusiness(payload);
+      setIsAddModalOpen(false);
+    } catch (e) {
+      console.error('Failed to create business store', e);
+    }
+  };
+
+  const handleApproveBusiness = async (id: string, planId: string = 'business') => {
+    try {
+      await approveBusiness({ id, plan_id: planId, trial_days: 3 });
+      setActiveMenuId(null);
+    } catch (e) {
+      console.error('Failed to approve business registration', e);
+    }
+  };
+
+  const handleRejectBusiness = async (id: string) => {
+    try {
+      await rejectBusiness(id);
+      setActiveMenuId(null);
+    } catch (e) {
+      console.error('Failed to reject business registration', e);
+    }
+  };
+
+  const handleArchiveConfirm = async (businessId: string) => {
+    if (!deleteModalTarget) return;
+    try {
+      if (deleteModalTarget.mode === 'purge') {
+        await purgeBusiness(businessId);
+      } else {
+        await archiveBusiness(businessId);
+      }
+      setDeleteModalTarget(null);
+    } catch (e) {
+      console.error('Failed to process business deletion action', e);
+    }
+  };
+
+  const handleRestoreBusiness = async (businessId: string) => {
+    try {
+      await restoreBusiness(businessId);
+      setActiveMenuId(null);
+    } catch (e) {
+      console.error('Failed to restore business', e);
+    }
   };
 
   const handleStatusChange = async (targetBusinessId: string, _newStatus: 'active' | 'suspended', _reason?: string) => {
@@ -212,14 +279,16 @@ export function BusinessesListPage() {
             {/* Status */}
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as BusinessStatus | 'all')}
+              onChange={(e) => setSelectedStatus(e.target.value as any)}
               className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
             >
               <option value="all">Status: All</option>
+              <option value="pending">Pending Approvals</option>
               <option value="active">Active</option>
               <option value="trial">Trial</option>
               <option value="suspended">Suspended</option>
               <option value="expired">Expired</option>
+              <option value="archived">Archived / Soft-Deleted</option>
             </select>
 
             {/* Plan */}
@@ -341,7 +410,19 @@ export function BusinessesListPage() {
 
             {/* Status */}
             <td className="px-4 py-3">
-              <StatusBadge status={b.status} />
+              {b.approvalStatus === 'pending' ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Pending Approval
+                </span>
+              ) : b.approvalStatus === 'archived' ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                  <Archive className="w-3 h-3 text-slate-500" />
+                  Archived
+                </span>
+              ) : (
+                <StatusBadge status={b.status} />
+              )}
             </td>
 
             {/* Joined */}
@@ -359,61 +440,129 @@ export function BusinessesListPage() {
               {activeMenuId === b.id && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setActiveMenuId(null)} />
-                  <div className="absolute right-4 top-10 z-20 bg-white border border-brand-border rounded-xl shadow-lg p-1.5 w-48 text-left space-y-1 animate-in fade-in duration-100">
-                    <button
-                      onClick={() => {
-                        setActiveMenuId(null);
-                        navigate(`/admin/businesses/${b.id}`);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-brand-primary" />
-                      View Business 360
-                    </button>
+                  <div className="absolute right-4 top-10 z-20 bg-white border border-brand-border rounded-xl shadow-lg p-1.5 w-56 text-left space-y-1 animate-in fade-in duration-100">
+                    {b.approvalStatus === 'archived' ? (
+                      <>
+                        <button
+                          onClick={() => handleRestoreBusiness(b.id)}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-emerald-600" />
+                          Restore Business (1-Click)
+                        </button>
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'purge' });
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                          Purge Permanently
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {b.approvalStatus === 'pending' ? (
+                          <>
+                            <button
+                              onClick={() => handleApproveBusiness(b.id, b.requestedPlan || 'business')}
+                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
+                            >
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              Approve (3-Day Trial)
+                            </button>
+                            <button
+                              onClick={() => handleRejectBusiness(b.id)}
+                              className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 rounded-lg"
+                            >
+                              <X className="w-3.5 h-3.5 text-rose-600" />
+                              Reject Request
+                            </button>
+                            <div className="h-px bg-brand-border my-1" />
+                          </>
+                        ) : null}
 
-                    <button
-                      onClick={() => {
-                        setActiveMenuId(null);
-                        setSuspendModalTarget(b);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                    >
-                      <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                      {b.status === 'active' ? 'Suspend Business' : 'Activate Business'}
-                    </button>
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            navigate(`/admin/businesses/${b.id}`);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-brand-primary" />
+                          View Business 360
+                        </button>
 
-                    <button
-                      onClick={() => {
-                        setActiveMenuId(null);
-                        setPlanModalTarget(b);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                    >
-                      <CreditCard className="w-3.5 h-3.5 text-purple-600" />
-                      Change Plan
-                    </button>
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setSuspendModalTarget(b);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                          {b.status === 'active' ? 'Suspend Business' : 'Activate Business'}
+                        </button>
 
-                    <button
-                      onClick={() => {
-                        setActiveMenuId(null);
-                        navigate(`/admin/businesses/${b.id}?tab=features`);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                    >
-                      <Sliders className="w-3.5 h-3.5 text-amber-600" />
-                      Feature Access Matrix
-                    </button>
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setPlanModalTarget(b);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                        >
+                          <CreditCard className="w-3.5 h-3.5 text-purple-600" />
+                          Change Plan
+                        </button>
 
-                    <button
-                      onClick={() => {
-                        setActiveMenuId(null);
-                        setResetWaModalTarget(b);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
-                      Reset WhatsApp Connection
-                    </button>
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            navigate(`/admin/businesses/${b.id}?tab=features`);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                        >
+                          <Sliders className="w-3.5 h-3.5 text-amber-600" />
+                          Feature Access Matrix
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setResetWaModalTarget(b);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-blue-600" />
+                          Reset WhatsApp Connection
+                        </button>
+
+                        <div className="h-px bg-brand-border my-1" />
+
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'archive' });
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50 rounded-lg"
+                        >
+                          <Archive className="w-3.5 h-3.5 text-amber-600" />
+                          Archive Entry
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setActiveMenuId(null);
+                            setDeleteModalTarget({ business: { id: b.id, name: b.name }, mode: 'purge' });
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                          Delete Permanently
+                        </button>
+                      </>
+                    )}
                   </div>
                 </>
               )}
@@ -452,6 +601,17 @@ export function BusinessesListPage() {
         onClose={() => setResetWaModalTarget(null)}
         onConfirm={handleResetWhatsApp}
       />
+
+      {/* Delete / Archive Confirmation Modal */}
+      <DeleteBusinessModal
+        business={deleteModalTarget?.business || null}
+        mode={deleteModalTarget?.mode || 'archive'}
+        isOpen={!!deleteModalTarget}
+        onClose={() => setDeleteModalTarget(null)}
+        onConfirm={handleArchiveConfirm}
+        isLoading={isArchivingBusiness || isPurgingBusiness}
+      />
     </div>
   );
 }
+
