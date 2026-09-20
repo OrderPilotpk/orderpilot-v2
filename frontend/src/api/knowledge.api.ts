@@ -106,20 +106,11 @@ export const knowledgeApi = {
       if (payload.content) formData.append('content', payload.content);
       formData.append('file', payload.file);
 
-      const token = localStorage.getItem('token') || '';
-      const businessId = localStorage.getItem('current_business_id') || '';
-      const res = await fetch('/api/v1/knowledge/sources/document', {
+      const res = await apiClient<ApiResponse<KnowledgeSourceItem>>('/knowledge/sources/document', {
         method: 'POST',
-        headers: {
-          Authorization: token ? `Bearer ${token}` : '',
-          'X-Business-Id': businessId,
-          Accept: 'application/json',
-        },
         body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Upload failed');
-      return data.data;
+      return res.data;
     }
 
     const res = await apiClient<ApiResponse<KnowledgeSourceItem>>('/knowledge/sources/document', {
