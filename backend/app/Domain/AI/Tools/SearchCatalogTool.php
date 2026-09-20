@@ -27,7 +27,7 @@ class SearchCatalogTool implements AiToolInterface
             'properties' => [
                 'query' => [
                     'type' => 'STRING',
-                    'description' => 'Customer menu or food item search query (e.g. zinger, burger, tikka, fries)',
+                    'description' => 'Customer menu or item search query (e.g. <menu item>). Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
                 ],
                 'category' => [
                     'type' => 'STRING',

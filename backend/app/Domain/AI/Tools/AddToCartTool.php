@@ -8,7 +8,8 @@ use App\Models\MenuItem;
 class AddToCartTool implements AiToolInterface
 {
     public function __construct(
-        private readonly RestaurantCartService $cartService
+        private readonly RestaurantCartService $cartService,
+        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
     ) {}
 
     public function getName(): string
@@ -36,14 +37,14 @@ class AddToCartTool implements AiToolInterface
                 ],
                 'variant_id' => [
                     'type' => 'STRING',
-                    'description' => 'Optional variant ID (UUID) or variant name from Search_Catalog for items with size/variant options (e.g. "Small", "Large", "Single", "Double").',
+                    'description' => 'Optional variant ID (UUID) or variant name for items with size/variant options. Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
                 ],
                 'add_on_ids' => [
                     'type' => 'ARRAY',
                     'items' => [
                         'type' => 'STRING',
                     ],
-                    'description' => 'Optional list of add-on IDs (UUIDs) or add-on names from Search_Catalog for extra add-ons/toppings (e.g. extra cheese, raita, sauce).',
+                    'description' => 'Optional list of add-on IDs (UUIDs) or add-on names for extra add-ons/toppings. Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
                 ],
                 'add_ons' => [
                     'type' => 'ARRAY',
@@ -54,7 +55,7 @@ class AddToCartTool implements AiToolInterface
                             'quantity' => ['type' => 'INTEGER'],
                         ],
                     ],
-                    'description' => 'Optional list of add-ons with independent quantities (e.g. [{"name": "Naan", "quantity": 4}, {"name": "Dip Sauce", "quantity": 2}]).',
+                    'description' => 'Optional list of configured add-ons with independent quantities (e.g. [{"name": "<configured add-on>", "quantity": 2}]). Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
                 ],
                 'special_instructions' => [
                     'type' => 'STRING',
@@ -74,43 +75,124 @@ class AddToCartTool implements AiToolInterface
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
+        // 0. Defense-in-depth: Verify capability
+        $business = \App\Models\Business::find($businessId);
+        if ($business && !$business->hasFeature('order_placement')) {
+            return [
+                'error' => 'ORDER_PLACEMENT_DISABLED',
+                'message' => 'Automated ordering is currently unavailable for this store.',
+            ];
+        }
+
+        // Defense-in-depth: Reject mutations in diagnostic read-only mode
+        if (!empty($context['diagnostic_read_only'])) {
+            return [
+                'success' => false,
+                'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
+                'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
+            ];
+        }
+
+        $conversation = \App\Models\Conversation::find($conversationId);
+        $customerText = $context['incoming_text'] ?? null;
+        $isTrustedProgrammatic = !empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
+
+        if ($customerText === null && !$isTrustedProgrammatic) {
+            return [
+                'success' => false,
+                'error' => 'CUSTOMER_GROUNDING_CONTEXT_REQUIRED',
+                'message' => 'Customer text or explicit trusted programmatic context is required for transactional operations.',
+            ];
+        }
+
         $rawItemId = trim((string) ($args['item_id'] ?? ''));
-        if (empty($rawItemId)) {
-            return ['error' => 'item_id is required to add an item to cart.'];
-        }
-
-        $quantity = max((int) ($args['quantity'] ?? 1), 1);
         $instructions = isset($args['special_instructions']) ? trim((string) $args['special_instructions']) : null;
+        $proposedQuantity = max((int) ($args['quantity'] ?? 1), 1);
 
-        // Resolve MenuItem authoritatively with variants and addOns
-        $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
-        if (!$menuItem) {
-            $menuItem = MenuItem::where('business_id', $businessId)
-                ->with(['variants', 'addOns'])
-                ->where(function ($q) use ($rawItemId) {
-                    $q->where('name', 'like', "%{$rawItemId}%")
-                      ->orWhere('description', 'like', "%{$rawItemId}%");
-                })
-                ->first();
+        // In normal write mode, clear expired pending clarification from conversation
+        if ($conversation) {
+            $this->grounder->getPendingClarification($conversation);
         }
 
-        if (!$menuItem) {
-            $dealExists = \App\Models\MenuDeal::where('business_id', $businessId)
-                ->where(function ($q) use ($rawItemId) {
-                    $q->where('id', $rawItemId)
-                      ->orWhere('name', 'like', "%{$rawItemId}%");
-                })
-                ->first();
+        if ($customerText !== null) {
+            $itemResolution = $this->grounder->resolveGroundedMenuItem(
+                $businessId,
+                $rawItemId ?: null,
+                $customerText,
+                $conversation,
+                $proposedQuantity,
+                $isTrustedProgrammatic
+            );
 
-            if ($dealExists) {
+            if ($itemResolution['status'] === 'unmatched') {
                 return [
-                    'error' => "'{$dealExists->name}' is a combo deal, not an individual menu item. Please use the Add_Deal_To_Cart tool with deal_id to add deals to the cart.",
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => $itemResolution['error'] ?? 'ITEM_GROUNDING_REQUIRED',
+                    'message' => $itemResolution['message'] ?? 'No menu item could be grounded from customer message. Please ask customer which item they would like.',
                 ];
             }
 
-            return [
-                'error' => "Menu item '{$rawItemId}' does not exist on the menu. Please verify with Search_Catalog first.",
-            ];
+            if ($itemResolution['status'] === 'ambiguous') {
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => $itemResolution['error'] ?? 'ITEM_SELECTION_REQUIRED',
+                    'candidate_items' => collect($itemResolution['candidate_items'] ?? [])->map(fn($i) => [
+                        'id' => (string) $i->id,
+                        'name' => $i->name,
+                    ])->values()->all(),
+                    'preserved_quantity' => $itemResolution['quantity'] ?? $proposedQuantity,
+                    'message' => $itemResolution['message'] ?? 'Multiple menu items match your request. Please specify which item you prefer.',
+                ];
+            }
+
+            $menuItem = $itemResolution['item'];
+            $groundedItemQuantity = $itemResolution['quantity'];
+        } else {
+            // Trusted programmatic direct execution
+            if (empty($rawItemId) && $conversation) {
+                $pending = $this->grounder->getPendingClarification($conversation);
+                if ($pending && !empty($pending['menu_item_id'])) {
+                    $rawItemId = $pending['menu_item_id'];
+                }
+            }
+
+            if (empty($rawItemId)) {
+                return ['error' => 'item_id is required to add an item to cart.'];
+            }
+
+            $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
+            if (!$menuItem) {
+                $menuItem = MenuItem::where('business_id', $businessId)
+                    ->with(['variants', 'addOns'])
+                    ->where(function ($q) use ($rawItemId) {
+                        $q->where('name', 'like', "%{$rawItemId}%")
+                          ->orWhere('description', 'like', "%{$rawItemId}%");
+                    })
+                    ->first();
+            }
+
+            if (!$menuItem) {
+                $dealExists = \App\Models\MenuDeal::where('business_id', $businessId)
+                    ->where(function ($q) use ($rawItemId) {
+                        $q->where('id', $rawItemId)
+                          ->orWhere('name', 'like', "%{$rawItemId}%");
+                    })
+                    ->first();
+
+                if ($dealExists) {
+                    return [
+                        'error' => "'{$dealExists->name}' is a combo deal, not an individual menu item. Please use the Add_Deal_To_Cart tool with deal_id to add deals to the cart.",
+                    ];
+                }
+
+                return [
+                    'error' => "Menu item '{$rawItemId}' does not exist on the menu. Please verify with Search_Catalog first.",
+                ];
+            }
+
+            $groundedItemQuantity = $proposedQuantity;
         }
 
         if (!$menuItem->is_available) {
@@ -119,59 +201,107 @@ class AddToCartTool implements AiToolInterface
             ];
         }
 
-        // 1. Resolve Variant & Enforce Selection Requirement
-        $availableVariants = $menuItem->variants ?? collect();
-        $rawVariantId = !empty($args['variant_id']) ? trim((string) $args['variant_id']) : null;
-        $resolvedVariantId = null;
-        $resolvedVariantName = null;
+        // Ground Item Quantity: LLM numeric arguments are UNTRUSTED intent
+        $pending = $conversation ? $this->grounder->peekPendingClarification($conversation) : null;
+        $preservedQty = ($pending && ($pending['type'] ?? '') === 'variant_selection' && (string)($pending['menu_item_id'] ?? '') === (string)$menuItem->id)
+            ? (int)($pending['quantity'] ?? 0)
+            : null;
 
-        // If item has more than one variant and no variant was specified, require clarification
-        if ($availableVariants->count() > 1 && empty($rawVariantId)) {
-            $variantOptions = $availableVariants->map(function ($v) use ($menuItem) {
-                $price = $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price;
-                return [
-                    'variant_id' => (string) $v->id,
-                    'name' => $v->name,
-                    'price' => $price,
-                ];
-            })->values()->all();
-
-            $variantNames = $availableVariants->pluck('name')->implode(', ');
-
-            return [
-                'clarification_required' => true,
-                'error' => 'VARIANT_SELECTION_REQUIRED',
-                'message' => "'{$menuItem->name}' has multiple sizes/variants ({$variantNames}). Please ask customer which variant they prefer before adding to cart.",
-                'menu_item_id' => (string) $menuItem->id,
-                'item_name' => (string) $menuItem->name,
-                'available_variants' => $variantOptions,
-            ];
+        if ($preservedQty === null && ($itemResolution['source'] ?? '') === 'pending_clarification' && !empty($itemResolution['quantity'])) {
+            $preservedQty = (int)$itemResolution['quantity'];
         }
 
-        if (!empty($rawVariantId)) {
-            $matchedVariant = $menuItem->variants->firstWhere('id', $rawVariantId)
-                ?? $menuItem->variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($rawVariantId));
+        $quantity = $this->grounder->resolveGroundedItemQuantity($customerText, $menuItem->name, $groundedItemQuantity, true, $preservedQty);
 
-            if (!$matchedVariant) {
-                $availableVariantsList = $menuItem->variants->isEmpty()
-                    ? 'None'
-                    : $menuItem->variants->pluck('name')->implode(', ');
-                return [
-                    'error' => "Requested variant '{$rawVariantId}' is not valid for '{$menuItem->name}'. Available options: {$availableVariantsList}.",
-                ];
+        // If the item has variants and customer specified compound variant distribution in text (e.g. "1 large aur 1 jumbo", "1 l or 1 j"),
+        // ground the quantity to the sum of explicitly stated variant quantities.
+        if ($preservedQty === null && $menuItem->variants->isNotEmpty() && $customerText !== null) {
+            $variantTotal = $this->grounder->getExplicitVariantTotalFromText($menuItem, $customerText);
+            if ($variantTotal !== null && $variantTotal > 0) {
+                $quantity = $variantTotal;
             }
-
-            $resolvedVariantId = (string) $matchedVariant->id;
-            $resolvedVariantName = $matchedVariant->name;
         }
 
-        // 2. Resolve Add-ons
+        // Check for ambiguous add-on choice in customer text
+        $cleanCustomerText = mb_strtolower(trim($customerText ?? ''));
+        if (!empty($cleanCustomerText) && $menuItem->addOns->isNotEmpty()) {
+            $matchingAddOns = $menuItem->addOns->filter(function ($a) use ($cleanCustomerText) {
+                $aNameLower = mb_strtolower(trim($a->name));
+                if (str_contains($cleanCustomerText, $aNameLower)) {
+                    return true;
+                }
+                $words = array_filter(preg_split('/\s+/', $aNameLower), fn($w) => mb_strlen(trim($w)) >= 3);
+                foreach ($words as $w) {
+                    if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($w, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanCustomerText)) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+
+            if ($matchingAddOns->count() > 1) {
+                $hasUniqueAddon = false;
+                foreach ($matchingAddOns as $a) {
+                    $otherNames = $matchingAddOns->where('id', '!=', $a->id)->pluck('name')->all();
+                    $uniqueTokens = $this->grounder->getUniqueTokensForEntity($a->name, $otherNames);
+                    foreach ($uniqueTokens as $tok) {
+                        if (preg_match('/(?:\b|_|^|[^a-zA-Z0-9])' . preg_quote($tok, '/') . '(?:\b|_|$|[^a-zA-Z0-9])/iu', $cleanCustomerText)) {
+                            $hasUniqueAddon = true;
+                            break 2;
+                        }
+                    }
+                }
+
+                if (!$hasUniqueAddon && (!empty($args['add_ons']) || !empty($args['add_on_ids']))) {
+                    return [
+                        'success' => false,
+                        'clarification_required' => true,
+                        'error' => 'ADDON_IDENTITY_AMBIGUOUS',
+                        'message' => "Requested add-on is ambiguous for '{$menuItem->name}'. Matches: " . $matchingAddOns->pluck('name')->implode(', ') . ". Barah-e-karam batayein konsa add-on chahiye?",
+                    ];
+                }
+            }
+        }
+
+        // 1. Resolve Add-ons with Grounding Check (Prevent hallucinated upsells and model mismatch - Pass 1.5)
         $rawAddOns = !empty($args['add_ons']) && is_array($args['add_ons'])
             ? $args['add_ons']
             : (!empty($args['add_on_ids']) && is_array($args['add_on_ids']) ? $args['add_on_ids'] : []);
 
+        // Independent scan of customer text for configured add-ons
+        $customerGroundedAddOns = [];
+        if ($customerText !== null && $menuItem->addOns->isNotEmpty()) {
+            foreach ($menuItem->addOns as $addOn) {
+                $otherAddonNames = $menuItem->addOns->where('id', '!=', $addOn->id)->pluck('name')->all();
+                if ($this->grounder->textMatchesAddon($customerText, $addOn->name, $otherAddonNames)) {
+                    $customerGroundedAddOns[] = $addOn;
+                }
+            }
+        }
+
+        if (!empty($customerGroundedAddOns)) {
+            // Customer explicitly requested add-on(s) in text!
+            // Bind directly to customer-grounded add-ons
+            $rawAddOns = array_map(fn($a) => (string)$a->id, $customerGroundedAddOns);
+        } else {
+            // Customer did NOT match any configured add-on in text.
+            // If customerText is provided and not trusted programmatic:
+            if (!empty($rawAddOns) && $customerText !== null && !$isTrustedProgrammatic) {
+                // If customer text explicitly attempted to request an add-on that couldn't be matched, do NOT silently drop and mutate parent
+                if (preg_match('/\b(with|sath\s*me|ke\s*sath|aur\s*sath|add\s*on|extra\s*(cheese|sauce|dip|mayo))\b/iu', $customerText)) {
+                    return [
+                        'success' => false,
+                        'error' => 'ADDON_SELECTION_MISMATCH',
+                        'message' => 'Customer requested an add-on that could not be resolved from menu options. Zero cart mutation performed.',
+                    ];
+                }
+                $rawAddOns = $this->grounder->filterGroundedAddOns($menuItem, $rawAddOns, $customerText);
+            }
+        }
+
         $resolvedAddOnIds = [];
         $resolvedAddOnNames = [];
+        $resolvedAddOnEntities = [];
 
         if (!empty($rawAddOns)) {
             foreach ($rawAddOns as $rawAddOn) {
@@ -184,10 +314,24 @@ class AddToCartTool implements AiToolInterface
                     $cleanId = trim($m[2]);
                 }
 
+                // Strict mutation identity: canonical UUID or exact normalized canonical name
                 $matchedAddOn = $menuItem->addOns->firstWhere('id', $cleanId)
                     ?? $menuItem->addOns->first(fn($a) => (string)$a->id === (string)$cleanId)
-                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($cleanId))
-                    ?? $menuItem->addOns->first(fn($a) => mb_stripos($a->name, $cleanId) !== false || mb_stripos($cleanId, $a->name) !== false);
+                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($cleanId)));
+
+                if (!$matchedAddOn) {
+                    $fuzzyCandidates = $menuItem->addOns->filter(fn($a) => mb_stripos($a->name, $cleanId) !== false || mb_stripos($cleanId, $a->name) !== false);
+                    if ($fuzzyCandidates->count() > 1) {
+                        return [
+                            'success' => false,
+                            'error' => 'ADDON_IDENTITY_AMBIGUOUS',
+                            'message' => "Requested add-on '{$rawAddOnId}' is ambiguous for '{$menuItem->name}'. Matches: {$fuzzyCandidates->pluck('name')->implode(', ')}.",
+                        ];
+                    }
+                    if ($fuzzyCandidates->count() === 1) {
+                        $matchedAddOn = $fuzzyCandidates->first();
+                    }
+                }
 
                 if (!$matchedAddOn) {
                     $availableAddOns = $menuItem->addOns->isEmpty()
@@ -204,12 +348,260 @@ class AddToCartTool implements AiToolInterface
                     ];
                 }
 
-                if (is_array($rawAddOn)) {
-                    $resolvedAddOnIds[] = array_merge($rawAddOn, ['id' => (string)$matchedAddOn->id, 'name' => $matchedAddOn->name]);
-                } else {
+                $isStructuredArray = is_array($rawAddOn);
+                $explicitQty = $isStructuredArray && isset($rawAddOn['quantity']) && is_numeric($rawAddOn['quantity']) && (int)$rawAddOn['quantity'] > 0
+                    ? (int)$rawAddOn['quantity']
+                    : null;
+                $siblingAddonNames = $menuItem->addOns->filter(fn($a) => (string)$a->id !== (string)$matchedAddOn->id)->pluck('name')->all();
+                $derivedQty = $this->grounder->resolveGroundedAddonQuantity($customerText, $matchedAddOn->name, $explicitQty, true, $siblingAddonNames);
+
+                if (!$isStructuredArray && $explicitQty === null && $this->grounder->extractGroundedQuantityFromText($customerText, $matchedAddOn->name, $siblingAddonNames) === null) {
                     $resolvedAddOnIds[] = (string) $matchedAddOn->id;
+                } else {
+                    $resolvedAddOnIds[] = [
+                        'id' => (string) $matchedAddOn->id,
+                        'name' => $matchedAddOn->name,
+                        'quantity' => $derivedQty,
+                    ];
                 }
                 $resolvedAddOnNames[] = $matchedAddOn->name;
+
+                $resolvedAddOnEntities[] = [
+                    'id' => (string) $matchedAddOn->id,
+                    'name' => $matchedAddOn->name,
+                    'requested_quantity' => $derivedQty,
+                    'allocated_quantity' => 0,
+                ];
+            }
+        }
+
+        // 2. Resolve Variant & Enforce Selection Requirement with Grounding
+        $availableVariants = $menuItem->variants ?? collect();
+        $rawVariantId = !empty($args['variant_id']) ? trim((string) $args['variant_id']) : null;
+        $resolvedVariantId = null;
+        $resolvedVariantName = null;
+
+        if ($availableVariants->count() > 1) {
+            $pending = $conversation ? $this->grounder->getPendingClarification($conversation) : null;
+
+            // Section 7: Current explicit customer quantity overrides stale pending quantity
+            $explicitInText = $this->grounder->extractGroundedQuantityFromText($customerText, $menuItem->name)
+                ?? $this->grounder->extractStandaloneQuantityFromText($customerText);
+
+            $requestedQuantity = ($explicitInText !== null && $explicitInText > 0)
+                ? $explicitInText
+                : ($pending ? (int) ($pending['quantity'] ?? $quantity) : $quantity);
+
+            // If customer specified compound variant distribution in text, derive quantity from the variant sum
+            $explicitVariantSum = $this->grounder->getExplicitVariantTotalFromText($menuItem, $customerText);
+            if ($explicitVariantSum !== null && $explicitVariantSum > 0) {
+                $requestedQuantity = $explicitVariantSum;
+            }
+
+            // Check multi-variant distribution (e.g. "1 l or 1 j", "1 large aur 1 jumbo")
+            $dist = $this->grounder->resolveVariantDistribution($menuItem, $customerText, $requestedQuantity, $pending);
+
+            if ($dist && $dist['status'] === 'complete') {
+                $hasAmbiguousAddons = !empty($resolvedAddOnIds) && count($dist['allocations']) > 1;
+
+                if ($hasAmbiguousAddons) {
+                    foreach ($resolvedAddOnEntities as $entity) {
+                        if ($entity['requested_quantity'] === null) {
+                            return [
+                                'success' => false,
+                                'clarification_required' => true,
+                                'addon_clarification_required' => true,
+                                'error' => 'ADDON_QUANTITY_REQUIRED',
+                                'message' => "{$entity['name']} ki quantity batayein ke kitne chahiyein?",
+                            ];
+                        }
+                    }
+                }
+
+                $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
+                $addedSummary = [];
+
+                \Illuminate\Support\Facades\DB::transaction(function () use ($cart, $menuItem, $dist, $resolvedAddOnIds, $hasAmbiguousAddons, $instructions, &$addedSummary) {
+                    foreach ($dist['allocations'] as $alloc) {
+                        $this->cartService->addItem(
+                            $cart,
+                            (string) $menuItem->id,
+                            (int) $alloc['quantity'],
+                            (string) $alloc['variant']->id,
+                            $hasAmbiguousAddons ? [] : $resolvedAddOnIds,
+                            $instructions
+                        );
+                        $addedSummary[] = "{$alloc['quantity']} {$alloc['variant']->name}";
+                    }
+                });
+
+                if ($conversation) {
+                    $this->grounder->clearPendingClarification($conversation);
+
+                    if ($hasAmbiguousAddons) {
+                        $conversation->update([
+                            'metadata' => array_merge($conversation->metadata ?? [], [
+                                'pending_clarification' => [
+                                    'type' => 'addon_target_allocation',
+                                    'created_at' => now()->toIso8601String(),
+                                    'menu_item_id' => (string) $menuItem->id,
+                                    'requested_add_ons' => $resolvedAddOnEntities,
+                                    'add_ons' => array_column($resolvedAddOnEntities, 'id'),
+                                    'add_on' => $resolvedAddOnEntities[0]['name'] ?? null,
+                                    'quantity' => $resolvedAddOnEntities[0]['requested_quantity'] ?? 0,
+                                ],
+                            ]),
+                        ]);
+                    }
+                }
+
+                $cart = $cart->fresh(['items.menuItem', 'items.variant']);
+                $formatted = $this->cartService->formatForAi($cart);
+
+                $firstAlloc = $dist['allocations'][0] ?? null;
+                $matchingCartItem = $cart->items->first(function ($ci) use ($menuItem, $firstAlloc) {
+                    return $ci->menu_item_id === $menuItem->id
+                        && (!$firstAlloc || $ci->variant_id === (string)$firstAlloc['variant']->id);
+                });
+
+                if ($hasAmbiguousAddons) {
+                    $addonNames = !empty($resolvedAddOnNames) ? implode(', ', $resolvedAddOnNames) : 'add-ons';
+                    $candidateLines = collect($dist['allocations'])->map(fn($a) => "{$a['quantity']} {$a['variant']->name}")->implode(' aur ');
+
+                    return array_merge([
+                        'success' => true,
+                        'clarification_required' => true,
+                        'addon_clarification_required' => true,
+                        'message' => implode(' aur ', $addedSummary) . " {$menuItem->name} note kar liya gaya hai, lekin add-ons ki allocation batayein: AMBIGUOUS_ADDON_TARGET: {$addonNames} ko {$candidateLines} ke darmiyan kaise divide karna hai? Barah-e-karam batayein.",
+                        'added_item' => [
+                            'cart_item_id' => (string) ($matchingCartItem?->id ?? ''),
+                            'menu_item_id' => (string) $menuItem->id,
+                            'name' => (string) $menuItem->name,
+                            'variant' => $firstAlloc ? $firstAlloc['variant']->name : null,
+                            'add_ons' => [],
+                            'quantity' => $firstAlloc ? (int)$firstAlloc['quantity'] : $requestedQuantity,
+                            'unit_price' => (float) ($matchingCartItem?->unit_price ?? $menuItem->price),
+                        ],
+                        'items_added' => collect($dist['allocations'])->map(fn($a) => [
+                            'variant_id' => (string)$a['variant']->id,
+                            'variant_name' => $a['variant']->name,
+                            'quantity' => (int)$a['quantity'],
+                        ])->values()->all(),
+                    ], $formatted);
+                }
+
+                return array_merge([
+                    'success' => true,
+                    'added_item' => [
+                        'cart_item_id' => (string) ($matchingCartItem?->id ?? ''),
+                        'menu_item_id' => (string) $menuItem->id,
+                        'name' => (string) $menuItem->name,
+                        'variant' => $firstAlloc ? $firstAlloc['variant']->name : null,
+                        'add_ons' => $resolvedAddOnNames,
+                        'quantity' => $firstAlloc ? (int)$firstAlloc['quantity'] : $requestedQuantity,
+                        'unit_price' => (float) ($matchingCartItem?->unit_price ?? $menuItem->price),
+                    ],
+                    'items_added' => collect($dist['allocations'])->map(fn($a) => [
+                        'variant_id' => (string)$a['variant']->id,
+                        'variant_name' => $a['variant']->name,
+                        'quantity' => (int)$a['quantity'],
+                    ])->values()->all(),
+                    'message' => implode(' aur ', $addedSummary) . " {$menuItem->name} note kar liya gaya hai!",
+                ], $formatted);
+            }
+
+            if ($dist && $dist['status'] === 'partial') {
+                if ($conversation) {
+                    $this->grounder->updatePendingVariantPartialAllocations(
+                        $conversation,
+                        $menuItem,
+                        $requestedQuantity,
+                        $dist['allocated'],
+                        $instructions
+                    );
+                }
+
+                $variantOptions = $availableVariants->map(function ($v) use ($menuItem) {
+                    $price = $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price;
+                    return [
+                        'variant_id' => (string) $v->id,
+                        'name' => $v->name,
+                        'price' => $price,
+                    ];
+                })->values()->all();
+
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'PARTIAL_VARIANT_SELECTION',
+                    'message' => $dist['message'],
+                    'menu_item_id' => (string) $menuItem->id,
+                    'item_name' => (string) $menuItem->name,
+                    'remaining_quantity' => $dist['remaining_quantity'],
+                    'available_variants' => $variantOptions,
+                ];
+            }
+
+            if ($dist && $dist['status'] === 'exceeded') {
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'VARIANT_ALLOCATION_EXCEEDED',
+                    'message' => $dist['message'],
+                    'menu_item_id' => (string) $menuItem->id,
+                    'item_name' => (string) $menuItem->name,
+                    'requested_quantity' => $dist['requested_quantity'],
+                    'allocated_quantity' => $dist['allocated_quantity'],
+                ];
+            }
+
+            // Fallback to standard resolveGroundedVariant
+            $grounded = $this->grounder->resolveGroundedVariant($menuItem, $customerText, $conversation, $rawVariantId);
+
+            if (!$grounded) {
+                // Customer has NOT chosen a variant. Save pending clarification and halt mutation!
+                if ($conversation) {
+                    $this->grounder->storePendingVariantClarification($conversation, $menuItem, $quantity, $instructions);
+                }
+
+                $variantOptions = $availableVariants->map(function ($v) use ($menuItem) {
+                    $price = $v->price_override !== null ? (float) $v->price_override : (float) $menuItem->price;
+                    return [
+                        'variant_id' => (string) $v->id,
+                        'name' => $v->name,
+                        'price' => $price,
+                    ];
+                })->values()->all();
+
+                $variantNames = $availableVariants->pluck('name')->implode(', ');
+
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'VARIANT_SELECTION_REQUIRED',
+                    'message' => "'{$menuItem->name}' has multiple sizes/variants ({$variantNames}). Please ask customer which variant they prefer before adding to cart. (Quantity: {$quantity}).",
+                    'menu_item_id' => (string) $menuItem->id,
+                    'item_name' => (string) $menuItem->name,
+                    'quantity' => $quantity,
+                    'available_variants' => $variantOptions,
+                ];
+            }
+
+            // Customer choice is grounded
+            $resolvedVariant = $grounded['variant'];
+            $resolvedVariantId = (string) $resolvedVariant->id;
+            $resolvedVariantName = $resolvedVariant->name;
+
+            // Preserve quantity if saved in pending clarification
+            if (!empty($grounded['preserved_quantity']) && $quantity === 1) {
+                $quantity = $grounded['preserved_quantity'];
+            }
+        } elseif (!empty($rawVariantId)) {
+            $matchedVariant = $availableVariants->firstWhere('id', $rawVariantId)
+                ?? $availableVariants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($rawVariantId));
+            if ($matchedVariant) {
+                $resolvedVariantId = (string) $matchedVariant->id;
+                $resolvedVariantName = $matchedVariant->name;
             }
         }
 
@@ -217,6 +609,11 @@ class AddToCartTool implements AiToolInterface
             $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
             $cart = $this->cartService->addItem($cart, (string) $menuItem->id, $quantity, $resolvedVariantId, $resolvedAddOnIds, $instructions);
             $formatted = $this->cartService->formatForAi($cart);
+
+            // Successfully added to cart - clear pending clarification if one was pending
+            if ($conversation) {
+                $this->grounder->clearPendingClarification($conversation);
+            }
 
             $newCartItem = $cart->items->first(function ($ci) use ($menuItem, $resolvedVariantId) {
                 return $ci->menu_item_id === $menuItem->id && $ci->variant_id === $resolvedVariantId;
@@ -239,5 +636,47 @@ class AddToCartTool implements AiToolInterface
                 'error' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Safely derive requested add-on quantity from customer text when not explicitly provided in structured payload.
+     */
+    protected function deriveAddonQuantityFromText(string $addonName, ?string $customerText): ?int
+    {
+        if (empty($customerText)) {
+            return null;
+        }
+
+        $clean = mb_strtolower($customerText);
+        $escaped = preg_quote(mb_strtolower($addonName), '/');
+        $firstWord = mb_strtolower(explode(' ', trim($addonName))[0]);
+        $wordEscaped = preg_quote($firstWord, '/');
+
+        // Pattern 1: Number before name, e.g. "2 dip sauce", "2x dip sauce", "2 dip"
+        if (preg_match('/(?:^|[^\d\w])(\d+)\s*(?:x\s*)?(?:' . $escaped . '|' . $wordEscaped . ')(?:$|[^\d\w])/iu', $clean, $m)) {
+            return (int) $m[1];
+        }
+
+        // Pattern 2: Number after name, e.g. "dip sauce 2", "dip 2"
+        if (preg_match('/(?:' . $escaped . '|' . $wordEscaped . ')\s*(?:x\s*)?(\d+)(?:$|[^\d\w])/iu', $clean, $m)) {
+            return (int) $m[1];
+        }
+
+        // Pattern 3: Urdu / English word numerals
+        $wordsMap = [
+            'ek' => 1, 'ik' => 1, 'one' => 1,
+            'do' => 2, 'two' => 2,
+            'teen' => 3, 'tin' => 3, 'three' => 3,
+            'char' => 4, 'chaar' => 4, 'four' => 4,
+            'paanch' => 5, 'panch' => 5, 'five' => 5,
+            'chhe' => 6, 'che' => 6, 'six' => 6,
+        ];
+        foreach ($wordsMap as $wordNum => $val) {
+            if (preg_match('/(?:^|[^\w])' . $wordNum . '\s*(?:' . $escaped . '|' . $wordEscaped . ')(?:$|[^\w])/iu', $clean)) {
+                return $val;
+            }
+        }
+
+        return null;
     }
 }

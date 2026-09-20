@@ -161,8 +161,17 @@ class RestaurantCartService
 
                 $matchedAddOn = $menuItem->addOns->firstWhere('id', $cleanIdentifier)
                     ?? $menuItem->addOns->first(fn($a) => (string)$a->id === (string)$cleanIdentifier)
-                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($cleanIdentifier))
-                    ?? $menuItem->addOns->first(fn($a) => mb_stripos($a->name, $cleanIdentifier) !== false || mb_stripos($cleanIdentifier, $a->name) !== false);
+                    ?? $menuItem->addOns->first(fn($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($cleanIdentifier)));
+
+                if (!$matchedAddOn) {
+                    $fuzzy = $menuItem->addOns->filter(fn($a) => mb_stripos($a->name, $cleanIdentifier) !== false || mb_stripos($cleanIdentifier, $a->name) !== false);
+                    if ($fuzzy->count() > 1) {
+                        throw new \InvalidArgumentException("ADDON_IDENTITY_AMBIGUOUS: Add-on '{$cleanIdentifier}' is ambiguous for '{$menuItem->name}'. Matches: {$fuzzy->pluck('name')->implode(', ')}.");
+                    }
+                    if ($fuzzy->count() === 1) {
+                        $matchedAddOn = $fuzzy->first();
+                    }
+                }
 
                 if (!$matchedAddOn) {
                     throw new \InvalidArgumentException("One or more invalid add-ons specified for '{$menuItem->name}'.");
@@ -190,27 +199,92 @@ class RestaurantCartService
 
         $lineTotal = round(($unitPrice * $quantity) + $addOnsSum, 2);
 
-        // Check for existing identical item in cart
+        // Check for existing completely identical item in cart
+        // Two cart lines may merge only when their complete configuration is equivalent:
+        // menu_item_id, variant_id, normalized add-on IDs, normalized add-on quantities, and special instructions.
         $cart->loadMissing('items');
-        $existing = $cart->items->first(function (CartItem $item) use ($menuItemId, $variantId, $addOnIds) {
-            if ($item->menu_item_id !== $menuItemId) {
+        $newInstructions = trim((string) $instructions);
+
+        $newAddOnsMap = [];
+        foreach ($addOnsSnapshot as $na) {
+            $aid = (string) ($na['id'] ?? '');
+            $newAddOnsMap[$aid] = [
+                'name' => $na['name'] ?? '',
+                'price' => (float) ($na['price'] ?? 0),
+                'total_qty' => (int) ($na['quantity'] ?? 1),
+                'unit_qty' => ((float) ($na['quantity'] ?? 1)) / max(1, $quantity),
+            ];
+        }
+
+        $existing = $cart->items->first(function (CartItem $item) use ($menuItemId, $variantId, $newInstructions, $newAddOnsMap) {
+            if ((string) $item->menu_item_id !== (string) $menuItemId) {
                 return false;
             }
-            if ($item->variant_id !== $variantId) {
+            if ((string) $item->variant_id !== (string) $variantId) {
                 return false;
             }
-            $existingAddOnIds = array_column($item->add_ons_snapshot ?? [], 'id');
-            sort($existingAddOnIds);
-            $targetAddOnIds = $addOnIds;
-            sort($targetAddOnIds);
-            return $existingAddOnIds === $targetAddOnIds;
+            $itemInstructions = trim((string) $item->special_instructions);
+            if ($itemInstructions !== $newInstructions) {
+                return false;
+            }
+
+            $existingAddOnsMap = [];
+            foreach ($item->add_ons_snapshot ?? [] as $ea) {
+                $aid = (string) ($ea['id'] ?? '');
+                $existingAddOnsMap[$aid] = [
+                    'name' => $ea['name'] ?? '',
+                    'price' => (float) ($ea['price'] ?? 0),
+                    'total_qty' => (int) ($ea['quantity'] ?? 1),
+                    'unit_qty' => ((float) ($ea['quantity'] ?? 1)) / max(1, $item->quantity),
+                ];
+            }
+
+            if (count($existingAddOnsMap) !== count($newAddOnsMap)) {
+                return false;
+            }
+
+            foreach ($existingAddOnsMap as $aid => $eInfo) {
+                if (!isset($newAddOnsMap[$aid])) {
+                    return false;
+                }
+                if (abs($newAddOnsMap[$aid]['unit_qty'] - $eInfo['unit_qty']) > 0.0001) {
+                    return false;
+                }
+            }
+
+            return true;
         });
 
         if ($existing) {
             $newQuantity = $existing->quantity + $quantity;
+            $mergedSnapshot = [];
+            $mergedAddOnsSum = 0.00;
+
+            $existingSnapshot = $existing->add_ons_snapshot ?? [];
+            $existingMap = [];
+            foreach ($existingSnapshot as $ea) {
+                $existingMap[(string) $ea['id']] = $ea;
+            }
+
+            foreach ($newAddOnsMap as $aid => $nInfo) {
+                $eQty = isset($existingMap[$aid]) ? (int) ($existingMap[$aid]['quantity'] ?? 1) : 0;
+                $combinedQty = $eQty + $nInfo['total_qty'];
+                $price = $nInfo['price'];
+                $mergedAddOnsSum += ($price * $combinedQty);
+                $mergedSnapshot[] = [
+                    'id' => $aid,
+                    'name' => $nInfo['name'],
+                    'price' => $price,
+                    'quantity' => $combinedQty,
+                ];
+            }
+
+            $mergedLineTotal = round(($unitPrice * $newQuantity) + $mergedAddOnsSum, 2);
+
             $existing->update([
                 'quantity' => $newQuantity,
-                'line_total' => round(($unitPrice * $newQuantity) + $addOnsSum, 2),
+                'add_ons_snapshot' => !empty($mergedSnapshot) ? $mergedSnapshot : null,
+                'line_total' => $mergedLineTotal,
                 'special_instructions' => $instructions ?: $existing->special_instructions,
             ]);
         } else {
@@ -299,7 +373,7 @@ class RestaurantCartService
                 // Check if customer provided a selection for this item
                 $selectionMatched = null;
                 foreach ($selections as $key => $val) {
-                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string)$val;
+                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['selected_variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string)$val;
                     $matched = $variants->firstWhere('id', $valStr)
                         ?? $variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
                     if ($matched) {
@@ -408,108 +482,26 @@ class RestaurantCartService
      * @param string $operation 'merge' | 'replace' | 'remove' (defaults to 'merge')
      * @return Cart
      */
-    public function updateItemAddOns(Cart $cart, ?string $target, array $addOnsInput, string $operation = 'merge'): Cart
+    public function updateItemAddOns(Cart $cart, ?string $target, array $addOnsInput, string $operation = 'merge', ?string $customerText = null): Cart
     {
         $cart->loadMissing(['items.menuItem.addOns', 'items.variant']);
 
+        $cart->load(['items.menuItem.addOns']);
         if ($cart->items->isEmpty()) {
             throw new \InvalidArgumentException("Cannot update add-ons because the cart is empty.");
         }
 
-        /** @var CartItem|null $cartItem */
-        $cartItem = null;
-
-        if (!empty($target)) {
-            $cleanTarget = trim($target);
-            // 1. By CartItem UUID
-            $cartItem = $cart->items->firstWhere('id', $cleanTarget);
-
-            // 2. By MenuItem ID
-            if (!$cartItem) {
-                $cartItem = $cart->items->firstWhere('menu_item_id', $cleanTarget);
-            }
-
-            // 3. By item name snapshot (exact or substring)
-            if (!$cartItem) {
-                $cartItem = $cart->items->first(function (CartItem $item) use ($cleanTarget) {
-                    return mb_stripos($item->item_name_snapshot, $cleanTarget) !== false;
-                });
-            }
-        }
-
-        // 4. If target is empty or not matched, match by item whose configured add-ons contain requested add-on
-        if (!$cartItem) {
-            $targetAddonNames = [];
-            foreach ($addOnsInput as $input) {
-                if (is_array($input)) {
-                    $targetAddonNames[] = $input['name'] ?? $input['id'] ?? $input['item'] ?? '';
-                } elseif (is_string($input)) {
-                    $targetAddonNames[] = $input;
-                }
-            }
-            $targetAddonNames = array_filter($targetAddonNames);
-
-            $matchingCandidates = [];
-            foreach ($cart->items as $candidate) {
-                if ($candidate->menuItem && $candidate->menuItem->addOns) {
-                    $configuredAddOnNames = $candidate->menuItem->addOns->pluck('name')->map(fn($n) => mb_strtolower($n))->all();
-                    $configuredAddOnIds = $candidate->menuItem->addOns->pluck('id')->map(fn($id) => (string)$id)->all();
-
-                    foreach ($targetAddonNames as $tName) {
-                        $lowerT = mb_strtolower(trim($tName));
-                        $cleanT = trim(preg_replace('/^\d+\s*x?\s*/i', '', $lowerT));
-                        if (in_array($cleanT, $configuredAddOnNames, true) || in_array($cleanT, $configuredAddOnIds, true)) {
-                            $matchingCandidates[] = $candidate;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (count($matchingCandidates) === 1) {
-                $cartItem = $matchingCandidates[0];
-            } elseif (count($matchingCandidates) > 1) {
-                // Ambiguous cart item: multiple items can receive this add-on
-                $candidateNames = collect($matchingCandidates)->pluck('item_name_snapshot')->unique()->implode(', ');
-                throw new \InvalidArgumentException("AMBIGUOUS_CART_ITEM: The requested add-on could belong to multiple items in your order ({$candidateNames}). Please specify which item you would like to add this to.");
-            }
-        }
-
-        // 5. If still not matched and there is only 1 item in cart, use that item
-        if (!$cartItem && $cart->items->count() === 1) {
-            $cartItem = $cart->items->first();
-        }
-
-        if (!$cartItem || !$cartItem->menu_item_id) {
-            throw new \InvalidArgumentException("Could not find a valid menu item in cart to attach add-ons.");
-        }
-
-        /** @var MenuItem|null $menuItem */
-        $menuItem = MenuItem::where('business_id', $cart->business_id)
-            ->with(['addOns'])
-            ->find($cartItem->menu_item_id);
-
-        if (!$menuItem) {
-            throw new \InvalidArgumentException("Parent menu item for this cart item not found.");
-        }
-
-        $availableAddOns = $menuItem->addOns ?? collect();
-
-        // Existing snapshot map by add_on id
-        $currentAddOns = [];
-        if ($operation === 'merge') {
-            foreach ($cartItem->add_ons_snapshot ?? [] as $existing) {
-                $currentAddOns[(string)$existing['id']] = $existing;
-            }
-        }
-
+        // Normalize add-on input entries
+        $normalizedInputs = [];
         foreach ($addOnsInput as $rawKey => $rawVal) {
             $addonIdentifier = '';
             $addonQty = 1;
+            $entryTarget = null;
 
             if (is_array($rawVal)) {
                 $addonIdentifier = (string) ($rawVal['id'] ?? $rawVal['name'] ?? $rawVal['item'] ?? $rawKey);
                 $addonQty = max((int) ($rawVal['quantity'] ?? $rawVal['qty'] ?? 1), 1);
+                $entryTarget = $rawVal['target_cart_item_id'] ?? $rawVal['cart_item_id'] ?? $rawVal['target'] ?? $rawVal['target_item'] ?? null;
             } elseif (is_numeric($rawKey) && is_string($rawVal)) {
                 $trimmed = trim($rawVal);
                 if (preg_match('/^(\d+)\s*x?\s+([a-zA-Z\x{0600}-\x{06FF}].+)$/u', $trimmed, $m)) {
@@ -532,53 +524,175 @@ class RestaurantCartService
                 continue;
             }
 
-            $matchedAddOn = $availableAddOns->firstWhere('id', $cleanIdentifier)
-                ?? $availableAddOns->first(fn($a) => (string)$a->id === (string)$cleanIdentifier)
-                ?? $availableAddOns->first(fn($a) => mb_strtolower($a->name) === mb_strtolower($cleanIdentifier))
-                ?? $availableAddOns->first(fn($a) => mb_stripos($a->name, $cleanIdentifier) !== false || mb_stripos($cleanIdentifier, $a->name) !== false);
-
-            if (!$matchedAddOn) {
-                $availableList = $availableAddOns->isEmpty() ? 'None' : $availableAddOns->pluck('name')->implode(', ');
-                throw new \InvalidArgumentException("Add-on '{$cleanIdentifier}' is not valid for '{$menuItem->name}'. Configured add-ons: {$availableList}.");
-            }
-
-            if (!$matchedAddOn->is_available && $operation !== 'remove') {
-                throw new \InvalidArgumentException("Add-on '{$matchedAddOn->name}' is currently unavailable.");
-            }
-
-            $addonId = (string) $matchedAddOn->id;
-
-            if ($operation === 'remove') {
-                unset($currentAddOns[$addonId]);
-            } elseif ($operation === 'merge') {
-                $currentAddOns[$addonId] = [
-                    'id' => $addonId,
-                    'name' => (string) $matchedAddOn->name,
-                    'price' => (float) $matchedAddOn->price,
-                    'quantity' => $addonQty,
-                ];
-            } else { // replace
-                $currentAddOns[$addonId] = [
-                    'id' => $addonId,
-                    'name' => (string) $matchedAddOn->name,
-                    'price' => (float) $matchedAddOn->price,
-                    'quantity' => $addonQty,
-                ];
-            }
+            $normalizedInputs[] = [
+                'identifier' => $cleanIdentifier,
+                'quantity' => $addonQty,
+                'target' => $entryTarget ?: $target,
+            ];
         }
 
-        $addOnsSnapshot = array_values($currentAddOns);
-        $addOnsSum = 0.00;
-        foreach ($addOnsSnapshot as $addon) {
-            $addOnsSum += ((float)$addon['price'] * (int)$addon['quantity']);
+        if (empty($normalizedInputs)) {
+            return $cart;
         }
 
-        $lineTotal = round(((float) $cartItem->unit_price * (int) $cartItem->quantity) + $addOnsSum, 2);
+        // Map each normalized add-on to appropriate cart item(s)
+        $assignments = [];
 
-        $cartItem->update([
-            'add_ons_snapshot' => $addOnsSnapshot,
-            'line_total' => $lineTotal,
-        ]);
+        foreach ($normalizedInputs as $input) {
+            $identifier = $input['identifier'];
+            $qty = $input['quantity'];
+            $hint = $input['target'];
+
+            // 1. Find all cart items where configured add-ons contain this add-on
+            $compatibleCartItems = [];
+            $matchingAddOns = [];
+
+            foreach ($cart->items as $ci) {
+                if (!$ci->menuItem || !$ci->menuItem->addOns) {
+                    continue;
+                }
+
+                $matchedAddon = $ci->menuItem->addOns->firstWhere('id', $identifier)
+                    ?? $ci->menuItem->addOns->first(fn($a) => (string)$a->id === (string)$identifier)
+                    ?? $ci->menuItem->addOns->first(fn($a) => mb_strtolower(trim($a->name)) === mb_strtolower(trim($identifier)));
+
+                if (!$matchedAddon) {
+                    $fuzzy = $ci->menuItem->addOns->filter(fn($a) => mb_stripos($a->name, $identifier) !== false || mb_stripos($identifier, $a->name) !== false);
+                    if ($fuzzy->count() > 1) {
+                        throw new \InvalidArgumentException("ADDON_IDENTITY_AMBIGUOUS: Add-on '{$identifier}' is ambiguous for '{$ci->item_name_snapshot}'. Matches: {$fuzzy->pluck('name')->implode(', ')}.");
+                    }
+                    if ($fuzzy->count() === 1) {
+                        $matchedAddon = $fuzzy->first();
+                    }
+                }
+
+                if ($matchedAddon) {
+                    $compatibleCartItems[] = $ci;
+                    $matchingAddOns[(string)$ci->id] = $matchedAddon;
+                }
+            }
+
+            if (empty($compatibleCartItems)) {
+                throw new \InvalidArgumentException("Add-on '{$identifier}' is not valid for any items currently in your order.");
+            }
+
+            // 2. Resolve destination cart item(s)
+            $targetItems = [];
+
+            if (!empty($hint)) {
+                $cleanHint = mb_strtolower(trim($hint));
+                // 1. Exact cart_item_id check (unique primary key)
+                $exactIdMatches = collect($compatibleCartItems)->filter(fn($ci) => (string)$ci->id === $cleanHint);
+                if ($exactIdMatches->count() === 1) {
+                    $targetItems = [$exactIdMatches->first()];
+                } else {
+                    // 2. Filter compatible items by variant name or item name or menu_item_id
+                    // ONLY treat target as authoritative when it identifies EXACTLY ONE compatible cart row!
+                    $matchedItems = collect($compatibleCartItems)->filter(function ($ci) use ($cleanHint) {
+                        return (string)$ci->id === $cleanHint
+                            || (string)$ci->menu_item_id === $cleanHint
+                            || mb_stripos($ci->item_name_snapshot, $cleanHint) !== false
+                            || ($ci->variant_name_snapshot && mb_stripos($ci->variant_name_snapshot, $cleanHint) !== false);
+                    });
+
+                    if ($matchedItems->count() === 1) {
+                        $targetItems = [$matchedItems->first()];
+                    }
+                    // If matchedItems->count() > 1 (e.g. broad menu_item_id or shared item name),
+                    // DO NOT pick first()! Leave $targetItems empty so it continues to ambiguity handling!
+                }
+            }
+
+            if (empty($targetItems)) {
+                if (count($compatibleCartItems) === 1) {
+                    $targetItems = [$compatibleCartItems[0]];
+                } else {
+                    // Multiple compatible cart items (e.g. 1 Large Fajita, 1 Jumbo Fajita both take Dip Sauce)
+                    $cText = mb_strtolower((string)$customerText);
+                    $isDono = preg_match('/\b(dono|both|each|har ek|sab)\b/iu', $cText) === 1;
+
+                    if ($isDono && $qty === count($compatibleCartItems)) {
+                        foreach ($compatibleCartItems as $ci) {
+                            $assignments[(string)$ci->id][] = [
+                                'addon' => $matchingAddOns[(string)$ci->id],
+                                'quantity' => 1,
+                            ];
+                        }
+                        continue;
+                    } elseif ($isDono && $qty % count($compatibleCartItems) === 0 && preg_match('/\b(\d+)\s*-\s*(\d+)\b/u', $cText, $sm) && ((int)$sm[1] * count($compatibleCartItems) === $qty)) {
+                        $perItem = (int)$sm[1];
+                        foreach ($compatibleCartItems as $ci) {
+                            $assignments[(string)$ci->id][] = [
+                                'addon' => $matchingAddOns[(string)$ci->id],
+                                'quantity' => $perItem,
+                            ];
+                        }
+                        continue;
+                    } else {
+                        $candidateNames = collect($compatibleCartItems)->map(function ($ci) {
+                            return trim("{$ci->item_name_snapshot} " . ($ci->variant_name_snapshot ?? ''));
+                        })->unique()->implode(' aur ');
+
+                        throw new \InvalidArgumentException("AMBIGUOUS_ADDON_TARGET: {$qty} {$identifier} ko {$candidateNames} ke darmiyan kaise divide karna hai? Barah-e-karam batayein.");
+                    }
+                }
+            }
+
+            $chosenItem = $targetItems[0];
+            $assignments[(string)$chosenItem->id][] = [
+                'addon' => $matchingAddOns[(string)$chosenItem->id],
+                'quantity' => $qty,
+            ];
+        }
+
+        // Apply all assignments in DB transaction
+        \Illuminate\Support\Facades\DB::transaction(function () use ($cart, $assignments, $operation) {
+            foreach ($assignments as $cartItemId => $assignedAddons) {
+                $ci = $cart->items->firstWhere('id', $cartItemId);
+                if (!$ci) continue;
+
+                $currentAddOns = [];
+                if ($operation === 'merge') {
+                    foreach ($ci->add_ons_snapshot ?? [] as $existing) {
+                        $currentAddOns[(string)$existing['id']] = $existing;
+                    }
+                }
+
+                foreach ($assignedAddons as $entry) {
+                    $addon = $entry['addon'];
+                    $addonId = (string) $addon->id;
+                    $addonQty = $entry['quantity'];
+
+                    if (!$addon->is_available && $operation !== 'remove') {
+                        throw new \InvalidArgumentException("Add-on '{$addon->name}' is currently unavailable.");
+                    }
+
+                    if ($operation === 'remove') {
+                        unset($currentAddOns[$addonId]);
+                    } else {
+                        $currentAddOns[$addonId] = [
+                            'id' => $addonId,
+                            'name' => (string) $addon->name,
+                            'price' => (float) $addon->price,
+                            'quantity' => $addonQty,
+                        ];
+                    }
+                }
+
+                $addOnsSnapshot = array_values($currentAddOns);
+                $addOnsSum = 0.00;
+                foreach ($addOnsSnapshot as $addon) {
+                    $addOnsSum += ((float)$addon['price'] * (int)$addon['quantity']);
+                }
+
+                $lineTotal = round(((float) $ci->unit_price * (int) $ci->quantity) + $addOnsSum, 2);
+
+                $ci->update([
+                    'add_ons_snapshot' => $addOnsSnapshot,
+                    'line_total' => $lineTotal,
+                ]);
+            }
+        });
 
         return $this->recalculateTotals($cart);
     }
@@ -672,14 +786,37 @@ class RestaurantCartService
      */
     public function formatForAi(Cart $cart): array
     {
-        $cart->loadMissing(['items.menuItem', 'items.variant', 'business', 'customer']);
+        $cart->loadMissing(['items.menuItem.addOns', 'items.variant', 'business', 'customer']);
 
-        $items = $cart->items->map(function (CartItem $item) {
+        $items = $cart->items->map(function (CartItem $item) use ($cart) {
             $addOnNames = array_map(function ($a) {
                 $qty = isset($a['quantity']) && (int)$a['quantity'] > 1 ? "{$a['quantity']}x " : "";
                 $totalPrice = (float)($a['price'] ?? 0) * (int)($a['quantity'] ?? 1);
                 return "{$qty}{$a['name']} (+Rs {$totalPrice})";
             }, $item->add_ons_snapshot ?? []);
+
+            $selectedAddOns = array_map(function ($a) {
+                return [
+                    'id' => (string) ($a['id'] ?? ''),
+                    'name' => (string) ($a['name'] ?? ''),
+                    'price' => (float) ($a['price'] ?? 0),
+                    'quantity' => (int) ($a['quantity'] ?? 1),
+                ];
+            }, $item->add_ons_snapshot ?? []);
+
+            // Canonical available add-ons queried from current menu DB
+            $availableAddOns = [];
+            if ($item->menuItem && $item->menuItem->addOns) {
+                $availableAddOns = $item->menuItem->addOns
+                    ->filter(fn($a) => (bool)$a->is_available && (string)$a->business_id === (string)$cart->business_id)
+                    ->map(fn($a) => [
+                        'id' => (string) $a->id,
+                        'name' => (string) $a->name,
+                        'price' => (float) $a->price,
+                    ])
+                    ->values()
+                    ->all();
+            }
 
             $dealDetails = null;
             if (!empty($item->deal_snapshot)) {
@@ -699,6 +836,8 @@ class RestaurantCartService
                 'name' => $item->item_name_snapshot,
                 'variant' => $item->variant_name_snapshot,
                 'add_ons' => $addOnNames,
+                'selected_add_ons' => $selectedAddOns,
+                'available_add_ons' => $availableAddOns,
                 'deal_details' => $dealDetails,
                 'unit_price' => (float) $item->unit_price,
                 'quantity' => (int) $item->quantity,

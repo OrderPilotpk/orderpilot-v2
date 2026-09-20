@@ -27,7 +27,7 @@ class BrowseCatalogTool implements AiToolInterface
             'properties' => [
                 'category' => [
                     'type' => 'STRING',
-                    'description' => 'Optional category filter if customer asks for a specific section (e.g. "BBQ", "Burgers", "Karahi", "Drinks"). Leave empty to browse whole menu.',
+                    'description' => 'Optional category filter if customer asks for a specific section. Leave empty to browse whole menu. Use only canonical name/ID returned by Search_Catalog/Get_Cart.',
                 ],
             ],
         ];

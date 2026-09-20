@@ -14,21 +14,22 @@ class ConversationStateSnapshotService
     public function __construct(
         private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService(),
         private readonly EffectiveCapabilitiesResolver $capabilitiesResolver = new EffectiveCapabilitiesResolver(),
-        private readonly RestaurantCartService $cartService = new RestaurantCartService()
+        private readonly RestaurantCartService $cartService = new RestaurantCartService(),
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder()
     ) {}
 
     /**
      * Build an authoritative real-time snapshot of conversation and domain state.
      */
-    public function capture(Business $business, Conversation $conversation): array
+    public function capture(Business $business, Conversation $conversation, array $options = []): array
     {
-        return $this->buildSnapshot($business, $conversation);
+        return $this->buildSnapshot($business, $conversation, $options);
     }
 
     /**
      * Build an authoritative real-time snapshot of conversation and domain state.
      */
-    public function buildSnapshot(Business $business, Conversation $conversation): array
+    public function buildSnapshot(Business $business, Conversation $conversation, array $options = []): array
     {
         $conversation->loadMissing('customer');
         $customer = $conversation->customer;
@@ -62,7 +63,9 @@ class ConversationStateSnapshotService
                 'items_count' => count($formattedCart['items'] ?? []),
                 'items' => $formattedCart['items'] ?? [],
                 'subtotal' => (float) $cart->subtotal,
-                'delivery_fee' => (float) $cart->delivery_fee,
+                'delivery_fee' => $formattedCart['delivery_fee'],
+                'delivery_fee_status' => $formattedCart['delivery_fee_status'] ?? null,
+                'is_delivery_fee_configured' => $formattedCart['is_delivery_fee_configured'] ?? false,
                 'discount' => (float) $cart->discount,
                 'total' => (float) $cart->total,
             ];
@@ -101,6 +104,21 @@ class ConversationStateSnapshotService
         // 5. Capabilities
         $capabilities = $this->capabilitiesResolver->resolve($business);
 
+        // 6. Greeting State, Pending Clarification & Fulfillment State
+        $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
+        $isDiagnostic = !empty($options['diagnostic_read_only']);
+        if ($isDiagnostic) {
+            $peek = $this->grounder->peekPendingClarification($conversation);
+            $pendingClarification = ($peek && ($peek['_validity'] ?? '') === 'active') ? $peek : null;
+            if ($pendingClarification) {
+                unset($pendingClarification['_validity'], $pendingClarification['is_valid']);
+            }
+        } else {
+            $pendingClarification = $this->grounder->getPendingClarification($conversation);
+        }
+        $enabledFulfillmentTypes = $this->grounder->getEnabledFulfillmentTypes($business);
+        $savedFulfillment = $conversation->metadata['fulfillment_type'] ?? null;
+
         return [
             'conversation_id' => (string) $conversation->id,
             'customer_id' => $customer ? (string) $customer->id : null,
@@ -109,10 +127,19 @@ class ConversationStateSnapshotService
             'saved_delivery_address' => $savedAddress,
             'saved_delivery_area' => $savedArea,
             'has_saved_delivery_address' => $hasSavedAddress,
+            'active_cart' => $cartState,
             'cart' => $cartState,
-            'current_order' => $orderState,
+            'latest_placed_order' => $orderState,
             'operating_status' => $operatingStatus,
             'capabilities' => $capabilities,
+            'greeting_state' => [
+                'already_greeted' => $alreadyGreeted,
+            ],
+            'pending_clarification' => $pendingClarification,
+            'fulfillment_state' => [
+                'enabled_types' => $enabledFulfillmentTypes,
+                'saved_fulfillment' => $savedFulfillment,
+            ],
         ];
     }
 }

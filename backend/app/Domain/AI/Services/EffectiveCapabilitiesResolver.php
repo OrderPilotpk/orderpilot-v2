@@ -30,39 +30,67 @@ class EffectiveCapabilitiesResolver
     }
 
     /**
+     * Canonical mapping between business capabilities and tool names/classes.
+     */
+    public const CAPABILITY_TOOL_MAPPING = [
+        'order_placement' => [
+            'Create_Order' => \App\Domain\AI\Tools\CreateOrderTool::class,
+            'Add_To_Cart' => \App\Domain\AI\Tools\AddToCartTool::class,
+            'Add_Deal_To_Cart' => \App\Domain\AI\Tools\AddDealToCartTool::class,
+            'Update_Quantity' => \App\Domain\AI\Tools\UpdateQuantityTool::class,
+            'Update_Cart_Addons' => \App\Domain\AI\Tools\UpdateCartAddonsTool::class,
+            'Remove_From_Cart' => \App\Domain\AI\Tools\RemoveFromCartTool::class,
+        ],
+        'catalog_sync' => [
+            'Search_Catalog' => \App\Domain\AI\Tools\SearchCatalogTool::class,
+            'Browse_Catalog' => \App\Domain\AI\Tools\BrowseCatalogTool::class,
+        ],
+    ];
+
+    /**
      * Filter allowed AI tool list based on physical capability resolution.
      */
     public function filterAllowedTools(Business $business, array $tools): array
     {
         $filtered = [];
 
-        $canOrder = $business->hasFeature('order_placement');
-        $canCatalog = $business->hasFeature('catalog_sync');
-
-        $orderTools = [
-            'Create_Order',
-            'Add_To_Cart',
-            'Add_Deal_To_Cart',
-            'Update_Quantity',
-            'Update_Cart_Addons',
-            'Remove_From_Cart',
-        ];
-
-        $catalogTools = [
-            'Search_Catalog',
-            'Browse_Catalog',
-        ];
+        $disabledTools = [];
+        foreach (self::CAPABILITY_TOOL_MAPPING as $feature => $toolMap) {
+            if (!$business->hasFeature($feature)) {
+                foreach (array_keys($toolMap) as $tName) {
+                    $disabledTools[] = $tName;
+                }
+            }
+        }
 
         foreach ($tools as $tool) {
-            if (in_array($tool, $orderTools, true) && !$canOrder) {
-                continue;
-            }
-            if (in_array($tool, $catalogTools, true) && !$canCatalog) {
+            if (in_array($tool, $disabledTools, true)) {
                 continue;
             }
             $filtered[] = $tool;
         }
 
-        return $filtered;
+        return array_values($filtered);
+    }
+
+    /**
+     * Get all tool names governed by a capability.
+     */
+    public static function getToolsForCapability(string $capability): array
+    {
+        return self::CAPABILITY_TOOL_MAPPING[$capability] ?? [];
+    }
+
+    /**
+     * Get the governing capability for a tool name.
+     */
+    public static function getCapabilityForTool(string $toolName): ?string
+    {
+        foreach (self::CAPABILITY_TOOL_MAPPING as $cap => $tools) {
+            if (array_key_exists($toolName, $tools)) {
+                return $cap;
+            }
+        }
+        return null;
     }
 }

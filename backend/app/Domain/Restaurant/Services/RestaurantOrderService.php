@@ -101,6 +101,10 @@ class RestaurantOrderService
             if ($fulfillmentType === 'delivery' && empty($deliveryAddress) && empty($deliveryArea)) {
                 throw new InvalidArgumentException("DELIVERY_ADDRESS_REQUIRED: A valid delivery address or area is required for delivery orders.");
             }
+
+            if ($fulfillmentType === 'pickup' && empty($deliveryAddress)) {
+                $deliveryAddress = 'Pickup / Counter';
+            }
             
             if (!empty($params['delivery_address']) && $cart->customer) {
                 $cart->customer->update([
@@ -109,8 +113,10 @@ class RestaurantOrderService
                 ]);
             }
 
-            $this->cartService->recalculateTotals($cart, $deliveryAddress ?: $deliveryArea);
-            $cart->refresh();
+            if ($fulfillmentType === 'delivery') {
+                $this->cartService->recalculateTotals($cart, $deliveryAddress ?: $deliveryArea);
+                $cart->refresh();
+            }
             $cart->loadMissing(['items.menuItem', 'items.deal']);
 
             if ($cart->items->isEmpty()) {
@@ -118,10 +124,18 @@ class RestaurantOrderService
             }
 
             // 4. Validate Minimum Order Amount (Zone-specific and global) & Delivery Pricing Configuration
-            $deliveryQuote = (new \App\Services\DeliveryZoneService())->quote($business, $deliveryArea ?: $deliveryAddress);
+            $deliveryQuote = (new \App\Services\DeliveryZoneService())->quote($business, $deliveryAddress ?: $deliveryArea);
             if ($fulfillmentType === 'delivery') {
                 if ($deliveryQuote['fee'] === null) {
                     throw new InvalidArgumentException("DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.");
+                }
+                if (!empty($deliveryQuote['matched_zone_name'])) {
+                    $deliveryArea = $deliveryQuote['matched_zone_name'];
+                }
+                if ($cart->customer && $deliveryArea) {
+                    $cart->customer->update([
+                        'delivery_area' => $deliveryArea,
+                    ]);
                 }
                 if ($deliveryQuote['min_order'] !== null && (float) $cart->subtotal < (float) $deliveryQuote['min_order']) {
                     $required = (float) $deliveryQuote['min_order'];
@@ -130,6 +144,8 @@ class RestaurantOrderService
                     $zoneName = $deliveryQuote['matched_zone_name'] ?? 'delivery zone';
                     throw new InvalidArgumentException("ZONE_MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} required for {$zoneName}. Current subtotal is PKR {$current} (PKR {$diff} short).");
                 }
+            } else {
+                $deliveryArea = 'Pickup / Counter';
             }
 
             $profile = $this->profileService->resolve($business);
@@ -169,6 +185,11 @@ class RestaurantOrderService
             $orderStatus = 'new';
             $paymentStatus = $isAwaitingReceipt ? 'awaiting_receipt' : 'pending';
 
+            $deliveryFee = $fulfillmentType === 'pickup' ? 0.00 : (float) $cart->delivery_fee;
+            $orderTotal = $fulfillmentType === 'pickup'
+                ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
+                : (float) $cart->total;
+
             try {
                 // Create Restaurant Order
                 $order = RestaurantOrder::create([
@@ -181,9 +202,9 @@ class RestaurantOrderService
                     'delivery_address' => $deliveryAddress,
                     'area' => $deliveryArea,
                     'subtotal' => $cart->subtotal,
-                    'delivery_fee' => $cart->delivery_fee,
+                    'delivery_fee' => $deliveryFee,
                     'discount' => $cart->discount,
-                    'total' => $cart->total,
+                    'total' => $orderTotal,
                     'payment_method' => $paymentMethod,
                     'payment_status' => $paymentStatus,
                     'source' => 'whatsapp_ai',
@@ -384,6 +405,9 @@ class RestaurantOrderService
                     throw new InvalidArgumentException("DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.");
                 }
                 $deliveryFee = (float) $deliveryQuote['fee'];
+                if (!empty($deliveryQuote['matched_zone_name'])) {
+                    $deliveryArea = $deliveryQuote['matched_zone_name'];
+                }
 
                 if ($deliveryQuote['min_order'] !== null && $subtotal < (float) $deliveryQuote['min_order']) {
                     $required = (float) $deliveryQuote['min_order'];
@@ -391,6 +415,8 @@ class RestaurantOrderService
                     $zoneName = $deliveryQuote['matched_zone_name'] ?? 'delivery zone';
                     throw new InvalidArgumentException("ZONE_MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} required for {$zoneName}. Current subtotal is PKR {$subtotal} (PKR {$diff} short).");
                 }
+            } else {
+                $deliveryArea = 'Pickup / Counter';
             }
 
             // 5. Privileged Authorized Discount Check (Never trust client-supplied actor, requires server authorization)
@@ -542,6 +568,7 @@ class RestaurantOrderService
             'payment_method' => $order->payment_method,
             'payment_status' => $order->payment_status,
             'delivery_address' => $order->delivery_address,
+            'delivery_area' => $order->area,
             'requires_receipt' => $order->payment_status === 'awaiting_receipt',
             'fulfillment_type' => $order->fulfillment_type,
             'currency' => $order->business?->currency ?? 'PKR',

@@ -64,6 +64,8 @@ class TestAiCommand extends Command
         $isPersist = (bool) $this->option('persist');
         $this->line("<comment>Diagnostic Isolation:</comment> " . ($isPersist ? '<comment>PERSIST (History will be saved)</comment>' : '<info>ISOLATED (Message history excluded; diagnostic AI audit retained)</info>'));
 
+        $diagnosticMessageCreated = false;
+
         // 3. Resolve or Create Incoming Message
         if (!empty($customText)) {
             $incomingMessage = Message::create([
@@ -73,28 +75,50 @@ class TestAiCommand extends Command
                 'sender_type' => 'customer',
                 'content' => $customText,
                 'status' => 'received',
-                'metadata' => ['is_diagnostic' => true],
+                'metadata' => $isPersist ? [] : ['is_diagnostic' => true, 'diagnostic_read_only' => true],
             ]);
+            $diagnosticMessageCreated = true;
             $this->line("<comment>Incoming Message (New):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
         } else {
-            $incomingMessage = $conversation->messages()
+            $existingInbound = $conversation->messages()
                 ->where('direction', 'inbound')
                 ->latest('created_at')
                 ->first();
 
-            if (!$incomingMessage) {
+            if (!$isPersist) {
+                // Preferred safer behavior:
+                // Always create a dedicated diagnostic message when isolation is requested,
+                // using existing inbound content or default text, rather than mutating/reusing an existing Message row.
+                $diagnosticContent = $existingInbound ? $existingInbound->content : 'Zinger h?';
                 $incomingMessage = Message::create([
                     'business_id' => $business->id,
                     'conversation_id' => $conversation->id,
                     'direction' => 'inbound',
                     'sender_type' => 'customer',
-                    'content' => 'Zinger h?',
+                    'content' => $diagnosticContent,
                     'status' => 'received',
-                    'metadata' => ['is_diagnostic' => true],
+                    'metadata' => ['is_diagnostic' => true, 'diagnostic_read_only' => true],
                 ]);
-                $this->line("<comment>Incoming Message (Created Default):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
+                $diagnosticMessageCreated = true;
+                $this->line("<comment>Incoming Message (Diagnostic Copy):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
             } else {
-                $this->line("<comment>Incoming Message (Latest Existing):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
+                if (!$existingInbound) {
+                    $incomingMessage = Message::create([
+                        'business_id' => $business->id,
+                        'conversation_id' => $conversation->id,
+                        'direction' => 'inbound',
+                        'sender_type' => 'customer',
+                        'content' => 'Zinger h?',
+                        'status' => 'received',
+                        'metadata' => [],
+                    ]);
+                    $diagnosticMessageCreated = true;
+                    $this->line("<comment>Incoming Message (Created Default):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
+                } else {
+                    $incomingMessage = $existingInbound;
+                    $diagnosticMessageCreated = false;
+                    $this->line("<comment>Incoming Message (Latest Existing):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
+                }
             }
         }
 
@@ -109,7 +133,8 @@ class TestAiCommand extends Command
 
         // 5. Call Engine
         $startTime = microtime(true);
-        $result = $engine->respond($conversation, $incomingMessage);
+        $engineOptions = $isPersist ? [] : ['diagnostic_read_only' => true];
+        $result = $engine->respond($conversation, $incomingMessage, $engineOptions);
         $durationMs = (int) ((microtime(true) - $startTime) * 1000);
 
         $this->newLine();
@@ -153,8 +178,8 @@ class TestAiCommand extends Command
         $this->line("<comment>Handoff Required:</comment> " . (!empty($result['handoff_required']) ? 'YES' : 'NO'));
         $this->line("<comment>Used Tools:</comment> " . json_encode($result['used_tools'] ?? []));
 
-        // In isolated mode (!persist), cleanup the incoming test message so no test footprint remains
-        if (!$isPersist && !empty($incomingMessage)) {
+        // In isolated mode (!persist), cleanup only newly created diagnostic test messages so real customer messages are NEVER deleted
+        if (!$isPersist && $diagnosticMessageCreated && !empty($incomingMessage)) {
             $incomingMessage->delete();
         } elseif ($isPersist && $result['success'] && !empty($result['reply'])) {
             Message::create([

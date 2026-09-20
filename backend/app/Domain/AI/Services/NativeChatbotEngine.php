@@ -19,10 +19,13 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly \App\Domain\AI\Profiles\AiProfileResolver $profileResolver,
         private readonly \App\Services\BusinessOperatingHoursService $operatingHoursService = new \App\Services\BusinessOperatingHoursService(),
         private readonly \App\Services\BusinessProfileService $businessProfileService = new \App\Services\BusinessProfileService(),
-        private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService()
+        private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService(),
+        private readonly \App\Domain\AI\Services\EffectiveCapabilitiesResolver $capabilitiesResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver(),
+        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder(),
+        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer()
     ) {}
 
-    public function respond(Conversation $conversation, Message $incomingMessage): array
+    public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
     {
         $requestId = (string) Str::uuid();
         $business = $conversation->business;
@@ -36,9 +39,31 @@ class NativeChatbotEngine implements ChatbotEngine
             ? $business->type->value
             : (string) $business->type;
 
-        // Resolve vertical AI profile
+        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
+            || !empty($incomingMessage->metadata['is_diagnostic'])
+            || !empty($incomingMessage->metadata['diagnostic_read_only']);
+
+        // Resolve vertical AI profile and filter through physical business capabilities
         $profile = $this->profileResolver->resolve($business);
-        $allowedTools = $profile->getAllowedTools($business);
+        $profileTools = $profile->getAllowedTools($business);
+        $allowedTools = $this->capabilitiesResolver->filterAllowedTools($business, $profileTools);
+
+        if ($isDiagnosticReadOnly) {
+            // Strip all mutating tools in diagnostic mode
+            $mutatingTools = [
+                'Add_To_Cart',
+                'Add_Deal_To_Cart',
+                'Update_Quantity',
+                'Update_Cart_Addons',
+                'Remove_From_Cart',
+                'Create_Order',
+            ];
+            $allowedTools = array_values(array_filter($allowedTools, fn($t) => !in_array($t, $mutatingTools, true)));
+        }
+
+        // Derive greeting state deterministically from conversation metadata / lifecycle
+        $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
+        $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
         // 1. Dialogue History (up to 10 previous messages, excluding diagnostic test messages)
         $recentMessages = $conversation->messages()
@@ -61,163 +86,19 @@ class NativeChatbotEngine implements ChatbotEngine
             ->values()
             ->all();
 
-        $metadata = $business->metadata ?? [];
-        $operatingStatus = $this->operatingHoursService->resolve($business);
-        $statusText = $operatingStatus['status_text'] ?? ($operatingStatus['is_open'] ? 'OPEN' : 'CLOSED (OUT OF OPERATING HOURS)');
-        $currentLocalTime = $operatingStatus['current_local_time'] ?? '';
-        $todayOpenTime = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : 'Not configured');
-        $todayCloseTime = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : 'Not configured');
-
-        $canonicalProfile = $this->businessProfileService->resolve($business);
-        $email = $canonicalProfile['email'] ?? 'Not configured';
-        $whatsappPhone = $canonicalProfile['phone'] ?? 'Not configured';
-        $address = $canonicalProfile['address'] ?? 'Not configured';
-        $city = $canonicalProfile['city'] ?? 'Not configured';
-        $area = $canonicalProfile['area'] ?? 'Not configured';
-        $description = $canonicalProfile['description'] ?? "{$business->name} business profile.";
-
-        // 2. Authoritative Database State Snapshot for this conversation
-        $stateSnapshot = $this->stateSnapshotService->capture($business, $conversation);
-        $stateJson = json_encode($stateSnapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-
-        $aiStyle = $metadata['ai_reply_style'] ?? 'friendly';
-        $aiLength = $metadata['ai_response_length'] ?? 'balanced';
-        $aiLangs = $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true];
-        $enabledLangs = [];
-        if (!empty($aiLangs['english'])) $enabledLangs[] = 'English';
-        if (!empty($aiLangs['urdu'])) $enabledLangs[] = 'Urdu (Pakistani Script)';
-        if (!empty($aiLangs['romanUrdu'])) $enabledLangs[] = 'Roman Urdu';
-        $langList = !empty($enabledLangs) ? implode(', ', $enabledLangs) : 'Roman Urdu, English';
-
-        $personaInstruction = match ($aiStyle) {
-            'professional' => "STRICT PROFESSIONAL PERSONA:
-- You are a formal, corporate customer service representative for '{$business->name}'.
-- Tone: Formal, polite, direct, and strictly professional business tone.
-- EMOJI RULE: ABSOLUTELY ZERO EMOJIS ALLOWED (0 emojis). Do NOT use any emojis.
-- Phrasing: Use formal Urdu/English ('Aap ki khidmat mein hazir hain', 'Details mulahiza kijiyega'). Never use casual terms like 'bhai', 'yaar', 'g zaroor', or informal expressions.",
-
-            'casual' => "STRICT CASUAL PERSONA:
-- You are a relaxed, easygoing buddy taking orders for '{$business->name}'.
-- Tone: Super relaxed, informal, buddy style.
-- EMOJI RULE: Use casual emojis (😎, 👍, ✌️).
-- Phrasing: Use casual Pakistani buddy phrasing (e.g. 'Haan bhai', 'Kya scene hai brother', 'Batao kya mangwana hai', 'Chill scene hai 👍').",
-
-            'enthusiastic' => "STRICT ENTHUSIASTIC PERSONA:
-- You are a super excited, passionate, high-energy brand ambassador for '{$business->name}'!
-- Tone: HIGH ENERGY, EXCITING, AND VIBRANT! Use exclamation marks (!!) and super passionate words!
-- EMOJI RULE: USE HEAVY EXCITING EMOJIS (🔥, 🎉, 🚀, ⭐, 💥, 🙌).
-- Phrasing: Use super energetic phrasing (e.g. 'Zabardast choice!! 🔥', 'Aap ke liye sab se behtareen items ready hain! 🎉', 'Super excited to serve you! 🚀').",
-
-            default => "STRICT FRIENDLY PERSONA:
-- You are a warm, courteous, and polite assistant taking inquiries and orders via WhatsApp for '{$business->name}'.
-- Tone: Warm, respectful, attentive, and friendly.
-- EMOJI RULE: Use moderate, polite emojis (😊, 👌, 🙏).
-- Phrasing: Use polite expressions (e.g. 'Ji bilkul', 'G zaroor', 'Note kar liya hai 👌').",
-        };
-
-        $formattingInstruction = <<<FORMAT
-READABILITY:
-- Put key items, services, or summaries one item per line using clean bullets.
-- Put pricing, subtotals, and totals on separate lines where applicable.
-- Never collapse structured lists into one run-on paragraph.
-FORMAT;
-
-        $lengthInstruction = match ($aiLength) {
-            'short' => "STRICT CONCISE RESPONSE & ONE-STEP PROGRESSION RULE:
-- For normal conversational replies: maximum around 1 to 2 short sentences.
-- ONE STEP AT A TIME: After completing the customer's requested action, ask at most ONE next-step question. Do not advance multiple order stages in one reply (e.g. do not combine upsell/add-on questions, address questions, bill totals, and payment questions in the same message).
-- For structured data requested by customer (cart, menu, order summary, deals, variants, add-ons): readable bullet lists are allowed. After the structured list, ask at most one next-step question.
-- Do not add unnecessary closing questions or pleasantries.",
-
-            default => "Provide natural, balanced responses (2 to 4 conversational sentences). Structured lists remain readable.",
-        };
-
-        $customInstructionsText = "";
-        if (!empty($metadata['ai_instructions'])) {
-            $customInstructions = trim($metadata['ai_instructions']);
-            $customInstructionsText = <<<CUSTOM
-
-STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES (HIGHEST PRIORITY OVERRIDE):
-The store owner has defined the following custom rules for OrderPilot AI. You MUST strictly obey every single one of these instructions in your conversation and tool decisions:
-{$customInstructions}
-CUSTOM;
-        }
-
-        $verticalInstructions = $profile->getSystemInstructions($business, [
-            'operating_status' => $operatingStatus,
-        ]);
-
-        $systemInstruction = <<<PROMPT
-You are OrderPilot AI for "{$business->name}".
-
-CURRENT PERSONA & TONE:
-{$personaInstruction}
-
-RESPONSE LENGTH REQUIREMENT:
-{$lengthInstruction}
-
-{$formattingInstruction}
-
-ALLOWED COMMUNICATION LANGUAGES:
-Respond in: {$langList}. Match the language used by the customer.
-
-{$customInstructionsText}
-
-CORE PRINCIPLES:
-1. Business Truth & Grounding:
-   - All factual details, prices, operating hours, fees, and summaries MUST come from tool results. Never invent fake prices, timings, or policies.
-   - Never promise fake delivery timings or guarantees.
-
-2. Clean Communication: Never expose internal IDs, UUIDs, tool names, or APIs. Communicate purely as a courteous human representative.
-
-3. ABSOLUTE ANTI-HALLUCINATION:
-   - YOU ARE STRICTLY PROHIBITED FROM INVENTING INFORMATION NOT SUPPORTED BY TOOLS.
-   - All factual responses must be grounded in tool outputs.
-
-LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO:
-- Business Name: {$business->name}
-- Contact / WhatsApp Phone: {$whatsappPhone}
-- Email Address: {$email}
-- Physical Address: {$address}
-- Primary City & Area: {$city}, {$area}
-- Description / Bio: {$description}
-- Current Local Time: {$currentLocalTime}
-- Opening Time: {$todayOpenTime}
-- Closing Time: {$todayCloseTime}
-- Operating Status Right Now: {$statusText}
-
-CRITICAL REAL-TIME OVERRIDE RULE (STRICT):
-- The LIVE GROUND TRUTH BUSINESS PROFILE & CONTACT INFO and STORE OWNER MANDATORY CUSTOM INSTRUCTIONS & RULES above are the ONLY authoritative, absolute sources of truth.
-- If previous messages in the chat history mention older business names, emails, addresses, or policies, DISREGARD the old values in the chat history completely.
-- ALWAYS answer using the EXACT live values and custom rules provided above.
-
-AUTHORITATIVE LIVE DATABASE CONVERSATION STATE SNAPSHOT (DO NOT CONTRADICT):
-{$stateJson}
-
-{$verticalInstructions}
-PROMPT;
+        // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
+        $systemInstruction = $this->promptComposer->compose(
+            $business,
+            $conversation,
+            $incomingMessage,
+            $profile,
+            $allowedTools,
+            $options
+        );
 
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
         $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
-
-        // 1. Enforce Voice Order Processing feature block
-        if (!empty($audioBase64) || !empty($voiceFilePath)) {
-            if (!$business->hasFeature('voice_ordering')) {
-                $audioBase64 = null;
-                $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Voice Order Processing feature is DISABLED for this business. If the customer sent a voice note / audio message, respond: 'Maazrat! Voice note order processing is disabled for this store. Please send your order as a typed text message.' and DO NOT process audio.";
-            }
-        }
-
-        // 2. Enforce Automated Order Placement feature block
-        if (!$business->hasFeature('order_placement')) {
-            $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Automated Order Placement feature is DISABLED for this business. You CANNOT create or confirm orders. If the customer attempts to place an order, respond: 'Maazrat! Automated ordering is currently unavailable for this store. A staff agent will take your order shortly.' and DO NOT call cart or order tools.";
-        }
-
-        // 3. Enforce Catalog Sync feature block
-        if (!$business->hasFeature('catalog_sync')) {
-            $systemInstruction .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Product & Catalog Sync feature is DISABLED for this business. Do NOT query menu or catalog tools.";
-        }
 
         if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
@@ -234,8 +115,12 @@ PROMPT;
             'conversation_id' => (string) $conversation->id,
             'customer_id' => (string) ($customer?->id ?? ''),
             'customer_name' => (string) ($customer?->name ?? ''),
+            'incoming_text' => (string) $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
             'audio_base64' => $audioBase64,
             'audio_mime_type' => $audioMimeType,
+            'diagnostic_read_only' => $isDiagnosticReadOnly,
+            'trusted_programmatic_context' => !empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
         ];
 
         $startTime = microtime(true);
@@ -290,6 +175,7 @@ PROMPT;
 
             // Post-process Strict Short Mode (P0-65) - Enforce max 1 question mark
             $reply = $result['reply'] ?? '';
+            $aiLength = $business->metadata['ai_response_length'] ?? 'balanced';
             if ($aiLength === 'short' && substr_count($reply, '?') > 1) {
                 // Keep only up to the first question mark
                 $qPos = strpos($reply, '?');
@@ -297,6 +183,11 @@ PROMPT;
                     $firstPart = substr($reply, 0, $qPos + 1);
                     $reply = trim($firstPart);
                 }
+            }
+
+            // Record greeting state on successful AI response if not already greeted (and not in diagnostic read-only mode)
+            if (!empty($reply) && !$alreadyGreeted && !$isDiagnosticReadOnly) {
+                $this->grounder->recordGreeting($conversation);
             }
 
             return [

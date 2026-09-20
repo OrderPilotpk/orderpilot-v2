@@ -8,7 +8,8 @@ use App\Models\CartItem;
 class UpdateQuantityTool implements AiToolInterface
 {
     public function __construct(
-        private readonly RestaurantCartService $cartService
+        private readonly RestaurantCartService $cartService,
+        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
     ) {}
 
     public function getName(): string
@@ -48,12 +49,28 @@ class UpdateQuantityTool implements AiToolInterface
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
-        $rawItemId = trim((string) ($args['cart_item_id'] ?? ''));
-        if (empty($rawItemId)) {
-            return ['error' => 'cart_item_id is required to update quantity.'];
+        // 0. Defense-in-depth: Verify capability
+        $business = \App\Models\Business::find($businessId);
+        if ($business && !$business->hasFeature('order_placement')) {
+            return [
+                'error' => 'ORDER_PLACEMENT_DISABLED',
+                'message' => 'Automated ordering is currently unavailable for this store.',
+            ];
         }
 
-        $quantity = (int) ($args['quantity'] ?? 1);
+        // Defense-in-depth: Reject mutations in diagnostic read-only mode
+        if (!empty($context['diagnostic_read_only'])) {
+            return [
+                'success' => false,
+                'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
+                'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
+            ];
+        }
+
+        $rawItemId = trim((string) ($args['cart_item_id'] ?? ''));
+        if (empty($rawItemId)) {
+            return ['success' => false, 'error' => 'cart_item_id is required to update quantity.'];
+        }
 
         $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
         $cart->loadMissing('items');
@@ -63,7 +80,26 @@ class UpdateQuantityTool implements AiToolInterface
 
         if (!$cartItem) {
             return [
+                'success' => false,
                 'error' => "Cart item '{$rawItemId}' is not in the active cart. You must provide the actual cart_item_id (use Get_Cart first if unknown).",
+            ];
+        }
+
+        $customerText = $context['incoming_text'] ?? null;
+        $proposedQuantity = (int) ($args['quantity'] ?? 1);
+
+        try {
+            $quantity = $this->grounder->resolveGroundedUpdateQuantity(
+                $customerText,
+                $cartItem->item_name_snapshot,
+                $proposedQuantity,
+                $cartItem->quantity
+            );
+        } catch (\InvalidArgumentException $e) {
+            return [
+                'success' => false,
+                'error' => 'QUANTITY_GROUNDING_FAILED',
+                'message' => $e->getMessage(),
             ];
         }
 

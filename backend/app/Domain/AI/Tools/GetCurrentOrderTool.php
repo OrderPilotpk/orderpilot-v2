@@ -72,18 +72,41 @@ class GetCurrentOrderTool implements AiToolInterface
             ];
         }
 
+        $order->loadMissing(['items']);
+
+        $items = $order->items->map(function ($item) {
+            return [
+                'name' => $item->item_name_snapshot,
+                'quantity' => (int) $item->quantity,
+                'variant' => $item->variant_name_snapshot,
+                'variant_adjustment' => (float) $item->variant_price_adjustment,
+                'unit_price' => (float) $item->unit_price,
+                'add_ons' => $item->add_ons_snapshot ?? [],
+                'special_instructions' => $item->special_instructions,
+                'line_total' => (float) $item->line_total,
+            ];
+        })->values()->all();
+
         return [
             'found' => true,
             'order_number' => $order->order_number,
             'status' => $order->status,
             'payment_status' => $order->payment_status,
-            'total' => (float) $order->total,
             'payment_method' => $order->payment_method,
+            'fulfillment_type' => $order->fulfillment_type,
             'delivery_address' => $order->delivery_address,
+            'delivery_area' => $order->area,
             'saved_delivery_address' => $order->delivery_address,
             'has_delivery_address' => !empty($order->delivery_address),
             'has_payment_receipt' => !empty($order->payment_receipt_path),
             'payment_receipt_present' => !empty($order->payment_receipt_path),
+            'subtotal' => (float) $order->subtotal,
+            'delivery_fee' => (float) $order->delivery_fee,
+            'discount' => (float) $order->discount,
+            'total' => (float) $order->total,
+            'items_count' => count($items),
+            'items' => $items,
+            'placed_at' => $order->placed_at?->toIso8601String(),
         ];
     }
 }

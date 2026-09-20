@@ -55,7 +55,7 @@ return new class extends Migration
             $table->foreignUuid('customer_id')->constrained('customers')->cascadeOnDelete();
             $table->foreignUuid('conversation_id')->nullable()->constrained('conversations')->nullOnDelete();
             $table->string('status', 24)->default('pending'); // pending, confirmed, preparing, ready, out_for_delivery, delivered, cancelled
-            $table->string('fulfillment_type', 24)->default('delivery'); // delivery, pickup, dine_in
+            $table->string('fulfillment_type', 24)->nullable()->default('delivery'); // delivery, pickup, dine_in
             $table->text('delivery_address')->nullable();
             $table->string('area', 120)->nullable();
             $table->decimal('subtotal', 10, 2);

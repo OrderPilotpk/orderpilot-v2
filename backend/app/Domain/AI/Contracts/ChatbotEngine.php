@@ -10,5 +10,5 @@ interface ChatbotEngine
     /**
      * Respond to an incoming conversation message.
      */
-    public function respond(Conversation $conversation, Message $incomingMessage): array;
+    public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array;
 }

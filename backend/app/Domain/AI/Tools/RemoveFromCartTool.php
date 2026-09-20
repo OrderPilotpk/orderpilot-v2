@@ -8,7 +8,8 @@ use App\Models\CartItem;
 class RemoveFromCartTool implements AiToolInterface
 {
     public function __construct(
-        private readonly RestaurantCartService $cartService
+        private readonly RestaurantCartService $cartService,
+        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
     ) {}
 
     public function getName(): string
@@ -42,6 +43,32 @@ class RemoveFromCartTool implements AiToolInterface
 
         if (!$businessId || !$conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
+        }
+
+        // 0. Defense-in-depth: Verify capability
+        $business = \App\Models\Business::find($businessId);
+        if ($business && !$business->hasFeature('order_placement')) {
+            return [
+                'error' => 'ORDER_PLACEMENT_DISABLED',
+                'message' => 'Automated ordering is currently unavailable for this store.',
+            ];
+        }
+
+        // Defense-in-depth: Reject mutations in diagnostic read-only mode
+        if (!empty($context['diagnostic_read_only'])) {
+            return [
+                'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
+                'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
+            ];
+        }
+
+        $customerText = $context['incoming_text'] ?? null;
+
+        if ($customerText !== null && !$this->grounder->hasCustomerRemovalIntent($customerText)) {
+            return [
+                'error' => 'CUSTOMER_REMOVAL_INTENT_REQUIRED',
+                'message' => 'Cannot remove item without explicit customer removal request.',
+            ];
         }
 
         $rawItemId = trim((string) ($args['cart_item_id'] ?? ''));
