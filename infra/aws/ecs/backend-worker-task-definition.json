@@ -1,0 +1,76 @@
+{
+  "family": "orderpilot-backend-worker",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "EXECUTION_ROLE_ARN",
+  "taskRoleArn": "TASK_ROLE_ARN",
+  "containerDefinitions": [
+    {
+      "name": "orderpilot-worker",
+      "image": "AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com/ECR_REPOSITORY:IMAGE_TAG",
+      "essential": true,
+      "command": [
+        "php",
+        "artisan",
+        "queue:work",
+        "redis",
+        "--sleep=1",
+        "--tries=3",
+        "--timeout=90",
+        "--memory=256"
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "LOG_GROUP",
+          "awslogs-region": "AWS_REGION",
+          "awslogs-stream-prefix": "worker"
+        }
+      },
+      "secrets": [
+        {
+          "name": "APP_KEY",
+          "valueFrom": "SECRET_ARNS:APP_KEY::"
+        },
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "SECRET_ARNS:DATABASE_URL::"
+        },
+        {
+          "name": "REDIS_URL",
+          "valueFrom": "SECRET_ARNS:REDIS_URL::"
+        },
+        {
+          "name": "FILESYSTEM_DISK",
+          "valueFrom": "SECRET_ARNS:FILESYSTEM_DISK::"
+        },
+        {
+          "name": "AWS_BUCKET",
+          "valueFrom": "SECRET_ARNS:AWS_BUCKET::"
+        },
+        {
+          "name": "AWS_DEFAULT_REGION",
+          "valueFrom": "SECRET_ARNS:AWS_DEFAULT_REGION::"
+        }
+      ],
+      "environment": [
+        {
+          "name": "APP_ENV",
+          "value": "production"
+        },
+        {
+          "name": "APP_DEBUG",
+          "value": "false"
+        },
+        {
+          "name": "RUN_MIGRATIONS",
+          "value": "false"
+        }
+      ]
+    }
+  ]
+}

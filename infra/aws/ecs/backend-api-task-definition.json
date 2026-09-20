@@ -1,0 +1,83 @@
+{
+  "family": "orderpilot-backend-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "EXECUTION_ROLE_ARN",
+  "taskRoleArn": "TASK_ROLE_ARN",
+  "containerDefinitions": [
+    {
+      "name": "orderpilot-api",
+      "image": "AWS_ACCOUNT_ID.dkr.ecr.AWS_REGION.amazonaws.com/ECR_REPOSITORY:IMAGE_TAG",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "hostPort": 8080,
+          "protocol": "tcp"
+        }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "curl -f http://localhost:8080/up || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 15
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "LOG_GROUP",
+          "awslogs-region": "AWS_REGION",
+          "awslogs-stream-prefix": "api"
+        }
+      },
+      "secrets": [
+        {
+          "name": "APP_KEY",
+          "valueFrom": "SECRET_ARNS:APP_KEY::"
+        },
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "SECRET_ARNS:DATABASE_URL::"
+        },
+        {
+          "name": "REDIS_URL",
+          "valueFrom": "SECRET_ARNS:REDIS_URL::"
+        },
+        {
+          "name": "FILESYSTEM_DISK",
+          "valueFrom": "SECRET_ARNS:FILESYSTEM_DISK::"
+        },
+        {
+          "name": "AWS_BUCKET",
+          "valueFrom": "SECRET_ARNS:AWS_BUCKET::"
+        },
+        {
+          "name": "AWS_DEFAULT_REGION",
+          "valueFrom": "SECRET_ARNS:AWS_DEFAULT_REGION::"
+        }
+      ],
+      "environment": [
+        {
+          "name": "APP_ENV",
+          "value": "production"
+        },
+        {
+          "name": "APP_DEBUG",
+          "value": "false"
+        },
+        {
+          "name": "RUN_MIGRATIONS",
+          "value": "false"
+        }
+      ]
+    }
+  ]
+}
