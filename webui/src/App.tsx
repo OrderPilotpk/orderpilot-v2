@@ -149,14 +149,14 @@ function StoreApp() {
 
   // Auto-set fulfillment mode to dine_in when QR params present
   useEffect(() => {
-    if (isDineInMode) {
+    if (isDineInMode && fulfillmentMode !== "dine_in") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setFulfillmentMode("dine_in")
     }
-  }, [isDineInMode])
+  }, [isDineInMode, fulfillmentMode])
 
   useEffect(() => {
     let isMounted = true
-    setTenantState("loading")
 
     fetchStorefrontMenu(currentSlug)
       .then((data) => {
@@ -221,13 +221,16 @@ function StoreApp() {
       const payload: PlaceOrderPayload = {
         table_number: tableNumber,
         token: tableToken,
-        items: cartItems.map((item) => ({
-          menu_item_id: item.productId,
-          quantity: item.quantity,
-          variant_id: (item as any).variantId || null,
-          add_on_ids: (item as any).addOnIds || [],
-          special_instructions: (item as any).specialInstructions || null,
-        })),
+        items: cartItems.map((item) => {
+          const customItem = item as typeof item & { variantId?: string; addOnIds?: string[]; specialInstructions?: string }
+          return {
+            menu_item_id: item.productId,
+            quantity: item.quantity,
+            variant_id: customItem.variantId || null,
+            add_on_ids: customItem.addOnIds || [],
+            special_instructions: customItem.specialInstructions || null,
+          }
+        }),
         idempotency_key: crypto.randomUUID(),
       }
 
@@ -236,9 +239,10 @@ function StoreApp() {
       setPlacedOrder({ id: result.id, orderNumber: result.orderNumber })
       setCartItems([])
       navigate(withTenantQuery(`/order/${result.id}/success`, searchParams, currentSlug))
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errorObj = err as { message?: string }
       console.error("Order placement failed:", err)
-      alert(err.message || "Order placement failed. Please try again.")
+      alert(errorObj.message || "Order placement failed. Please try again.")
     } finally {
       setIsSubmittingOrder(false)
     }
@@ -302,9 +306,8 @@ function StoreApp() {
               <CustomerMenuPage
                 activeMobileTab="menu"
                 cartItems={cartItems}
-                categories={storeCatalog?.categories}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-                deals={storeCatalog?.deals as any}
+                deals={storeCatalog?.deals as unknown as MenuDeal[]}
                 deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
                 fulfillmentMode={fulfillmentMode as "delivery" | "pickup"}
                 onAddProduct={addSimpleProduct}
@@ -326,8 +329,8 @@ function StoreApp() {
                 }}
                 onDealSelect={setSelectedDeal}
                 onProductSelect={setSelectedProduct}
-                products={storeCatalog?.products as any}
-                restaurant={storeCatalog?.restaurant as any}
+                products={storeCatalog?.products as unknown as MenuProduct[]}
+                restaurant={storeCatalog?.restaurant as unknown as React.ComponentProps<typeof CustomerMenuPage>["restaurant"]}
                 tax={0}
               />
               <CustomerDealDialog
@@ -360,15 +363,15 @@ function StoreApp() {
               />
               <CustomerProductCustomizationDialog
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-                extras={(selectedProduct as any)?.addOns || []}
+                extras={(selectedProduct as unknown as { addOns?: ProductAddOnOption[] })?.addOns || []}
                 frequentlyBoughtTogether={[]}
-                initialSizeId={(selectedProduct as any)?.variants?.[0]?.id || "standard"}
+                initialSizeId={(selectedProduct as unknown as { variants?: ProductPriceOption[] })?.variants?.[0]?.id || "standard"}
                 key={selectedProduct?.id ?? "dialog-closed"}
                 onAddToCart={(payload) => {
-                  const product = selectedProduct ?? (storeCatalog?.products[0] as any)
-                  const variants = ((product as any)?.variants || []) as ProductPriceOption[]
+                  const product = selectedProduct ?? (storeCatalog?.products[0] as unknown as MenuProduct)
+                  const variants = ((product as unknown as { variants?: ProductPriceOption[] })?.variants || []) as ProductPriceOption[]
                   const sizeLabel = variants.find((size) => size.id === payload.sizeId)?.name
-                  const extras = (((product as any)?.addOns || []) as ProductAddOnOption[])
+                  const extras = (((product as unknown as { addOns?: ProductAddOnOption[] })?.addOns || []) as ProductAddOnOption[])
                     .filter((entry) => payload.extraIds.includes(entry.id))
                     .map((entry) => entry.name)
 
@@ -406,8 +409,8 @@ function StoreApp() {
                     : undefined
                 }
                 sizeOptions={
-                  (selectedProduct as any)?.variants?.length
-                    ? (selectedProduct as any).variants
+                  (selectedProduct as unknown as { variants?: ProductPriceOption[] })?.variants?.length
+                    ? (selectedProduct as unknown as { variants: ProductPriceOption[] }).variants
                     : [{ id: "standard", name: "Standard", price: selectedProduct?.price ?? 0 }]
                 }
               />

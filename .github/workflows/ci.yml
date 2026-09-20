@@ -96,6 +96,4 @@ jobs:
         run: npm run build
 
       - name: Run WebUI Linter
-        # Note: Pre-existing no-explicit-any eslint rules in webui/src/App.tsx may flag warnings.
         run: npm run lint
-        continue-on-error: true
