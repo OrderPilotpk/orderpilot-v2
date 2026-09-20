@@ -27,6 +27,7 @@ interface DateFilterState {
   resetFilter: (scope?: DateFilterScope, resetTo?: DateFilterPreset) => void;
   isDateInFilter: (dateInput: string | Date, scope?: DateFilterScope) => boolean;
   getDisplayLabel: (scope?: DateFilterScope) => string;
+  getCompactDisplayLabel: (scope?: DateFilterScope) => string;
 }
 
 const getPresetDates = (preset: DateFilterPreset): { startDate: string | null; endDate: string | null } => {
@@ -255,6 +256,51 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
       }
 
       return format(new Date(), 'MMM d, yyyy');
+    },
+
+    getCompactDisplayLabel: (scope) => {
+      const targetScope = scope || get().activeScope;
+      const { preset, startDate, endDate } = targetScope === 'analytics' ? get().analyticsFilter : get().ordersFilter;
+
+      if (preset === 'all' || (!startDate && !endDate)) {
+        return 'All';
+      }
+
+      if (preset === 'today') {
+        return format(new Date(), 'MMM d');
+      }
+
+      if (preset === 'yesterday') {
+        return 'Yesterday';
+      }
+
+      if (preset === '7days') {
+        return '7 Days';
+      }
+
+      if (preset === '30days') {
+        return '30 Days';
+      }
+
+      if (preset === 'thisMonth') {
+        return 'This Month';
+      }
+
+      if (startDate && endDate && startDate === endDate) {
+        return format(parseLocalDate(startDate), 'MMM d');
+      }
+
+      if (startDate && endDate) {
+        const startFormatted = format(parseLocalDate(startDate), 'MMM d');
+        const endFormatted = format(parseLocalDate(endDate), 'MMM d');
+        return `${startFormatted}-${endFormatted}`;
+      }
+
+      if (startDate) {
+        return format(parseLocalDate(startDate), 'MMM d');
+      }
+
+      return format(new Date(), 'MMM d');
     },
   };
 });

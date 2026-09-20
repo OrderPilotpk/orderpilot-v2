@@ -25,7 +25,7 @@ class MetaWebhookController extends Controller
         $token = $request->query('hub_verify_token', $request->query('hub.verify_token'));
         $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
 
-        $expectedToken = config('services.meta.webhook_verify_token') ?: env('META_WEBHOOK_VERIFY_TOKEN');
+        $expectedToken = config('services.meta.webhook_verify_token');
 
         // Fail closed if verify token is not explicitly configured or token query is missing
         if (empty($expectedToken) || empty($token)) {
@@ -51,7 +51,7 @@ class MetaWebhookController extends Controller
      */
     public function handle(Request $request)
     {
-        $appSecret = config('services.meta.app_secret') ?: env('META_APP_SECRET');
+        $appSecret = config('services.meta.app_secret');
 
         // Fail closed if app secret is not explicitly configured
         if (empty($appSecret)) {
@@ -100,8 +100,35 @@ class MetaWebhookController extends Controller
             foreach ($changes as $change) {
                 $field = $change['field'] ?? '';
                 $value = $change['value'] ?? [];
+                $phoneNumberId = $value['metadata']['phone_number_id'] ?? $value['phone_number_id'] ?? null;
 
-                $phoneNumberId = $value['metadata']['phone_number_id'] ?? null;
+                $accountEvent = $value['event'] ?? $value['event_type'] ?? null;
+                if ($accountEvent === 'PARTNER_APP_UNINSTALLED' || $accountEvent === 'PARTNER_REMOVED') {
+                    Log::info("Meta account uninstalled/removed event received for WABA: {$wabaId}");
+                    $unsubConn = WhatsAppConnection::where(function ($q) use ($phoneNumberId, $wabaId) {
+                        if ($phoneNumberId) {
+                            $q->where('meta_phone_number_id', $phoneNumberId);
+                        }
+                        if ($wabaId) {
+                            $q->orWhere('meta_waba_id', $wabaId);
+                        }
+                    })->first();
+
+                    if ($unsubConn) {
+                        $unsubConn->update([
+                            'status' => 'disconnected',
+                            'coex_status' => 'disconnected',
+                            'display_phone_number' => null,
+                            'phone_number_id' => null,
+                            'meta_waba_id' => null,
+                            'meta_phone_number_id' => null,
+                            'meta_access_token' => null,
+                            'disconnected_at' => now(),
+                        ]);
+                        event(new \App\Events\WhatsAppConnectionUpdated($unsubConn));
+                    }
+                    continue;
+                }
 
                 // Resolve active WhatsApp Connection by phone_number_id or waba_id
                 $connection = null;

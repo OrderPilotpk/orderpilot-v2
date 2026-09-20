@@ -1,5 +1,5 @@
 export type BusinessType = 'restaurant' | 'salon' | 'clinic' | 'ecommerce' | 'agency' | 'other';
-export type BusinessStatus = 'active' | 'trial' | 'suspended' | 'expired';
+export type BusinessStatus = 'active' | 'trial' | 'suspended' | 'expired' | 'pending' | 'rejected';
 export type PlanType = 'Starter' | 'Pro' | 'Business';
 export type WhatsAppStatus = 'connected' | 'disconnected' | 'setup_pending';
 export type OnboardingStatus = 'complete' | 'incomplete';
@@ -671,7 +671,7 @@ export const MOCK_PLANS: Plan[] = [
 
 export const MOCK_PLAN_FEATURES: PlanFeature[] = [
   { featureKey: 'whatsapp_ai', featureName: 'WhatsApp AI Chatbot', starter: true, pro: true, business: true },
-  { featureKey: 'knowledge_base', featureName: 'Knowledge Base & RAG', starter: 'Limited (1 doc)', pro: true, business: true },
+  { featureKey: 'knowledge_base', featureName: 'Knowledge Base & Smart Search', starter: 'Limited (1 doc)', pro: true, business: true },
   { featureKey: 'ai_ordering', featureName: 'AI Automated Ordering', starter: true, pro: true, business: true },
   { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', starter: false, pro: false, business: true },
   { featureKey: 'analytics', featureName: 'Advanced Analytics', starter: 'Basic', pro: 'Advanced', business: 'Custom Reports' },

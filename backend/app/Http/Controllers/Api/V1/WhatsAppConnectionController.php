@@ -43,16 +43,18 @@ class WhatsAppConnectionController extends Controller
             $qrCode = null;
         }
 
+        $isConnected = ($status === 'connected');
+
         return ApiResponse::success([
             'status' => $status,
             'transport' => $conn->transport ?? 'baileys',
-            'coex_enabled' => (bool) $conn->coex_enabled,
-            'coex_status' => $conn->coex_status,
-            'meta_waba_id' => $conn->meta_waba_id,
-            'meta_phone_number_id' => $conn->meta_phone_number_id,
-            'phone' => $conn->status === 'connected' ? ($conn->display_phone_number ?? ($conn->transport === 'baileys' ? $conn->phone_number_id : null)) : null,
-            'display_phone_number' => $conn->display_phone_number,
-            'phone_number_id' => $conn->phone_number_id ?? $conn->meta_phone_number_id,
+            'coex_enabled' => $isConnected ? (bool) $conn->coex_enabled : false,
+            'coex_status' => $isConnected ? $conn->coex_status : null,
+            'meta_waba_id' => $isConnected ? $conn->meta_waba_id : null,
+            'meta_phone_number_id' => $isConnected ? $conn->meta_phone_number_id : null,
+            'phone' => $isConnected ? ($conn->display_phone_number ?? ($conn->transport === 'baileys' ? $conn->phone_number_id : null)) : null,
+            'display_phone_number' => $isConnected ? $conn->display_phone_number : null,
+            'phone_number_id' => $isConnected ? ($conn->phone_number_id ?? $conn->meta_phone_number_id) : null,
             'qr_code' => $qrCode,
             'connected_at' => $conn->connected_at?->toISOString() ?? $conn->last_connected_at?->toISOString(),
             'last_seen_at' => $conn->last_seen_at?->toISOString(),

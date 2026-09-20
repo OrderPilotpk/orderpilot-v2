@@ -52,6 +52,36 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        $exceptions->render(function (\App\Exceptions\RegistrationPendingException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'REGISTRATION_PENDING',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
+        $exceptions->render(function (\App\Exceptions\RegistrationRejectedException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'REGISTRATION_REJECTED',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
+        $exceptions->render(function (\App\Exceptions\TrialExpiredException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'TRIAL_EXPIRED',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(

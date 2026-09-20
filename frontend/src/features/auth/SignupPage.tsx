@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff, Check, X } from 'lucide-react';
+import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles } from 'lucide-react';
 import { signupSchema, SignupFormData } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -37,10 +37,47 @@ function usePasswordStrength(password: string) {
   }, [password]);
 }
 
+function generateCryptoPassword(length = 16): string {
+  const uppercase = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lowercase = 'abcdefghijkmnopqrstuvwxyz';
+  const numbers = '23456789';
+  const symbols = '!@#$%^&*()_+-=';
+  const allChars = uppercase + lowercase + numbers + symbols;
+
+  const array = new Uint8Array(length);
+  window.crypto.getRandomValues(array);
+
+  const res: string[] = [
+    uppercase[array[0] % uppercase.length],
+    lowercase[array[1] % lowercase.length],
+    numbers[array[2] % numbers.length],
+    symbols[array[3] % symbols.length],
+  ];
+
+  for (let i = 4; i < length; i++) {
+    res.push(allChars[array[i] % allChars.length]);
+  }
+
+  const shuffleArray = new Uint8Array(length);
+  window.crypto.getRandomValues(shuffleArray);
+  for (let i = length - 1; i > 0; i--) {
+    const j = shuffleArray[i] % (i + 1);
+    [res[i], res[j]] = [res[j], res[i]];
+  }
+
+  return res.join('');
+}
+
 export function SignupPage() {
   const navigate = useNavigate();
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState<'trial' | 'starter' | 'pro' | 'business'>('trial');
+  const [businessNameInput, setBusinessNameInput] = useState('');
+  const [businessTypeInput, setBusinessTypeInput] = useState('restaurant');
+  const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
+  const [submittedBizName, setSubmittedBizName] = useState('');
+
   const { currentUser, setUser, setWorkspace } = useWorkspaceStore();
 
   const {
@@ -83,24 +120,23 @@ export function SignupPage() {
         cleanPhone = digits ? `+92${digits}` : undefined;
       }
 
-      if (authApi.isAuthenticated()) {
-        const updated = await authApi.updateProfile({
-          name: data.name.trim(),
-          phone: cleanPhone,
-        });
-        setUser({ name: updated.name, phone: updated.phone });
-        navigate('/onboarding');
-        return;
-      }
+      const finalBizName = businessNameInput.trim() || `${data.name.trim()}'s Business`;
 
       const result = await authApi.signup({
         name: data.name.trim(),
         email: data.email.trim(),
         password: data.password,
         phone: cleanPhone,
-        business_name: `${data.name.trim()}'s Business`,
-        business_type: 'restaurant',
+        business_name: finalBizName,
+        business_type: businessTypeInput,
+        requested_plan: selectedPlan,
       });
+
+      if (result.approval_pending) {
+        setSubmittedBizName(finalBizName);
+        setIsPendingSubmitted(true);
+        return;
+      }
 
       setUser(result.user);
       if (result.business) {
@@ -118,9 +154,54 @@ export function SignupPage() {
     }
   };
 
+  if (isPendingSubmitted) {
+    return (
+      <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
+        <main className="w-full max-w-[480px] flex flex-col items-center">
+          <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl text-center space-y-5">
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
+
+            <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
+              <Clock className="w-8 h-8 animate-pulse" />
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="text-xl font-bold text-brand-navy">Registration Received!</h2>
+              <p className="text-xs text-brand-muted leading-relaxed">
+                Your account registration request for <strong className="text-brand-navy font-semibold">{submittedBizName}</strong> has been submitted successfully and is currently <span className="font-semibold text-amber-600">pending SuperAdmin approval</span>.
+              </p>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-left text-xs space-y-2 text-slate-600">
+              <div className="flex items-center gap-2 font-bold text-brand-navy">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                <span>Next Steps for Activation:</span>
+              </div>
+              <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
+                <li>SuperAdmin will review your business account request.</li>
+                <li>Upon approval, your <strong>3-Day Free Trial</strong> on the <strong>Business Plan</strong> will start automatically.</li>
+                <li>No online payment is required for setup.</li>
+              </ul>
+            </div>
+
+            <div className="pt-2">
+              <Button
+                onClick={() => navigate('/login')}
+                variant="navy"
+                className="w-full h-11 text-sm font-semibold"
+              >
+                Return to Login Page
+              </Button>
+            </div>
+          </Card>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
-      <main className="w-full max-w-[460px] flex flex-col items-center">
+      <main className="w-full max-w-[500px] flex flex-col items-center">
         <Card className="w-full p-7 sm:p-9 relative overflow-hidden border-brand-border shadow-modal rounded-2xl">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-brand-primary to-teal-500" />
 
@@ -147,10 +228,10 @@ export function SignupPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1 text-left">
               <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="name">
-                Your Full Name
+                Your Full Name *
               </label>
               <Input
                 id="name"
@@ -163,9 +244,43 @@ export function SignupPage() {
               )}
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1 text-left">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="businessName">
+                  Business Name *
+                </label>
+                <Input
+                  id="businessName"
+                  type="text"
+                  placeholder="Royal Spice Grill"
+                  value={businessNameInput}
+                  onChange={(e) => setBusinessNameInput(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1 text-left">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="businessType">
+                  Business Type *
+                </label>
+                <select
+                  id="businessType"
+                  value={businessTypeInput}
+                  onChange={(e) => setBusinessTypeInput(e.target.value)}
+                  className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
+                >
+                  <option value="restaurant">Restaurant</option>
+                  <option value="salon">Salon</option>
+                  <option value="clinic">Clinic</option>
+                  <option value="ecommerce">Ecommerce</option>
+                  <option value="agency">Agency</option>
+                  <option value="other">Other Services</option>
+                </select>
+              </div>
+            </div>
+
             <div className="space-y-1 text-left">
               <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="email">
-                Business Email
+                Business Email *
               </label>
               <Input
                 id="email"
@@ -180,7 +295,7 @@ export function SignupPage() {
 
             <div className="space-y-1 text-left">
               <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="phone">
-                WhatsApp Phone Number
+                WhatsApp Phone Number *
               </label>
               <div className="relative flex items-center">
                 <span className="absolute left-3.5 text-sm font-semibold text-brand-muted pointer-events-none select-none">
@@ -199,26 +314,116 @@ export function SignupPage() {
               )}
             </div>
 
+            {/* Plan Selection Cards */}
+            <div className="space-y-1.5 text-left pt-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
+                Select Platform Plan *
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* 3-Day Free Trial (Default) */}
+                <div
+                  onClick={() => setSelectedPlan('trial')}
+                  className={`p-3 rounded-xl border-2 cursor-pointer transition-all relative ${
+                    selectedPlan === 'trial'
+                      ? 'border-emerald-600 bg-emerald-50/50 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-slate-900">3-Day Free Trial</span>
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                      Recommended
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-emerald-700">Rs. 0 <span className="text-[10px] font-normal text-slate-500">for 3 days</span></p>
+                  <p className="text-[11px] text-slate-500 mt-1">Full access to Business Plan features upon approval.</p>
+                </div>
+
+                {/* Starter Plan */}
+                <div
+                  onClick={() => setSelectedPlan('starter')}
+                  className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                    selectedPlan === 'starter'
+                      ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-slate-900">Starter Plan</span>
+                  </div>
+                  <p className="text-xs font-bold text-brand-navy">Rs. 9,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
+                  <p className="text-[11px] text-slate-500 mt-1">Essential ordering & WhatsApp gateway.</p>
+                </div>
+
+                {/* Pro Plan */}
+                <div
+                  onClick={() => setSelectedPlan('pro')}
+                  className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                    selectedPlan === 'pro'
+                      ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-slate-900">Pro Plan</span>
+                  </div>
+                  <p className="text-xs font-bold text-brand-navy">Rs. 12,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
+                  <p className="text-[11px] text-slate-500 mt-1">Smart AI bot & analytics engine.</p>
+                </div>
+
+                {/* Business Plan */}
+                <div
+                  onClick={() => setSelectedPlan('business')}
+                  className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                    selectedPlan === 'business'
+                      ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
+                      : 'border-slate-200 bg-white hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-slate-900">Business Plan</span>
+                  </div>
+                  <p className="text-xs font-bold text-brand-navy">Rs. 24,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
+                  <p className="text-[11px] text-slate-500 mt-1">Enterprise features & voice ordering.</p>
+                </div>
+              </div>
+            </div>
+
             <div className="space-y-1 text-left">
               <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate" htmlFor="password">
-                Create Password
+                Create Password *
               </label>
               <div className="relative flex items-center">
                 <Input
                   id="password"
                   type={showPassword ? 'text' : 'password'}
                   placeholder="At least 8 characters"
-                  className="pr-10"
+                  className="pr-28"
                   {...register('password')}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 text-brand-muted hover:text-brand-navy transition-colors"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+                <div className="absolute right-2 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPass = generateCryptoPassword(16);
+                      setValue('password', newPass, { shouldValidate: true, shouldDirty: true });
+                      setShowPassword(true);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 px-2 py-0.5 rounded-md transition-all flex items-center gap-1 shrink-0"
+                    title="Generate cryptographically strong password"
+                  >
+                    <Sparkles className="w-3 h-3 text-emerald-600" />
+                    <span>Generate</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="p-1 text-brand-muted hover:text-brand-navy transition-colors"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               {/* ── Password Strength Meter ─────────────────────────── */}
@@ -285,7 +490,7 @@ export function SignupPage() {
                 className="w-full h-11 text-sm font-semibold flex items-center justify-center gap-2"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isSubmitting ? 'Creating account...' : 'Continue to Onboarding'}</span>
+                <span>{isSubmitting ? 'Submitting registration...' : 'Submit Account Registration'}</span>
               </Button>
             </div>
           </form>

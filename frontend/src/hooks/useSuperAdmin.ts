@@ -137,9 +137,99 @@ export function useSuperAdminMutations() {
     },
   });
 
+  const updatePlanMutation = useMutation({
+    mutationFn: (params: { id: string; price_monthly?: number; price_yearly?: number; max_staff_users?: number; description?: string }) =>
+      superAdminApi.updatePlan(params),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-plans'] });
+    },
+  });
+
+  const assignPlanMutation = useMutation({
+    mutationFn: (params: { businessId: string; plan_id: string; billing_cycle?: string; status?: string }) =>
+      superAdminApi.assignPlan(params),
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-plans'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', variables.businessId] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-subscription'] });
+    },
+  });
+
+  const approveBusinessMutation = useMutation({
+    mutationFn: (params: { id: string; plan_id?: string; trial_days?: number }) =>
+      superAdminApi.approveBusiness(params.id, params),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
+  const rejectBusinessMutation = useMutation({
+    mutationFn: (id: string) => superAdminApi.rejectBusiness(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
+  const createBusinessMutation = useMutation({
+    mutationFn: (payload: {
+      name: string;
+      email: string;
+      phone?: string;
+      password: string;
+      business_name: string;
+      business_type: string;
+      currency?: string;
+      plan_id?: string;
+      activate_immediately?: boolean;
+    }) => superAdminApi.createBusiness(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
+  const archiveBusinessMutation = useMutation({
+    mutationFn: (id: string) => superAdminApi.archiveBusiness(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
+  const restoreBusinessMutation = useMutation({
+    mutationFn: (id: string) => superAdminApi.restoreBusiness(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
+  const purgeBusinessMutation = useMutation({
+    mutationFn: (id: string) => superAdminApi.purgeBusiness(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+    },
+  });
+
   return {
     toggleStatus: toggleStatusMutation.mutateAsync,
     isTogglingStatus: toggleStatusMutation.isPending,
+    approveBusiness: approveBusinessMutation.mutateAsync,
+    isApprovingBusiness: approveBusinessMutation.isPending,
+    rejectBusiness: rejectBusinessMutation.mutateAsync,
+    isRejectingBusiness: rejectBusinessMutation.isPending,
+    archiveBusiness: archiveBusinessMutation.mutateAsync,
+    isArchivingBusiness: archiveBusinessMutation.isPending,
+    restoreBusiness: restoreBusinessMutation.mutateAsync,
+    isRestoringBusiness: restoreBusinessMutation.isPending,
+    purgeBusiness: purgeBusinessMutation.mutateAsync,
+    isPurgingBusiness: purgeBusinessMutation.isPending,
+    createBusiness: createBusinessMutation.mutateAsync,
+    isCreatingBusiness: createBusinessMutation.isPending,
     toggleAi: toggleAiMutation.mutateAsync,
     isTogglingAi: toggleAiMutation.isPending,
     impersonate: impersonateMutation.mutateAsync,
@@ -152,5 +242,9 @@ export function useSuperAdminMutations() {
     isReconnectingWhatsApp: reconnectWhatsAppMutation.isPending,
     generateQrWhatsApp: generateQrWhatsAppMutation.mutateAsync,
     isGeneratingQrWhatsApp: generateQrWhatsAppMutation.isPending,
+    updatePlan: updatePlanMutation.mutateAsync,
+    isUpdatingPlan: updatePlanMutation.isPending,
+    assignPlan: assignPlanMutation.mutateAsync,
+    isAssigningPlan: assignPlanMutation.isPending,
   };
 }

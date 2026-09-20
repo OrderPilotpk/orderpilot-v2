@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use App\Exceptions\RegistrationPendingException;
+use App\Exceptions\RegistrationRejectedException;
+use App\Exceptions\TrialExpiredException;
 use Illuminate\Support\Str;
 
 class AuthService
@@ -26,9 +29,10 @@ class AuthService
                 'password' => Hash::make($data['password']),
             ]);
 
-            // Create default business for user
+            // Create default business for user with pending approval
             $businessName = $data['business_name'] ?? ($data['name'] . "'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
+            $requestedPlan = strtolower($data['requested_plan'] ?? 'trial');
 
             $defaultPlan = app(PlatformSettingsService::class)->getDefaultPlan();
 
@@ -40,6 +44,9 @@ class AuthService
                 'currency' => $data['currency'] ?? 'PKR',
                 'timezone' => $data['timezone'] ?? 'Asia/Karachi',
                 'plan' => $defaultPlan,
+                'is_active' => false,
+                'approval_status' => 'pending',
+                'requested_plan' => $requestedPlan,
             ]);
 
             // Assign user as owner
@@ -63,17 +70,11 @@ class AuthService
                 }
             }
 
-            // Seed initial starter operational data
-            if ($businessType === 'restaurant') {
-                app(\App\Services\SampleDataSeederService::class)->seedRestaurantBusiness($business);
-            }
-
-            $token = $user->createToken('auth-token')->plainTextToken;
-
             return [
                 'user' => $user,
                 'business' => $business,
-                'token' => $token,
+                'approval_pending' => true,
+                'message' => 'Your account registration has been submitted successfully and is pending SuperAdmin approval. You will receive access once approved.',
             ];
         });
     }
@@ -98,7 +99,29 @@ class AuthService
             ];
         }
 
-        // For regular users, find an active business workspace
+        // For regular users, resolve business account and check approval/trial status
+        $firstBusiness = $user->businesses()->first();
+
+        if ($firstBusiness) {
+            if ($firstBusiness->approval_status === 'pending') {
+                throw new RegistrationPendingException(
+                    "Your account registration for '{$firstBusiness->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
+                );
+            }
+
+            if ($firstBusiness->approval_status === 'rejected') {
+                throw new RegistrationRejectedException(
+                    "Your account registration request for '{$firstBusiness->name}' was rejected by administration."
+                );
+            }
+
+            if ($firstBusiness->isTrialExpired()) {
+                throw new TrialExpiredException(
+                    "Your 3-day trial period for '{$firstBusiness->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan and activate your subscription."
+                );
+            }
+        }
+
         $activeBusiness = $user->businesses()
             ->wherePivot('is_active', true)
             ->where('businesses.is_active', true)
