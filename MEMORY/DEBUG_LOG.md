@@ -24,6 +24,103 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-19] Entry ID: ERR-028 | Component: @w-backend / @w-ai / @w-grounding
+- **Task: Restaurant Transaction Truth Pass 1.4 — Customer-Choice Identity Grounding + Side-Effect-Free Diagnostics**
+- **Symptoms / Anti-Patterns Discovered**:
+  1. Canonical Entity Hallucination Bypass: When a customer provided broad/generic text (e.g. "pizza add krdo" or "2 deals"), Gemini selected a valid canonical DB entity (UUID) and tool execution mutated the cart despite zero customer choice among multiple sibling items/deals.
+  2. Sibling Shared-Token Collision: Shared category tokens ("pizza", "burger", "mayo", "dip", "sauce") were mistakenly matching multiple distinct items/add-ons or binding quantities to the wrong sibling (e.g. "2 spicy mayo dip aur 3 garlic mayo dip" binding count to "mayo dip").
+  3. Bundled Deal Option Hallucination: For deals with bundled items having multiple variants/sizes, Gemini supplied ungrounded variant options without customer selection, mutating the cart without customer choice.
+  4. Diagnostic Snapshot Mutating Metadata: `ConversationStateSnapshotService` calling `getPendingClarification` in diagnostic mode (`diagnostic_read_only = true`) triggered expired clarification cleanup, clearing metadata and mutating the database during what was supposed to be a pure read.
+  5. Contract Inconsistency: `ChatbotEngine::respond` interface lacked `$options = []`, causing contract divergence in test doubles and diagnostic execution.
+  6. Variant Distribution Postfix Quantity Miss: Token scan in `resolveVariantDistribution` only checked quantities preceding variant tokens (`2 medium`), missing quantities following variant tokens (`medium 2 krdo`).
+- **Root Causes**:
+  1. The system assumed that presenting a valid canonical DB identifier from Gemini was proof of customer choice. Transactional identity was not grounded against raw customer text or active pending state.
+  2. Quantity extraction used category-wide strings without stripping tokens shared among sibling entities.
+  3. Pending clarification lacked side-effect-free inspection (`peekPendingClarification`) separate from production lifecycle cleanup.
+  4. Variant quantity parsing did not inspect suffix numeral tokens or distinguish between explicit single-variant allocation vs pending quantity retention.
+- **Resolutions [SUCCESS]**:
+  1. Implemented `CustomerChoiceGrounder::resolveGroundedMenuItem` and `storePendingItemClarification`: Halts ambiguous items with `ITEM_SELECTION_REQUIRED` and preserves quantity in pending clarification.
+  2. Added unique sibling token filtering (`getUniqueTokensForEntity`) in `extractGroundedQuantityFromText` and `filterGroundedAddOns`.
+  3. Implemented `resolveGroundedDeal` and `storePendingDealOptionClarification`: Halts ungrounded bundled deal options with `DEAL_OPTION_SELECTION_REQUIRED`.
+  4. Implemented `peekPendingClarification`: Pure inspection returning validity without database writes or metadata cleanup; used during diagnostic snapshots.
+  5. Updated `ChatbotEngine` interface and all test doubles to accept `array $options = []`.
+  6. Enhanced `resolveVariantDistribution` and `getExplicitVariantTotalFromText` to match quantity before and after variant tokens, and retain pending quantity when no explicit quantity is given.
+  7. Added 12 rigorous adversarial regression tests (P1-P12) in `RestaurantTransactionTruthTest.php`.
+- **Test Results [SUCCESS]**:
+  - `php artisan test --filter=RestaurantTransactionTruthTest`: 40 passed (241 assertions).
+  - `php artisan test`: 291 passed (1533 assertions across entire application).
+- **Anti-Pattern / Rule Learned**:
+  - A valid canonical value in DB is NOT proof of customer choice. Transactional identity, options, and quantities must be grounded server-side against explicit customer text or authoritative active pending state.
+  - Diagnostic snapshots must use pure read paths that never trigger lifecycle side-effects or domain mutations.
+
+### [2026-09-19] Entry ID: ERR-027 | Component: @w-backend / @w-ai / @w-prompt
+- **Task: AI Prompt Architecture Cleanup — Multi-Purpose Universal Core + Vertical Profile + Custom AI Instructions**
+- **Symptoms / Anti-Patterns Discovered**:
+  1. Universal Prompt Domain Contamination: `NativeChatbotEngine` had accumulated restaurant-specific conversational wording ("3 tikka pizza", "Small, Medium, Large", "extra cheese / sauces / drinks", "Delivery ya pickup?", "Batao kya mangwana hai", "Ji batayein kya pesh karein", "taking orders") directly inside its core system prompt.
+  2. Persona Contamination: Universal persona definitions ("friendly", "casual", etc.) had domain verbs ("taking orders", "taking inquiries and orders").
+  3. Unsafe Custom Instruction Precedence: Custom instructions were labeled as `HIGHEST PRIORITY OVERRIDE`, creating a theoretical hallucination vector where a business prompt could claim delivery is free or alter calculated prices.
+- **Root Causes**:
+  1. System prompt assembly was monolithic inside `NativeChatbotEngine::buildSystemInstruction()`, lacking modular separation of universal core vs vertical profile vs custom instructions.
+  2. Restaurant-specific rules added during bot integrity hardening were placed in the core prompt rather than delegated to `RestaurantAiProfile`.
+- **Resolutions [SUCCESS]**:
+  1. Extracted `SystemPromptComposer`: Clean modular architecture assembling Universal Core (domain-neutral), Source of Truth & Authority Hierarchy, Live Business Profile, Tone-Only Personas, Response Preferences, Custom AI Instructions (with explicit non-override boundaries), Server Greeting State, Database State Snapshot, and Vertical Profile instructions.
+  2. Moved all restaurant-specific workflow instructions (variants/sizes, unrequested add-ons, delivery/pickup clarification) to `RestaurantAiProfile::getSystemInstructions()`.
+  3. Purged `HIGHEST PRIORITY OVERRIDE` wording. Established explicit authority hierarchy:
+     `SYSTEM SAFETY / TENANT BOUNDARY > CANONICAL STRUCTURED BACKEND + TOOL STATE > SERVER-SIDE DOMAIN / CAPABILITY VALIDATION > VERTICAL PROFILE > BUSINESS CUSTOM AI INSTRUCTIONS > STYLE / LENGTH / LANGUAGE PREFERENCES > RAG / CONVERSATION WORDING`.
+  4. Added `PromptArchitectureTest.php` with 10 regression tests (73 assertions) verifying: universal prompt contains zero restaurant wording, personas are tone-only, vertical rules isolate to restaurant profile, custom instructions cannot override canonical delivery fees, and server-side protections (`3 tikka pizza`, fulfillment grounding) remain 100% active.
+  5. Full backend test suite passing: 251 tests, 1292 assertions [PASS].
+- **Anti-Pattern / Rule Learned**:
+  - `NativeChatbotEngine` and universal system prompts must remain strictly domain-neutral and vertical-neutral.
+  - Business Custom AI Instructions control HOW the AI talks (etiquette, brand voice, greeting wording); they NEVER control WHAT IS TRUE (prices, delivery fees, operating hours, stock, capabilities).
+
+### [2026-09-19] Entry ID: ERR-026 | Component: @w-backend / @w-ai / @w-restaurant
+- **Task: Bot Integrity Pass 1.1 — Residual Customer-Decision Hardening**
+- **Symptoms / Residual Gaps**:
+  1. Delivery vs Pickup Grounding: When both delivery and pickup modes were enabled, order creation could silently proceed as delivery without customer confirmation.
+  2. Capability Filter Mutation Tool Gap: `Add_Deal_To_Cart`, `Update_Quantity`, and `Remove_From_Cart` lacked canonical capability binding in `EffectiveCapabilitiesResolver` and defensive execution rejection.
+  3. Pending Clarification Lifecycle: Clarifications in `conversation.metadata.pending_clarification` had no expiration mechanism and could linger indefinitely across unrelated dialogues.
+  4. Greeting State Lifecycle: Checking arbitrary outbound message existence in last 24h risked counting non-greeting transactional/system messages as completed greetings.
+- **Root Causes**:
+  1. `CreateOrderTool` lacked server-side fulfillment grounding against customer text or confirmed metadata.
+  2. `EffectiveCapabilitiesResolver` used ad-hoc class name checks rather than a canonical bidirectional `CAPABILITY_TOOL_MAPPING`.
+  3. `pending_clarification` lacked creation timestamps and automated invalidation/TTL guards.
+  4. Greeting state lacked an explicit server-derived timestamp (`greeted_at`) in conversation metadata.
+- **Resolutions [SUCCESS]**:
+  1. **Fulfillment Grounding**: `CustomerChoiceGrounder` provides `resolveGroundedFulfillment()` validating raw customer text against regex tokens or authoritative metadata. In `CreateOrderTool`, when multiple fulfillment modes are available and ungrounded, order creation halts with `FULFILLMENT_SELECTION_REQUIRED`. Pickup orders bypass street address requirement and apply 0.00 delivery fee. Sole enabled fulfillment mode is permitted without unnecessary ambiguity.
+  2. **Canonical Capability Tool Mapping**: `EffectiveCapabilitiesResolver::CAPABILITY_TOOL_MAPPING` binds `order_placement` to `AddToCartTool`, `AddDealToCartTool`, `UpdateQuantityTool`, `UpdateCartAddonsTool`, `RemoveFromCartTool`, and `CreateOrderTool`. If `order_placement` is disabled, tools are completely stripped from Gemini declarations, and each write tool defensively rejects execution with `ORDER_PLACEMENT_DISABLED`.
+  3. **Pending Clarification TTL & Invalidation**: Added 15-minute TTL (`PENDING_CLARIFICATION_TTL_MINUTES = 15`) with `getPendingClarification()`. Invalidation occurs on expiry, human takeover mode, cart completion, order creation, or if the referenced item/variant is deleted or unavailable.
+  4. **Server-Derived Greeting State**: `conversation.metadata['greeted_at']` records the timestamp of the first genuine AI reply. Non-greeting messages, operator responses, and system alerts do not falsely mark greetings complete.
+  5. **Automated & Live Verification**:
+     - `BotIntegrityResidualTest.php`: 11 tests, 65 assertions [PASS]
+     - `BotIntegrityTest.php`: 11 tests, 51 assertions [PASS]
+     - Full Backend Test Suite: 241 tests, 1219 assertions [PASS]
+     - Live 5-turn dialogue on real restaurant `The Karachi Spice Grill`: validated greeted state, 3x Tikka Pizza quantity preservation, variant clarification, and `FULFILLMENT_SELECTION_REQUIRED` on ambiguous finalization.
+     - Isolated alternate persona fixture: validated `professional` tone + `short` mode strict 1-question constraint.
+- **Anti-Pattern / Rule Learned**:
+  - Never trust LLM parameters for fulfillment mode or payment method when multiple choices exist. Server-side grounding against raw customer input or authoritative conversation metadata is mandatory.
+  - Every mutating tool must be governed by a single canonical capability map and possess direct defense-in-depth execution rejection.
+
+### [2026-09-19] Entry ID: ERR-025 | Component: @w-backend / @w-ai / @w-chatbot
+- **Task: Bot Integrity Pass 1 — Customer Choice Grounding, Greeting State, and Hard Capability Enforcement**
+- **Symptoms / Verbatim Observed Behaviors**:
+  1. Customer: "3 tikka pizza kro" -> Gemini independently selected Medium variant UUID and called `Add_To_Cart` without customer choosing size.
+  2. Customer: "Hi" -> Bot: "Assalam-o-Alaikum..." -> Customer: "Walaikum assalam kia hal hein bhai" -> Bot repeated full welcome and business re-introduction.
+  3. `order_placement` feature disabled -> Prompt had text instructions, but `EffectiveCapabilitiesResolver` was never wired into `NativeChatbotEngine`, allowing transactional tools to remain in Gemini declarations.
+- **Root Causes**:
+  1. `AddToCartTool` only validated that `$variant_id` was a valid UUID in catalog, treating LLM-supplied argument as authoritative customer choice.
+  2. Greeting state was stateless; neither the engine nor snapshot derived whether the bot had already welcomed the user in the active 24h dialogue window.
+  3. `NativeChatbotEngine` resolved profile tools directly (`$profile->getAllowedTools()`) without passing them through `EffectiveCapabilitiesResolver::filterAllowedTools()`.
+- **Resolutions [SUCCESS]**:
+  1. Created `CustomerChoiceGrounder`: Enforces case-insensitive, token-bounded variant matching against customer text. If an item has >1 variant and no grounded choice exists: halts cart mutation, preserves requested quantity in `conversation.metadata.pending_clarification`, and returns `VARIANT_SELECTION_REQUIRED`. When customer provides choice in follow-up message ("medium"), resolves against pending item, restores preserved quantity, mutates cart, and clears pending clarification.
+  2. Filtered add-ons: Only add-ons explicitly referenced in customer text are attached, preventing hallucinated upsells in `AddToCartTool` and `UpdateCartAddonsTool`.
+  3. Enforced payment grounding: In `CreateOrderTool`, when >1 payment methods exist, customer text or confirmed state must ground the choice.
+  4. Derived `already_greeted` deterministically from message history (outbound assistant/business messages in last 24h) and injected into snapshot and engine prompt, ensuring warm 1-sentence acknowledgments to greetings rather than repeating full welcomes.
+  5. Hardwired `EffectiveCapabilitiesResolver::filterAllowedTools()` in `NativeChatbotEngine`, physically omitting disabled tools (`Create_Order`, `Add_To_Cart`, etc.) from Gemini function declarations, with defense-in-depth checks inside tool `execute()` methods.
+  6. Added 11 automated regression tests in `BotIntegrityTest.php` (51 assertions) + executed live multi-turn Native AI diagnostic dialogue with 100% precision.
+- **Anti-Pattern / Rule Learned**:
+  - LLM function call arguments are untrusted intent until server-verified against customer input or authoritative DB state.
+  - Never allow implicit default variant selection (`first()`, `variants[0]`) in transactional AI paths.
+
 ### [2026-09-19] Entry ID: ERR-024 | Component: @w-backend / @w-frontend / @w-architecture
 - **Task: Phase A Final Cleanup — n8n artifact removal & doc sync**
 - **Changes [SUCCESS]**:
@@ -1547,4 +1644,147 @@
   6. Wrapped auto mark-read and click mark-read in `.catch(...)` in `WhatsAppInbox.tsx`, logging error without mutating unread count.
   7. Removed `'Ali'` fallback in `RestaurantDashboard.tsx` (renders `Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋`). Removed fake defaults in `workspace.api.ts` (`aiReplyStyle`, `aiResponseLength`, `aiLanguages`, `allowHumanTakeover` preserve `null`).
 - **Anti-Pattern / Rule Learned**: Async callbacks must strictly validate against `pending_generation_id` and be idempotent for `current_generation_id`; domain services must never derive privileges from payload fields; frontend must never replicate backend quotation engines; manual orders must always use stable idempotency keys.
+
+### [2026-09-19] Entry ID: ERR-028 | Component: @w-backend / @w-ai / @w-orders / @w-grounding
+- **Task: Restaurant Transaction Truth Pass 1 & 1.1 — Variant Distribution, Add-on Routing, Order Detail Grounding, Residual Integrity Closure**
+- **Symptoms / Issues**:
+  - **Bug A (Fake Upsell / Cold Drink)**: AI suggested "cold drinks, extra dip sauces ya raita" when no cold drinks existed on menu.
+  - **Bug B (False Raita Unavailable)**: Customer asked "2 dip sauce krdo or 2 raita" -> "sauce pizza k liye or raita biryani k liye"; AI replied Raita is unavailable for Beef Biryani even though DB confirms it is.
+  - **Bug C (Multi-Variant Quantity Distribution Corruption)**: "2 fajita pizza" followed by "1 l or 1 j" resulted in single variant (2 Jumbo) cart line, corrupting multi-variant order distribution.
+  - **Bug D (Order Detail Hallucination)**: "OP-0020 me items kya hain?" caused AI to hallucinate 15 Tikka / 9 Fajita because `GetCurrentOrderTool` omitted item snapshots.
+  - **Bug E (Active Cart vs Historical Order Mix)**: Inquiries about order status after `/reset` referred to previous confirmed order instead of current active unsubmitted cart.
+  - **Bug F (Cancellation Policy Hallucination)**: AI claimed confirmed orders cannot be cancelled even though dashboard/operator supports cancellation.
+  - **Bug G (Delivery Area Display)**: Latifabad Unit 7 charged PKR 100 via `DeliveryZoneService` but order drawer displayed "Delivery Area: General".
+  - **Residual Loophole 1 (Add-on Target Ambiguity Bypass)**: Broad target hint (e.g. parent `menu_item_id` or item name) matching multiple lines (Large + Jumbo) used `.first()` and silently mutated the first line.
+  - **Residual Loophole 2 (Missing Per-Addon Target in Schema)**: `UpdateCartAddonsTool` schema lacked per-add-on target (`target_cart_item_id`).
+  - **Residual Loophole 3 (Same-Turn Variant + Addon Duplication)**: "2 fajita pizza, 1 large 1 jumbo, 2 dip sauce" duplicated 2 Dip onto Large and 2 Dip onto Jumbo (total 4), violating server-side quantity conservation.
+  - **Residual Loophole 4 (Cart Line Merge Corruption)**: `addItem` merge ignored add-on quantities and instructions; merging lines produced corrupted line totals divergent from snapshots.
+  - **Residual Loophole 5 (Concrete Inventory Seeds in Prompts & Tools)**: Tool schemas and profiles named concrete items ("Naan", "Dip Sauce", "Extra Cheese", "Special Zinger", "Chicken Malai Boti", "Single/Double"), seeding Gemini hallucinations.
+  - **Residual Loophole 6 (`current_order` Semantic Alias)**: `ConversationStateSnapshotService` exposed `current_order` pointing to historical order, creating active cart vs historical order confusion.
+  - **Residual Loophole 7 (Delivery Null Shadow State)**: `ConversationStateSnapshotService` cast cart delivery fee to float, turning unconfigured `null` into `0.0` (fake free delivery).
+  - **Residual Loophole 8 (Stale Delivery Area Precedence)**: `createFromCart` quoted using `deliveryArea ?: deliveryAddress`, allowing old saved "General" or "Qasimabad" area to override fresh Latifabad address.
+  - **Residual Loophole 9 (GetCurrentOrder Fake Fulfillment Fallback)**: `GetCurrentOrderTool` synthesized `'delivery'` when `fulfillment_type` was null.
+  - **Pass 1.2 Residual 1 (Add-on Quantity Counted Types Instead of Units)**: `AddToCartTool` stored `'quantity' => count($resolvedAddOnIds)` in pending allocation state, which erroneously counted types instead of requested units (e.g. 2 Dip Sauce recorded quantity 1).
+  - **Pass 1.2 Residual 2 (Lack of Server-Side Allocation Conservation)**: `UpdateCartAddonsTool` trusted Gemini allocation arguments without validating that `sum(allocations) == requested_quantity`, allowing over-allocation (e.g. allocating 2 to Large and 2 to Jumbo when customer only asked for 2).
+  - **Pass 1.2 Residual 3 (Multi-Addon Pending State Blindness)**: Pending clarification only tracked the first add-on; allocating one add-on silently cleared pending state for other unresolved add-ons (e.g. Dip Sauce + Raita).
+  - **Pass 1.2 Residual 4 (Loose Boolean Operator Precedence in Name Grounding)**: `UpdateCartAddonsTool` used unparenthesized `&& ... ||`, risking `mb_stripos` execution with null inputs when pending name was absent.
+  - **Pass 1.2 Residual 5 (TestAiCommand Inbound Message Deletion)**: When running `test:ai` in isolated mode (`!$isPersist`) without `--text`, the command fetched the latest existing inbound message and deleted it at command completion.
+  - **Pass 1.3 Residual 1 (Untrusted LLM Quantity Arguments)**: `AddToCartTool`, `UpdateQuantityTool`, and `AddDealToCartTool` directly trusted `$args['quantity']` supplied by Gemini, allowing hallucinated quantities (e.g. customer says "burger add krdo", Gemini supplies quantity 5, cart receives 5; customer says "isko 3 krdo", Gemini supplies quantity 9, cart receives 9; "remove krdo" allows silent 0).
+  - **Pass 1.3 Residual 2 (Non-Pending Add-on Quantity Unchecked)**: In direct `AddToCartTool` and `UpdateCartAddonsTool` calls, structured `add_ons.quantity` outranked customer text without numeric grounding.
+  - **Pass 1.3 Residual 3 (Fuzzy Add-on Identity Ambiguity)**: Add-on matching allowed broad substring/fuzzy matching to resolve mutations even when ambiguous across multiple add-ons.
+  - **Pass 1.3 Residual 4 (TestAiCommand Domain State Mutation)**: In isolated diagnostic runs (`!$isPersist`), `NativeChatbotEngine` was permitted to execute mutating tools, modify cart/customer/order state, record `greeted_at`, and update pending clarifications.
+- **Root Cause & Fixes [SUCCESS]**:
+  1. **Purged Inventory Examples**: Purged concrete food names from `RestaurantAiProfile` and all AI tool schemas (`AddToCartTool`, `UpdateCartAddonsTool`, `SearchCatalogTool`, `BrowseCatalogTool`, `AddDealToCartTool`), replacing with `<menu item>`, `<variant>`, `<configured add-on>`, `<available deal>` and mandatory directive: "Use only canonical name/ID returned by Search_Catalog/Get_Cart."
+  2. **Compound Multi-Variant Distribution**: `CustomerChoiceGrounder` resolves safe 1-letter aliases (`s`, `m`, `l`, `j`) and preserves quantities.
+  3. **Add-on Target Ambiguity Protection**: `RestaurantCartService::updateItemAddOns` only treats target as authoritative if it matches EXACTLY ONE row; if >1 row matches (broad target), it halts with `AMBIGUOUS_ADDON_TARGET` with 0 mutations.
+  4. **Per-Addon Schema Target**: Added `target_cart_item_id` and `target` to `UpdateCartAddonsTool` schema and mapped to service.
+  5. **Add-on Quantity Conservation & Normalized Pending Schema (Pass 1.2)**: `AddToCartTool` introduces normalized authoritative pending structure `requested_add_ons` (`id`, `name`, `requested_quantity`, `allocated_quantity`). Exact quantities preserved for structured `add_ons`. For legacy `add_on_ids`, requested quantities are derived deterministically from customer text via `deriveAddonQuantityFromText`; ambiguous quantities halt with `ADDON_QUANTITY_REQUIRED` clarification rather than silently collapsing to 1.
+  6. **Server-Side Allocation Conservation Check (Pass 1.2)**: `UpdateCartAddonsTool` validates that `sum(target allocations) == requested_quantity` before mutating cart. Rejects mismatched allocations with `ADDON_ALLOCATION_QUANTITY_MISMATCH`, 0 mutations, and retains pending clarification.
+  7. **Multi-Addon Independent Pending & Partial Resolution (Pass 1.2)**: All unresolved add-ons are preserved independently in `requested_add_ons`. Allocating one add-on updates its `allocated_quantity` and retains remaining add-ons in pending; clarification is cleared only when ALL requested add-ons are fully allocated.
+  8. **Strict Name Condition Precedence & Null Guards (Pass 1.2)**: Fixed boolean logic in `UpdateCartAddonsTool`: `$pendingAddonName !== null && $rawName !== '' && (mb_stripos(...) !== false || mb_stripos(...) !== false)`.
+  9. **TestAiCommand Diagnostic Safety Invariant (Pass 1.2)**: Added `$diagnosticMessageCreated` ownership tracking. Isolated runs create dedicated diagnostic copies and never mutate or delete existing real customer messages.
+  10. **Deterministic Cart Line Merge**: `addItem` merges only when complete configuration (menu_item_id, variant_id, normalized add-on IDs, normalized add-on quantities, and instructions) is equivalent; recalculates totals from merged canonical snapshot.
+  11. **Removal of `current_order` Alias**: Removed `current_order` alias from `ConversationStateSnapshotService` (kept `latest_placed_order`).
+  12. **Canonical Delivery Fee Null State**: `ConversationStateSnapshotService` exposes `formattedCart['delivery_fee']` directly (`null` when unconfigured, never fake 0.0).
+  13. **Fresh Delivery Address Precedence**: `RestaurantOrderService::createFromCart` quotes with `$deliveryAddress ?: $deliveryArea`.
+  14. **Zero-Fabrication Fulfillment**: `GetCurrentOrderTool` preserves `null` for missing `fulfillment_type`.
+  15. **Reusable Numeric Grounder (`CustomerChoiceGrounder` - Pass 1.3)**: Added `WORD_NUMBER_MAP` (English + Roman Urdu numerals 1-10), `extractGroundedQuantityFromText`, `extractStandaloneQuantityFromText`, `hasCustomerRemovalIntent`, `resolveGroundedItemQuantity`, `resolveGroundedAddonQuantity`, `resolveGroundedUpdateQuantity`, `resolveGroundedDealQuantity`, and `getExplicitVariantTotalFromText`. Enforces core invariant: `CUSTOMER-GROUNDED QUANTITY → SERVER VALIDATION → MUTATION`. LLM numeric arguments are UNTRUSTED intent. Server-side conservation operates on customer-grounded requested quantities, not raw LLM quantities. Default 1 is permitted only for a new add where singular intent is unambiguous; never accept Gemini quantity > 1 without evidence.
+  16. **Grounded Tool Mutation Guards (Pass 1.3)**:
+      - `AddToCartTool`: Grounded item and add-on quantities against customer text. Multi-variant distributions (e.g. "1 large aur 1 jumbo with 2 dip sauce") grounded from explicit variant sums.
+      - `UpdateQuantityTool`: Quantity grounded from customer text ("isko 3 krdo" with Gemini 9 -> 3). Quantity 0/removal strictly requires customer removal intent (`hasCustomerRemovalIntent`), rejecting silent 0.
+      - `AddDealToCartTool`: Deal quantity grounded against customer text ("deal add krdo" with Gemini 7 -> 1; "2 deal krdo" -> 2).
+      - `UpdateCartAddonsTool`: Grounded add-on quantity in non-pending flow.
+  17. **Strict Add-on Mutation Identity (Pass 1.3)**: `RestaurantCartService` and `AddToCartTool` enforce canonical add-on UUID or exact normalized canonical name. Ambiguous fuzzy candidates throw/return `ADDON_IDENTITY_AMBIGUOUS` with zero mutations.
+  18. **True TestAi Diagnostic Domain Isolation (Pass 1.3)**: Isolated diagnostics are domain-read-only; AI audit may persist. When `diagnostic_read_only = true` (`!$isPersist`), all mutating tools (`Add_To_Cart`, `Add_Deal_To_Cart`, `Update_Quantity`, `Update_Cart_Addons`, `Remove_From_Cart`, `Create_Order`) are stripped from runtime declarations and defensively reject direct execution (`MUTATION_DISABLED_IN_DIAGNOSTIC_MODE`). Greeting timestamps (`greeted_at`) are not recorded, pending clarification is not altered, customer/cart/order data remains byte-for-byte untouched, and outbound WhatsApp sends are strictly suppressed. `AiRun` and `AiToolCall` diagnostic audit records remain for inspection.
+  19. **Model-Candidate Decoupling & Independent Entity Grounding (Pass 1.5)**:
+      - `CustomerChoiceGrounder::resolveGroundedMenuItem` and `resolveGroundedDeal` independently resolve against the catalog and configured aliases (`MenuItem::$aliases`, `MenuDeal::$ai_aliases`) from customer text.
+      - If customer text is ambiguous across items/deals, halts with `ITEM_SELECTION_REQUIRED` or `DEAL_SELECTION_REQUIRED` (0 mutations), strictly ignoring candidate UUIDs. Candidate IDs are used solely to verify variants/addons when customer text references descriptors without repeating item names.
+      - If customer explicitly requests a new item while a variant clarification was pending, the new item request takes precedence, resolves the new item, and clears the obsolete clarification upon cart mutation.
+  20. **Generic Vocabulary-Independent Quantity Grounding (Pass 1.5)**:
+      - `CustomerChoiceGrounder::extractGenericRequestQuantityFromText` binds quantities across any catalog vocabulary (wraps, platters, bowls, drinks, biryani, deals, etc.) using explicit entity and variant anchors without hardcoded category names.
+  21. **Multi-Turn Bundled Deal Option Selection State (Pass 1.5)**:
+      - `CustomerChoiceGrounder::storePendingDealOptionClarification` tracks multi-item bundled deal state (`resolved_selections`, `pending_menu_item_id`, `remaining_menu_item_ids`).
+      - Resolves one bundled item option per turn, returning `DEAL_OPTION_SELECTION_REQUIRED` with target item and remaining items, preserving cumulative state until the entire deal is configured.
+  22. **Strict Transaction Completeness & Add-on Grounding (Pass 1.5)**:
+      - `AddToCartTool` scans customer text for configured add-ons, binds to customer choice (preventing hallucinated upsells or silent drops), and rejects unmatched add-on requests with `ADDON_SELECTION_MISMATCH` (0 mutations).
+  23. **Trusted Programmatic Context Gating (Pass 1.5)**:
+      - `AddToCartTool` and `AddDealToCartTool` enforce `CUSTOMER_GROUNDING_CONTEXT_REQUIRED` when `incoming_text` is missing without explicit `trusted_programmatic_context = true`.
+- **Pass 1.5 Test Results [SUCCESS]**:
+  - `php artisan test --filter=RestaurantTransactionTruthTest`: All 55 tests passed (311 assertions) in 6.66s, including all 15 Q-series tests (Q1-Q15).
+  - `php artisan test --filter=RestaurantTransactionalAiToolsTest`: 10 passed (52 assertions) in 2.49s.
+  - `php artisan test --filter=BotIntegrityTest`: 11 passed (51 assertions) in 1.85s.
+  - `php artisan test --filter=BotIntegrityResidualTest`: 11 passed (65 assertions) in 0.97s.
+  - `php artisan test` (Full Backend Test Suite): 306 passed (1603 assertions) in 49.66s with zero failures.
+- **Anti-Pattern / Rule Learned**:
+  Never count array elements when tracking requested unit quantities; never trust LLM allocation arguments to sum correctly; never clear compound pending state until every independent item is resolved; never evaluate string search functions without checking for null/empty inputs; never delete incoming messages that were not created directly by the executing diagnostic process; never accept numeric quantities from LLM arguments without verifying against raw customer text or authoritative active pending clarification; server-side conservation operates on customer-grounded requested quantities, not raw LLM quantities; isolated diagnostics are domain-read-only; AI audit may persist; model-supplied canonical candidate is only a hint, and customer text must independently resolve the actual transactional entity; customer-context quantities never fall back to LLM proposedQuantity; diagnostic snapshots use pure read paths and cannot trigger lifecycle cleanup or domain mutations; explicit customer add-on requests cannot be silently dropped.
+
+---
+
+### [2026-09-20] Entry ID: ERR-029 | Component: @w-ai / @w-restaurant / @w-backend / @w-testing
+- **Scope & Objectives**:
+  Pass 1.5 Source Verification & Report Correction. No new feature work, no architecture rewrites. Verify code truth directly from current source files, reconcile modified files, correct omissions, eliminate residual hardcoding, prove candidate-model decoupling, quantity grounding, and trusted programmatic context security. Run real engine-level and safe multi-turn diagnostic suites, and verify full test suites.
+- **Root Cause & Concrete Fixes Applied**:
+  1. **Purged Residual Category Hardcoding**: Removed remaining hardcoded category arrays (`['burger', 'pizza', 'wrap']`) from lines 780 and 1161 in `CustomerChoiceGrounder.php`. Replaced with dynamic token derivation from entity names (`$pendingItem->name`, `$pendingDeal->name`) and aliases.
+  2. **Resolved Pending Item Clarification Quantity Defect**: In `AddToCartTool.php`, when an `item_selection` clarification resolved to a single item, `$itemResolution['source'] === 'pending_clarification'` held the preserved customer quantity (e.g. 2 from "2 pizza krdo"), but because the pending state was cleared in `CustomerChoiceGrounder`, `$preservedQty` was evaluated as `null`, causing `resolveGroundedItemQuantity` to fall back to 1. Added explicit check: if `$preservedQty === null && ($itemResolution['source'] ?? '') === 'pending_clarification' && !empty($itemResolution['quantity'])`, assign `$preservedQty = (int)$itemResolution['quantity']`.
+  3. **Verified Add-on Transaction Completeness (Test Case Q16)**: Customer explicitly requests two configured add-ons ("1 garlic mayo aur 1 spicy mayo") while Gemini passes only one. Added test case Q16 to `RestaurantTransactionTruthTest.php`, asserting both add-ons are deterministically grounded and attached to cart, never dropping the second request.
+  4. **Reconciled File Modification List**: Formally verified and explained the inclusion of `UpdateQuantityTool.php`, `RemoveFromCartTool.php`, `UpdateCartAddonsTool.php`, and `CreateOrderTool.php` in the working tree, which were modified in earlier Pass 1.x sub-steps for capability gating and grounding checks and omitted from the prior report's narrow diff list.
+  5. **Executed Engine-Level and Live Safe Diagnostics**: Executed `scratch/verify_pass1_5_requirements.php` verifying zero mutations on expired, unavailable, and cross-tenant pending references under engine diagnostic invocation, and verified 5-turn restaurant conversation flows with authoritative DB state dumps.
+- **Verification Results [SUCCESS]**:
+  - `RestaurantTransactionTruthTest`: 56 passed (316 assertions) in 2.17s.
+  - `RestaurantTransactionalAiToolsTest`: 10 passed (52 assertions) in 0.76s.
+  - `BotIntegrityTest`: 11 passed (51 assertions) in 0.92s.
+  - `BotIntegrityResidualTest`: 11 passed (65 assertions) in 0.79s.
+  - `CartAddOnQuantityTest`: 2 passed (25 assertions) in 0.53s.
+  - `DeliveryAddressGroundingTest`: 2 passed (14 assertions) in 0.57s.
+  - Full Backend Test Suite (`php artisan test`): 307 passed (1608 assertions) in 33.72s with 0 failures.
+- **Language Correction**:
+  Removed all "100% PRODUCTION-READY" claims. Approved status wording: "Restaurant transactional AI grounding pass verified against automated backend tests."
+
+---
+
+### [2026-09-20] Entry ID: ERR-030 | Component: @w-backend / @w-ai / @w-rag / @w-frontend
+- **Task**: ORDERPILOT — RAG / KNOWLEDGE AUTHORITY HARDENING PASS (Native Knowledge Indexing + Generation Safety + Structured-Truth Precedence)
+- **Symptoms / Anti-Patterns Discovered**:
+  1. Frontend Auth Drift in Knowledge Upload: `frontend/src/api/knowledge.api.ts` used raw `fetch()` and read raw un-namespaced `localStorage.getItem('token')` and `localStorage.getItem('current_business_id')` rather than the canonical authenticated `apiClient` (`orderpilot_token` and `orderpilot_business_id`).
+  2. Outer Job Failure Destroying Active Knowledge: In `IndexKnowledgeSource`, an unexpected exception during re-indexing marked the source `status = 'failed'`, taking existing valid knowledge offline even though the old active generation remained intact.
+  3. Secret Exposure in Indexing Error Strings: Raw exceptions containing Gemini API keys (`AIza...`), PostgreSQL/MySQL connection strings (`postgres://...`), signed URL signatures, or Bearer tokens were written to `knowledge_sources.config['last_error']`.
+  4. Multi-Tenant / Generational Bleed in Vector Search: Chunks were queried directly and post-filtered in PHP memory rather than constrained at the database query level, allowing potential leaks or cross-generation chunk retrieval during high-concurrency re-indexing.
+  5. RAG Overriding Structured Operational Truth: If knowledge FAQ stated "We accept bank transfer", the AI would tell customers that bank transfer was accepted even when structured `payment_settings` had `bank_transfer` disabled.
+  6. Website Ingestion Flaws: Unchecked HTTP content-types allowed indexing binary files; soft-404 or empty boilerplate pages were marked `ready` with empty or useless chunks.
+  7. Legacy Inconsistent Sources in DB: Database contained sources with `status = 'completed'` or `status = 'ready'` with `current_generation_id = null`.
+- **Root Causes**:
+  1. Frontend FormData upload had bypassed the centralized axios/apiClient interceptor.
+  2. Outer job try/catch failed to check whether `$source->current_generation_id` existed before updating status.
+  3. `SensitiveDataRedactor` patterns lacked DB URL credentials (`postgres://user:pass@host`) and signed URL query parameter stripping (`X-Goog-Signature=`, `Signature=`).
+  4. Vector query lacked an inner SQL join with `knowledge_sources` to enforce `current_generation_id` and tenant boundaries in SQL.
+  5. `SearchKnowledgeTool` lacked contextual inspection of live structured services (`BusinessPaymentMethodService`, `BusinessOperatingHoursService`) to dynamically annotate contradicting chunks.
+- **Resolutions [SUCCESS]**:
+  1. Hardened `frontend/src/api/knowledge.api.ts` to route all endpoints (including FormData uploads) through `apiClient` with proper headers and no hardcoded localStorage keys.
+  2. Fixed `IndexKnowledgeSource` and `NativeKnowledgeIndexer`: if active generation exists, keep `status = 'ready'`, delete partial pending generation chunks, clear `pending_generation_id`, and record sanitized error.
+  3. Enhanced `SensitiveDataRedactor` with DB URL cred stripping and signed URL parameter redaction.
+  4. Hardened `VectorSearchService` with strict inner join on `knowledge_sources`, ensuring matching tenant, ready status, and `knowledge_chunks.generation_id = knowledge_sources.current_generation_id`.
+  5. Integrated `BusinessPaymentMethodService` and `BusinessOperatingHoursService` into `SearchKnowledgeTool`, injecting canonical overrides and precedence directives directly into chunks.
+  6. Added content-type checks, SSRF validation, and boilerplate/empty content detection in `NativeKnowledgeIndexer`.
+  7. Implemented `RepairKnowledgeCommand` (`orderpilot:repair-knowledge`) and repaired legacy sources in the database.
+  8. Created comprehensive automated test suite `KnowledgeAuthorityAndRagHardeningTest.php` (15 tests, 78 assertions).
+  9. Executed end-to-end live native RAG test verifying unique fact retrieval, cross-tenant isolation (0 leaks to Business B), and atomic retirement of old generation upon update.
+  10. SSRF DNS Rebinding & IP Coverage: Implemented `validateAndResolve()` with `CURLOPT_RESOLVE` DNS pinning (`{$host}:{$port}:{$pinnedIp}`), preventing TOCTOU rebinding while keeping TLS SNI valid. Expanded IP blocks to include `100.64.0.0/10` (CGNAT), `0.0.0.0/8`, `224.0.0.0/4` (Multicast), `240.0.0.0/4` (Reserved), and IPv4-mapped IPv6 formats.
+  11. Operational Query Routing & Canonical Ownership: Added `area` parameter to `BusinessInfoTool` calling `DeliveryZoneService::quote($business, $area)` directly, ensuring informational questions for delivery fees never require creating fake carts and never duplicate zone calculation logic.
+  12. Scanned PDF Error Semantics: Mapped empty stream PDFs to `EMPTY_OR_SCANNED_PDF` and API code `SCANNED_PDF_UNSUPPORTED` ("No extractable text was found. Scanned/image-only PDFs are not currently supported.").
+  13. Repair Command Safety: Hardened `RepairKnowledgeCommand` to skip sources updated within 10 minutes to protect active worker jobs.
+- **Verification Results [SUCCESS]**:
+  - `RagResidualHardeningAndConflictTest`: 11 passed (58 assertions) in 17.22s.
+  - `KnowledgeAuthorityAndRagHardeningTest`: 15 passed (78 assertions).
+  - `RagGenerationMigrationAndCleanupTest`: 6 passed (26 assertions).
+  - `RealRagAndKnowledgeIngestionTest`: 5 passed (22 assertions).
+  - Full Backend Test Suite (`php artisan test`): 333 passed (1744 assertions) in 70.51s with 0 failures.
+  - Frontend test suite (`vitest run --run`): 18 test files passed (125 tests passed) in 5.59s.
+  - Frontend production build (`tsc && vite build`): built cleanly in 25.53s.
+- **Anti-Pattern / Rule Learned**:
+  - RAG is informational, never operational truth. When knowledge contradicts structured backend settings, the tool layer must explicitly annotate the contradiction with canonical overrides so the LLM cannot hallucinate obsolete or disabled policies.
+  - An indexing failure of Generation N+1 must never take Generation N offline; active knowledge must be preserved until the new generation is fully built, validated, and atomically activated.
+  - Validating an IP via DNS resolution before cURL is insufficient against DNS rebinding unless the exact validated IP is pinned into the cURL socket handle via `CURLOPT_RESOLVE`.
+  - Operational enquiries (prices, payment methods, operating hours, delivery fees) must be served by dedicated read-only structured tools, never unstructured RAG.
+
+
 

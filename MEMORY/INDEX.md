@@ -10,7 +10,7 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 § W-01/BACKEND   @e orderpilot-laravel ~src=backend ~db=postgresql/sqlite ~cache=redis ~port=8000
 § W-02/FRONTEND  @e react-vite-spa ~src=frontend ~style=tailwind ~state=zustand-react-query
 § W-03/GATEWAY   @e whatsapp-gateway ~src=backend/whatsapp-gateway ~proto=ws/meta-cloud ~stateless
-§ W-04/CHATBOT   @e native-chatbot-engine ~src=backend/app/Domain/AI ~runtime=gemini-2.0-flash
+§ W-04/CHATBOT   @e native-chatbot-engine ~src=backend/app/Domain/AI ~runtime=configured-gemini-model
 § W-05/DATABASE  @e postgresql ~schema=database/migrations
 ```
 
@@ -21,14 +21,16 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 1. **Business Profile**: `App\Domain\Business\Services\BusinessProfileService` (Reads `businesses` table; unconfigured fields return `null`).
 2. **Operating Hours**: `App\Domain\Business\Services\BusinessOperatingHoursService` (Reads `business_hours` table; absolute interval evaluation for overnight schedules).
 3. **Payment Configuration**: `App\Domain\Business\Services\BusinessPaymentMethodService` (Reads `businesses.metadata['payment_settings']`; domain validation for orders).
-4. **Order Management & Pricing**: `App\Domain\Restaurant\Services\RestaurantOrderService` (Single pricing engine; compound unique `(business_id, idempotency_key)` & `(business_id, order_number)`).
-5. **Cart Consistency**: `App\Domain\Restaurant\Services\RestaurantCartService` (DB transaction with `Conversation::lockForUpdate()`; addon merge/replace/remove).
+4. **Order Management & Pricing**: `App\Domain\Restaurant\Services\RestaurantOrderService` (Single pricing engine; compound unique `(business_id, idempotency_key)` & `(business_id, order_number)`; canonical `matched_zone_name` persistence in `restaurant_orders.area`).
+5. **Cart Consistency**: `App\Domain\Restaurant\Services\RestaurantCartService` (DB transaction with `Conversation::lockForUpdate()`; multi-item add-on routing; `available_add_ons` dynamic querying from DB; addon merge/replace/remove).
 6. **Capabilities & Tool Gates**: `App\Domain\AI\Services\EffectiveCapabilitiesResolver` (Filters tool registry; physical tool exclusion).
-7. **AI State Snapshot**: `App\Domain\AI\Services\ConversationStateSnapshotService` (Fresh database state snapshot before each LLM turn).
+7. **AI State Snapshot**: `App\Domain\AI\Services\ConversationStateSnapshotService` (Fresh database state snapshot before each LLM turn; explicit `active_cart` and `latest_placed_order` separation).
 8. **Knowledge RAG**: `App\Domain\Knowledge\Services\VectorSearchService` & `NativeKnowledgeIndexer` (Generational index `current_generation_id`; provider compatibility checks).
 9. **Secret Sanitization**: `App\Services\SensitiveDataRedactor` (Boundary redaction for URLs, tokens, keys, exceptions).
 10. **Delivery Fee Resolver**: `App\Services\DeliveryZoneService` (Canonical resolver: `null` = unconfigured, `0` = free, `>0` = paid; zone matching and min order).
 11. **Order Authorization Context**: `App\Domain\Restaurant\Services\OrderAuthorizationContext` (Server-side capability derivation for manual overrides and discounts).
+12. **Customer Choice Grounding**: `App\Domain\AI\Services\CustomerChoiceGrounder` (Variant distribution allocation with safe aliases; add-on, payment, and fulfillment grounding; pending clarification TTL & invalidation; conversation-level `greeted_at` tracking).
+13. **System Prompt Composition**: `App\Domain\AI\Services\SystemPromptComposer` (Universal, vertical-neutral prompt composer; enforces authority hierarchy: safety > canonical backend > validation > vertical profile > custom instructions > preferences > RAG; purged concrete inventory examples).
 
 ---
 
@@ -53,7 +55,7 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 
 ## 📍 DRAWERS & LOG POINTERS
 
-- `§ D-DEBUG-LOG` → [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md) *(Verbatim tracebacks & anti-patterns)*
-- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(ADR-001 through ADR-011)*
+- `§ D-DEBUG-LOG` → [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md) *(Verbatim tracebacks & anti-patterns through ERR-030)*
+- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(ADR-001 through ADR-016)*
 - `§ D-SPECS` → [00_README.md](file:///d:/Orderpilot-dashboard/orderpilot-new/00_README.md), [01_ORDERPILOT_PRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/01_ORDERPILOT_PRD.md), [02_ORDERPILOT_TRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/02_ORDERPILOT_TRD.md)
 
