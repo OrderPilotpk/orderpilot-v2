@@ -8,6 +8,7 @@ import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { useSuperAdminPlans } from '../../../hooks/useSuperAdmin';
 import { EditPlanModal } from '../modals/EditPlanModal';
 import { ChangePlanModal } from '../modals/ChangePlanModal';
+import { MOCK_PLAN_FEATURES } from '../mock/mockAdminData';
 
 export function PlansBillingPage() {
   const navigate = useNavigate();
@@ -173,53 +174,8 @@ export function PlansBillingPage() {
               ))}
             </tbody>
           </table>
->>>>>>> main
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {plansList.map((plan: any) => (
-            <div
-              key={plan.id}
-              className={`bg-white rounded-2xl border p-5 shadow-xs space-y-4 relative ${
-                plan.name === 'Pro' ? 'border-brand-primary ring-1 ring-brand-primary/40' : 'border-brand-border/80'
-              }`}
-            >
-              {plan.name === 'Pro' && (
-                <span className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-primary text-white uppercase tracking-wider shadow-xs">
-                  Most Popular
-                </span>
-              )}
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-brand-navy">{plan.name}</h3>
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-brand-bg text-brand-navy border border-brand-border">
-                    {plan.activeSubscribers ?? plan.activeBusinesses ?? 0} Stores
-                  </span>
-                </div>
-                <p className="text-xs text-brand-muted mt-1">{plan.description || `${plan.name} Tier`}</p>
-              </div>
-
-              <div className="pt-2 border-t border-brand-border/50">
-                <div className="text-2xl font-bold text-brand-navy">
-                  Rs. {(plan.priceMonthly || plan.price || 0).toLocaleString()}{' '}
-                  <span className="text-xs font-normal text-brand-muted">/ month</span>
-                </div>
-                {Array.isArray(plan.features) && (
-                  <ul className="mt-3 space-y-1 text-xs text-brand-muted">
-                    {plan.features.map((feat: string, idx: number) => (
-                      <li key={idx} className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-brand-primary" />
-                        {feat}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+      </div>
 
       {/* Subscriptions Table */}
       <div className="space-y-3">
