@@ -10,7 +10,7 @@ RUN apk add --no-cache \
     libzip-dev \
     nginx \
     oniguruma-dev \
-    postgresql-dev \
+    libpq-dev \
     supervisor \
     zip \
     unzip \
