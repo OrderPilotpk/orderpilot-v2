@@ -22,7 +22,7 @@ class AuthTest extends TestCase
             'phone' => '+923001112233',
         ]);
 
-        $response->assertStatus(200)
+        $response->assertStatus(201)
             ->assertJsonStructure([
                 'data' => [
                     'user' => ['id', 'name', 'email', 'phone'],

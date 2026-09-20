@@ -29,7 +29,7 @@ class TrialAndApprovalTest extends TestCase
             'requested_plan' => 'trial',
         ]);
 
-        $response->assertStatus(200);
+        $response->assertStatus(201);
         $response->assertJsonPath('data.approval_pending', true);
         $this->assertArrayNotHasKey('token', $response->json('data'));
 

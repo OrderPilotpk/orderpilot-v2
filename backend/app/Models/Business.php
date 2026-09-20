@@ -143,12 +143,7 @@ class Business extends Model
             return false;
         }
 
-        // 4. Vertical capability or metadata capability fallback
-        if (in_array($featureKey, $this->capabilities(), true)) {
-            return true;
-        }
-
-        // 5. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
+        // 4. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
         $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
         if ($plan === null) {
             if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {

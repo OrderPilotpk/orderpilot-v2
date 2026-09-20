@@ -51,7 +51,7 @@ class AuthController extends Controller
                 ],
                 'approval_pending' => true,
                 'message' => $result['message'],
-            ], [], 200);
+            ], [], 201);
         }
 
         return ApiResponse::success([

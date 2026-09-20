@@ -25,7 +25,7 @@ class MetaWebhookController extends Controller
         $token = $request->query('hub_verify_token', $request->query('hub.verify_token'));
         $challenge = $request->query('hub_challenge', $request->query('hub.challenge'));
 
-        $expectedToken = config('services.meta.webhook_verify_token') ?: env('META_WEBHOOK_VERIFY_TOKEN');
+        $expectedToken = config('services.meta.webhook_verify_token');
 
         // Fail closed if verify token is not explicitly configured or token query is missing
         if (empty($expectedToken) || empty($token)) {
@@ -51,7 +51,7 @@ class MetaWebhookController extends Controller
      */
     public function handle(Request $request)
     {
-        $appSecret = config('services.meta.app_secret') ?: env('META_APP_SECRET');
+        $appSecret = config('services.meta.app_secret');
 
         // Fail closed if app secret is not explicitly configured
         if (empty($appSecret)) {
