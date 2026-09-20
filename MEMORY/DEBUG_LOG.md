@@ -24,6 +24,22 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-20] Entry ID: ERR-033 | Component: @w-backend / @w-ci / @w-ai
+- **Symptom / Verbatim Error**:
+  ```
+  Undefined array key "reply" in RagResidualHardeningAndConflictTest.php
+  SSRF_BLOCKED: Could not resolve IP for host 'httpbin.org'.
+  ```
+- **Root Cause**:
+  Standard CI environment does not provide `GEMINI_API_KEY`. In `GeminiLlmClient`, missing keys in testing fell back to a dummy key and still dispatched real HTTP POST requests to `generativelanguage.googleapis.com`. Unauthenticated requests failed, causing `NativeChatbotEngine::respond()` to return error payloads without `'reply'`. Furthermore, `test_ssrf_dns_pinning_resolution` depended on live external DNS for `httpbin.org`.
+- **Resolution [SUCCESS]**:
+  1. Implemented deterministic `Http::fake` tool-calling simulation (`fakeGeminiToolFlow`) in `RagResidualHardeningAndConflictTest`: Turn 1 returns a functionCall for the requested tool (`Search_Catalog` or `Business_Info`), real `AgentRuntime` executes the real Laravel tools against the database, and Turn 2 returns simulated Gemini text derived from the canonical tool output.
+  2. Improved test assertions with `$this->assertTrue($response['success'] ?? false, ...)` and `$this->assertArrayHasKey('reply', $response)`.
+  3. Made SSRF pinning test validate public IP `1.1.1.1` directly without requiring live external DNS resolution.
+  4. Verified all 343 backend tests pass in 100% offline deterministic isolation.
+- **Anti-Pattern / Rule Learned**:
+  Standard automated CI must be deterministic and never depend on live external AI providers, API credentials, network roundtrips, or public domain DNS. Simulate the external HTTP transport layer while keeping real domain models, services, and tool registries active.
+
 ### [2026-09-20] Entry ID: FEAT-030 | Component: @w-backend / @w-frontend / @w-saas
 - **Symptom / User Requirement**:
   1. White-labeling: Eliminate internal module/technology names (e.g. `Baileys`, `Meta Cloud API`, `Gemini`, `RAG`) from user-facing frontend UI.
