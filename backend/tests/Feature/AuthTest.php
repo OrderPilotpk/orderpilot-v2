@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Business;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -10,7 +11,7 @@ class AuthTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_user_can_signup_and_receives_token_and_workspace(): void
+    public function test_user_can_signup_and_receives_pending_approval_notice(): void
     {
         $response = $this->postJson('/api/v1/auth/signup', [
             'name' => 'Ali Raza',
@@ -21,17 +22,18 @@ class AuthTest extends TestCase
             'phone' => '+923001112233',
         ]);
 
-        $response->assertStatus(201)
+        $response->assertStatus(200)
             ->assertJsonStructure([
                 'data' => [
                     'user' => ['id', 'name', 'email', 'phone'],
                     'business' => ['id', 'name', 'type', 'currency', 'timezone'],
-                    'token',
+                    'approval_pending',
+                    'message',
                 ],
             ]);
 
         $this->assertDatabaseHas('users', ['email' => 'ali@example.com']);
-        $this->assertDatabaseHas('businesses', ['name' => 'Ali Burger Lab', 'type' => 'restaurant']);
+        $this->assertDatabaseHas('businesses', ['name' => 'Ali Burger Lab', 'type' => 'restaurant', 'approval_status' => 'pending']);
     }
 
     public function test_user_can_login_with_valid_credentials(): void
@@ -42,6 +44,12 @@ class AuthTest extends TestCase
             'password' => 'Password123!',
             'business_name' => 'Sara Salon',
             'business_type' => 'salon',
+        ]);
+
+        Business::where('name', 'Sara Salon')->update([
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3),
         ]);
 
         $loginResponse = $this->postJson('/api/v1/auth/login', [
@@ -72,15 +80,34 @@ class AuthTest extends TestCase
 
     public function test_authenticated_user_can_retrieve_profile_and_logout(): void
     {
-        $signup = $this->postJson('/api/v1/auth/signup', [
-            'name' => 'Bilal Aslam',
+        $user = User::factory()->create([
             'email' => 'bilal@example.com',
-            'password' => 'Password123!',
-            'business_name' => 'Bilal Store',
-            'business_type' => 'ecommerce',
+            'password' => bcrypt('Password123!'),
         ]);
 
-        $token = $signup->json('data.token');
+        $business = Business::create([
+            'name' => 'Bilal Store',
+            'slug' => 'bilal-store',
+            'type' => 'ecommerce',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3),
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'bilal@example.com',
+            'password' => 'Password123!',
+        ]);
+
+        $token = $loginRes->json('data.token');
 
         $meResponse = $this->withHeader('Authorization', "Bearer {$token}")
             ->getJson('/api/v1/auth/me');
@@ -104,6 +131,12 @@ class AuthTest extends TestCase
             'password' => 'OldPassword123!',
             'business_name' => 'Tariq Clinic',
             'business_type' => 'clinic',
+        ]);
+
+        Business::where('name', 'Tariq Clinic')->update([
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3),
         ]);
 
         $forgotRes = $this->postJson('/api/v1/auth/forgot-password', [
@@ -141,4 +174,5 @@ class AuthTest extends TestCase
         ])->assertStatus(200);
     }
 }
+
 

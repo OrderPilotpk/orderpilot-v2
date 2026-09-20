@@ -1,90 +1,130 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { CreditCard, X, Check } from 'lucide-react';
-import { Business, PlanType, MOCK_PLANS } from '../mock/mockAdminData';
+import { useSuperAdminPlans, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
 interface ChangePlanModalProps {
-  business: Business | null;
+  business: {
+    id: string;
+    name: string;
+    planName?: string;
+    plan?: any;
+  } | null;
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (businessId: string, newPlan: PlanType) => void;
+  onConfirm?: (businessId: string, newPlan: any) => void;
 }
 
 export function ChangePlanModal({ business, isOpen, onClose, onConfirm }: ChangePlanModalProps) {
-  const [selectedPlan, setSelectedPlan] = useState<PlanType>(business?.plan || 'Pro');
+  const { data: plansData } = useSuperAdminPlans();
+  const { assignPlan, isAssigningPlan } = useSuperAdminMutations();
+
+  const currentPlanName = business?.planName || (typeof business?.plan === 'string' ? business?.plan : 'Pro');
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('plan-pro');
+
+  const plans = plansData?.plans || [
+    { id: 'plan-starter', name: 'Starter', priceMonthly: 4999, maxStaffUsers: 1, description: 'Essential ordering and WhatsApp gateway' },
+    { id: 'plan-pro', name: 'Pro', priceMonthly: 12999, maxStaffUsers: 5, description: 'Full AI automated bot and analytics' },
+    { id: 'plan-business', name: 'Business', priceMonthly: 24999, maxStaffUsers: 99, description: 'Enterprise features and multi-store management' },
+  ];
+
+  useEffect(() => {
+    if (plans && currentPlanName) {
+      const match = plans.find((p: any) => p.name.toLowerCase() === currentPlanName.toLowerCase());
+      if (match) {
+        setSelectedPlanId(match.id);
+      }
+    }
+  }, [business, plans, currentPlanName]);
 
   if (!isOpen || !business) return null;
 
-  const handleAction = () => {
-    onConfirm(business.id, selectedPlan);
-    onClose();
+  const handleAction = async () => {
+    try {
+      await assignPlan({
+        businessId: business.id,
+        plan_id: selectedPlanId,
+        billing_cycle: 'monthly',
+        status: 'active',
+      });
+      const selectedPlanObj = plans.find((p: any) => p.id === selectedPlanId);
+      if (onConfirm) {
+        onConfirm(business.id, selectedPlanObj?.name || 'Pro');
+      }
+      onClose();
+    } catch (err) {
+      console.error('Failed to assign plan:', err);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-brand-border space-y-5">
-        <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200/80 space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-purple-100 text-purple-700">
+            <div className="p-2 rounded-xl bg-emerald-50 text-[#16A34A]">
               <CreditCard className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Change Subscription Plan</h2>
-              <p className="text-xs text-brand-muted">{business.name} (Current: {business.plan})</p>
+              <h2 className="text-base font-bold text-slate-900">Change Subscription Plan</h2>
+              <p className="text-xs text-slate-500">{business.name} (Current: {currentPlanName})</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-brand-muted hover:text-brand-navy">
+          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:text-slate-700">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="space-y-3">
-          {MOCK_PLANS.map((p) => {
-            const isSelected = selectedPlan === p.name;
+          {plans.map((p: any) => {
+            const isSelected = selectedPlanId === p.id;
+            const isCurrent = p.name.toLowerCase() === currentPlanName.toLowerCase();
             return (
               <div
                 key={p.id}
-                onClick={() => setSelectedPlan(p.name)}
+                onClick={() => setSelectedPlanId(p.id)}
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
                   isSelected
-                    ? 'border-brand-primary bg-brand-primary-light/30 ring-1 ring-brand-primary'
-                    : 'border-brand-border hover:border-brand-border-dark bg-white'
+                    ? 'border-[#16A34A] bg-emerald-50/50 ring-1 ring-[#16A34A]'
+                    : 'border-slate-200 hover:border-slate-300 bg-white'
                 }`}
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-brand-navy">{p.name} Plan</span>
-                    {business.plan === p.name && (
-                      <span className="text-[10px] font-bold px-2 py-0.2 rounded bg-slate-200 text-slate-700">
+                    <span className="font-bold text-sm text-slate-900">{p.name} Plan</span>
+                    {isCurrent && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 uppercase">
                         Current
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-brand-muted mt-0.5">{p.description}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{p.description}</p>
                 </div>
                 <div className="text-right shrink-0 ml-3">
-                  <div className="font-bold text-sm text-brand-navy">
-                    Rs. {p.priceMonthly.toLocaleString()} <span className="text-[11px] font-normal text-brand-muted">/mo</span>
+                  <div className="font-bold text-sm text-slate-900">
+                    Rs. {(p.priceMonthly || p.price || 0).toLocaleString()}{' '}
+                    <span className="text-[11px] font-normal text-slate-500">/mo</span>
                   </div>
-                  <div className="text-[11px] text-brand-muted">Up to {p.maxStaffUsers} staff</div>
+                  <div className="text-[11px] text-slate-500">Up to {p.maxStaffUsers} staff</div>
                 </div>
               </div>
             );
           })}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-brand-border/60">
+        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold text-brand-muted hover:text-brand-navy bg-brand-bg rounded-xl border border-brand-border"
+            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-xl border border-slate-200"
           >
             Cancel
           </button>
           <button
             onClick={handleAction}
-            className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs flex items-center gap-1.5"
+            disabled={isAssigningPlan}
+            className="px-4 py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-xl shadow-xs flex items-center gap-1.5 disabled:opacity-50"
           >
             <Check className="w-4 h-4" />
-            Apply Plan Change
+            {isAssigningPlan ? 'Updating...' : 'Apply Plan Change'}
           </button>
         </div>
       </div>

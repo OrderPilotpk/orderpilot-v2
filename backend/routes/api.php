@@ -56,9 +56,15 @@ Route::prefix('v1')->group(function () {
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {
             Route::get('overview', [SuperAdminController::class, 'overview']);
             Route::get('businesses', [SuperAdminController::class, 'businesses']);
+            Route::post('businesses', [SuperAdminController::class, 'storeBusiness']);
             Route::get('businesses/{id}', [SuperAdminController::class, 'showBusiness']);
+            Route::post('businesses/{id}/approve', [SuperAdminController::class, 'approveBusiness']);
+            Route::post('businesses/{id}/reject', [SuperAdminController::class, 'rejectBusiness']);
             Route::post('businesses/{id}/toggle-status', [SuperAdminController::class, 'toggleBusinessStatus']);
             Route::post('businesses/{id}/toggle-ai', [SuperAdminController::class, 'toggleBusinessAi']);
+            Route::delete('businesses/{id}', [SuperAdminController::class, 'destroyBusiness']);
+            Route::post('businesses/{id}/restore', [SuperAdminController::class, 'restoreBusiness']);
+            Route::delete('businesses/{id}/purge', [SuperAdminController::class, 'purgeBusiness']);
             Route::post('businesses/{id}/impersonate', [SuperAdminController::class, 'impersonateToken']);
             Route::post('businesses/{id}/whatsapp/disconnect', [SuperAdminController::class, 'disconnectWhatsApp']);
             Route::post('businesses/{id}/whatsapp/reconnect', [SuperAdminController::class, 'reconnectWhatsApp']);
@@ -70,12 +76,18 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/features', [SuperAdminController::class, 'updateFeatureOverride']);
             Route::get('users', [SuperAdminController::class, 'users']);
             Route::get('plans', [SuperAdminController::class, 'plans']);
+            Route::patch('plans/{id}', [SuperAdminController::class, 'updatePlan']);
+            Route::post('businesses/{id}/assign-plan', [SuperAdminController::class, 'assignPlan']);
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
         });
 
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {
+
+            // Subscription & Plans
+            Route::get('subscription', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'show']);
+            Route::get('subscription/plans', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'plans']);
 
             // Workspace
             Route::get('workspace', [WorkspaceController::class, 'show']);

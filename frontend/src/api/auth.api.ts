@@ -54,13 +54,14 @@ export const authApi = {
     phone?: string;
     business_name?: string;
     business_type?: string;
+    requested_plan?: string;
   }) => {
-    const res = await apiClient<LoginApiResponse>('/auth/signup', {
+    const res = await apiClient<any>('/auth/signup', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
 
-    const { token, user, business } = res.data;
+    const { token, user, business, approval_pending, message } = res.data;
 
     if (token) {
       localStorage.setItem('orderpilot_token', token);
@@ -71,6 +72,8 @@ export const authApi = {
 
     return {
       token,
+      approval_pending: Boolean(approval_pending),
+      message,
       user: {
         id: user.id,
         name: user.name,

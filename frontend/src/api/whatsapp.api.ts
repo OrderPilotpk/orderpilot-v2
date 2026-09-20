@@ -86,7 +86,7 @@ export const whatsappApi = {
     };
   },
 
-  metaConnect: async (payload: { code?: string; accessToken?: string; waba_id: string; phone_number_id: string }): Promise<WhatsAppConnectionData> => {
+  metaConnect: async (payload: { code?: string; accessToken?: string; waba_id: string; phone_number_id?: string }): Promise<WhatsAppConnectionData> => {
     const res = await apiClient<ApiResponse<any>>('/whatsapp/meta-connect', {
       method: 'POST',
       body: JSON.stringify(payload),

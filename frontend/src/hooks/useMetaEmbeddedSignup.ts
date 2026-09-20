@@ -88,15 +88,24 @@ export function useMetaEmbeddedSignup() {
 
     const executeSubmission = async () => {
       if (isSubmitting) return;
-      if (wabaId && phoneNumberId) {
+      if (wabaId) {
         isSubmitting = true;
         try {
-          await whatsappApi.metaConnect({
+          const newConnData = await whatsappApi.metaConnect({
             code: authCode || undefined,
             waba_id: wabaId,
-            phone_number_id: phoneNumberId,
+            phone_number_id: phoneNumberId || undefined,
           });
+          queryClient.setQueryData(['whatsapp-connection'], (old: any) => ({
+            ...old,
+            status: newConnData.status || 'connected',
+            transport: 'meta_cloud',
+            phone: newConnData.phone || old?.phone || null,
+            metaWabaId: newConnData.metaWabaId || wabaId,
+            metaPhoneNumberId: newConnData.metaPhoneNumberId || phoneNumberId || null,
+          }));
           await queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+          await queryClient.refetchQueries({ queryKey: ['whatsapp-connection'] });
         } catch (e: any) {
           setError(e.message || 'Failed to complete Meta onboarding');
         } finally {
@@ -111,16 +120,16 @@ export function useMetaEmbeddedSignup() {
 
       if (submitTimer) clearTimeout(submitTimer);
       submitTimer = setTimeout(() => {
-        if (wabaId && phoneNumberId) {
+        if (wabaId) {
           executeSubmission();
         }
-      }, 1200);
+      }, 1000);
     };
 
     const messageListener = async (event: MessageEvent) => {
       const isFacebookOrigin =
         typeof event.origin === 'string' &&
-        (event.origin.includes('facebook.com') || event.origin.includes('fbsbx.com'));
+        (event.origin.includes('facebook') || event.origin.includes('fbsbx'));
 
       if (!isFacebookOrigin) {
         return;
@@ -128,25 +137,29 @@ export function useMetaEmbeddedSignup() {
 
       try {
         const payload = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-        if (payload?.type === 'WA_EMBEDDED_SIGNUP' || payload?.event === 'FINISH' || payload?.waba_id || payload?.data?.waba_id) {
+        if (payload?.type === 'WA_EMBEDDED_SIGNUP' || payload?.event === 'FINISH' || payload?.waba_id || payload?.data?.waba_id || payload?.session_info?.waba_id) {
           const extractedWaba =
             payload?.data?.waba_id ||
             payload?.waba_id ||
             payload?.event_data?.waba_id ||
             payload?.data?.sessionInfo?.waba_id ||
-            payload?.sessionInfo?.waba_id;
+            payload?.sessionInfo?.waba_id ||
+            payload?.data?.session_info?.waba_id ||
+            payload?.session_info?.waba_id;
 
           const extractedPhoneId =
             payload?.data?.phone_number_id ||
             payload?.phone_number_id ||
             payload?.event_data?.phone_number_id ||
             payload?.data?.sessionInfo?.phone_number_id ||
-            payload?.sessionInfo?.phone_number_id;
+            payload?.sessionInfo?.phone_number_id ||
+            payload?.data?.session_info?.phone_number_id ||
+            payload?.session_info?.phone_number_id;
 
           if (extractedWaba) wabaId = extractedWaba;
           if (extractedPhoneId) phoneNumberId = extractedPhoneId;
 
-          if (payload?.event === 'FINISH' || (wabaId && phoneNumberId)) {
+          if (payload?.event === 'FINISH' || wabaId) {
             scheduleSubmission();
           } else if (payload?.event === 'CANCEL') {
             setIsConnecting(false);
@@ -218,11 +231,24 @@ export function useMetaEmbeddedSignup() {
     }
   }, [queryClient]);
 
+  const revokeMetaSession = useCallback(() => {
+    if (window.FB && typeof window.FB.api === 'function') {
+      try {
+        window.FB.api('/me/permissions', 'delete', (response: any) => {
+          console.log('[Meta SDK] Revoked browser permissions on disconnect:', response);
+        });
+      } catch (e) {
+        console.warn('[Meta SDK] Revoke client session error:', e);
+      }
+    }
+  }, []);
+
   return {
     isSdkLoaded,
     isConnecting,
     error,
     launchSignup,
     switchToBaileys,
+    revokeMetaSession,
   };
 }

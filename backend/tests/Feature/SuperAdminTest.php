@@ -267,5 +267,58 @@ class SuperAdminTest extends TestCase
 
         $qrRes->assertStatus(200);
     }
+
+    public function test_superadmin_can_archive_restore_and_purge_business(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Archive Target Store',
+            'slug' => 'archive-target-store',
+            'type' => 'restaurant',
+            'phone' => '+923009988776',
+            'is_active' => true,
+            'approval_status' => 'approved',
+        ]);
+
+        // 1. Archive business (soft delete)
+        $archiveRes = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}");
+
+        $archiveRes->assertStatus(200)
+            ->assertJsonPath('data.approval_status', 'archived');
+
+        $this->assertSoftDeleted('businesses', ['id' => $business->id]);
+
+        // 2. Fetch archived list
+        $listRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/businesses?status=archived');
+
+        $listRes->assertStatus(200)
+            ->assertJsonFragment(['name' => 'Archive Target Store']);
+
+        // 3. Restore business
+        $restoreRes = $this->actingAs($admin)
+            ->postJson("/api/v1/superadmin/businesses/{$business->id}/restore");
+
+        $restoreRes->assertStatus(200)
+            ->assertJsonPath('data.approval_status', 'pending');
+
+        $this->assertDatabaseHas('businesses', [
+            'id' => $business->id,
+            'deleted_at' => null,
+            'approval_status' => 'pending',
+        ]);
+
+        // 4. Archive again & Purge permanently (hard delete)
+        $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}");
+
+        $purgeRes = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+
+        $purgeRes->assertStatus(200);
+
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+    }
 }
+
 

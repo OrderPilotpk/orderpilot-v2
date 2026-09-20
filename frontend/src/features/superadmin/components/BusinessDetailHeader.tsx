@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User } from 'lucide-react';
+import { ArrowLeft, ShieldAlert, Eye, Mail, Phone, Calendar, Clock, User, Archive, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Business } from '../mock/mockAdminData';
 import { StatusBadge } from './StatusBadge';
@@ -9,12 +9,16 @@ interface BusinessDetailHeaderProps {
   business: Business;
   onSuspendClick: () => void;
   onChangePlanClick: () => void;
+  onArchiveClick?: () => void;
+  onPurgeClick?: () => void;
 }
 
 export function BusinessDetailHeader({
   business,
   onSuspendClick,
   onChangePlanClick,
+  onArchiveClick,
+  onPurgeClick,
 }: BusinessDetailHeaderProps) {
   const navigate = useNavigate();
 
@@ -47,7 +51,7 @@ export function BusinessDetailHeader({
                 onClick={onChangePlanClick}
                 className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200 hover:bg-purple-200 transition-colors"
               >
-                {business.plan} Plan
+                {business.plan.includes('Plan') || business.plan.includes('Trial') ? business.plan : `${business.plan} Plan`}
               </button>
             </div>
             <p className="text-xs text-brand-muted mt-1 font-medium">{business.address}</p>
@@ -72,10 +76,47 @@ export function BusinessDetailHeader({
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5" />
-            {business.status === 'active' ? 'Suspend Business' : 'Reactivate Business'}
+            {business.status === 'pending' ? 'Approve & Start 3-Day Trial' : (business.status === 'active' ? 'Suspend Business' : 'Reactivate Business')}
           </button>
+
+          {onArchiveClick && (
+            <button
+              onClick={onArchiveClick}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-xl border border-amber-200 shadow-xs transition-colors"
+              title="Soft-delete & move to Archived list"
+            >
+              <Archive className="w-3.5 h-3.5 text-amber-600" />
+              Archive
+            </button>
+          )}
+
+          {onPurgeClick && (
+            <button
+              onClick={onPurgeClick}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 hover:bg-rose-100 rounded-xl border border-rose-200 shadow-xs transition-colors"
+              title="Permanently purge store from database"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+              Delete Permanently
+            </button>
+          )}
         </div>
       </div>
+
+      {business.status === 'pending' && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Self-registered account is <strong>pending SuperAdmin approval</strong> for a 3-Day Free Trial on the Business Plan.</span>
+          </div>
+          <button
+            onClick={onSuspendClick}
+            className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
+          >
+            Approve & Start 3-Day Trial
+          </button>
+        </div>
+      )}
 
       {/* Business Metadata Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 text-xs pt-1">

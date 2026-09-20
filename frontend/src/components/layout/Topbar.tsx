@@ -63,12 +63,12 @@ export function Topbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-brand-border px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-brand-border px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: Mobile Toggle */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={toggleSidebar}
-            className="p-2 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors lg:hidden shrink-0"
+            className="p-1.5 sm:p-2 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg transition-colors lg:hidden shrink-0"
             aria-label="Toggle menu"
           >
             <Menu className="w-5 h-5" />
@@ -76,7 +76,7 @@ export function Topbar() {
         </div>
 
         {/* Right: Date Filter, Synced WhatsApp Badge, Notifications, Avatar */}
-        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
           {/* Header Date Range Filter Dropdown */}
           <HeaderDateFilter />
 

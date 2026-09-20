@@ -32,6 +32,7 @@ import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
+import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
 import {
   MOCK_BUSINESSES,
   MOCK_USERS,
@@ -70,6 +71,10 @@ export function Business360DetailPage() {
     isReconnectingWhatsApp,
     generateQrWhatsApp,
     isGeneratingQrWhatsApp,
+    archiveBusiness,
+    purgeBusiness,
+    isArchivingBusiness,
+    isPurgingBusiness,
   } = useSuperAdminMutations();
 
   // WhatsApp Action Feedback & QR State
@@ -273,6 +278,22 @@ export function Business360DetailPage() {
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [typeConfirmChange, setTypeConfirmChange] = useState<BusinessType | null>(null);
+  const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
+
+  const handleDeleteConfirm = async (id: string) => {
+    if (!deleteModalTarget) return;
+    try {
+      if (deleteModalTarget === 'purge') {
+        await purgeBusiness(id);
+      } else {
+        await archiveBusiness(id);
+      }
+      setDeleteModalTarget(null);
+      navigate('/admin/businesses');
+    } catch (e) {
+      console.error('Failed to process store deletion action', e);
+    }
+  };
 
   // Tab definitions
   const tabs = [
@@ -493,6 +514,8 @@ export function Business360DetailPage() {
         business={business}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
         onChangePlanClick={() => setIsPlanModalOpen(true)}
+        onArchiveClick={() => setDeleteModalTarget('archive')}
+        onPurgeClick={() => setDeleteModalTarget('purge')}
       />
 
       {/* Navigation Tabs Bar */}
@@ -586,26 +609,33 @@ export function Business360DetailPage() {
               </div>
 
               <div className="space-y-2.5">
-                {operationsList.slice(0, 5).map((op: any) => (
-                  <div
-                    key={op.id}
-                    className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-brand-primary">{op.code}</span>
-                        <span className="font-semibold text-brand-navy">{op.title}</span>
-                      </div>
-                      <span className="text-brand-muted text-[11px]">
-                        Customer: {op.customerName} {op.details && `(${op.details})`}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-bold text-brand-navy">Rs. {op.amount.toLocaleString()}</div>
-                      <span className="text-[10px] text-brand-muted">{op.timestamp}</span>
-                    </div>
+                {operationsList.length === 0 ? (
+                  <div className="p-8 rounded-xl bg-slate-50/60 border border-dashed border-slate-200 text-center space-y-1">
+                    <p className="text-xs font-semibold text-slate-600">No Operations Recorded Yet</p>
+                    <p className="text-[11px] text-slate-400">Live orders and customer transactions for this business will appear here.</p>
                   </div>
-                ))}
+                ) : (
+                  operationsList.slice(0, 5).map((op: any) => (
+                    <div
+                      key={op.id}
+                      className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-brand-primary">{op.code}</span>
+                          <span className="font-semibold text-brand-navy">{op.title}</span>
+                        </div>
+                        <span className="text-brand-muted text-[11px]">
+                          Customer: {op.customerName} {op.details && `(${op.details})`}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-bold text-brand-navy">Rs. {op.amount.toLocaleString()}</div>
+                        <span className="text-[10px] text-brand-muted">{op.timestamp}</span>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
@@ -1137,17 +1167,23 @@ export function Business360DetailPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
               <span className="text-brand-muted font-medium block">Current Tier</span>
-              <span className="text-lg font-bold text-purple-700 mt-1 block">{business.plan} Plan</span>
-            </div>
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Monthly Cost</span>
-              <span className="text-lg font-bold text-brand-navy mt-1 block">
-                Rs. {business.plan === 'Starter' ? '4,999' : business.plan === 'Business' ? '24,999' : '12,999'} / mo
+              <span className="text-lg font-bold text-purple-700 mt-1 block">
+                {apiDetail?.subscription?.plan || (business.plan.includes('Trial') || business.plan.includes('Plan') ? business.plan : `${business.plan} Plan`)}
               </span>
             </div>
             <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Next Renewal Date</span>
-              <span className="text-lg font-bold text-emerald-700 mt-1 block">In 15 Days</span>
+              <span className="text-brand-muted font-medium block">Billing Cost</span>
+              <span className="text-lg font-bold text-brand-navy mt-1 block">
+                {apiDetail?.subscription?.amount !== undefined 
+                  ? (apiDetail.subscription.amount === 0 ? 'Free (Rs. 0)' : `Rs. ${Number(apiDetail.subscription.amount).toLocaleString()} / mo`)
+                  : 'Rs. 0'}
+              </span>
+            </div>
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Trial / Renewal Status</span>
+              <span className="text-lg font-bold text-emerald-700 mt-1 block">
+                {apiDetail?.subscription?.renews_at || 'N/A'}
+              </span>
             </div>
           </div>
         </div>
@@ -1248,6 +1284,15 @@ export function Business360DetailPage() {
         error={selectedWaError}
         isOpen={!!selectedWaError}
         onClose={() => setSelectedWaError(null)}
+      />
+
+      <DeleteBusinessModal
+        business={business}
+        mode={deleteModalTarget || 'archive'}
+        isOpen={!!deleteModalTarget}
+        onClose={() => setDeleteModalTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        isLoading={isArchivingBusiness || isPurgingBusiness}
       />
     </div>
   );
