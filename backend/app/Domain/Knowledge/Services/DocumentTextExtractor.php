@@ -104,6 +104,14 @@ class DocumentTextExtractor
                 }
             }
 
+            if (str_contains($raw, '%PDF')) {
+                return [
+                    'text' => null,
+                    'pages_count' => 0,
+                    'error' => 'EMPTY_OR_SCANNED_PDF',
+                ];
+            }
+
             return [
                 'text' => null,
                 'pages_count' => 0,

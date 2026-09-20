@@ -24,12 +24,17 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
         if ($source->type === 'website' && !empty($source->config['url'])) {
             $url = $source->config['url'];
             try {
-                $resp = SafeExternalUrlValidator::safeFetch($url);
+                $resp = !empty($source->config['html_override'])
+                    ? ['status' => 200, 'body' => $source->config['html_override'], 'content_type' => 'text/html']
+                    : SafeExternalUrlValidator::safeFetch($url);
                 if ($resp['status'] < 200 || $resp['status'] >= 300) {
                     $source->update([
                         'status' => $source->current_generation_id ? 'ready' : 'failed',
                         'pending_generation_id' => null,
-                        'config' => array_merge($source->config ?? [], ['last_error' => 'HTTP_ERROR_' . $resp['status']]),
+                        'config' => array_merge($source->config ?? [], [
+                            'last_error' => 'HTTP_ERROR_' . $resp['status'],
+                            'last_sync_failed_at' => now()->toIso8601String(),
+                        ]),
                     ]);
                     return [
                         'status' => 'failed',
@@ -38,20 +43,44 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                     ];
                 }
 
-                $html = $resp['body'];
-                $cleanHtml = preg_replace('/<(script|style|nav|footer|header|noscript|svg)\b[^>]*>(.*?)<\/\1>/is', '', $html);
-                $extractedText = trim(preg_replace('/\s+/', ' ', strip_tags($cleanHtml)));
-                if (strlen($extractedText) >= 30) {
-                    $content = $extractedText;
-                } else {
+                $contentType = strtolower((string) ($resp['content_type'] ?? ''));
+                if (!empty($contentType) && !str_contains($contentType, 'text') && !str_contains($contentType, 'html') && !str_contains($contentType, 'json') && !str_contains($contentType, 'xml')) {
                     $source->update([
                         'status' => $source->current_generation_id ? 'ready' : 'failed',
                         'pending_generation_id' => null,
-                        'config' => array_merge($source->config ?? [], ['last_error' => 'EMPTY_CONTENT']),
+                        'config' => array_merge($source->config ?? [], [
+                            'last_error' => 'UNSUPPORTED_CONTENT_TYPE: ' . $contentType,
+                            'last_sync_failed_at' => now()->toIso8601String(),
+                        ]),
                     ]);
                     return [
                         'status' => 'failed',
-                        'error_code' => 'EMPTY_CONTENT',
+                        'error_code' => 'UNSUPPORTED_CONTENT_TYPE',
+                        'source_id' => $source->id,
+                    ];
+                }
+
+                $html = $resp['body'];
+                $cleanHtml = preg_replace('/<(script|style|nav|footer|header|noscript|svg)\b[^>]*>(.*?)<\/\1>/is', '', $html);
+                $extractedText = trim(preg_replace('/\s+/', ' ', strip_tags($cleanHtml)));
+
+                // Quality check: exclude meaningless boilerplate (404, login, etc.) or empty content
+                $isBoilerplate = (bool) preg_match('/^(?:404\s*not\s*found|page\s*not\s*found|access\s*denied|forbidden|login|sign\s*in)$/iu', $extractedText);
+                if (strlen($extractedText) >= 30 && !$isBoilerplate) {
+                    $content = $extractedText;
+                } else {
+                    $errorCode = $isBoilerplate ? 'BOILERPLATE_CONTENT' : 'EMPTY_CONTENT';
+                    $source->update([
+                        'status' => $source->current_generation_id ? 'ready' : 'failed',
+                        'pending_generation_id' => null,
+                        'config' => array_merge($source->config ?? [], [
+                            'last_error' => $errorCode,
+                            'last_sync_failed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
+                    return [
+                        'status' => 'failed',
+                        'error_code' => $errorCode,
                         'source_id' => $source->id,
                     ];
                 }
@@ -61,7 +90,10 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                 $source->update([
                     'status' => $source->current_generation_id ? 'ready' : 'failed',
                     'pending_generation_id' => null,
-                    'config' => array_merge($source->config ?? [], ['last_error' => 'FETCH_FAILED: ' . $sanitized]),
+                    'config' => array_merge($source->config ?? [], [
+                        'last_error' => 'FETCH_FAILED: ' . $sanitized,
+                        'last_sync_failed_at' => now()->toIso8601String(),
+                    ]),
                 ]);
                 return [
                     'status' => 'failed',
@@ -76,7 +108,10 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             $source->update([
                 'status' => $source->current_generation_id ? 'ready' : 'failed',
                 'pending_generation_id' => null,
-                'config' => array_merge($source->config ?? [], ['last_error' => 'EMPTY_CONTENT']),
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => 'EMPTY_CONTENT',
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
             ]);
             return [
                 'status' => 'failed',
@@ -120,20 +155,24 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                 $count++;
             }
 
-            // Atomic switch: activate new generation
-            $oldGenerationId = $source->current_generation_id;
-            $source->update([
-                'status' => 'ready',
-                'current_generation_id' => $newGenerationId,
-                'pending_generation_id' => null,
-            ]);
+            // Atomic switch inside database transaction
+            \Illuminate\Support\Facades\DB::transaction(function () use ($source, $newGenerationId, $count) {
+                $source->update([
+                    'status' => 'ready',
+                    'current_generation_id' => $newGenerationId,
+                    'pending_generation_id' => null,
+                    'config' => array_merge($source->config ?? [], [
+                        'last_indexed_at' => now()->toIso8601String(),
+                        'chunks_count' => $count,
+                        'last_error' => null,
+                    ]),
+                ]);
 
-            // Retire previous generation chunks only after new generation is fully created and active
-            if ($oldGenerationId) {
+                // Atomically delete all chunks for this source that are not part of the active new generation
                 KnowledgeChunk::where('source_id', $source->id)
-                    ->where('generation_id', $oldGenerationId)
+                    ->where('generation_id', '!=', $newGenerationId)
                     ->delete();
-            }
+            });
 
             return [
                 'status' => 'ready',
@@ -144,9 +183,11 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             ];
         } catch (\Throwable $e) {
             // Clean up any partially created chunks for the failed new generation
-            KnowledgeChunk::where('source_id', $source->id)
-                ->where('generation_id', $newGenerationId)
-                ->delete();
+            if (!empty($newGenerationId)) {
+                KnowledgeChunk::where('source_id', $source->id)
+                    ->where('generation_id', $newGenerationId)
+                    ->delete();
+            }
 
             $sanitized = SensitiveDataRedactor::redact($e->getMessage());
             Log::error("Native knowledge indexing failed for source {$source->id}: " . $sanitized);
@@ -154,7 +195,10 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             $source->update([
                 'status' => $source->current_generation_id ? 'ready' : 'failed',
                 'pending_generation_id' => null,
-                'config' => array_merge($source->config ?? [], ['last_error' => $sanitized]),
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => $sanitized,
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
             ]);
 
             return [

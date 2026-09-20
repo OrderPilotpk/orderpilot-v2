@@ -142,7 +142,7 @@ class KnowledgeController extends Controller
         if ($source) {
             $source->update([
                 'name' => $name,
-                'status' => 'pending',
+                'status' => $source->current_generation_id ? 'ready' : 'pending',
                 'config' => array_merge($source->config ?? [], $configData),
             ]);
         } else {
@@ -173,7 +173,7 @@ class KnowledgeController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'content' => 'nullable|string',
-            'file' => 'nullable|file|max:10240',
+            'file' => 'nullable|file|max:10240|mimes:pdf,txt,md,json,csv',
         ]);
 
         $content = $validated['content'] ?? '';
@@ -189,11 +189,14 @@ class KnowledgeController extends Controller
             $extraction = $extractor->extractText($file->getRealPath(), $file->getClientOriginalExtension());
 
             if ($extraction['error']) {
+                $errorCode = $extraction['error'] === 'EMPTY_OR_SCANNED_PDF' ? 'SCANNED_PDF_UNSUPPORTED' : $extraction['error'];
+                $errorMessage = $extraction['error'] === 'EMPTY_OR_SCANNED_PDF'
+                    ? 'No extractable text was found. Scanned/image-only PDFs are not currently supported.'
+                    : 'Failed to extract text from the uploaded document.';
+
                 return ApiResponse::error(
-                    $extraction['error'],
-                    $extraction['error'] === 'EMPTY_OR_SCANNED_PDF'
-                        ? 'The uploaded PDF contains no extractable text (it may be a scanned image or encrypted). Please upload a text-based document.'
-                        : 'Failed to extract text from the uploaded document.',
+                    $errorCode,
+                    $errorMessage,
                     422
                 );
             }
@@ -237,7 +240,7 @@ class KnowledgeController extends Controller
         }
 
         $source->update([
-            'status' => 'pending',
+            'status' => $source->current_generation_id ? 'ready' : 'pending',
             'config' => array_merge($source->config ?? [], [
                 'last_synced_at' => now()->toIso8601String(),
             ]),
@@ -261,8 +264,11 @@ class KnowledgeController extends Controller
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
         }
 
-        $source->chunks()->delete();
-        $source->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($source) {
+            $source->chunks()->delete();
+            $source->faqs()->delete();
+            $source->delete();
+        });
 
         return ApiResponse::success(['message' => 'Knowledge source deleted successfully.']);
     }

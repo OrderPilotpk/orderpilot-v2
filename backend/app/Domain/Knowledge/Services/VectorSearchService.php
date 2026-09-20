@@ -95,23 +95,30 @@ class VectorSearchService
         $vector = $queryEmbedding ?: ($embeddingResult['vector'] ?? []);
         $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider();
 
-        // Fetch candidate chunks from sources that have an active serving generation
-        $chunks = KnowledgeChunk::where('business_id', $businessId)
-            ->whereHas('source', function ($sq) {
-                $sq->whereNotNull('current_generation_id')
-                   ->orWhere('status', 'ready');
-            })
+        // Fetch candidate chunks strictly belonging to current active generation of ready sources for this tenant
+        $chunks = KnowledgeChunk::query()
+            ->join('knowledge_sources', 'knowledge_chunks.source_id', '=', 'knowledge_sources.id')
+            ->where('knowledge_chunks.business_id', $businessId)
+            ->where('knowledge_sources.business_id', $businessId)
+            ->whereNotNull('knowledge_sources.current_generation_id')
+            ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
+            ->whereIn('knowledge_sources.status', ['ready', 'indexing', 'processing'])
+            ->select('knowledge_chunks.*')
             ->with('source')
             ->get();
 
         $scoredChunks = [];
 
         foreach ($chunks as $chunk) {
-            // Exclude stale or in-progress staging generations: chunk MUST match current_generation_id
-            if ($chunk->source && $chunk->source->current_generation_id) {
-                if ($chunk->generation_id !== $chunk->source->current_generation_id) {
-                    continue;
-                }
+            // Strict defense-in-depth: chunk MUST belong to business, source must be ready/indexing, and generation must match current_generation_id
+            if (
+                !$chunk->source
+                || (string) $chunk->source->business_id !== (string) $businessId
+                || !in_array($chunk->source->status, ['ready', 'indexing', 'processing'], true)
+                || empty($chunk->source->current_generation_id)
+                || (string) $chunk->generation_id !== (string) $chunk->source->current_generation_id
+            ) {
+                continue;
             }
 
             $chunkEmbedding = $chunk->embedding;

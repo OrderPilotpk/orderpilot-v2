@@ -30,10 +30,27 @@ class IndexKnowledgeSource implements ShouldQueue
         try {
             $indexer->index($source);
         } catch (\Throwable $e) {
-            Log::error("IndexKnowledgeSource failed for {$this->sourceId}: " . $e->getMessage());
+            $sanitized = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
+            Log::error("IndexKnowledgeSource failed for {$this->sourceId}: " . $sanitized);
+
+            // Clean up any partially created chunks for the failed pending generation
+            $pendingGenId = $source->pending_generation_id;
+            if ($pendingGenId) {
+                \App\Models\KnowledgeChunk::where('source_id', $source->id)
+                    ->where('generation_id', $pendingGenId)
+                    ->delete();
+            }
+
+            // If source has a valid current generation, keep it ready and serving; never destroy existing searchable knowledge
+            $hasActiveGeneration = !empty($source->current_generation_id);
+
             $source->update([
-                'status' => 'failed',
-                'config' => array_merge($source->config ?? [], ['error' => $e->getMessage()]),
+                'status' => $hasActiveGeneration ? 'ready' : 'failed',
+                'pending_generation_id' => null,
+                'config' => array_merge($source->config ?? [], [
+                    'last_error' => $sanitized,
+                    'last_sync_failed_at' => now()->toIso8601String(),
+                ]),
             ]);
         }
     }
