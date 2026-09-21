@@ -81,6 +81,19 @@ jobs:
             sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" infra/aws/ecs/backend-worker-task-definition.json
           fi
 
+      - name: Debug ECS secret refs
+        run: |
+          echo "API APP_KEY valueFrom:"
+          jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-api-task-definition.json
+
+          echo "Worker APP_KEY valueFrom:"
+          jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-worker-task-definition.json
+
+          if grep -R "SECRET_ARNS" infra/aws/ecs/*.json; then
+            echo "::error::SECRET_ARNS placeholder still exists"
+            exit 1
+          fi
+
       - name: Render Amazon ECS Task Definition for API
         id: render-api-task-def
         uses: aws-actions/amazon-ecs-render-task-definition@v1
