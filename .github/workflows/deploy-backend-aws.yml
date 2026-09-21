@@ -69,8 +69,12 @@ jobs:
             exit 1
           }
 
-          sed -i "s|SECRET_ARNS|$BACKEND_SECRET_ARN|g" infra/aws/ecs/backend-api-task-definition.json
-          sed -i "s|SECRET_ARNS|$BACKEND_SECRET_ARN|g" infra/aws/ecs/backend-worker-task-definition.json
+          SECRET_ARN_BASE=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||')
+
+          echo "Injecting secret ARN into ECS task definitions..."
+
+          sed -i "s|SECRET_ARNS|$SECRET_ARN_BASE|g" infra/aws/ecs/backend-api-task-definition.json
+          sed -i "s|SECRET_ARNS|$SECRET_ARN_BASE|g" infra/aws/ecs/backend-worker-task-definition.json
 
       - name: Render Amazon ECS Task Definition for API
         id: render-api-task-def
