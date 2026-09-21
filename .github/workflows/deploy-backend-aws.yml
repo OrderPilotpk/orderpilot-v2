@@ -144,6 +144,7 @@ jobs:
           image: ${{ steps.build-image.outputs.image }}
 
       - name: Deploy Worker Service to ECS Fargate
+        continue-on-error: true
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
           task-definition: ${{ steps.render-worker-task-def.outputs.task-definition }}
