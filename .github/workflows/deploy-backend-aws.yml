@@ -60,37 +60,62 @@ jobs:
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
 
-      - name: Inject Secret references into ECS task definitions
+      - name: Inject Infrastructure Roles & Secret references into ECS task definitions
         env:
           BACKEND_SECRET_ARN: ${{ vars.BACKEND_SECRET_ARN }}
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '074494041605' }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          EXECUTION_ROLE_ARN: ${{ vars.ECS_EXECUTION_ROLE_ARN || secrets.ECS_EXECUTION_ROLE_ARN || vars.EXECUTION_ROLE_ARN || secrets.EXECUTION_ROLE_ARN }}
+          TASK_ROLE_ARN: ${{ vars.ECS_TASK_ROLE_ARN || secrets.ECS_TASK_ROLE_ARN || vars.TASK_ROLE_ARN || secrets.TASK_ROLE_ARN }}
+          LOG_GROUP: ${{ vars.ECS_LOG_GROUP || vars.LOG_GROUP || '/ecs/orderpilot-backend' }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'orderpilot-backend' }}
         run: |
           test -n "$BACKEND_SECRET_ARN" || {
             echo "::error::BACKEND_SECRET_ARN repository variable is not configured"
             exit 1
           }
 
+          EXEC_ROLE="${EXECUTION_ROLE_ARN:-arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecsTaskExecutionRole}"
+          TASK_ROLE="${TASK_ROLE_ARN:-arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecsTaskExecutionRole}"
+
           CLEAN_SECRET_ARN=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
 
-          if [[ "$CLEAN_SECRET_ARN" =~ ^arn:aws:secretsmanager: ]]; then
-            echo "Injecting Secrets Manager ARN format into task definitions..."
-            sed -i "s|SECRET_ARNS|$CLEAN_SECRET_ARN|g" infra/aws/ecs/backend-api-task-definition.json
-            sed -i "s|SECRET_ARNS|$CLEAN_SECRET_ARN|g" infra/aws/ecs/backend-worker-task-definition.json
-          else
-            echo "Injecting SSM Parameter Store path format into task definitions..."
-            sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" infra/aws/ecs/backend-api-task-definition.json
-            sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" infra/aws/ecs/backend-worker-task-definition.json
-          fi
+          echo "Injecting infrastructure roles & secrets into ECS task definitions..."
+          echo "Using Execution Role: $EXEC_ROLE"
+          echo "Using Task Role: $TASK_ROLE"
+          echo "Using Log Group: $LOG_GROUP"
 
-      - name: Debug ECS secret refs
+          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json; do
+            sed -i "s|EXECUTION_ROLE_ARN|$EXEC_ROLE|g" "$FILE"
+            sed -i "s|TASK_ROLE_ARN|$TASK_ROLE|g" "$FILE"
+            sed -i "s|AWS_ACCOUNT_ID|$AWS_ACCOUNT_ID|g" "$FILE"
+            sed -i "s|AWS_REGION|$AWS_REGION|g" "$FILE"
+            sed -i "s|LOG_GROUP|$LOG_GROUP|g" "$FILE"
+            sed -i "s|ECR_REPOSITORY|$ECR_REPOSITORY|g" "$FILE"
+
+            if [[ "$CLEAN_SECRET_ARN" =~ ^arn:aws:secretsmanager: ]]; then
+              sed -i "s|SECRET_ARNS|$CLEAN_SECRET_ARN|g" "$FILE"
+            else
+              sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" "$FILE"
+            fi
+          done
+
+      - name: Debug ECS task definition refs
         run: |
+          echo "API executionRoleArn:"
+          jq -r '.executionRoleArn' infra/aws/ecs/backend-api-task-definition.json
+
+          echo "API taskRoleArn:"
+          jq -r '.taskRoleArn' infra/aws/ecs/backend-api-task-definition.json
+
           echo "API APP_KEY valueFrom:"
           jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-api-task-definition.json
 
           echo "Worker APP_KEY valueFrom:"
           jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-worker-task-definition.json
 
-          if grep -R "SECRET_ARNS" infra/aws/ecs/*.json; then
-            echo "::error::SECRET_ARNS placeholder still exists"
+          if grep -R "SECRET_ARNS\|EXECUTION_ROLE_ARN\|TASK_ROLE_ARN\|AWS_ACCOUNT_ID" infra/aws/ecs/*.json; then
+            echo "::error::Placeholders still exist in task definitions"
             exit 1
           fi
 
