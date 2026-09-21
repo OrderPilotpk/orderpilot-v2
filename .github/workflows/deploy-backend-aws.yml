@@ -60,6 +60,27 @@ jobs:
           docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
           echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
 
+      - name: Inject Secret references into ECS task definitions
+        env:
+          BACKEND_SECRET_ARN: ${{ vars.BACKEND_SECRET_ARN }}
+        run: |
+          test -n "$BACKEND_SECRET_ARN" || {
+            echo "::error::BACKEND_SECRET_ARN repository variable is not configured"
+            exit 1
+          }
+
+          CLEAN_SECRET_ARN=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
+
+          if [[ "$CLEAN_SECRET_ARN" =~ ^arn:aws:secretsmanager: ]]; then
+            echo "Injecting Secrets Manager ARN format into task definitions..."
+            sed -i "s|SECRET_ARNS|$CLEAN_SECRET_ARN|g" infra/aws/ecs/backend-api-task-definition.json
+            sed -i "s|SECRET_ARNS|$CLEAN_SECRET_ARN|g" infra/aws/ecs/backend-worker-task-definition.json
+          else
+            echo "Injecting SSM Parameter Store path format into task definitions..."
+            sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" infra/aws/ecs/backend-api-task-definition.json
+            sed -i -E "s|SECRET_ARNS:([A-Za-z0-9_]+)::|$CLEAN_SECRET_ARN/\1|g" infra/aws/ecs/backend-worker-task-definition.json
+          fi
+
       - name: Render Amazon ECS Task Definition for API
         id: render-api-task-def
         uses: aws-actions/amazon-ecs-render-task-definition@v1
