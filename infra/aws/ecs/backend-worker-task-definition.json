@@ -28,7 +28,8 @@
         "options": {
           "awslogs-group": "LOG_GROUP",
           "awslogs-region": "AWS_REGION",
-          "awslogs-stream-prefix": "worker"
+          "awslogs-stream-prefix": "worker",
+          "awslogs-create-group": "true"
         }
       },
       "secrets": [

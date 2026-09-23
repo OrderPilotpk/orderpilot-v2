@@ -135,7 +135,22 @@ jobs:
           cluster: ${{ vars.ECS_CLUSTER }}
           wait-for-service-stability: true
 
+      - name: Check if Worker Service exists in ECS cluster
+        id: check-worker-service
+        run: |
+          WORKER_SVC="${{ vars.ECS_WORKER_SERVICE || 'orderpilot-worker-service' }}"
+          CLUSTER="${{ vars.ECS_CLUSTER || 'orderpilot-cluster' }}"
+          EXISTS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$WORKER_SVC" --region "${{ vars.AWS_REGION || 'ap-south-1' }}" --query 'services[?status==`ACTIVE`].serviceName' --output text 2>/dev/null || true)
+          if [ "$EXISTS" = "$WORKER_SVC" ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "Found active worker service '$WORKER_SVC' in cluster '$CLUSTER'."
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "Worker service '$WORKER_SVC' not found or not active in cluster '$CLUSTER'. Worker deployment will be skipped."
+          fi
+
       - name: Render Amazon ECS Task Definition for Worker
+        if: steps.check-worker-service.outputs.exists == 'true'
         id: render-worker-task-def
         uses: aws-actions/amazon-ecs-render-task-definition@v1
         with:
@@ -144,6 +159,7 @@ jobs:
           image: ${{ steps.build-image.outputs.image }}
 
       - name: Deploy Worker Service to ECS Fargate
+        if: steps.check-worker-service.outputs.exists == 'true'
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
           task-definition: ${{ steps.render-worker-task-def.outputs.task-definition }}
