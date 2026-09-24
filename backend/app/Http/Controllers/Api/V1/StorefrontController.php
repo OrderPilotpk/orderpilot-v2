@@ -10,15 +10,26 @@ use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Support\ApiResponse;
+use App\Support\OrderTrackingToken;
 use App\Support\TableToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class StorefrontController extends Controller
 {
+    private const DEFAULT_TABLE_ORDERING_SETTINGS = [
+        'enabled' => false,
+        'tables' => [],
+        'require_customer_name' => false,
+        'require_customer_phone' => false,
+        'auto_confirm' => true,
+    ];
+
     /**
      * Get the public storefront catalog (restaurant info, categories, items, and deals).
      */
@@ -41,7 +52,7 @@ class StorefrontController extends Controller
         $payments = $paymentService->resolve($business);
 
         $meta = $business->metadata ?? [];
-        $tableOrdering = $meta['table_ordering'] ?? [];
+        $tableOrdering = $this->tableOrderingSettings($business);
 
         // 1. Restaurant Summary (Canonical source of truth)
         $restaurant = [
@@ -201,11 +212,25 @@ class StorefrontController extends Controller
             return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         }
 
-        // 3. Check table ordering is enabled
-        $tableOrdering = ($business->metadata ?? [])['table_ordering'] ?? [];
-        if (empty($tableOrdering['enabled'])) {
+        // 3. Check table ordering is enabled and enforce current server settings
+        $tableOrdering = $this->tableOrderingSettings($business);
+        if (!$tableOrdering['enabled']) {
             return ApiResponse::error('TABLE_ORDERING_DISABLED', 'Table ordering is not enabled for this restaurant', 403);
         }
+
+        $customerName = trim((string) ($validated['customer_name'] ?? ''));
+        $customerPhone = trim((string) ($validated['customer_phone'] ?? ''));
+
+        if ($tableOrdering['require_customer_name'] && $customerName === '') {
+            return ApiResponse::error('CUSTOMER_NAME_REQUIRED', 'Customer name is required for table ordering', 422);
+        }
+
+        if ($tableOrdering['require_customer_phone'] && $customerPhone === '') {
+            return ApiResponse::error('CUSTOMER_PHONE_REQUIRED', 'Customer phone is required for table ordering', 422);
+        }
+
+        $validated['customer_name'] = $customerName !== '' ? $customerName : null;
+        $validated['customer_phone'] = $customerPhone !== '' ? $customerPhone : null;
 
         // 4. Verify table number is in configured tables list
         $configuredTables = $tableOrdering['tables'] ?? [];
@@ -214,23 +239,30 @@ class StorefrontController extends Controller
         }
 
         // 5. Verify HMAC token
-        if (!TableToken::verify($validated['token'], $business->id, $validated['table_number'])) {
+        $tokenVersion = $this->tableTokenVersion($tableOrdering, $validated['table_number']);
+        if (!TableToken::verify($validated['token'], $business->id, $validated['table_number'], $tokenVersion)) {
             return ApiResponse::error('INVALID_TOKEN', 'Invalid or tampered table token', 403);
         }
 
-        // 6. Idempotency check
-        if (!empty($validated['idempotency_key'])) {
-            $existing = RestaurantOrder::where('business_id', $business->id)
-                ->where('idempotency_key', $validated['idempotency_key'])
-                ->first();
+        // 6. Build order atomically
+        $wasIdempotentRetry = false;
+        $trackingToken = null;
+        $orderService = app(RestaurantOrderService::class);
+        $order = DB::transaction(function () use ($business, $validated, $orderService, &$wasIdempotentRetry, &$trackingToken) {
+            $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
 
-            if ($existing) {
-                return ApiResponse::success($this->transformPublicOrder($existing->load('items')));
+            if (!empty($validated['idempotency_key'])) {
+                $existing = RestaurantOrder::where('business_id', $business->id)
+                    ->where('idempotency_key', $validated['idempotency_key'])
+                    ->with('items')
+                    ->first();
+
+                if ($existing) {
+                    $wasIdempotentRetry = true;
+                    return $existing;
+                }
             }
-        }
 
-        // 7. Build order atomically
-        $order = DB::transaction(function () use ($business, $validated) {
             // Resolve or create guest customer
             $customerId = $this->resolveGuestCustomer(
                 $business->id,
@@ -306,9 +338,9 @@ class StorefrontController extends Controller
                 ];
             }
 
-            // Generate order number
-            $count = RestaurantOrder::where('business_id', $business->id)->count() + 1;
-            $orderNumber = 'OP-' . str_pad((string) $count, 4, '0', STR_PAD_LEFT);
+            $orderNumber = $orderService->generateOrderNumber($business->id);
+            $trackingCredential = OrderTrackingToken::issue();
+            $trackingToken = $trackingCredential['plain'];
 
             // Dine-in = no delivery fee
             $autoConfirm = (bool) (($business->metadata ?? [])['table_ordering']['auto_confirm'] ?? true);
@@ -331,6 +363,7 @@ class StorefrontController extends Controller
                 'payment_status' => 'pending',
                 'source' => 'qr_menu',
                 'idempotency_key' => $validated['idempotency_key'] ?? null,
+                'tracking_token_hash' => $trackingCredential['hash'],
                 'notes' => $validated['notes'] ?? null,
                 'placed_at' => now(),
             ]);
@@ -353,24 +386,29 @@ class StorefrontController extends Controller
 
         $order->load('items');
 
-        return ApiResponse::success($this->transformPublicOrder($order), [], 201);
+        return ApiResponse::success(
+            $this->transformPublicOrder($order, $trackingToken),
+            [],
+            $wasIdempotentRetry ? 200 : 201
+        );
     }
 
     /**
      * Get order status by ID (public, no auth).
      */
-    public function orderStatus(string $orderId): JsonResponse
+    public function orderStatus(Request $request, string $orderId): JsonResponse
     {
+        $trackingToken = (string) ($request->header('X-Order-Tracking-Token') ?: $request->query('token', ''));
         $order = RestaurantOrder::where('id', $orderId)
             ->where('source', 'qr_menu')
             ->with('items')
             ->first();
 
-        if (!$order) {
+        if (!$order || !OrderTrackingToken::matches($trackingToken, $order->tracking_token_hash)) {
             return ApiResponse::error('NOT_FOUND', 'Order not found', 404);
         }
 
-        return ApiResponse::success($this->transformPublicOrder($order));
+        return ApiResponse::success($this->transformPublicTrackingOrder($order));
     }
 
     /**
@@ -379,28 +417,22 @@ class StorefrontController extends Controller
      */
     public function tableSettings(Request $request): JsonResponse
     {
-        $business = $request->attributes->get('business');
+        $business = $request->attributes->get('business') ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::get();
         if (!$business) {
             return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
         }
 
-        $meta = $business->metadata ?? [];
-        $tableOrdering = $meta['table_ordering'] ?? [
-            'enabled' => false,
-            'tables' => [],
-            'require_customer_name' => false,
-            'require_customer_phone' => false,
-            'auto_confirm' => true,
-        ];
+        $tableOrdering = $this->tableOrderingSettings($business);
 
         // Generate tokens for each configured table
         $tables = [];
         foreach (($tableOrdering['tables'] ?? []) as $tableNum) {
             $tableStr = (string) $tableNum;
+            $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
             $tables[] = [
                 'number' => $tableStr,
-                'token' => TableToken::generate($business->id, $tableStr),
-                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr),
+                'token' => TableToken::generate($business->id, $tableStr, $tokenVersion),
+                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr, $tokenVersion),
             ];
         }
 
@@ -421,7 +453,7 @@ class StorefrontController extends Controller
      */
     public function updateTableSettings(Request $request): JsonResponse
     {
-        $business = $request->attributes->get('business');
+        $business = $request->attributes->get('business') ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::get();
         if (!$business) {
             return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
         }
@@ -429,7 +461,7 @@ class StorefrontController extends Controller
         $validator = Validator::make($request->all(), [
             'enabled' => 'required|boolean',
             'tables' => 'present|array',
-            'tables.*' => 'nullable',
+            'tables.*' => 'required|string|max:16',
             'require_customer_name' => 'nullable|boolean',
             'require_customer_phone' => 'nullable|boolean',
             'auto_confirm' => 'nullable|boolean',
@@ -440,38 +472,108 @@ class StorefrontController extends Controller
         }
 
         $validated = $validator->validated();
-        $meta = $business->metadata ?? [];
+        $updated = DB::transaction(function () use ($business, $validated) {
+            $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+            $existingSettings = $this->tableOrderingSettings($business);
+            $existingTables = array_map('strval', $existingSettings['tables'] ?? []);
+            $existingVersions = is_array($existingSettings['token_versions'] ?? null)
+                ? $existingSettings['token_versions']
+                : [];
+            $meta = $business->metadata ?? [];
 
-        $cleanTables = array_values(array_unique(array_filter(
-            array_map('strval', $validated['tables'] ?? []),
-            fn($t) => trim($t) !== ''
-        )));
+            $cleanTables = array_values(array_unique(array_filter(
+                array_map('strval', $validated['tables'] ?? []),
+                fn($t) => trim($t) !== ''
+            )));
 
-        $meta['table_ordering'] = [
-            'enabled' => (bool) $validated['enabled'],
-            'tables' => $cleanTables,
-            'require_customer_name' => (bool) ($validated['require_customer_name'] ?? false),
-            'require_customer_phone' => (bool) ($validated['require_customer_phone'] ?? false),
-            'auto_confirm' => (bool) ($validated['auto_confirm'] ?? true),
-        ];
+            $tokenVersions = [];
+            foreach ($cleanTables as $tableNumber) {
+                $currentVersion = max(1, (int) ($existingVersions[$tableNumber] ?? 1));
+                $tokenVersions[$tableNumber] = in_array($tableNumber, $existingTables, true)
+                    ? $currentVersion
+                    : (array_key_exists($tableNumber, $existingVersions) ? $currentVersion + 1 : 1);
+            }
 
-        $business->update(['metadata' => $meta]);
+            foreach ($existingTables as $tableNumber) {
+                if (!in_array($tableNumber, $cleanTables, true)) {
+                    $tokenVersions[$tableNumber] = max(1, (int) ($existingVersions[$tableNumber] ?? 1)) + 1;
+                }
+            }
+
+            $meta['table_ordering'] = [
+                'enabled' => (bool) $validated['enabled'],
+                'tables' => $cleanTables,
+                'token_versions' => $tokenVersions,
+                'require_customer_name' => (bool) ($validated['require_customer_name'] ?? false),
+                'require_customer_phone' => (bool) ($validated['require_customer_phone'] ?? false),
+                'auto_confirm' => (bool) ($validated['auto_confirm'] ?? true),
+            ];
+
+            $business->update(['metadata' => $meta]);
+
+            return [$business, $meta['table_ordering']];
+        });
+
+        [$business, $tableOrdering] = $updated;
+        $cleanTables = $tableOrdering['tables'];
 
         // Generate updated tokens for response
         $tables = [];
         foreach ($cleanTables as $tableNum) {
             $tableStr = (string) $tableNum;
+            $tokenVersion = $this->tableTokenVersion($tableOrdering, $tableStr);
             $tables[] = [
                 'number' => $tableStr,
-                'token' => TableToken::generate($business->id, $tableStr),
-                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr),
+                'token' => TableToken::generate($business->id, $tableStr, $tokenVersion),
+                'url' => url("/") . "?restaurant={$business->slug}&table={$tableStr}&token=" . TableToken::generate($business->id, $tableStr, $tokenVersion),
             ];
         }
 
         return ApiResponse::success([
-            'enabled' => (bool) $meta['table_ordering']['enabled'],
+            'enabled' => (bool) $tableOrdering['enabled'],
             'tables' => $tables,
             'message' => 'Table ordering settings updated successfully',
+        ]);
+    }
+
+    public function rotateTableToken(Request $request, string $tableNumber): JsonResponse
+    {
+        $business = $request->attributes->get('business') ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::get();
+        if (!$business) {
+            return ApiResponse::error('NO_BUSINESS', 'Business context required', 403);
+        }
+
+        try {
+            [$business, $token] = DB::transaction(function () use ($business, $tableNumber) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                $tableOrdering = $this->tableOrderingSettings($business);
+                $configuredTables = array_map('strval', $tableOrdering['tables'] ?? []);
+
+                if (!in_array($tableNumber, $configuredTables, true)) {
+                    throw new \InvalidArgumentException('INVALID_TABLE: This table number is not configured');
+                }
+
+                $meta = $business->metadata ?? [];
+                $versions = is_array($tableOrdering['token_versions'] ?? null)
+                    ? $tableOrdering['token_versions']
+                    : [];
+                $nextVersion = $this->tableTokenVersion($tableOrdering, $tableNumber) + 1;
+                $versions[$tableNumber] = $nextVersion;
+                $meta['table_ordering']['token_versions'] = $versions;
+                $business->update(['metadata' => $meta]);
+
+                $token = TableToken::generate($business->id, $tableNumber, $nextVersion);
+
+                return [$business, $token];
+            });
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('INVALID_TABLE', 'This table number is not configured', 422);
+        }
+
+        return ApiResponse::success([
+            'number' => $tableNumber,
+            'token' => $token,
+            'url' => url("/") . "?restaurant={$business->slug}&table={$tableNumber}&token={$token}",
         ]);
     }
 
@@ -501,7 +603,7 @@ class StorefrontController extends Controller
 
         // Create guest customer
         $guestName = $name ?: "Table {$tableNumber} Guest";
-        $guestPhone = $phone ?: "table-{$tableNumber}-" . now()->format('YmdHis');
+        $guestPhone = $phone ?: 'table-' . $tableNumber . '-' . substr(str_replace('-', '', (string) Str::uuid()), 0, 16);
 
         $customer = Customer::create([
             'business_id' => $businessId,
@@ -513,12 +615,27 @@ class StorefrontController extends Controller
         return $customer->id;
     }
 
+    private function tableOrderingSettings(Business $business): array
+    {
+        $configured = data_get($business->metadata ?? [], 'table_ordering', []);
+
+        return array_merge(
+            self::DEFAULT_TABLE_ORDERING_SETTINGS,
+            is_array($configured) ? $configured : []
+        );
+    }
+
+    private function tableTokenVersion(array $tableOrdering, string $tableNumber): int
+    {
+        return max(1, (int) (($tableOrdering['token_versions'] ?? [])[$tableNumber] ?? 1));
+    }
+
     /**
      * Transform order for public (customer-facing) response.
      */
-    private function transformPublicOrder(RestaurantOrder $order): array
+    private function transformPublicOrder(RestaurantOrder $order, ?string $trackingToken = null): array
     {
-        return [
+        $response = [
             'id' => $order->id,
             'orderNumber' => $order->order_number,
             'status' => $order->status,
@@ -537,6 +654,36 @@ class StorefrontController extends Controller
             'subtotal' => (float) $order->subtotal,
             'total' => (float) $order->total,
             'paymentMethod' => $order->payment_method,
+            'placedAt' => $order->placed_at?->toIso8601String(),
+            'createdAt' => $order->created_at?->toIso8601String(),
+        ];
+
+        if ($trackingToken !== null) {
+            $response['trackingToken'] = $trackingToken;
+        }
+
+        return $response;
+    }
+
+    private function transformPublicTrackingOrder(RestaurantOrder $order): array
+    {
+        return [
+            'orderNumber' => $order->order_number,
+            'status' => $order->status,
+            'fulfillmentType' => $order->fulfillment_type,
+            'tableNumber' => $order->table_number,
+            'items' => $order->items->map(function ($item) {
+                return [
+                    'name' => $item->item_name_snapshot,
+                    'quantity' => (int) $item->quantity,
+                    'unitPrice' => (float) $item->unit_price,
+                    'lineTotal' => (float) $item->line_total,
+                    'variant' => $item->variant_name_snapshot,
+                    'addOns' => $item->add_ons_snapshot ?? [],
+                ];
+            })->values()->all(),
+            'subtotal' => (float) $order->subtotal,
+            'total' => (float) $order->total,
             'placedAt' => $order->placed_at?->toIso8601String(),
             'createdAt' => $order->created_at?->toIso8601String(),
         ];

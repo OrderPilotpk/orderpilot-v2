@@ -75,6 +75,16 @@ class RestaurantOrderController extends Controller
         $oldStatus = $order->status;
         $newStatus = $validated['status'];
 
+        try {
+            \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCanTransition($oldStatus, $newStatus);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('INVALID_ORDER_STATUS_TRANSITION', $e->getMessage(), 422);
+        }
+
+        if ($oldStatus === $newStatus) {
+            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+        }
+
         $updateData = ['status' => $newStatus];
         if ($newStatus === 'completed' && !$order->completed_at) {
             $updateData['completed_at'] = now();
@@ -121,6 +131,12 @@ class RestaurantOrderController extends Controller
             );
         }
 
+        try {
+            \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertPaymentVerificationAllowed($order);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('PAYMENT_VERIFICATION_NOT_ALLOWED', $e->getMessage(), 422);
+        }
+
         $isManualOnline = in_array(strtolower($order->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
 
         // For receipt-required manual online payments, require verification_pending AND payment_receipt_path
@@ -144,14 +160,20 @@ class RestaurantOrderController extends Controller
 
         $userId = $request->user()?->id;
 
-        $order->update([
+        $updateData = [
             'payment_status' => 'paid',
             'payment_verified_at' => now(),
             'payment_verified_by' => $userId,
             'payment_rejected_at' => null,
             'payment_rejection_reason' => null,
-            'status' => 'confirmed',
-        ]);
+        ];
+
+        $nextStatus = \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::statusAfterPaymentVerification((string) $order->status);
+        if ($nextStatus !== null) {
+            $updateData['status'] = $nextStatus;
+        }
+
+        $order->update($updateData);
 
         // Dispatch transactional notification to customer
         $formattedTotal = number_format($order->total);
@@ -188,6 +210,12 @@ class RestaurantOrderController extends Controller
                 'This payment has already been rejected.',
                 422
             );
+        }
+
+        try {
+            \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertPaymentVerificationAllowed($order);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('PAYMENT_REJECTION_NOT_ALLOWED', $e->getMessage(), 422);
         }
 
         $order->update([

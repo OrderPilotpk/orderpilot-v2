@@ -52,53 +52,89 @@ class ConversationController extends Controller
     {
         $conversation = $this->conversationService->getConversation($id);
 
-        // If conversation is a test conversation, or request explicitly says as_customer
-        if ($conversation->isTest() || $request->boolean('as_customer')) {
+        // Security rule (OP-RST-006): Customer simulation is strictly restricted to test/sandbox conversations.
+        // It must NEVER be permitted on real customer conversations.
+        if (! $conversation->isTest()) {
+            $senderInput = strtolower(trim((string) $request->input('sender')));
+            $isSimulationAttempt = $request->boolean('as_customer') || $senderInput === 'customer';
+
+            if ($isSimulationAttempt) {
+                return ApiResponse::error(
+                    'CUSTOMER_IMPERSONATION_PROHIBITED',
+                    'Customer simulation is strictly restricted to test conversations.',
+                    403
+                );
+            }
+
             $validated = $request->validate([
-                'content' => 'nullable|string',
-                'image' => 'nullable|file|image|max:10240',
-                'image_base64' => 'nullable|string',
+                'content' => 'required|string',
+                'sender' => 'nullable|string|in:operator,ai',
             ]);
 
-            $message = $this->conversationService->simulateCustomerMessage(
+            $message = $this->conversationService->sendMessage(
                 $conversation,
-                $validated['content'] ?? '',
-                $request->file('image'),
-                $validated['image_base64'] ?? null
+                $validated['content'],
+                $validated['sender'] ?? 'operator'
             );
 
             return ApiResponse::success([
                 'id' => $message->id,
                 'conversationId' => $message->conversation_id,
-                'sender' => 'customer',
-                'senderName' => 'Test Customer',
+                'sender' => $message->sender_type,
+                'senderName' => $message->metadata['sender_name'] ?? 'Staff Operator',
                 'content' => $message->content,
-                'messageType' => $message->message_type,
-                'mediaUrl' => $message->metadata['media_url'] ?? null,
                 'timestamp' => $message->created_at->format('h:i A'),
-                'status' => 'delivered',
+                'status' => 'sent',
+            ], [], 201);
+        }
+
+        // Test / sandbox conversation handling: operator reply vs simulated customer message
+        if (strtolower(trim((string) $request->input('sender'))) === 'operator') {
+            $validated = $request->validate([
+                'content' => 'required|string',
+                'sender' => 'required|string|in:operator',
+            ]);
+
+            $message = $this->conversationService->sendMessage(
+                $conversation,
+                $validated['content'],
+                'operator'
+            );
+
+            return ApiResponse::success([
+                'id' => $message->id,
+                'conversationId' => $message->conversation_id,
+                'sender' => $message->sender_type,
+                'senderName' => $message->metadata['sender_name'] ?? 'Staff Operator',
+                'content' => $message->content,
+                'timestamp' => $message->created_at->format('h:i A'),
+                'status' => 'sent',
             ], [], 201);
         }
 
         $validated = $request->validate([
-            'content' => 'required|string',
-            'sender' => 'nullable|string|in:operator,ai',
+            'content' => 'nullable|string',
+            'image' => 'nullable|file|image|max:10240',
+            'image_base64' => 'nullable|string',
         ]);
 
-        $message = $this->conversationService->sendMessage(
+        $message = $this->conversationService->simulateCustomerMessage(
             $conversation,
-            $validated['content'],
-            $validated['sender'] ?? 'operator'
+            $validated['content'] ?? '',
+            $request->file('image'),
+            $validated['image_base64'] ?? null
         );
 
         return ApiResponse::success([
             'id' => $message->id,
             'conversationId' => $message->conversation_id,
-            'sender' => $message->sender_type,
-            'senderName' => $message->metadata['sender_name'] ?? 'Staff Operator',
+            'sender' => 'customer',
+            'senderName' => 'Test Customer',
             'content' => $message->content,
+            'messageType' => $message->message_type,
+            'mediaUrl' => $message->metadata['media_url'] ?? null,
             'timestamp' => $message->created_at->format('h:i A'),
-            'status' => 'sent',
+            'status' => 'delivered',
         ], [], 201);
     }
 

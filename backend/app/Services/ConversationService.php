@@ -71,6 +71,11 @@ class ConversationService
         $imageFile = null,
         ?string $imageBase64 = null
     ): Message {
+        // Defense in depth: Never allow customer simulation on a real customer conversation
+        if (! $conversation->isTest()) {
+            throw new \DomainException('Customer simulation is strictly restricted to test conversations.');
+        }
+
         $businessId = $conversation->business_id;
         $clientMessageId = 'msg_' . (string) Str::uuid();
 
@@ -79,6 +84,8 @@ class ConversationService
             'push_name' => 'Test Customer',
             'transport' => 'test',
             'simulated' => true,
+            'is_test' => true,
+            'simulated_at' => now()->toIso8601String(),
         ];
 
         $messageType = 'text';
