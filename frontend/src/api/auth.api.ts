@@ -93,11 +93,16 @@ export const authApi = {
     });
 
     const { token, user, business } = res.data;
+    const isSuperAdmin = Boolean(user?.is_superadmin);
 
     if (token) {
       localStorage.setItem('orderpilot_token', token);
     }
-    if (business?.id) {
+    if (isSuperAdmin || !business?.id) {
+      localStorage.removeItem('orderpilot_business_id');
+      localStorage.removeItem('orderpilot_impersonating_from_admin');
+      localStorage.removeItem('orderpilot_impersonated_business_name');
+    } else {
       localStorage.setItem('orderpilot_business_id', business.id);
     }
 
@@ -110,7 +115,7 @@ export const authApi = {
         phone: user.phone,
         role: 'owner' as const,
         avatarUrl: user.avatar_url || '',
-        is_superadmin: Boolean(user.is_superadmin),
+        is_superadmin: isSuperAdmin,
       },
       business,
     };
@@ -161,6 +166,8 @@ export const authApi = {
     } finally {
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
+      localStorage.removeItem('orderpilot_impersonating_from_admin');
+      localStorage.removeItem('orderpilot_impersonated_business_name');
     }
   },
 

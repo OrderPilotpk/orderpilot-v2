@@ -47,8 +47,12 @@ export function AuthGuard({ children }: AuthGuardProps) {
         is_superadmin: me.user.is_superadmin,
       });
 
-      if (me.user.is_superadmin && (!me.businesses || me.businesses.length === 0)) {
-        // Superadmin without tenant business
+      const isImpersonating = localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+
+      if (me.user.is_superadmin && !isImpersonating) {
+        // Platform-level Super Admin (not impersonating a tenant store)
+        localStorage.removeItem('orderpilot_business_id');
+        localStorage.removeItem('orderpilot_impersonated_business_name');
         setWorkspaceStatus('ready');
         setIsAuthenticated(true);
         setIsChecking(false);
@@ -88,6 +92,8 @@ export function AuthGuard({ children }: AuthGuardProps) {
       if (err?.status === 401 || err?.statusCode === 401 || !authApi.isAuthenticated()) {
         localStorage.removeItem('orderpilot_token');
         localStorage.removeItem('orderpilot_business_id');
+        localStorage.removeItem('orderpilot_impersonating_from_admin');
+        localStorage.removeItem('orderpilot_impersonated_business_name');
         clearAuth();
         setIsAuthenticated(false);
       } else {
