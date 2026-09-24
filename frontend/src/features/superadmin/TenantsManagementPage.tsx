@@ -69,6 +69,10 @@ export function TenantsManagementPage() {
       const res = await impersonate(id);
       if (res.business?.id) {
         localStorage.setItem('orderpilot_business_id', res.business.id);
+        localStorage.setItem('orderpilot_impersonating_from_admin', 'true');
+        if (res.business.name) {
+          localStorage.setItem('orderpilot_impersonated_business_name', res.business.name);
+        }
         setActionMessage(`Impersonation active for ${res.business.name}. Reloading...`);
         setTimeout(() => {
           window.location.href = '/dashboard';

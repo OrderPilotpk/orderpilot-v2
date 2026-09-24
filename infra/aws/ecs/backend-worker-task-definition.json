@@ -17,7 +17,6 @@
         "php",
         "artisan",
         "queue:work",
-        "redis",
         "--sleep=1",
         "--tries=3",
         "--timeout=90",
@@ -66,6 +65,14 @@
           "valueFrom": "SECRET_ARNS:DB_URL::"
         },
         {
+          "name": "CACHE_STORE",
+          "valueFrom": "SECRET_ARNS:CACHE_STORE::"
+        },
+        {
+          "name": "QUEUE_CONNECTION",
+          "valueFrom": "SECRET_ARNS:QUEUE_CONNECTION::"
+        },
+        {
           "name": "REDIS_HOST",
           "valueFrom": "SECRET_ARNS:REDIS_HOST::"
         },
@@ -92,6 +99,18 @@
         {
           "name": "AWS_DEFAULT_REGION",
           "valueFrom": "SECRET_ARNS:AWS_DEFAULT_REGION::"
+        },
+        {
+          "name": "AWS_USE_PATH_STYLE_ENDPOINT",
+          "valueFrom": "SECRET_ARNS:AWS_USE_PATH_STYLE_ENDPOINT::"
+        },
+        {
+          "name": "GEMINI_API_KEY",
+          "valueFrom": "SECRET_ARNS:GEMINI_API_KEY::"
+        },
+        {
+          "name": "META_SYSTEM_USER_TOKEN",
+          "valueFrom": "SECRET_ARNS:META_SYSTEM_USER_TOKEN::"
         }
       ],
       "environment": [
@@ -106,6 +125,10 @@
         {
           "name": "RUN_MIGRATIONS",
           "value": "false"
+        },
+        {
+          "name": "APP_URL",
+          "value": "https://api.orderpilot.pk"
         }
       ]
     }

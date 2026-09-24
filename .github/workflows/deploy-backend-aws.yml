@@ -74,9 +74,22 @@ jobs:
             echo "::error::BACKEND_SECRET_ARN repository variable is not configured"
             exit 1
           }
+          test -n "$EXECUTION_ROLE_ARN" || {
+            echo "::error::ECS_EXECUTION_ROLE_ARN variable/secret is required but not configured"
+            exit 1
+          }
+          test -n "$TASK_ROLE_ARN" || {
+            echo "::error::ECS_TASK_ROLE_ARN variable/secret is required but not configured"
+            exit 1
+          }
 
-          EXEC_ROLE="${EXECUTION_ROLE_ARN:-arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecsTaskExecutionRole}"
-          TASK_ROLE="${TASK_ROLE_ARN:-arn:aws:iam::${AWS_ACCOUNT_ID}:role/ecsTaskExecutionRole}"
+          if [ "$EXECUTION_ROLE_ARN" = "$TASK_ROLE_ARN" ]; then
+            echo "::error::Execution role ($EXECUTION_ROLE_ARN) and Task role ($TASK_ROLE_ARN) must NOT be identical. Execution role handles ECR/Logs/Secrets; Task role handles application runtime permissions (S3/SSM)."
+            exit 1
+          fi
+
+          EXEC_ROLE="$EXECUTION_ROLE_ARN"
+          TASK_ROLE="$TASK_ROLE_ARN"
 
           CLEAN_SECRET_ARN=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
 

@@ -82,6 +82,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   clearAuth: () => {
     localStorage.removeItem('orderpilot_token');
     localStorage.removeItem('orderpilot_business_id');
+    localStorage.removeItem('orderpilot_impersonating_from_admin');
+    localStorage.removeItem('orderpilot_impersonated_business_name');
     set({
       currentWorkspace: defaultWorkspace,
       currentUser: defaultUser,

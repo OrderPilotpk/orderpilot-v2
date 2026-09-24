@@ -66,6 +66,8 @@ export async function apiClient<T>(
     if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && errObj?.code === 'BUSINESS_SUSPENDED'))) {
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
+      localStorage.removeItem('orderpilot_impersonating_from_admin');
+      localStorage.removeItem('orderpilot_impersonated_business_name');
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/admin')) {
         window.location.href = `/login?error=${encodeURIComponent(message || 'Your account is suspended.')}`;
       }
