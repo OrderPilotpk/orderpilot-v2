@@ -41,6 +41,7 @@ import {
   BusinessType,
 } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
+import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
 
 export function Business360DetailPage() {
   const { businessId } = useParams();
@@ -50,6 +51,10 @@ export function Business360DetailPage() {
   // Selected tab (default 'overview')
   const initialTab = searchParams.get('tab') || 'overview';
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'usage_api'>(() => {
+    const requested = searchParams.get('ai');
+    return requested === 'knowledge' || requested === 'usage_api' ? requested : 'overview';
+  });
 
   // Real API Queries & Mutations
   const { data: apiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
@@ -1046,6 +1051,27 @@ export function Business360DetailPage() {
       {/* TAB 6: AI & KNOWLEDGE */}
       {activeTab === 'ai_knowledge' && (
         <div className="space-y-6">
+          <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-brand-border bg-white p-1 shadow-xs">
+            {([
+              ['overview', 'AI Overview'],
+              ['knowledge', 'Knowledge'],
+              ['usage_api', 'Usage & API'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setAiSubTab(key)}
+                className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${aiSubTab === key ? 'bg-brand-primary text-white' : 'text-brand-muted hover:bg-brand-bg hover:text-brand-navy'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {aiSubTab === 'usage_api' ? (
+            <BusinessUsageApiPanel businessId={business.id} businessName={business.name} />
+          ) : (
+          <div className="space-y-6">
           {/* AI Status & Controls */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
@@ -1138,6 +1164,8 @@ export function Business360DetailPage() {
               ))}
             </div>
           </div>
+          </div>
+          )}
         </div>
       )}
 

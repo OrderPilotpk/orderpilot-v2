@@ -11,6 +11,7 @@ class Plan extends Model
     use HasFactory;
 
     public $incrementing = false;
+
     protected $keyType = 'string';
 
     protected $fillable = [
@@ -75,4 +76,3 @@ class Plan extends Model
         return in_array($featureKey, $features, true);
     }
 }
-

@@ -21,7 +21,7 @@ export function OrdersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const { setQuickOrderModalOpen } = useUIStore();
-  const { orders } = useOrders();
+  const { orders } = useOrders({ pollingInterval: 15000 });
   const { isDateInFilter } = useDateFilterStore();
 
   const filteredByDate = orders.filter((o) => isDateInFilter(o.createdAt));

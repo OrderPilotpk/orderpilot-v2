@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class WhatsAppGatewayEvent extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $table = 'whatsapp_gateway_events';
 

@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class MenuFlyer extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $table = 'menu_flyers';
 

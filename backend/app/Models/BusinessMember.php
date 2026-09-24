@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessMemberRole;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -26,9 +27,9 @@ class BusinessMember extends Model
         ];
     }
 
-    protected function role(): \Illuminate\Database\Eloquent\Casts\Attribute
+    protected function role(): Attribute
     {
-        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+        return Attribute::make(
             get: fn ($value) => $value instanceof BusinessMemberRole
                 ? $value
                 : (BusinessMemberRole::tryFrom(strtolower(trim((string) $value))) ?? BusinessMemberRole::OPERATOR),

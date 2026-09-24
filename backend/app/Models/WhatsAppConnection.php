@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class WhatsAppConnection extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $table = 'whatsapp_connections';
 
@@ -62,4 +62,3 @@ class WhatsAppConnection extends Model
         return $this->hasOne(WhatsAppSessionSecret::class, 'connection_id');
     }
 }
-

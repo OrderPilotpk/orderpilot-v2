@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class BusinessHour extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',

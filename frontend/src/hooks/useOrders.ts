@@ -2,13 +2,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi } from '../api/orders.api';
 import { Order, OrderStatus } from '../types';
 
-export function useOrders() {
+export function useOrders(options: { enabled?: boolean; pollingInterval?: number | false } = {}) {
   const queryClient = useQueryClient();
 
   const ordersQuery = useQuery({
     queryKey: ['orders'],
     queryFn: ordersApi.getOrders,
-    refetchInterval: 3000,
+    enabled: options.enabled ?? true,
+    refetchInterval: options.pollingInterval ?? false,
   });
 
   const updateStatusMutation = useMutation({

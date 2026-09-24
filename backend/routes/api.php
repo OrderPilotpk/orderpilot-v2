@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AnalyticsController;
+use App\Http\Controllers\Api\V1\AiBillingController;
 use App\Http\Controllers\Api\Internal\WhatsAppEventWebhookController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConversationController;
@@ -80,10 +81,49 @@ Route::prefix('v1')->group(function () {
             Route::post('businesses/{id}/assign-plan', [SuperAdminController::class, 'assignPlan']);
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
+
+            // AI usage and billing administration
+            Route::prefix('ai')->group(function () {
+                Route::get('overview', [AiBillingController::class, 'adminOverview']);
+                Route::get('businesses', [AiBillingController::class, 'adminBusinesses']);
+                Route::get('models', [AiBillingController::class, 'adminModels']);
+                Route::get('settings/managed-fee', [AiBillingController::class, 'adminFee']);
+                Route::patch('settings/managed-fee', [AiBillingController::class, 'adminFee']);
+                Route::get('fx', [AiBillingController::class, 'adminFx']);
+                Route::get('statements', [AiBillingController::class, 'adminStatements']);
+                Route::get('statements/{statement}', [AiBillingController::class, 'adminStatement']);
+            });
+            Route::get('businesses/{business}/ai/usage', [AiBillingController::class, 'adminBusinessUsage']);
+            Route::patch('businesses/{business}/ai/provider', [AiBillingController::class, 'adminUpdateProvider']);
+            Route::patch('businesses/{business}/ai/billing', [AiBillingController::class, 'adminUpdateBilling']);
+            Route::put('businesses/{business}/ai/credential', [AiBillingController::class, 'adminCredential']);
+            Route::delete('businesses/{business}/ai/credential', [AiBillingController::class, 'adminRemoveCredential']);
+            Route::post('businesses/{business}/ai/budget-entries', [AiBillingController::class, 'adminBudget']);
+            Route::post('businesses/{business}/ai/statements/{statement}/collections', [AiBillingController::class, 'adminRecordCollection']);
+            Route::post('businesses/{business}/ai/statements/{statement}/collections/{collection}/reverse', [AiBillingController::class, 'adminReverseCollection']);
+            Route::post('businesses/{business}/ai/statements/{statement}/waive', [AiBillingController::class, 'adminWaive']);
+            Route::post('businesses/{business}/ai/statements/{statement}/void', [AiBillingController::class, 'adminVoid']);
         });
 
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {
+
+            // Owner and manager AI usage/billing reads; owner-only mutations.
+            Route::prefix('ai')->group(function () {
+                Route::middleware('business.role:owner,manager')->group(function () {
+                    Route::get('usage', [AiBillingController::class, 'ownerOverview']);
+                    Route::get('provider', [AiBillingController::class, 'ownerProvider']);
+                    Route::get('models', [AiBillingController::class, 'ownerModels']);
+                    Route::get('provider-calls', [AiBillingController::class, 'ownerCalls']);
+                    Route::get('statements', [AiBillingController::class, 'ownerStatements']);
+                    Route::get('statements/{statement}', [AiBillingController::class, 'ownerStatement']);
+                });
+                Route::middleware('business.role:owner')->group(function () {
+                    Route::patch('provider', [AiBillingController::class, 'ownerUpdateProvider']);
+                    Route::put('credential', [AiBillingController::class, 'ownerCredential']);
+                    Route::delete('credential', [AiBillingController::class, 'ownerRemoveCredential']);
+                });
+            });
 
             // Subscription & Plans (Owner & Manager)
             Route::middleware('business.role:owner,manager')->group(function () {

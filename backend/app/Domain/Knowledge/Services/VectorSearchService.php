@@ -35,8 +35,14 @@ class VectorSearchService
 
         if (!empty($geminiKey)) {
             try {
-                $response = Http::timeout(10)->post(
-                    "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={$geminiKey}",
+                $response = Http::timeout(10)
+                    ->withHeaders([
+                        'Content-Type' => 'application/json',
+                        'Accept' => 'application/json',
+                        'x-goog-api-key' => $geminiKey,
+                    ])
+                    ->post(
+                    'https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent',
                     [
                         'model' => 'models/text-embedding-004',
                         'content' => [
@@ -256,4 +262,3 @@ class VectorSearchService
         return $vector;
     }
 }
-

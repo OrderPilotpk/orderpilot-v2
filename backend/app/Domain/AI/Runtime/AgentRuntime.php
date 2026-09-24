@@ -3,6 +3,7 @@
 namespace App\Domain\AI\Runtime;
 
 use App\Domain\AI\Clients\GeminiLlmClient;
+use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Tools\AiToolRegistry;
 use Illuminate\Support\Facades\Log;
 
@@ -29,7 +30,8 @@ class AgentRuntime
         array $history,
         string $incomingText,
         array $context,
-        ?array $allowedTools = null
+        ?array $allowedTools = null,
+        ?AiProviderCallContext $meteringContext = null,
     ): array {
         // 1. Build initial contents
         $contents = [];
@@ -83,7 +85,9 @@ class AgentRuntime
             $turns++;
 
             try {
-                $response = $this->client->generateContent($contents, $tools, $systemInstruction);
+                $response = $meteringContext === null
+                    ? $this->client->generateContent($contents, $tools, $systemInstruction)
+                    : $this->client->generateContent($contents, $tools, $systemInstruction, $meteringContext->forTurn($turns));
                 $lastHttpStatus = $response['http_status'] ?? 200;
             } catch (\Throwable $e) {
                 $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());

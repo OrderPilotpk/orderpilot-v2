@@ -9,7 +9,8 @@ import { soundAlertService } from '../services/soundAlert.service';
  */
 export function useSoundAlerts() {
   const { orders } = useOrders();
-  const { conversations } = useInbox();
+  // Preserve the alert baseline without enabling a global polling timer.
+  const { conversations } = useInbox({ polling: false });
 
   const isOrdersInitializedRef = useRef(false);
   const isConvsInitializedRef = useRef(false);

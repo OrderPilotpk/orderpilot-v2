@@ -23,7 +23,7 @@ class SensitiveDataRedactor
 
         // 2. Redact Authorization header & Bearer tokens (e.g. Authorization: Bearer abc..., Bearer abc...)
         $redacted = preg_replace('/(\bBearer\s+)[A-Za-z0-9_\-\.\:\=\+\/]+/i', '$1[REDACTED]', $redacted);
-        $redacted = preg_replace('/(\bAuthorization:\s*(?!Bearer\s+))[A-Za-z0-9_\-\.\:\=\+\/]+/i', '$1[REDACTED]', $redacted);
+        $redacted = preg_replace('/(\b(?:Authorization|x-goog-api-key):\s*(?!Bearer\s+))[A-Za-z0-9_\-\.\:\=\+\/]+/i', '$1[REDACTED]', $redacted);
 
         // 3. Redact Database connection URLs (e.g. postgres://user:password@host:5432/db, mysql://root:pass@...)
         $dbUrlPattern = '/((?:postgres|postgresql|mysql|sqlite|redis):\/\/)[^\s@:]+(?::[^\s@]*)?@/i';

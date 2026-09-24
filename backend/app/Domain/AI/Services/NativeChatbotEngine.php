@@ -3,12 +3,14 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\AgentRuntime;
 use App\Enums\BusinessType;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
 use App\Models\Conversation;
 use App\Models\Message;
+use App\Models\BusinessAiSetting;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -141,6 +143,14 @@ class NativeChatbotEngine implements ChatbotEngine
         ];
 
         $startTime = microtime(true);
+        $aiRun = $this->logAiRun(
+            $businessId,
+            (string) $conversation->id,
+            (string) $incomingMessage->id,
+            $requestId,
+            'running',
+            0,
+        );
 
         try {
             $result = $this->runtime->run(
@@ -148,24 +158,20 @@ class NativeChatbotEngine implements ChatbotEngine
                 $recentMessages,
                 (string) $incomingMessage->content,
                 $context,
-                $allowedTools
+                $allowedTools,
+                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, BusinessAiSetting::PROVIDER_MODE_MANAGED)
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
 
-            // Record successful AI Run
-            $aiRun = $this->logAiRun(
-                $businessId,
-                (string) $conversation->id,
-                (string) $incomingMessage->id,
-                $requestId,
-                'completed',
-                $latencyMs,
-                null,
-                $result['intent'],
-                $result['confidence'],
-                $result['used_tools']
-            );
+            $aiRun->update([
+                'status' => 'completed',
+                'latency_ms' => $latencyMs,
+                'error_message' => null,
+                'intent' => $result['intent'],
+                'confidence' => $result['confidence'],
+                'used_tools' => $result['used_tools'],
+            ]);
 
             // Record tool calls with precise status & redacted inputs/outputs (P0-51)
             if (!empty($result['tool_traces'])) {
@@ -232,15 +238,11 @@ class NativeChatbotEngine implements ChatbotEngine
                 'trace' => $sanitizedTrace,
             ]);
 
-            $this->logAiRun(
-                $businessId,
-                (string) $conversation->id,
-                (string) $incomingMessage->id,
-                $requestId,
-                'failed',
-                $latencyMs,
-                $sanitizedError
-            );
+            $aiRun->update([
+                'status' => 'failed',
+                'latency_ms' => $latencyMs,
+                'error_message' => $sanitizedError,
+            ]);
 
             return [
                 'success' => false,

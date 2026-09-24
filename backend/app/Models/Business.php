@@ -50,7 +50,7 @@ class Business extends Model
 
     public function isTrialExpired(): bool
     {
-        if (!$this->trial_ends_at) {
+        if (! $this->trial_ends_at) {
             return false;
         }
 
@@ -72,6 +72,7 @@ class Business extends Model
         if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
             return $overrides[$featureKey]['enabled'] ?? null;
         }
+
         return isset($overrides[$featureKey]) ? (bool) $overrides[$featureKey] : null;
     }
 
@@ -81,6 +82,7 @@ class Business extends Model
         if (isset($overrides[$featureKey]) && is_array($overrides[$featureKey])) {
             return (string) ($overrides[$featureKey]['reason'] ?? '');
         }
+
         return '';
     }
 
@@ -149,6 +151,7 @@ class Business extends Model
             if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
                 return false;
             }
+
             return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement'], true);
         }
 
@@ -172,7 +175,7 @@ class Business extends Model
         }
 
         // 2. AI bot feature must be entitled and not disabled via admin override
-        if (!$this->hasFeature('ai_bot')) {
+        if (! $this->hasFeature('ai_bot')) {
             return false;
         }
 
@@ -188,10 +191,10 @@ class Business extends Model
         $current = is_array($this->metadata) ? $this->metadata : (is_string($this->attributes['metadata'] ?? null) ? (json_decode($this->attributes['metadata'], true) ?: []) : []);
         $new = is_array($value) ? $value : (is_string($value) ? (json_decode($value, true) ?: []) : []);
 
-        if (isset($current['payment_settings']) && !array_key_exists('payment_settings', $new)) {
+        if (isset($current['payment_settings']) && ! array_key_exists('payment_settings', $new)) {
             $new['payment_settings'] = $current['payment_settings'];
         }
-        if (isset($current['feature_overrides']) && !array_key_exists('feature_overrides', $new)) {
+        if (isset($current['feature_overrides']) && ! array_key_exists('feature_overrides', $new)) {
             $new['feature_overrides'] = $current['feature_overrides'];
         }
 
@@ -244,6 +247,26 @@ class Business extends Model
     public function whatsappConnection(): HasOne
     {
         return $this->hasOne(WhatsAppConnection::class);
+    }
+
+    public function aiSetting(): HasOne
+    {
+        return $this->hasOne(BusinessAiSetting::class);
+    }
+
+    public function aiCredential(): HasOne
+    {
+        return $this->hasOne(BusinessAiCredential::class);
+    }
+
+    public function aiBillingSetting(): HasOne
+    {
+        return $this->hasOne(BusinessAiBillingSetting::class);
+    }
+
+    public function aiBudgetEntries(): HasMany
+    {
+        return $this->hasMany(BusinessAiBudgetEntry::class);
     }
 
     public function customers(): HasMany

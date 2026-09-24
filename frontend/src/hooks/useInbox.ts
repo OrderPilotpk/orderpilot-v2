@@ -1,13 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { conversationsApi } from '../api/conversations.api';
 
-export function useInbox() {
+export function useInbox(options: { enabled?: boolean; polling?: boolean } = {}) {
   const queryClient = useQueryClient();
 
   const conversationsQuery = useQuery({
     queryKey: ['conversations'],
     queryFn: conversationsApi.getConversations,
-    refetchInterval: 3000,
+    enabled: options.enabled ?? true,
+    refetchInterval: options.polling ? 5000 : false,
   });
 
   const sendMessageMutation = useMutation({

@@ -430,3 +430,246 @@
   2. Fetch and rebase are local-only operations; no push or remote branch mutation is implied.
   3. Verify migrations, tests, routes, ancestry, and untracked sensitive artifacts after sync.
   4. Current validated state is `main` eight commits ahead of `origin/main`, with no rebase conflicts.
+
+---
+
+### ADR-029: Owner Usage & API Task 1 Frontend Boundary
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until Task 2 approval
+- **Decision**: Owner Settings receives a dedicated `Usage & API` tab implemented as a modular frontend-only preview. Existing `AI Preferences` remains behavior-focused and unchanged.
+- **Rules**:
+  1. The new tab is placed after `AI Preferences` and before `Account`.
+  2. Provider mode, model selection, API-key visibility, chart metric, activity expansion, and connection testing are local UI state only.
+  3. No API key is sent to `workspaceApi`; managed mode never renders an OrderPilot credential field.
+  4. All usage, cost, billing, activity, and statement values are clearly mock/static and must be replaced by approved backend contracts in later phases.
+  5. No backend, migrations, routes, models, billing calculations, persistence, or budget enforcement are part of Task 1.
+
+---
+
+### ADR-030: Super Admin AI & Usage Task 2 Frontend Boundary
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until Task 3 approval
+- **Decision**: Keep one `/admin/ai-usage` sidebar destination and organize Super Admin AI functionality through internal URL-backed sections: `Overview`, `Businesses`, `Models & Pricing`, and `Billing & Statements`.
+- **Rules**:
+  1. Do not add separate sidebar entries for models, billing, statements, or API management.
+  2. Task 2 uses centralized static mock data and local UI state only; no backend query, pricing calculation, key storage, billing enforcement, or statement generation is introduced.
+  3. Business usage actions use a local preview panel so mock IDs cannot create broken Business 360 routes.
+  4. Business 360 keeps its existing `AI & Knowledge` tab and receives only a lightweight `AI Overview / Knowledge / Usage & API` local sub-navigation; the business-specific configuration screen remains Task 3.
+  5. Provider cost, Managed API Service Fee, and billable total are display-only mock values and are not evidence of production pricing.
+
+---
+
+### ADR-031: Task 2.1 AI & Usage UI Polish Boundary
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until Task 3 approval
+- **Decision**: Polish Task 2 presentation semantics and density without changing its information architecture or frontend-only boundary.
+- **Rules**:
+  1. Business usage tables keep Provider, Model, Billing, usage, cost, budget, status, last-used, and visible Actions columns within a horizontally scrollable table wrapper.
+  2. Billing tables distinguish token usage from monetary current cost; business/admin billing amounts use static PKR `Rs` values.
+  3. Statement previews expose static Provider Cost, Managed API Service Fee, and Billable Total fields; Business API mock rows carry `Rs 0` service fees, with no calculation or collection logic.
+  4. Models & Pricing provider rates remain explicitly USD and carry a future-integration pricing notice.
+  5. No backend, API, database, route, sidebar, Task 1, or Task 3 scope changes are part of this polish pass.
+
+---
+
+### ADR-032: Business 360 Task 3 Usage & API Frontend Boundary
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until backend foundation approval
+- **Decision**: Implement business-specific Super Admin AI configuration inside the existing Business 360 `AI & Knowledge → Usage & API` nested tab as a modular, frontend-only control panel.
+- **Rules**:
+  1. Preserve the single Super Admin `AI & Usage` sidebar architecture and the existing Business 360 tabs.
+  2. Reuse the approved Task 2 model catalog; no arbitrary model text input or duplicate model/pricing definitions.
+  3. Managed mode never renders a managed credential field; Business API mode renders only a fake masked display constant and local action feedback.
+  4. Provider mode, model, prepaid/postpaid billing, budget modal, spend limit, threshold toggles, limit action, and fee override are local state only.
+  5. Business billing is displayed in PKR `Rs`; provider pricing remains a separate USD preview concept. No billing calculations, payment gateway, persistence, enforcement, API requests, or audit records are implemented.
+
+---
+
+### ADR-033: Task 3.1 Business AI Financial Terminology
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until backend financial contracts supersede the mock data
+- **Decision**: Business 360 AI financial UI uses one centralized mock financial object and distinguishes provider attribution from OrderPilot billable amounts.
+- **Rules**:
+  1. For Managed by OrderPilot: Provider Cost + Managed API Service Fee = Billable AI Total. Prepaid Consumed equals the Billable AI Total; Remaining Balance and Budget Used reflect the same static scenario.
+  2. For Monthly Postpaid managed mode: Current Accrued Charges equals the Billable AI Total, and a finite Spend Limit has a distinct Remaining Spend Limit.
+  3. For Business API: estimated provider usage is monitoring-only, Managed API Service Fee is `Rs 0`, and OrderPilot AI Charge is `Rs 0`; the business pays Google directly.
+  4. Business API must not show a managed prepaid balance, OrderPilot Gemini budget progress, or a provider charge as an OrderPilot receivable.
+  5. These are display semantics only: no calculation, collection, FX conversion, or persistence exists in the frontend.
+
+---
+
+### ADR-034: Task 4 AI Provider and Billing Data Foundation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until Task 5 metering foundation approval
+- **Decision**: Additive backend schema/models establish business AI configuration, approved model catalog/pricing history, encrypted Business API credentials, business billing settings, manual budget entries, and a global managed-fee setting without provider-call metering or billing calculations.
+- **Rules**:
+  1. `businesses.ai_enabled` remains the sole existing enablement state; `ai_runs` remains the run aggregate and is not a financial ledger.
+  2. `business_ai_settings` represents exactly one provider configuration per business with portable strings: `managed` or `business_api`.
+  3. `business_ai_credentials` stores only business-owned credentials using Laravel's `encrypted` cast and hidden serialization; managed platform credentials remain environment/platform secrets and never create business rows.
+  4. Business money uses integer minor units (`*_minor`); percentage overrides use `decimal(7,3)`; provider pricing versions use JSON decimal strings in USD.
+  5. `system_settings` is reused for `ai.managed_service_fee_percent`; the value is configuration only and no fee/cost/balance calculation exists yet.
+  6. Task 4 does not create `ai_provider_calls`, endpoints, runtime changes, token capture, budget enforcement, statements, or frontend dependencies.
+
+---
+
+### ADR-035: Task 5 Request-Level Gemini Provider Call Metering
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until provider pricing/cost calculation is approved
+- **Decision**: Record one additive `ai_provider_calls` ledger row for every outbound Gemini `generateContent` HTTP attempt, including failed retries and model fallbacks, while preserving the existing AI customer-response path.
+- **Rules**:
+  1. `ai_provider_calls` is attempt-level telemetry; `ai_runs` remains the logical agent-run aggregate. Each row records business, optional conversation/run, requested model, optional actual model, status, HTTP status, bounded redacted error data, latency, timestamps, and provider usage metadata.
+  2. Gemini usage maps `promptTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `cachedContentTokenCount`, `toolUsePromptTokenCount`, and `totalTokenCount` to the corresponding nullable ledger fields. Audio dimensions remain null until a safe, verified provider mapping exists.
+  3. `raw_usage_metadata` contains usage only. `raw_response_metadata` contains safe response identifiers/version/finish reason only; prompt text, candidate content, headers, API keys, and raw provider bodies are never persisted.
+  4. `requested_model` identifies the model targeted by that attempt; `actual_model` is populated only from a successful provider response. Attempt indexes are monotonic within one `generateContent` invocation; agent turn indexes identify logical runtime turns.
+  5. Ledger persistence is best-effort and redacted failures are logged; metering database problems cannot replace or break a customer-safe AI response.
+  6. Embedding calls remain deferred because the current vector-search embedding boundary does not carry clean business/conversation attribution. Pricing-version resolution, cost calculation, fees, budgets, limits, statements, APIs, and frontend integration remain future tasks.
+
+---
+
+### ADR-036: Task 6 Historical Gemini Provider Cost Calculation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Until a later approved provider-pricing contract supersedes it
+- **Decision**: Enrich each eligible `ai_provider_calls` row with an immutable high-precision USD provider-cost snapshot resolved against the model and pricing version valid when that attempt started.
+- **Rules**:
+  1. `provider_cost_usd` is `DECIMAL(24,12)` and is persisted/handled as a string. BCMath is used with string operands; no PHP float/double participates in financial arithmetic. The runtime must provide BCMath.
+  2. Pricing chooses `actual_model` first and `requested_model` only when actual is absent. Only the harmless Gemini `models/` prefix is normalized; unknown or unsafe identifiers remain unresolved.
+  3. Historical selection uses `started_at`, falling back to `created_at`, with the half-open interval `[effective_from, effective_until)`. Missing or overlapping intervals are unresolved rather than silently choosing current pricing.
+  4. Text input, separately-priced cached input, audio input, output, thinking, and supported output-audio components are priced independently without double counting. Thinking uses an explicit thinking rate when present, otherwise the output rate. Tool-use prompt tokens and aggregate total tokens are audit context only, not extra cost lines.
+  5. Cached pricing missing while cached usage exists is unresolved; an explicit null cached rate means cached tokens remain covered by normal input pricing. Audio is unresolved when modality separation/rates are insufficient.
+  6. `cost_status` is `pending`, `calculated`, `unresolved`, or `no_usage`. Failed calls with usage may be priced; failed calls without usage are `no_usage`. Unresolved calls never receive a fake zero cost.
+  7. A calculated call is idempotent and retains its original pricing version/cost even after newer catalog versions are added. No service fee, PKR conversion, budget deduction, statement, billing aggregation, BYOK switching, API, or frontend behavior is included.
+  8. Pricing runs immediately after successful Task 5 ledger persistence, but all pricing failures are safely recorded/logged and cannot break the customer AI response.
+
+---
+
+### ADR-037: Local SQLite Recovery and Destructive Migration Safety
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Treat `backend/database/database.sqlite` as protected developer data. Recovery and migration validation must use a separate backup/temp SQLite file or PHPUnit's `:memory:` database.
+- **Rules**:
+  1. Never run `migrate:fresh`, `db:wipe`, or destructive rollback/reset commands against the normal local database.
+  2. The incident was caused by the unsafe workflow `php artisan migrate:fresh --database=sqlite --env=testing --force` without a usable `.env.testing`; the local config special-cases `DB_DATABASE=orderpilot` to `database/database.sqlite`, so the command dropped the developer DB and rebuilt an empty schema.
+  3. Recovery requires a timestamped pre-change copy, dump validation in a uniquely named temporary DB, normal additive migrations on that temporary DB, record/membership/schema verification, and only then replacement of the local DB.
+  4. SQLite files, SQL dumps, and recovery backups are private and ignored by Git. The safe workflow is documented in `docs/LOCAL_DATABASE_SAFETY.md`.
+
+### ADR-038: Task 6.1 Metering and Pricing Hardening
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Harden the existing Task 5/6 telemetry and provider-cost boundaries without introducing Task 7 financial billing.
+- **Rules**:
+  1. Gemini `promptTokensDetails` and `candidatesTokensDetails` are parsed only when they are arrays of `{modality, tokenCount}` entries. `promptTokenCount` remains the full input total; AUDIO is stored as a nullable subset, and raw usage metadata preserves the modality collections after redaction.
+  2. Current runtime calls snapshot `managed` at request time. Future provider-mode changes must write a different value into the provider-call row rather than infer history from business settings.
+  3. Gemini generate and embedding authentication uses `x-goog-api-key`; API keys are absent from URLs, persisted metadata, and redacted errors.
+  4. Pricing resolves exact canonical IDs first, then exact aliases in `ai_models.metadata.provider_aliases`; unknown suffixes never fuzzy-match. Runtime fallback models are auditable with `ai:pricing-readiness`, and missing catalog/pricing remains unready.
+  5. PHPUnit remains isolated on `DB_DATABASE=:memory:`; developer SQLite is never a destructive migration target.
+- **Validation**: Task 6.1 focused tests passed 22 tests / 99 assertions including the DB safety regression; full backend suite passed 451 tests / 2,245 assertions. Developer DB counts and John Cena presence remained intact after testing.
+
+### ADR-039: Task 6.2 Authoritative Gemini Pricing Catalog Bootstrap
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Maintain official Gemini Developer API Standard pricing as version-controlled catalog data synchronized only by the explicit `ai:sync-pricing-catalog` command.
+- **Rules**:
+  1. Catalog source URLs are stored on every pricing version: `https://ai.google.dev/gemini-api/docs/pricing` and model metadata references `https://ai.google.dev/gemini-api/docs/models`; snapshot metadata records `source_checked_at=2026-09-24`.
+  2. Owner-selectable models are Gemini 3.8 Flash, Gemini 3.7 Flash, and Gemini 3.1 Flash-Lite; Gemini 3.1 Flash-Lite remains the single default. Gemini 3.6 Flash, Gemini 3.5 Flash, and Gemini 3.5 Flash-Lite are fallback-only and disabled for business selection.
+  3. Gemini 3.8/3.7/3.6 use `standard-2026-09` through 2026-12-31 and `standard-2027-01` from the exact 2027-01-01 UTC boundary. Gemini 3.5 Flash, 3.5 Flash-Lite, and 3.1 Flash-Lite use a current open-ended Standard snapshot.
+  4. Audio dimensions are recorded only where the official Standard table explicitly supplies them: 3.5 Flash-Lite uses 0.30 input audio; 3.1 Flash-Lite uses 0.50 input audio and separate cached text/audio rates of 0.025/0.05. Other models do not receive guessed audio rates.
+  5. The existing JSON pricing interpreter supports 3.1 cached modality separation using preserved `cacheTokensDetails`; no pricing columns were added. Thinking continues to use the model's output rate.
+  6. Sync upserts models and versions idempotently, never deletes history, and does not rewrite pricing versions referenced by provider calls. Moving runtime aliases are not fixed catalog models.
+- **Validation**: Sync created 6 models and 9 versions, second sync reported 6/9 unchanged, readiness passed all fixed runtime models and documented the dynamic alias, focused catalog/regression tests passed 27 tests / 133 assertions, and full backend passed 457 tests / 2,283 assertions.
+
+### ADR-040: Task 7 Per-Provider-Call Financialization
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Add an immutable per-provider-call financial layer from Task 6 USD provider cost through historical USD→PKR FX, managed fee, and PKR billable total.
+- **Rules**:
+  1. `fx_rate_snapshots` stores base/quote currencies, exact rate, half-open effective intervals, source, provenance, capture time, and metadata. Resolution uses `started_at`, falling back to `created_at`; overlaps and gaps fail closed.
+  2. Task 7 adds additive financial fields to `ai_provider_calls`: FX reference, PKR provider cost, fee-mode/percent snapshots, fee amount, billable total, financial status/breakdown/error, and timestamp. Production uses DECIMAL(24,12); SQLite uses text storage for exact decimal strings because SQLite numeric affinity loses trailing precision.
+  3. Current managed calls snapshot global/custom fee policy during Task 5 recording. Business API snapshots `not_applicable` and `0.000`; unknown/null historical provider mode is not inferred from current business settings.
+  4. Managed total is provider cost PKR plus exact fee percentage; Business API may retain estimated provider cost PKR but always has zero managed fee and zero OrderPilot billable total.
+  5. `calculated` and `not_billable` financial rows are immutable and idempotent. Missing FX becomes `unresolved_fx`; missing provider USD cost becomes `no_provider_cost`; missing/invalid managed fee becomes `unresolved_fee`.
+  6. `fx:record-rate` is explicit and source-validated; `ai:financialize-provider-calls` retries only pending/unresolved FX/fee calls with calculated USD cost. No external FX fetching or Task 8 accounting is included.
+- **Validation**: Focused Task 7 plus Task 4-6.1 tests passed 31 tests / 130 assertions; full backend passed 466 tests / 2,316 assertions. Developer DB preservation verified after tests.
+
+### ADR-041: Task 8 Prepaid/Postpaid Usage Accounting and Spend Authorization
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Treat finalized `ai_provider_calls.billable_ai_total_pkr` as the sole managed consumption source; treat the signed sum of integer-minor-unit budget entries as prepaid allocation; scope postpaid accrual to a deterministic anchor-day monthly cycle.
+- **Rules**: Account snapshots aggregate in a service; authorization locks billing settings briefly; Business API bypasses reservations; finite hard-stop accounts fail closed for missing FX/pricing/fee prerequisites and insufficient capacity; every real managed HTTP attempt is authorized before sending; reservations settle after Task 7 financialization and use durable threshold idempotency keys; a provider-call reservation foreign key is unique so one reservation cannot settle two attempts.
+- **Known limitation**: Without an output-token bound, finite hard-stop authorization reserves all currently available capacity as an explicit serialization fallback rather than inventing a cost ceiling.
+- **Validation**: Task 8.1 focused audit passed 21 tests / 49 assertions; Task 5–7 regression plus Task 8 passed 52 tests / 195 assertions; full backend passed 487 tests / 2,365 assertions; Pint and syntax checks passed. Developer database was not migrated and has no Task 8 table/migration.
+
+### ADR-042: Task 9 AI Billing Statements and Manual Collection
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Decision**: Add durable billing statements as historical snapshots over finalized immutable managed provider-call financials, while retaining Task 8 ledger/accounting as live source of truth.
+- **Rules**:
+  1. Postpaid statements align with `BillingCycleResolver` and use half-open periods. Prepaid records are explicit/monthly usage summaries and never create receivables.
+  2. Drafts regenerate from eligible managed `financial_status=calculated` calls. Finalization re-aggregates, rounds the exact high-precision total once with non-negative HALF UP to two PKR minor units, stores final payable separately, and then becomes immutable.
+  3. Finalization refuses unresolved potentially billable calls and active unexpired reservations linked to period activity. Late financialization is detected through reconciliation diagnostics and never silently mutates finalized history.
+  4. `business_ai_statement_collections` is a separate append-only/reversible integer-minor-unit ledger. Overpayment is rejected; partial/full payment, reversal, explicit waiver, and reasoned void are service-controlled. Statements with active collections cannot be voided.
+  5. Statement numbers use a locked monthly sequence (`AI-YYYYMM-######`); active period keys prevent duplicate non-void statements while voiding releases the key for explicit correction/reissue.
+  6. No gateway, automatic charging, API, frontend, PDF, notification, accounting integration, BYOK switching, or Task 10 behavior is included.
+- **Validation**: Task 9 focused passed 14 tests / 36 assertions; Task 5–9 regression passed 66 tests / 231 assertions; full backend passed 501 tests / 2,401 assertions; Pint and syntax checks passed. Developer SQLite has Task 8 migration applied but Task 9 migration pending.
+### ADR-043: Task 10A AI Usage and Billing API Authorization
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-24
+- **Decision**: Expose existing Task 8/9 services through real /api/v1 endpoints with explicit tenant and role boundaries; keep money and statement data sourced from durable backend services.
+- **Rules**:
+  1. Tenant routes use Sanctum, tenant, business.member, and business.role: owners/managers may read usage, provider state, approved models, provider calls, and statement history; only owners may change provider mode/model or save/remove business Gemini credentials.
+  2. Super Admin routes use EnsureSuperAdmin under /api/v1/superadmin for overview, filtered business list, business 360 usage, configuration, budgets, manual statements, model/pricing, global fee, and FX reads.
+  3. Credential responses expose only configured state, last four, verification state, and actor metadata. Raw or encrypted secrets are never serialized. Business API mode remains runtime-disabled/configuration-only.
+  4. Controllers return mapped scalar contracts and service snapshots; money includes exact string amount, currency, and display minor units; timestamps are ISO 8601.
+  5. Task 10A excludes payment gateways, auto-charge, PDFs, notifications, accounting integrations, frontend work, BYOK runtime switching, and deployment.
+- **Validation**: Focused API suite 6 tests / 35 assertions; Task 8/9/API/configuration regression 56 tests / 175 assertions; full backend 507 tests / 2,436 assertions.
+- **Developer DB**: Read-only migrate:status observed 000007 and 000008 as Ran; no migration or destructive database operation was run during Task 10A.
+
+### ADR-044: Task 10B-1 Owner Usage and API Frontend Integration
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-24
+- **Decision**: Replace only the owner Settings > Usage & API mock surface with typed React Query integration against Task 10A; preserve the existing visual structure and leave all admin AI surfaces unchanged.
+- **Rules**:
+  1. The owner page loads /api/v1/ai/usage and /api/v1/ai/models only when the Usage & API tab is active, with explicit loading, error, empty, and success states.
+  2. Provider mode/model writes use PATCH /api/v1/ai/provider. Business API credentials use PUT/DELETE /api/v1/ai/credential; the input is password-like, never prefilled or persisted, cleared after save, and only backend last-four/status metadata is rendered.
+  3. Billing is read-only on the owner surface because Task 10A exposes no owner billing mutation. Owners cannot add budget or collect/waive/void statements.
+  4. Backend decimal strings remain strings. The UI formatter rounds only for display using string/BigInt handling; it never recalculates authoritative financial totals. No fake time-series chart is rendered because Task 10A has no time-series contract.
+  5. Business API runtime_not_enabled is shown as a neutral not-active-yet notice; the UI never claims BYOK is actively executing.
+  6. Task 10B-2 remains untouched: Super Admin AI & Usage, Business 360 AI & Knowledge, Models & Pricing, and Billing & Statements remain outside this task.
+- **Validation**: Frontend tests passed 20 files / 133 tests; TypeScript and Vite production build passed. Task 10A backend API test passed 6 tests / 35 assertions.
+
+### ADR-045: Task 10B-1.1 Local Live Smoke Verification
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-24
+- **Decision**: Treat local HTTP/server checks as verified for the owner integration, while marking authenticated browser verification pending when no browser-control provider is available.
+- **Findings**:
+  1. Developer preflight remained intact: John Cena user count 1, John Cena business count 1, active membership count 1, total users 7, total businesses 23; migrations 000007 and 000008 are marked Ran.
+  2. Normal Laravel server responded on http://127.0.0.1:8000. Existing Vite listener responded on http://127.0.0.1:5173; a smoke-test Vite fallback also started on 5174 because 5173 returned a local permission error during launch.
+  3. Direct and Vite-proxied /api/v1/ai/usage, /ai/models, /ai/provider-calls, and /ai/statements returned expected 401 without an authenticated token, confirming route/proxy reachability without exposing credentials.
+  4. Owner UsageApiSettings implementation contains no operational old mock values, fake activity rows, or fake chart data.
+  5. No authenticated login, DOM/network-console inspection, hard refresh, or safe model mutation was performed because the available browser-control surface reported no browser provider and the known password/token must not be guessed or reset.
+- **Scope**: No code changes, database mutation, credential handling, migration, reset, or Task 10B-2 work occurred during the smoke test.
+
+### ADR-046: Task 10B-1.2 Frontend Polling and Auth Retry Hardening
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Make frontend refresh behavior explicit and route-scoped, with bounded transient retries and no automatic mutation retries.
+- **Rules**:
+  1. Customers fetch on mount/invalidation only; Inbox polls at 5 seconds only on the Inbox route; active order surfaces poll at 15 seconds; analytics polls at 30 seconds; subscription refreshes at 5 minutes.
+  2. WhatsApp polls at 3 seconds only for connecting/QR/reconnecting states, at 60 seconds when connected, and not for disconnected, terminal, missing-data, or error states. Background polling is disabled globally.
+  3. Query retries are disabled for 401/403/422 and limited to one bounded retry for transient failures; mutations, including login POST usage, are never automatically retried.
+  4. `/auth/me` has one in-flight request shared by concurrent callers. The settings page uses the AuthGuard-established user state and no longer issues a duplicate session request. HTTP errors preserve status/code for correct auth handling.
+  5. Dashboard does not fetch the full conversation dataset; the global sound-alert surface retains a one-time non-polling baseline for existing alerts. Existing mutation invalidations remain intact. Super Admin polling remains route-owned and inherits the global background/retry safeguards; Task 10B-2 UI work is not started.
+- **Validation**: Frontend Vitest passed 21 files / 138 tests; TypeScript and Vite production build passed. Browser authenticated verification remained unavailable; no credentials were guessed or reset.
+### ADR-047: Task 10B-2.1 Presentation-Only Super Admin AI UI Restoration
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Recreate the approved pre-integration Super Admin AI presentation around the existing live API integration rather than restoring mock modules or changing backend behavior.
+- **Rules**: Keep API contracts, query keys, mutations, permissions, statement collection actions, budget actions, credential protections, and cache invalidation. Render only backend-provided values; use explicit unavailable/empty states where a list endpoint lacks row-level financial aggregates or a time-series endpoint is absent. Never render raw pricing JSON or platform-secret values.
+- **Validation**: Frontend Vitest passed 21 files / 138 tests; frontend production build passed; backend `AiBillingApiTest` passed 6 tests / 35 assertions. Authenticated browser verification was unavailable.

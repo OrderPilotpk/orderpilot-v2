@@ -1,5 +1,75 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-24] Entry ID: BACKEND-TASK-006.1 | Component: @w-backend / @w-gemini / @w-pricing / @w-safety
+- **Request**: Harden Task 5 metering and Task 6 provider costing before financial billing.
+- **Resolution [SUCCESS]**:
+  1. Parsed Gemini `promptTokensDetails` AUDIO input and `candidatesTokensDetails` AUDIO output safely while retaining aggregate input totals and raw modality metadata.
+  2. Snapshotted `provider_mode=managed` for current runtime calls and added exact provider aliases through `ai_models.metadata.provider_aliases`.
+  3. Moved Gemini generate and VectorSearch embedding keys from `?key=` URLs to `x-goog-api-key` headers and expanded redaction coverage.
+  4. Centralized Gemini fallback candidates and added `ai:pricing-readiness`; missing catalog/pricing remains unresolved/unready with no fake production prices.
+  5. Added a PHPUnit/database-safety regression check; no destructive migration command was run against developer SQLite.
+- **Validation**: Focused Task 6.1 tests passed 22 tests / 99 assertions. Full backend suite passed 451 tests / 2,245 assertions. Read-only developer DB verification after tests: 7 users, 23 businesses, 6 memberships, 68 conversations, 54 orders, 49 menu items, John Cena/test user count 1. SQL dumps, backups, and SQLite remain Git-ignored.
+- **Known limitations**: Audio pricing is unresolved when cached/audio separation is ambiguous or pricing dimensions are missing; embedding metering remains deferred; the local readiness command is expected to report unready until approved production catalog prices are populated.
+- **Scope confirmation**: No PKR/FX, service fee, billable total, prepaid/postpaid, hard stop, reservation, alerts, statements, BYOK runtime switching, or frontend integration was added. Task 7 was not started.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-006.2 | Component: @w-backend / @w-gemini / @w-pricing-catalog
+- **Request**: Bootstrap authoritative Gemini Standard model/pricing data before financial billing.
+- **Resolution [SUCCESS]**:
+  1. Audited the actual runtime set: configured `gemini-3.6-flash`, fixed fallbacks `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.6-flash`, plus moving `gemini-flash-lite-latest`.
+  2. Added a checked-in official catalog and explicit `ai:sync-pricing-catalog` command. It created 6 models and 9 pricing versions in the developer catalog, with source URLs and 2026-09-24 provenance metadata.
+  3. Owner-selectable: Gemini 3.8 Flash, 3.7 Flash, 3.1 Flash-Lite; default remains 3.1 Flash-Lite. Fallback-only: 3.6 Flash, 3.5 Flash, 3.5 Flash-Lite.
+  4. Added 2026/2027 historical Standard versions for 3.8/3.7/3.6, open-ended Standard snapshots for 3.5/3.5-Lite/3.1, explicit audio rates where Google documents them, and cached text/audio interpretation for 3.1 without new columns.
+  5. Preserved moving alias behavior; readiness reports it as intentional and requires actual provider model metadata. No runtime web fetching or fake pricing was added.
+- **Validation**: Second sync produced 6 unchanged models and 9 unchanged versions. `ai:pricing-readiness` reports every fixed runtime model cataloged and actively priced, with the dynamic alias documented. Focused catalog/Task 5/6/6.1 tests passed 27 tests / 133 assertions; full backend suite passed 457 tests / 2,283 assertions.
+- **Database safety**: No destructive command or migration ran against developer SQLite. Post-test developer data remained intact: 7 users, 23 businesses, 6 memberships, 68 conversations, 54 orders, 49 menu items, John Cena/test user count 1. Catalog sync modified only AI catalog tables.
+- **Scope confirmation**: No FX, PKR cost, service fee, billable total, prepaid/postpaid, budget enforcement, BYOK runtime switching, frontend integration, or Task 7 work was added.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-007 | Component: @w-backend / @w-financialization / @w-fx
+- **Request**: Add per-provider-call financialization from USD provider cost to historical FX, PKR provider cost, managed fee, and billable AI total.
+- **Resolution [SUCCESS]**:
+  1. Added `fx_rate_snapshots` with exact decimal rates, half-open historical intervals, source/provenance metadata, explicit `fx:record-rate`, and `FxRateSnapshotResolver`.
+  2. Added Task 7 financial fields/statuses/breakdown to `ai_provider_calls` through additive migration `2026_09_24_000006_create_fx_snapshots_and_financial_fields.php`.
+  3. Added request-time managed fee snapshots in `GeminiProviderCallRecorder`; global fee is used unless a valid business custom override exists. Missing global fee remains unresolved rather than becoming zero.
+  4. Added `AiProviderCallFinancializer`: exact BCMath USD→PKR conversion, managed fee and total, Business API estimated provider cost with zero OrderPilot receivable, immutable calculated/not-billable rows, and safe unresolved statuses.
+  5. Wired financialization after Task 6 pricing without allowing failures to break AI responses. Added `ai:financialize-provider-calls` for unresolved FX/fee backfill.
+- **Financial statuses**: `pending`, `calculated`, `unresolved_fx`, `unresolved_fee`, `not_billable`, `no_provider_cost`.
+- **Validation**: Focused Task 7 plus prior AI foundation tests passed 31 tests / 130 assertions. Full backend suite passed 466 tests / 2,316 assertions. High-precision micro-cost accumulation and no per-call paisa rounding are covered.
+- **Database safety**: No destructive command and no migration ran against protected developer SQLite. Post-test read-only counts remained 7 users, 23 businesses, 6 memberships, 68 conversations, 54 orders, 49 menu items, John Cena/test user count 1. Task 7 schema remains validated through PHPUnit `:memory:`.
+- **Scope confirmation**: No prepaid deduction, budget reservation, hard stop, alerts, statements, invoices, payment gateway, BYOK runtime switching, frontend/API integration, or Task 8 work was added.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-005 | Component: @w-backend / @w-gemini / @w-ai-metering
+- **Request**: Add request-level Gemini metering for actual provider attempts, including usage, retries/fallbacks, attribution, latency, and redaction, without billing calculations.
+- **Resolution [SUCCESS]**: Added the `ai_provider_calls` migration/model, optional runtime metering context, Gemini usage mapper/recorder, per-attempt instrumentation, and early logical `AiRun` creation for run linkage. Persistence failures are isolated and redacted; embedding metering, pricing/costs, budgets, statements, APIs, and frontend integration remain deferred.
+- **Validation**: Focused Task 5 tests passed: 3 tests / 31 assertions. Existing AI orchestration, bot-integrity, and voice-note tests passed: 24 tests / 86 assertions. Full backend suite passed: 436 tests / 2,195 assertions. SQLite migrations passed through the new ledger migration.
+- **Known limitation**: The simulation hook is not an outbound HTTP attempt and is intentionally not recorded; audio extraction and embedding attribution remain deferred.
+- **Next task**: Task 6 - provider pricing-version resolution and cost calculation, only after explicit approval.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-006 | Component: @w-backend / @w-provider-cost / @w-pricing-history
+- **Request**: Add Task 6 provider-cost calculation and historical pricing-version resolution for individual `ai_provider_calls`.
+- **Resolution [SUCCESS]**:
+  1. Added additive costing migration fields: `provider_cost_usd DECIMAL(24,12)`, `cost_status`, `cost_breakdown`, `priced_at`, and redacted `pricing_error`, plus focused indexes.
+  2. Implemented BCMath string arithmetic with deterministic 12-decimal USD totals; no float/double financial arithmetic or new heavy dependency was introduced.
+  3. Implemented actual-model-first resolution, safe Gemini model-prefix normalization, historical `[effective_from, effective_until)` selection using `started_at` then `created_at`, and safe failure on missing/overlapping pricing.
+  4. Implemented Gemini-specific input/output/thinking/cached/audio costing without double counting. Thinking falls back to output pricing; tool-use and aggregate total tokens remain audit context; unsupported modality splits remain unresolved.
+  5. Wired pricing after Task 5 metering persistence. Calculated calls lock their pricing version/cost and are idempotent; failed calls with usage may be priced, while no-usage failures become `no_usage`.
+- **Affected files**: `backend/database/migrations/2026_09_24_000005_add_costing_fields_to_ai_provider_calls_table.php`, `backend/app/Domain/AI/Pricing/*`, `backend/app/Domain/AI/Metering/GeminiProviderCallRecorder.php`, `backend/app/Models/AiProviderCall.php`, `backend/tests/Feature/AiProviderCostCalculationTest.php`.
+- **Validation**: Focused Task 6 + Task 5 tests passed: 11 tests / 60 assertions. Full backend suite passed: 444 tests / 2,224 assertions. Pint completed successfully. SQLite migration forward, rollback, and reapply passed.
+- **Known limitation**: BCMath is required at runtime; no separate backfill Artisan command was added because the pricing service is already idempotent and can safely price unpriced rows. Embedding pricing, FX/PKR, fees, budgets, statements, APIs, frontend integration, and Task 7 were not started.
+- **Next task**: Task 7 - historical FX snapshot / PKR attributable cost and later financial layers, only after explicit approval.
+
+### [2026-09-24] Entry ID: INCIDENT-DB-RECOVERY-001 | Component: @w-local-db / @w-recovery / @w-safety
+- **Incident**: Local `backend/database/database.sqlite` had an empty business dataset and could not authenticate the historical John Cena account.
+- **Root cause**: An unsafe validation command, `php artisan migrate:fresh --database=sqlite --env=testing --force`, ran without a usable `.env.testing`. Because local `config/database.php` maps `DB_DATABASE=orderpilot` to `database/database.sqlite`, the fresh migration dropped developer data and recreated an empty schema. PHPUnit itself remains configured for `:memory:`.
+- **Recovery**:
+  1. Created `backend/database/backups/database-before-recovery-20260924-195621.sqlite` before replacement.
+  2. Verified the 34,563,834-byte `D:\orderpilot_dump.sql` export header/trailer and restored it into a separate temporary SQLite database.
+  3. Verified dump counts: 7 users, 23 businesses, 6 memberships, 68 conversations, 54 orders, and 49 menu items; John Cena / `test@gmail.com` and the associated business membership were intact.
+  4. Ran normal additive migrations only against the temporary restore, reaching `2026_09_24_000005_add_costing_fields_to_ai_provider_calls_table` and all Task 4-6 tables.
+  5. Replaced `database.sqlite` only after validation. The feature harness verified `/api/v1/workspace` resolves the recovered John Cena workspace without exposing credentials.
+- **Final verification**: Live DB after the full suite still has 7 users, 23 businesses, 6 memberships, 68 conversations, 54 orders, 49 menu items, John Cena count 1, and latest migration Task 6. Full backend suite passed: 445 tests / 2,227 assertions.
+- **Protection added**: `docs/LOCAL_DATABASE_SAFETY.md`; `.gitignore` now excludes SQL dumps and database backups in addition to SQLite files. Temporary restore/probe files were removed; the safety backup remains.
+- **Scope confirmation**: No application business logic changed for recovery. Task 6.1 and Task 7 were not started.
+
 > [!NOTE]
 > **Purpose**: This file stores verbatim error tracebacks, failed code patches, and root cause analyses. Before attempting any complex bug fix, AI agents MUST check this file to avoid re-suggesting previously failed solutions.
 
@@ -1998,3 +2068,135 @@
 - **Migration review**: Remote contained no equivalent sequence or tracking-token migrations; both local migrations remain canonical and non-duplicated.
 - **Files intentionally remaining untracked**: `backend/database/orderpilot_dump.sql` and `backend/database/export_db.php`.
 - **Remote safety**: Nothing was pushed and no remote branch was changed. Local `main` is eight commits ahead of `origin/main` and zero commits behind.
+
+### [2026-09-24] Entry ID: UI-TASK-001 | Component: @w-frontend / @w-settings / @w-ai-usage
+- **Request**: Add the owner Settings `Usage & API` tab as frontend UI only, following the master plan and attached Task 1 instructions.
+- **Resolution [SUCCESS]**:
+  1. Added `frontend/src/features/settings/components/UsageApiSettings.tsx` with mock summary metrics, Connection & Model, managed/Business API modes, approved-model selector, local-only masked key field, one usage chart with Cost/Requests/Tokens toggles, read-only prepaid billing status, recent activity table, and statements summary.
+  2. Wired exactly one `Usage & API` tab into `SettingsPage.tsx` after `AI Preferences` and before `Account`; existing AI Preferences controls and save flow were not moved or changed.
+  3. Kept the component independent of `workspaceApi` and all backend code. No actual key persistence, connection testing, billing calculation, or financial mutation exists.
+- **Validation**: Frontend TypeScript no-emit typecheck passed. Frontend Vitest passed: 19 files / 129 tests. No backend files, routes, migrations, or API contracts were changed.
+- **Known UI limitations**: Values and activity rows are static preview data; `Test Connection`, `View Statements`, and chart values are local presentation behavior only. Full responsive visual QA still requires browser/screenshot review.
+- **Next task**: Wait for explicit approval before beginning backend/database or subsequent admin UI phases.
+
+### [2026-09-24] Entry ID: UI-TASK-002 | Component: @w-frontend / @w-superadmin / @w-ai-usage
+- **Request**: Organize Super Admin AI & Usage into one clean internal experience with Overview, Businesses, Models & Pricing, and Billing & Statements; frontend only.
+- **Resolution [SUCCESS]**:
+  1. Refactored the existing `AiUsageMonitoringPage` route into URL-backed internal sections while retaining the single `AI & Usage` sidebar item and existing `/admin/ai-usage` route.
+  2. Added centralized mock data and reusable UI primitives under `frontend/src/features/superadmin/ai/`.
+  3. Added compact Overview metrics/chart/alerts/model mix, Businesses filters/table/status/budget preview, Models & Pricing catalog/detail/availability controls, and Billing & Statements table/preview with provider cost, service fee, and billable total placeholders.
+  4. Added a Business 360 local sub-navigation entry for `AI Overview`, `Knowledge`, and a Task 3 placeholder `Usage & API`; no business-specific configuration was implemented.
+- **Validation**: TypeScript no-emit check passed; production build passed; Vitest passed with 19 files / 129 tests. `git diff --name-only -- backend` returned no backend modifications.
+- **Mock status**: All data, filters, model toggles, statement actions, refresh control, and business detail preview are local/static. No API calls, pricing logic, metering, key storage, budget enforcement, or statement generation exists.
+- **Known issue**: The existing frontend build still reports pre-existing large-chunk warnings. Manual browser visual review remains advisable for normal desktop/mobile widths.
+- **Next task**: Task 3 — business-specific Super Admin AI provider/configuration and usage controls, only after explicit approval.
+-
+### [2026-09-24] Entry ID: UI-TASK-002.1 | Component: @w-frontend / @w-superadmin / @w-ai-usage
+- **Request**: Polish Task 2 Super Admin AI & Usage UI consistency, table semantics, billing currencies, and preview labeling; frontend only.
+- **Resolution [SUCCESS]**:
+  1. Tightened the Businesses table cells and replaced the wide business-type badge with compact secondary category text so all requested columns and Actions remain readable in the table viewport.
+  2. Split Billing Statements into `Current Usage` and `Current Cost`, added static PKR statement fields, and made Provider Cost, Managed API Service Fee, and Billable Total explicit mock fields with zero service fee for Business API rows.
+  3. Added the required pricing-preview notice while preserving USD provider pricing in Models & Pricing.
+- **Validation**: Frontend TypeScript no-emit check passed; Vitest passed with 19 files / 129 tests; production build passed; `git diff --name-only -- backend` remained empty. Existing large-chunk build warning remains informational.
+- **Known limitation**: Responsive/browser screenshot review is still manual; all Task 2.1 values and controls remain static/local until approved backend contracts.
+- **Next task**: Task 3 — business-specific Super Admin AI provider/configuration and usage controls, only after explicit approval.
+-
+### [2026-09-24] Entry ID: UI-TASK-003 | Component: @w-frontend / @w-superadmin / @w-business-360
+- **Request**: Implement Business 360 → AI & Knowledge → Usage & API as a business-specific Super Admin AI configuration UI; frontend only.
+- **Resolution [SUCCESS]**:
+  1. Replaced the existing Usage & API placeholder with `BusinessUsageApiPanel`, keeping the current Business 360 nested navigation and passing the selected business name for context.
+  2. Added compact status summary, managed/Business API provider configuration, approved model selector, credential ownership/configuration metadata, masked Business API key state, local connection/key action feedback, prepaid/postpaid billing controls, local Add Budget modal, spend-limit concepts, threshold toggles, pause/continue behavior, service-fee override preview, current usage metrics, provider calls table, and configuration audit summary.
+  3. Added isolated `businessAiUsageMock.ts` data reusing Task 2 approved models. Managed credentials are never rendered; the Business API credential is a fake masked display only.
+- **Affected files**:
+  - `frontend/src/features/superadmin/pages/Business360DetailPage.tsx`
+  - `frontend/src/features/superadmin/ai/business/BusinessUsageApiPanel.tsx`
+  - `frontend/src/features/superadmin/ai/business/businessAiUsageMock.ts`
+- **Validation**: Frontend TypeScript no-emit check passed; Vitest passed with 19 files / 129 tests; production build passed; `git diff --name-only -- backend` remained empty. Existing large-chunk build warning remains informational.
+- **Known limitation**: Browser screenshot review remains manual; all controls, values, connection feedback, budget modal, and audit summary are local/static previews with no API or persistence.
+- **Next phase**: Backend foundation for business-scoped AI provider, metering, billing, and budget data. Task 4 was not started.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-008 | Component: @w-backend / @w-ai-accounting
+- **Request**: Implement Task 8 prepaid/postpaid AI usage accounting, budget authorization, reservation lifecycle, and threshold events only.
+- **Resolution [SUCCESS]**: Added accounting tables/models/services, exact account snapshots, anchor-day cycles, typed pre-request authorization, capacity serialization, settlement after Task 7 financialization, threshold idempotency, stale-reservation cleanup, and Gemini retry/fallback integration.
+- **Validation**: Focused Task 8 tests passed 2 tests / 10 assertions. Full backend passed 468 tests / 2,326 assertions. New PHP files passed syntax checks. PHPUnit remains `DB_DATABASE=:memory:`; developer SQLite was not migrated or modified.
+- **Known limitation**: No explicit Gemini output-token ceiling exists in the current runtime, so hard-stop finite accounts serialize one paid request by reserving all current available capacity and release unused capacity after settlement.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-008.1 | Component: @w-backend / @w-ai-accounting / @w-audit
+- **Request**: Audit and harden Task 8 billing enforcement without adding Task 9 or product-surface features.
+- **Audit findings**: The existing architecture uses migration `000007` for reservations/events plus a reservation FK on provider calls; accounting is in `BusinessAiBillingAccountService`; authorization is in `AiSpendAuthorizationService`; settlement is in `AiSpendReservationSettlementService`; Gemini authorizes inside `GeminiLlmClient` immediately before every real HTTP attempt. Hard-stop finite accounts reserve all currently available capacity because no defensible runtime output-token ceiling exists. The transaction locks the business billing-setting row, creates the reservation, and commits before HTTP; PostgreSQL row locks serialize competing authorizations while SQLite tests provide sequential/in-process coverage only.
+- **Hardening**: Added a database-unique reservation-to-provider-call mapping and filtered prepaid ledger allocation by configured billing currency. No arbitrary monetary ceiling was introduced.
+- **Coverage**: Expanded the dedicated suite from 2 tests / 10 assertions to 21 tests / 49 assertions, covering prepaid/postpaid accounting, exact precision, boundaries, hard stops, overage, concurrency invariant, request ordering, settlement/release/stale states, retry authorization, thresholds, zero allocation, top-ups, BYOK, and missing prerequisites.
+- **Validation**: Task 5–8 regression passed 52 tests / 195 assertions; full backend passed 487 tests / 2,365 assertions; Pint and PHP syntax checks passed. Developer DB read-only verification: users 7, businesses 23, business_members 6, conversations 68, restaurant_orders 54, menu_items 49, ai_models 6, pricing_versions 9, John Cena 1. Task 8 migration count 0 and reservation table count 0.
+- **Remaining limitation**: SQLite cannot emulate PostgreSQL multi-process row-lock behavior; production PostgreSQL locking is the authoritative concurrency behavior. The safe future developer command is `php artisan migrate`, not `migrate:fresh`.
+
+### [2026-09-24] Entry ID: BACKEND-TASK-009 | Component: @w-backend / @w-ai-statements / @w-admin-collection
+- **Request**: Add backend-only AI billing statements, period summaries, and manual Super Admin collection workflow; do not start Task 10 or add payment/frontend/API features.
+- **Resolution [SUCCESS]**: Added statements, monthly statement-number sequence, separate collection ledger, exact aggregate-then-round finalization, draft regeneration, immutable finalized snapshots, postpaid cycle/prepaid summary semantics, unresolved-call and active-reservation blockers, reconciliation for late financialization, collection/reversal/waiver/void services, statement history query, and draft-default generation command.
+- **Migration**: `2026_09_24_000008_create_ai_billing_statements_tables.php` is additive and SQLite/PostgreSQL-compatible; it has not been applied to developer SQLite. Task 8 migration `000007` was observed already applied during final read-only verification; no migration command was run in this task.
+- **Validation**: Dedicated Task 9 suite passed 14 tests / 36 assertions. Task 5–9 regression passed 66 tests / 231 assertions. Full backend passed 501 tests / 2,401 assertions. Pint and PHP syntax checks passed.
+- **Developer DB verification**: 7 users, 23 businesses, 6 business members, 68 conversations, 54 orders, 49 menu items, 6 AI models, 9 pricing versions, John Cena count 1. Task 8 migration count 1; Task 9 migration count 0. Data remained intact.
+- **Known limitations**: Reconciliation reports count-based late financialized calls rather than implementing credit notes/reissues; collection actions have no HTTP/API surface yet; PostgreSQL is the authoritative production database, while PHPUnit uses SQLite `:memory:`.
+-
+### [2026-09-24] Entry ID: UI-TASK-003.1 | Component: @w-frontend / @w-superadmin / @w-business-360
+- **Request**: Polish Task 3 mock-data consistency and conditional Managed/BYOK plus prepaid/postpaid UI semantics; frontend only.
+- **Resolution [SUCCESS]**:
+  1. Replaced scattered financial display fields with one `financial` mock contract: Managed Prepaid, Managed Postpaid, and Business API.
+  2. Locked the managed prepaid mock scenario to Provider Cost `Rs 9,000`, Managed API Service Fee `Rs 900`, Billable AI Total/Consumed `Rs 9,900`, Allocated Budget `Rs 20,000`, Remaining Balance `Rs 10,100`, and Budget Used `49.5%`.
+  3. Renamed the summary to Billable AI Total, included Provider Cost + Managed API Service Fee + Billable AI Total in Current Usage, added a provider-call attribution note, and made postpaid show Current Accrued Charges, Spend Limit, and Remaining Spend Limit.
+  4. Business API now suppresses managed budget controls/progress and clearly states estimated provider usage, direct Google billing, `Rs 0` managed fee, and `Rs 0` OrderPilot AI Charge.
+- **Affected files**:
+  - `frontend/src/features/superadmin/ai/business/businessAiUsageMock.ts`
+  - `frontend/src/features/superadmin/ai/business/BusinessUsageApiPanel.tsx`
+- **Validation**: Frontend TypeScript no-emit check passed; Vitest passed with 19 files / 129 tests; production build passed; `git diff --name-only -- backend` remained empty. Existing large-chunk build warning remains informational.
+- **Next phase**: Backend foundation for business-scoped AI provider, metering, billing, and budget data. Task 4 was not started.
+-
+### [2026-09-24] Entry ID: BACKEND-TASK-004 | Component: @w-backend / @w-ai-provider / @w-billing-foundation
+- **Request**: Add the Task 4 backend foundation for business AI provider/billing data models, migrations, Eloquent models, and tests only.
+- **Schema audit**: Reused `businesses.ai_enabled` as the only AI enablement state, preserved `ai_runs` as aggregate run data, reused Laravel encrypted casts used by `WhatsAppSessionSecret`, and reused `system_settings`/`PlatformSettingsService` for the global managed-fee setting. No equivalent AI configuration, credential, model catalog, pricing version, billing setting, or budget-entry tables existed.
+- **Resolution [SUCCESS]**:
+  1. Added `ai_models` and `ai_model_pricing_versions` for approved provider models and historical USD pricing JSON with decimal-string dimensions.
+  2. Added `business_ai_settings`, `business_ai_credentials`, `business_ai_billing_settings`, and `business_ai_budget_entries` with UUID keys, foreign keys, indexes, portable string states, integer minor-unit business money, and decimal fee overrides.
+  3. Added Eloquent models/relations on `Business`; Business API credentials use Laravel's `encrypted` cast and are hidden from serialization. Managed credentials remain platform-level and create no per-business credential row.
+  4. Reused `system_settings` key `ai.managed_service_fee_percent` through `PlatformSettingsService`; it is configuration only, not fee calculation logic.
+  5. Added `AiConfigurationFoundationTest` covering modes/model relation, encryption/hidden secret, billing settings and decimal override, integer top-up entries, historical pricing versions, and global fee retrieval.
+- **Migration files**: `2026_09_24_000001_create_ai_models_and_pricing_tables.php`, `2026_09_24_000002_create_business_ai_configuration_tables.php`, `2026_09_24_000003_add_managed_ai_service_fee_setting.php`.
+- **Validation**: Focused Task 4 tests passed: 6 tests / 22 assertions. Full backend suite passed: 433 tests / 2,164 assertions. SQLite test migrations passed through `RefreshDatabase`.
+- **Known limitation**: No provider-call ledger, runtime resolution, token metering, cost calculation, prepaid deduction, postpaid accrual, limits, alerts, statements, API endpoints, or frontend integration exists yet.
+- **Next task**: Task 5 — request-level Gemini metering foundation, only after explicit approval.
+### [2026-09-24] Entry ID: BACKEND-TASK-010A | Component: @w-backend / @w-ai-api / @w-superadmin-auth
+- **Request**: Add backend-only AI usage and billing API with owner and Super Admin authorization over existing Task 8/9 services.
+- **Resolution [SUCCESS]**: Added AiBillingApiService, AiBillingApiException, and AiBillingController; registered tenant owner/manager reads, owner-only provider/credential mutations, and Super Admin overview/business/configuration/budget/statement/global-fee/FX routes under /api/v1.
+- **Security**: Credentials use the existing encrypted cast and are represented only by configured/last-four/status metadata. Tenant access remains middleware-scoped; Super Admin mutations use EnsureSuperAdmin. No owner financial mutation routes were exposed.
+- **Contract hardening**: Money values are exact strings with currency/display minor units; timestamps are ISO 8601; calls/statements/FX use safe mapped fields and pagination; negative balances format as signed minor units.
+- **Tests**: AiBillingApiTest 6/35; billing/API regression 56/175; full backend 507/2,436.
+- **Developer DB**: Read-only migration status showed 000007 and 000008 as Ran; no migration, reset, seed, deploy, or push command was executed. PHPUnit used isolated SQLite :memory:.
+- **Out of scope**: Task 10B/frontend, payment gateway, auto-charge, PDF/email/WhatsApp delivery, external accounting, BYOK runtime switching, and deployment.
+### [2026-09-24] Entry ID: FRONTEND-TASK-010B-1 | Component: @w-frontend / @w-owner-settings / @w-ai-usage-api
+- **Request**: Replace the owner Settings > Usage & API mock screen with real authenticated Task 10A data; do not begin Task 10B-2.
+- **Resolution [SUCCESS]**: Added typed aiUsageApi service/contracts and replaced UsageApiSettings mock provider/model/credential/billing/activity/statement values with React Query reads and mutations against /ai/usage, /ai/models, /ai/provider, /ai/credential, /ai/provider-calls, and /ai/statements.
+- **UI semantics**: Provider mode, approved model list, credential last-four/status, prepaid/postpaid snapshots, managed provider cost/fee/billable values, Business API direct-Google billing, safe recent calls, and read-only statement history now reflect backend payloads. Budget top-up and collection actions are absent.
+- **Safety**: API keys are never prefilled or persisted; save clears the input; raw/encrypted secrets are never rendered. Business API runtime_not_enabled is explicitly shown as not active yet. Decimal strings are display-formatted only; no frontend financial recalculation or fake chart data remains.
+- **Tests**: Added aiUsageApi contract/formatting tests. Frontend suite passed 20 files / 133 tests; npm.cmd run build passed TypeScript and production Vite build. Backend AiBillingApiTest passed 6 tests / 35 assertions.
+- **Manual verification**: No live John Cena browser/network verification was performed in this turn; no server was started and no credentials were exposed.
+- **Out of scope**: Super Admin AI UI, Business 360 AI & Knowledge UI, Models & Pricing, Billing & Statements, payment gateway, auto-charge, BYOK runtime switching, and deployment.
+### [2026-09-24] Entry ID: FRONTEND-TASK-010B-1.1 | Component: @w-frontend / @w-local-smoke / @w-safety
+- **Request**: Perform a local live integration smoke test for John Cena Owner Settings > Usage & API without feature development.
+- **Preflight [PASS]**: Read-only checks found one John Cena user, one John Cena business, one active membership, 7 total users, 23 total businesses, and Task 8/9 migrations marked Ran. No password, hash, credential, or token was printed.
+- **Runtime [PARTIAL]**: Laravel responded on 127.0.0.1:8000. Existing Vite responded on 127.0.0.1:5173; a temporary fallback server also started on 5174 after the requested-port launch returned EACCES. Direct and Vite-proxied Task 10A owner endpoints returned expected 401 without authentication.
+- **Browser blocker**: The available CUA browser inventory returned no browser provider and the in-app browser could not open. Therefore normal John Cena login, authenticated UI navigation, DOM/network/console inspection, hard-refresh persistence, and reversible model round-trip could not be verified without guessing credentials or using an unavailable browser surface.
+- **Mock audit [PASS]**: The owner UsageApiSettings implementation has zero hits for prior operational values, fake activity/chart constants, and mock API-key examples.
+- **Changes**: None. Smoke-test servers were stopped; the pre-existing Vite listener on 5173 was left untouched. No DB mutation, migration, reset, credential entry, or Task 10B-2 work occurred.
+
+### [2026-09-25] Entry ID: FRONTEND-TASK-010B-1.2 | Component: @w-frontend / @w-polling / @w-auth
+- **Request**: Harden frontend polling and auth retry behavior before further owner/admin work; stop request storms and do not add product features.
+- **Resolution [SUCCESS]**: Added shared query retry/backoff policy, status-aware `ApiError`, global background polling disablement, route-scoped owner polling intervals, state-aware WhatsApp refresh, and no mutation retries. Removed the SettingsPage duplicate `/auth/me` effect and deduplicated concurrent `authApi.me()` calls.
+- **Root-cause evidence**: Static call-site audit found `/auth/me` in AuthGuard and SettingsPage; direct `authApi.me()` calls were outside React Query, while TanStack Query defaults independently allow three retries for query failures. No code path justified repeated login POSTs. The duplicate SettingsPage call and development remount/concurrent checks were eliminated/deduplicated; exact historical browser count could not be reproduced because browser control was unavailable.
+- **Tests**: Added query-policy tests and auth dedupe/no-login-retry tests. Focused tests passed 9/9; full frontend suite passed 21 files / 138 tests; TypeScript and production build passed.
+- **Safety**: No backend, database, migration, credential, password-reset, deployment, or Task 10B-2 changes were made. Existing unrelated worktree changes were preserved.
+### [2026-09-25] Entry ID: FRONTEND-TASK-010B-2.1 | Component: @w-superadmin-ai-ui
+- **Request**: Recreate approved pre-integration Super Admin AI UI/UX while retaining all real backend/API integration.
+- **Resolution [SUCCESS]**: Reworked Overview, Business Usage, Models & Pricing, Billing & Statements, and Business 360 Usage & API presentation with structured cards, badges, empty states, pricing dimension rows, threshold chips, and mode-aware credential visibility. Removed debug/product-internal wording and raw pricing JSON presentation.
+- **Preserved**: `adminAiApi`, real query/mutation wiring, permission boundaries, cache invalidation, provider/billing/credential/budget/statement actions, financial snapshots, and backend routes/contracts.
+- **Validation [PASS]**: Frontend Vitest 21 files / 138 tests; frontend TypeScript/Vite production build; backend `AiBillingApiTest` 6 tests / 35 assertions.
+- **Browser**: `AUTOMATED AUTHENTICATED BROWSER VERIFICATION: BLOCKED BY ENVIRONMENT`; no credentials were guessed or reset.
+- **Safety**: No mock operational data, database changes, migrations, financial formulas, payment integration, BYOK runtime switching, deployment, or push.

@@ -6,13 +6,15 @@ use Illuminate\Support\Facades\DB;
 
 class PlatformSettingsService
 {
+    public const MANAGED_AI_SERVICE_FEE_KEY = 'ai.managed_service_fee_percent';
+
     /**
      * Get platform settings array from system_settings table.
      */
     public function getSettings(): array
     {
         $record = DB::table('system_settings')->where('key', 'platform_settings')->first();
-        if ($record && !empty($record->value)) {
+        if ($record && ! empty($record->value)) {
             $decoded = json_decode($record->value, true);
             if (is_array($decoded)) {
                 return $decoded;
@@ -35,5 +37,22 @@ class PlatformSettingsService
         }
 
         return null;
+    }
+
+    /**
+     * Return the configurable global managed AI service fee percentage.
+     * This is configuration only; no billing calculation is performed here.
+     */
+    public function getManagedAiServiceFeePercent(): ?string
+    {
+        $record = DB::table('system_settings')->where('key', self::MANAGED_AI_SERVICE_FEE_KEY)->first();
+        if (! $record || empty($record->value)) {
+            return null;
+        }
+
+        $decoded = json_decode($record->value, true);
+        $percent = is_array($decoded) ? ($decoded['percent'] ?? null) : $decoded;
+
+        return is_string($percent) || is_numeric($percent) ? (string) $percent : null;
     }
 }

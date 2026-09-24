@@ -36,7 +36,7 @@ export function useKnowledge() {
   const sourcesQuery = useQuery({
     queryKey: ['knowledge-sources'],
     queryFn: knowledgeApi.getSources,
-    refetchInterval: 4000, // Poll while indexing
+    refetchInterval: 4000, // Poll while indexing; global background polling is disabled.
   });
 
   const syncWebsiteMutation = useMutation({

@@ -20,12 +20,12 @@ class RepairKnowledgeCommand extends Command
         $isDryRun = (bool) $this->option('dry-run');
         $tenantId = $this->option('tenant');
 
-        $this->info("=================================================");
-        $this->info("OrderPilot Knowledge Repair & Audit" . ($isDryRun ? " [DRY-RUN]" : ""));
-        $this->info("=================================================");
+        $this->info('=================================================');
+        $this->info('OrderPilot Knowledge Repair & Audit'.($isDryRun ? ' [DRY-RUN]' : ''));
+        $this->info('=================================================');
 
         $query = KnowledgeSource::withoutGlobalScopes();
-        if (!empty($tenantId)) {
+        if (! empty($tenantId)) {
             $query->where('business_id', $tenantId);
             $this->info("Filtering by tenant: {$tenantId}");
         }
@@ -53,7 +53,7 @@ class RepairKnowledgeCommand extends Command
 
             // 3. Check chunk generation consistency
             $chunksCount = KnowledgeChunk::where('source_id', $source->id)->count();
-            if ($chunksCount > 0 && !empty($source->current_generation_id)) {
+            if ($chunksCount > 0 && ! empty($source->current_generation_id)) {
                 $activeChunks = KnowledgeChunk::where('source_id', $source->id)
                     ->where('generation_id', $source->current_generation_id)
                     ->count();
@@ -61,15 +61,16 @@ class RepairKnowledgeCommand extends Command
                     $anomalies[] = "{$chunksCount} chunks exist but 0 match current_generation_id '{$source->current_generation_id}'";
                 }
             } elseif ($chunksCount === 0 && in_array($source->status, ['ready', 'completed'], true)) {
-                $anomalies[] = "Source marked ready but 0 chunks exist in database";
+                $anomalies[] = 'Source marked ready but 0 chunks exist in database';
             }
 
             // 4. Check pending generation (guard against stomping on active in-progress jobs)
-            if (!empty($source->pending_generation_id)) {
+            if (! empty($source->pending_generation_id)) {
                 $isRecent = $source->updated_at && $source->updated_at->gt(now()->subMinutes(10));
                 if ($isRecent) {
                     $this->line("  [INFO] Source ID {$source->id} ('{$source->name}') has pending_generation_id but was updated recently ({$source->updated_at->diffForHumans()}). Active indexing job may be in progress. Skipping to prevent race.");
                     $skipped++;
+
                     continue;
                 }
                 $anomalies[] = "Stale pending_generation_id '{$source->pending_generation_id}' detected (inactive since {$source->updated_at})";
@@ -77,6 +78,7 @@ class RepairKnowledgeCommand extends Command
 
             if (empty($anomalies)) {
                 $healthy++;
+
                 continue;
             }
 
@@ -86,34 +88,36 @@ class RepairKnowledgeCommand extends Command
             }
 
             // Verify if source has ingestible content
-            $hasContent = !empty($source->config['content'])
-                || !empty($source->config['text'])
-                || (!empty($source->config['url']) && $source->type === 'website');
+            $hasContent = ! empty($source->config['content'])
+                || ! empty($source->config['text'])
+                || (! empty($source->config['url']) && $source->type === 'website');
 
-            if (!$hasContent) {
-                $this->error("  -> SKIPPED: No content or URL configured for this source.");
+            if (! $hasContent) {
+                $this->error('  -> SKIPPED: No content or URL configured for this source.');
                 $skipped++;
+
                 continue;
             }
 
             if ($isDryRun) {
-                $this->info("  -> [DRY-RUN] Would re-index source through NativeKnowledgeIndexer.");
+                $this->info('  -> [DRY-RUN] Would re-index source through NativeKnowledgeIndexer.');
                 $repaired++;
+
                 continue;
             }
 
-            $this->info("  -> Re-indexing through native pipeline...");
+            $this->info('  -> Re-indexing through native pipeline...');
             try {
                 $res = $indexer->index($source);
                 if ($res['status'] === 'ready') {
                     $this->info("  -> SUCCESS: Activated generation '{$res['generation_id']}' with {$res['chunks_indexed']} chunks.");
                     $repaired++;
                 } else {
-                    $this->error("  -> FAILED: " . ($res['error_message'] ?? $res['error_code'] ?? 'Unknown error'));
+                    $this->error('  -> FAILED: '.($res['error_message'] ?? $res['error_code'] ?? 'Unknown error'));
                     $failed++;
                 }
             } catch (\Throwable $e) {
-                $this->error("  -> EXCEPTION: " . $e->getMessage());
+                $this->error('  -> EXCEPTION: '.$e->getMessage());
                 $failed++;
             }
         }
