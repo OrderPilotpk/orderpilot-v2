@@ -12,6 +12,7 @@ use App\Models\MenuItemVariant;
 use App\Models\MenuDeal;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Models\RestaurantOrderSequence;
 use App\Models\User;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
@@ -263,6 +264,17 @@ class RestaurantOrderService
         return DB::transaction(function () use ($businessId, $data, $idempotencyKey, $authContext) {
             $business = Business::where('id', $businessId)->lockForUpdate()->firstOrFail();
 
+            if (!empty($idempotencyKey)) {
+                $existingOrder = RestaurantOrder::where('business_id', $businessId)
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->with(['items'])
+                    ->first();
+
+                if ($existingOrder) {
+                    return $existingOrder;
+                }
+            }
+
             $context = $authContext ?? OrderAuthorizationContext::unauthorized();
 
             // 1. Operating Hours & Privileged Override Check
@@ -512,28 +524,37 @@ class RestaurantOrderService
      */
     public function generateOrderNumber(string $businessId): string
     {
-        $latestOrder = RestaurantOrder::where('business_id', $businessId)
+        Business::whereKey($businessId)->lockForUpdate()->firstOrFail();
+
+        $sequence = RestaurantOrderSequence::where('business_id', $businessId)
             ->lockForUpdate()
-            ->orderBy('created_at', 'desc')
             ->first();
 
-        $nextSeq = 1;
-        if ($latestOrder && preg_match('/^OP-(\d+)$/', $latestOrder->order_number, $matches)) {
-            $nextSeq = ((int) $matches[1]) + 1;
+        if (!$sequence) {
+            $nextNumber = $this->nextNumberFromExistingOrders($businessId);
+            $sequence = RestaurantOrderSequence::create([
+                'business_id' => $businessId,
+                'next_number' => $nextNumber + 1,
+            ]);
         } else {
-            $count = RestaurantOrder::where('business_id', $businessId)->count();
-            $nextSeq = $count + 1;
+            $nextNumber = (int) $sequence->next_number;
+            $sequence->update(['next_number' => $nextNumber + 1]);
         }
 
-        $orderNumber = 'OP-' . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        return 'OP-' . str_pad((string) $nextNumber, 4, '0', STR_PAD_LEFT);
+    }
 
-        // Ensure collision safety
-        while (RestaurantOrder::where('business_id', $businessId)->where('order_number', $orderNumber)->exists()) {
-            $nextSeq++;
-            $orderNumber = 'OP-' . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+    private function nextNumberFromExistingOrders(string $businessId): int
+    {
+        $nextNumber = 1;
+
+        foreach (RestaurantOrder::where('business_id', $businessId)->pluck('order_number') as $orderNumber) {
+            if (preg_match('/^OP-(\d+)$/', (string) $orderNumber, $matches)) {
+                $nextNumber = max($nextNumber, ((int) $matches[1]) + 1);
+            }
         }
 
-        return $orderNumber;
+        return $nextNumber;
     }
 
     /**

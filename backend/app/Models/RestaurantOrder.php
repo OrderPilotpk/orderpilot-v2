@@ -37,6 +37,7 @@ class RestaurantOrder extends Model
         'table_number',
         'source',
         'idempotency_key',
+        'tracking_token_hash',
         'notes',
         'placed_at',
         'completed_at',
