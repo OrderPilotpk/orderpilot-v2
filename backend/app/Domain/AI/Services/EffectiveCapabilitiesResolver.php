@@ -39,6 +39,7 @@ class EffectiveCapabilitiesResolver
             'Add_Deal_To_Cart' => \App\Domain\AI\Tools\AddDealToCartTool::class,
             'Update_Quantity' => \App\Domain\AI\Tools\UpdateQuantityTool::class,
             'Update_Cart_Addons' => \App\Domain\AI\Tools\UpdateCartAddonsTool::class,
+            'Set_Delivery_Address' => \App\Domain\AI\Tools\SetDeliveryAddressTool::class,
             'Remove_From_Cart' => \App\Domain\AI\Tools\RemoveFromCartTool::class,
         ],
         'catalog_sync' => [

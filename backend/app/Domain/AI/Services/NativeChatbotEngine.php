@@ -22,11 +22,24 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService(),
         private readonly \App\Domain\AI\Services\EffectiveCapabilitiesResolver $capabilitiesResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver(),
         private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder(),
-        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer()
+        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer(),
+        private readonly \App\Domain\AI\Services\ConversationSessionManager $sessionManager = new \App\Domain\AI\Services\ConversationSessionManager()
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
     {
+        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
+            || !empty($incomingMessage->metadata['is_diagnostic'])
+            || !empty($incomingMessage->metadata['diagnostic_read_only']);
+
+        // 0. Intercept deterministic session reset commands before LLM execution
+        if ($this->sessionManager->isResetCommand($incomingMessage->content)) {
+            return $this->sessionManager->handleResetCommand($conversation, $incomingMessage);
+        }
+
+        // 1. Ensure conversation session boundary is active and non-stale (idle rollover)
+        $this->sessionManager->ensureActiveSession($conversation, $incomingMessage, $isDiagnosticReadOnly);
+
         $requestId = (string) Str::uuid();
         $business = $conversation->business;
         if ($business) {
@@ -39,9 +52,6 @@ class NativeChatbotEngine implements ChatbotEngine
             ? $business->type->value
             : (string) $business->type;
 
-        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
-            || !empty($incomingMessage->metadata['is_diagnostic'])
-            || !empty($incomingMessage->metadata['diagnostic_read_only']);
 
         // Resolve vertical AI profile and filter through physical business capabilities
         $profile = $this->profileResolver->resolve($business);
@@ -65,13 +75,20 @@ class NativeChatbotEngine implements ChatbotEngine
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
         $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
-        // 1. Dialogue History (up to 10 previous messages, excluding diagnostic test messages)
-        $recentMessages = $conversation->messages()
+        // 2. Dialogue History (up to 10 previous messages belonging strictly to CURRENT session)
+        $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
+        $historyQuery = $conversation->messages()
             ->where('id', '!=', $incomingMessage->id)
             ->where(function ($q) {
                 $q->whereNull('metadata->is_diagnostic')
                   ->orWhere('metadata->is_diagnostic', false);
-            })
+            });
+
+        if ($sessionStart) {
+            $historyQuery->where('created_at', '>=', $sessionStart);
+        }
+
+        $recentMessages = $historyQuery
             ->latest('created_at')
             ->limit(10)
             ->get()

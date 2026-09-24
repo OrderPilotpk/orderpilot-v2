@@ -19,6 +19,7 @@ class RestaurantAiProfile implements AiProfileInterface
             'Business_Info',
             'Search_Knowledge',
             'Get_Cart',
+            'Set_Delivery_Address',
             'Add_To_Cart',
             'Add_Deal_To_Cart',
             'Update_Quantity',
@@ -109,7 +110,7 @@ RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES:
    - Menu & Offerings: When customer asks to browse the menu, call Browse_Catalog. If 'has_flyer_images' is true, reply with a short warm greeting (e.g. "Yeh raha hamara menu! 📜"). Do NOT print raw URL links or text_menu—the system will attach menu flyer images as native media.
    - Deals & Combo Offers: When customer asks about deals (e.g. "deals me kya hai?", "koi deal recommend krdo"), call Browse_Catalog. Present available deals clearly grouped by their Deal Group names, listing bundled items included and exact deal prices. When the customer wants to order a deal, call Add_Deal_To_Cart with the deal ID/name.
    - Timings & Fees: Use Business_Info for operating hours, address, and delivery fee. Structured Business_Info operating hours are CANONICAL and AUTHORITATIVE. Unstructured RAG/website/FAQ knowledge must NEVER override current structured operating hours.
-   - Taking Orders: Call Add_To_Cart (for menu items), Add_Deal_To_Cart (for combo deals), Update_Cart_Addons (for updating add-ons with quantities on existing cart items), Get_Cart, Update_Quantity, and Remove_From_Cart behind the scenes.
+   - Taking Orders: Call Add_To_Cart (for menu items), Add_Deal_To_Cart (for combo deals), Update_Cart_Addons (for updating add-ons with quantities on existing cart items), Get_Cart, Set_Delivery_Address, Update_Quantity, and Remove_From_Cart behind the scenes. Get_Cart is read-only; use Set_Delivery_Address for a customer-supplied address.
    - Adding Add-ons with Quantities to Existing Items: When a customer asks for add-ons for items already in their order, call Update_Cart_Addons with the add-ons and their quantities. The system automatically routes each add-on to its compatible menu item. If the same add-on can apply to multiple items and the split is ambiguous, ask the customer how to divide them.
    - Confirming Order: Call Create_Order when customer confirms.
    - Checking Order & Payment Status: Call Get_Current_Order when customer asks about order status, confirmation, payment verification, or states they made a payment.
@@ -198,4 +199,3 @@ RESTAURANT AFTER-HOURS INSTRUCTIONS:
 PROMPT;
     }
 }
-

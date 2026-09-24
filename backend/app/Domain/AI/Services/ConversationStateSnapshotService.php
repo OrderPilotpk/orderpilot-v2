@@ -71,7 +71,7 @@ class ConversationStateSnapshotService
             ];
         }
 
-        // 3. Current Active / Latest Order
+        // 3. Current Active / Latest Order in Current Session
         $latestOrder = RestaurantOrder::where('business_id', $business->id)
             ->where(function ($q) use ($conversation, $customer) {
                 $q->where('conversation_id', $conversation->id);
@@ -85,17 +85,25 @@ class ConversationStateSnapshotService
 
         $orderState = null;
         if ($latestOrder) {
-            $orderState = [
-                'order_id' => (string) $latestOrder->id,
-                'order_number' => $latestOrder->order_number,
-                'status' => $latestOrder->status,
-                'payment_method' => $latestOrder->payment_method,
-                'payment_status' => $latestOrder->payment_status,
-                'total' => (float) $latestOrder->total,
-                'delivery_address' => $latestOrder->delivery_address,
-                'has_payment_receipt' => !empty($latestOrder->payment_receipt_path),
-                'placed_at' => $latestOrder->placed_at?->toIso8601String(),
-            ];
+            $sessionStart = $conversation->metadata['ai_session_started_at'] ?? null;
+            $idleHours = (int) config('ai.conversation_idle_hours', 24);
+            $isRecentSession = $sessionStart
+                ? $latestOrder->created_at->gte(\Illuminate\Support\Carbon::parse($sessionStart))
+                : $latestOrder->created_at->gte(now()->subHours($idleHours));
+
+            if ($isRecentSession) {
+                $orderState = [
+                    'order_id' => (string) $latestOrder->id,
+                    'order_number' => $latestOrder->order_number,
+                    'status' => $latestOrder->status,
+                    'payment_method' => $latestOrder->payment_method,
+                    'payment_status' => $latestOrder->payment_status,
+                    'total' => (float) $latestOrder->total,
+                    'delivery_address' => $latestOrder->delivery_address,
+                    'has_payment_receipt' => !empty($latestOrder->payment_receipt_path),
+                    'placed_at' => $latestOrder->placed_at?->toIso8601String(),
+                ];
+            }
         }
 
         // 4. Operating Status

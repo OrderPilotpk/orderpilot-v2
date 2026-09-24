@@ -28,7 +28,7 @@ class CustomerChoiceGrounder
         ?Conversation $conversation,
         ?string $attemptedVariantIdentifier = null
     ): ?array {
-        $variants = $menuItem->variants ?? collect();
+        $variants = ($menuItem->variants ?? collect())->filter(fn($variant) => $variant->is_available !== false)->values();
         if ($variants->isEmpty()) {
             return null;
         }
@@ -151,7 +151,7 @@ class CustomerChoiceGrounder
                             $validity = 'unavailable_reference';
                         } else {
                             $menuItem = MenuItem::where('business_id', $businessId)->where('id', $menuItemId)->first();
-                            if (!$menuItem || !$menuItem->is_available || $menuItem->variants->isEmpty()) {
+                            if (!$menuItem || !$menuItem->is_available || $menuItem->variants->filter(fn($variant) => $variant->is_available !== false)->isEmpty()) {
                                 $validity = 'unavailable_reference';
                             }
                         }
@@ -580,7 +580,8 @@ class CustomerChoiceGrounder
         Conversation $conversation,
         MenuItem $menuItem,
         int $quantity,
-        ?string $instructions = null
+        ?string $instructions = null,
+        ?string $customerText = null
     ): void {
         $variants = $menuItem->variants ?? collect();
         $options = $variants->map(fn($v) => [
@@ -599,6 +600,41 @@ class CustomerChoiceGrounder
             'special_instructions' => $instructions,
             'created_at' => now()->toIso8601String(),
         ];
+
+        if ($customerText !== null) {
+            $plan = [];
+            $items = MenuItem::where('business_id', $conversation->business_id)
+                ->where('is_available', true)
+                ->with('variants')
+                ->get();
+
+            foreach ($items as $candidate) {
+                $name = mb_strtolower((string) $candidate->name);
+                $aliases = collect($candidate->aliases ?? [])->map(fn($alias) => mb_strtolower((string) $alias))->all();
+                $mentioned = str_contains(mb_strtolower($customerText), $name)
+                    || collect($aliases)->contains(fn($alias) => $alias !== '' && str_contains(mb_strtolower($customerText), $alias));
+
+                if (!$mentioned) {
+                    continue;
+                }
+
+                $candidateQuantity = $this->extractGroundedQuantityFromText($customerText, $candidate->name) ?? 1;
+                $plan[] = [
+                    'menu_item_id' => (string) $candidate->id,
+                    'item_name' => (string) $candidate->name,
+                    'quantity' => max(1, (int) $candidateQuantity),
+                    'state' => (string) $candidate->id === (string) $menuItem->id ? 'awaiting_variant' : 'pending',
+                    'requires_variant' => $candidate->variants->filter(fn($variant) => $variant->is_available !== false)->count() > 1,
+                ];
+            }
+
+            if (count($plan) > 1) {
+                $metadata['pending_order_plan'] = [
+                    'created_at' => now()->toIso8601String(),
+                    'intents' => $plan,
+                ];
+            }
+        }
 
         $conversation->metadata = $metadata;
         $conversation->save();
@@ -1432,6 +1468,22 @@ class CustomerChoiceGrounder
         };
     }
 
+    public function storePendingPaymentSelection(Conversation $conversation, array $availableMethods): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $metadata['pending_clarification'] = [
+            'type' => 'payment_selection',
+            'available_payment_methods' => array_values(array_map(
+                fn (array $method) => $method['code'] ?? null,
+                $availableMethods
+            )),
+            'created_at' => now()->toIso8601String(),
+        ];
+
+        $conversation->metadata = $metadata;
+        $conversation->save();
+    }
+
     /**
      * Get enabled fulfillment types for the business.
      *
@@ -1583,24 +1635,36 @@ class CustomerChoiceGrounder
     {
         $metadata = $conversation->metadata ?? [];
         $greetedAt = $metadata['greeted_at'] ?? null;
+        $sessionStartedAt = $metadata['ai_session_started_at'] ?? null;
+        $idleHours = (int) config('ai.conversation_idle_hours', 24);
 
         if (!empty($greetedAt)) {
             try {
                 $time = \Illuminate\Support\Carbon::parse($greetedAt);
-                if ($time->isAfter(now()->subHours(24))) {
-                    return true;
+                if (!empty($sessionStartedAt)) {
+                    $sessionStart = \Illuminate\Support\Carbon::parse($sessionStartedAt);
+                    if ($time->gte($sessionStart)) {
+                        return true;
+                    }
+                } else {
+                    if ($time->isAfter(now()->subHours($idleHours))) {
+                        return true;
+                    }
                 }
             } catch (\Throwable) {
                 // Invalid timestamp fallback to false
             }
         }
 
-        // Fallback: Check if an outbound assistant message with genuine greeting content exists in last 24h
-        // (Ordinary order/status/notification assistant messages do NOT count, nor do human/operator messages)
+        // Fallback: Check if an outbound assistant message with genuine greeting content exists in active session
+        $since = !empty($sessionStartedAt)
+            ? \Illuminate\Support\Carbon::parse($sessionStartedAt)
+            : now()->subHours($idleHours);
+
         return \App\Models\Message::where('conversation_id', $conversation->id)
             ->where('direction', 'outbound')
             ->where('sender_type', 'assistant')
-            ->where('created_at', '>=', now()->subHours(24))
+            ->where('created_at', '>=', $since)
             ->where(function ($q) {
                 $q->where('content', 'like', '%assalam%')
                   ->orWhere('content', 'like', '%welcome%')
