@@ -31,6 +31,15 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 11. **Order Authorization Context**: `App\Domain\Restaurant\Services\OrderAuthorizationContext` (Server-side capability derivation for manual overrides and discounts).
 12. **Customer Choice Grounding**: `App\Domain\AI\Services\CustomerChoiceGrounder` (Variant distribution allocation with safe aliases; add-on, payment, and fulfillment grounding; pending clarification TTL & invalidation; conversation-level `greeted_at` tracking).
 13. **System Prompt Composition**: `App\Domain\AI\Services\SystemPromptComposer` (Universal, vertical-neutral prompt composer; enforces authority hierarchy: safety > canonical backend > validation > vertical profile > custom instructions > preferences > RAG; purged concrete inventory examples).
+14. **Conversation Session Boundary & Reset**: `App\Domain\AI\Services\ConversationSessionManager` (Enforces configurable idle session boundary e.g. 24h via `AI_CONVERSATION_IDLE_HOURS`; marks stale carts `abandoned`; clears ephemeral pending clarification, fulfillment, and greeting state; intercepts exact normalized reset commands before Gemini without cancelling placed orders or altering human takeover).
+15. **Restaurant RBAC & Middleware**: `App\Domain\Restaurant\Services\RestaurantRbacService` & `App\Http\Middleware\EnsureBusinessRole` (Defines canonical role capabilities for Owner, Manager, Operator; enforces route-level and field-level guards over payment/bank settings, WhatsApp connection mutations, AI master switch, catalog mutations, and operational analytics).
+16. **Deterministic Payment Selection**: `App\Jobs\ProcessConversationMessage` & `App\Domain\AI\Services\CustomerChoiceGrounder` (Stores `pending_clarification.type = payment_selection` when `CreateOrderTool` needs an explicit customer choice; resolves the current inbound message once, validates enabled methods before order creation, and bypasses Gemini only for a valid pending selection).
+17. **Restaurant Order Lifecycle**: `App\Domain\Restaurant\Services\RestaurantOrderStateMachine` (Central transition policy for `pending` legacy orders and canonical `new`, `confirmed`, `preparing`, `ready`, `completed`, and `cancelled` statuses; blocks terminal resurrection and guards manual payment side effects).
+18. **Restaurant Table Ordering Authority**: `StorefrontController` plus `SetTenantContext`/`CurrentBusinessResolver` (Canonical tenant context for settings, server-authoritative table-ordering defaults and required customer fields, configured table-list enforcement, and HMAC business/table-bound tokens).
+19. **Restaurant Order Concurrency**: `RestaurantOrderService` plus `restaurant_order_sequences` (Business-locked persistent order-number allocation, in-transaction tenant-scoped idempotency checks, and database uniqueness constraints for order numbers and idempotency keys).
+20. **Restaurant QR Token Lifecycle**: `App\Support\TableToken` plus `businesses.metadata.table_ordering.token_versions` (Versioned business/table-bound HMAC credentials with transactional single-table rotation, removal revocation, and no automatic expiry).
+21. **Restaurant Public Tracking Authorization**: `App\Support\OrderTrackingToken` plus `restaurant_orders.tracking_token_hash` (Random per-order credentials, hash-only persistence, generic failure responses, and minimized QR tracking DTOs independent of QR token rotation).
+22. **Restaurant AI Conversation Truth**: `ProcessConversationMessage`, `AgentRuntime`, `RestaurantCartService`, and typed catalog tools (Closed-store mutation gates, explicit delivery-address mutation, deterministic cart/variant interceptors, available-only catalog options, and authoritative mutation replies).
 
 ---
 
@@ -55,7 +64,7 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 
 ## 📍 DRAWERS & LOG POINTERS
 
-- `§ D-DEBUG-LOG` → [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md) *(Verbatim tracebacks & anti-patterns through ERR-032)*
-- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(ADR-001 through ADR-017)*
+- `§ D-DEBUG-LOG` → [MEMORY/DEBUG_LOG.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DEBUG_LOG.md) *(Verbatim tracebacks & anti-patterns through ERR-035)*
+- `§ D-DECISIONS` → [MEMORY/DECISIONS.md](file:///d:/Orderpilot-dashboard/orderpilot-new/MEMORY/DECISIONS.md) *(ADR-001 through ADR-019)*
 - `§ D-SPECS` → [00_README.md](file:///d:/Orderpilot-dashboard/orderpilot-new/00_README.md), [01_ORDERPILOT_PRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/01_ORDERPILOT_PRD.md), [02_ORDERPILOT_TRD.md](file:///d:/Orderpilot-dashboard/orderpilot-new/02_ORDERPILOT_TRD.md)
 

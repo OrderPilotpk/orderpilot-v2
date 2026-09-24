@@ -254,3 +254,166 @@
   1. **Dev 2 SaaS Ownership Preserved**: Database subscription plans (`plans`, `subscriptions`), 3-day trial approval workflows (`RegistrationPendingException`, `RegistrationRejectedException`, `TrialExpiredException`), SuperAdmin 360 inspection and store management, soft-deleting business archives, and AWS production ECS/Docker infrastructure configs were integrated cleanly without regressions.
   2. **AI & RAG Architecture Preserved**: Native Gemini orchestration, `CustomerChoiceGrounder`, `SystemPromptComposer`, server-side transactional quantity and identity conservation, atomic RAG generation management, DNS-pinned SSRF protection, and structured operational truth precedence remain authoritative.
   3. **Verification**: 100% test pass rate across 343 backend tests (1799 assertions) and 18 frontend test suites (125 tests), with clean frontend production build.
+
+---
+
+### ADR-018: Conversation Session Expiry, Inactivity Timeout Boundary, and Server-Side Deterministic Reset Commands
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Comprehensive conversation session boundary isolation and server-side reset command execution:
+  1. **Canonical Server-Owned Session Markers**: Every conversation tracks its active AI session via `conversation.metadata['ai_session_started_at']` and `conversation.metadata['ai_context_reset_at']`.
+  2. **Configurable Inactivity Timeout**: Idle timeout is configured canonically via `config('ai.conversation_idle_hours')` (defaulting to 24h via env `AI_CONVERSATION_IDLE_HOURS`). Evaluated strictly on customer activity (time delta between current inbound customer message and previous customer activity). Delayed outbound messages, system broadcasts, queue events, and status callbacks do not artificially keep a customer session alive.
+  3. **History Window Bounding**: `NativeChatbotEngine` filters prompt history to messages created at or after `ai_session_started_at` (`where('created_at', '>=', $sessionStart)`), preventing stale dialogues from yesterday from leaking into fresh sessions.
+  4. **Active Cart Abandonment Lifecycle**: On session rollover, stale unfinished carts are transitioned to canonical `status = 'abandoned'`. A fresh cart is initialized for the new session without merging stale items. Placed orders, confirmed orders, and payments awaiting receipt are never altered or deleted.
+  5. **Ephemeral AI State Purging**: On session rollover or reset, ephemeral conversational state in `conversation.metadata` (`pending_clarification`, `greeted_at`, `fulfillment_type`, `delivery_address`) is cleared.
+  6. **Historical Order Isolation**: `ConversationStateSnapshotService` exposes `latest_placed_order` only if created within the active session; unprompted fresh-session snapshots return `latest_placed_order = null` so past orders (e.g. OP-0050) are never hallucinated or modified as active orders. Order history remains permanently in the database for explicit status lookups and future "same as last order" queries.
+  7. **Greeting State Resets**: Old greetings do not suppress greetings forever. `CustomerChoiceGrounder::isAlreadyGreeted()` checks whether `greeted_at` or outbound greeting messages occurred within the current active session.
+  8. **Server-Side Deterministic Reset Commands**: Exact whole-message commands (`/reset`, `/reset-chat`, `/clear`, `reset`, `clear chat`, `start over`, `new order`, `fresh order`, and exact normalized `clear`) are intercepted server-side before Gemini. They execute session rollover, abandon stale carts, clear ephemeral state, and return a short deterministic acknowledgement (`"Done. Aap ka current order session clear ho gaya hai. Naya order start kar sakte hain."`). Substring queries (e.g. `"clear soup add krdo"`) are strictly ignored and continue normal AI execution.
+  9. **Human Takeover Invariant**: If `conversation.handling_mode = 'human'`, reset commands execute session state cleanup but strictly preserve `handling_mode = 'human'`, never bypassing human takeover authority.
+  10. **Zero Order Cancellation**: Reset commands and session rollovers never delete, cancel, or modify placed orders (`pending_confirmation`, `confirmed`, `completed`, etc.).
+  11. **Idempotency & Concurrency**: Inbound session checks and reset handling execute inside database transactions with row-level locks (`Conversation::lockForUpdate()`), ensuring duplicate webhooks or concurrent retries do not spawn duplicate rollovers or conflicting session timestamps.
+  12. **Diagnostic Read-Only Safety**: Diagnostic executions (`diagnostic_read_only = true`) never trigger session rollovers or write timestamps to conversation metadata.
+
+---
+
+### ADR-019: Customer Simulation Isolation & Impersonation Prevention on Real Conversations (OP-RST-006)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Customer simulation (`as_customer=true` or `sender='customer'`) is strictly restricted to canonically recognized test/sandbox conversations (`$conversation->isTest()`). Real customer conversations reject all customer impersonation attempts server-side.
+- **Rules**:
+  1. **Strict Server-Side Gating**: In `ConversationController::sendMessage`, if `$conversation->isTest()` is false, any request with `as_customer: true` or `sender: 'customer'` is rejected immediately with HTTP 403 `CUSTOMER_IMPERSONATION_PROHIBITED`.
+  2. **Zero Mutation on Rejection**: Impersonation attempts create no messages in the database, dispatch no queue jobs (`ProcessConversationMessage` / `SendWhatsAppMessage`), and alter zero state (handling mode, AI status, pending clarification, active cart, and session markers remain byte-for-byte untouched).
+  3. **Preserved Operator Outbound Messaging**: Legitimate staff operator replies to real conversations (`sender: 'operator'`) remain fully functional, persist as outbound operator messages, and dispatch outbound sending via the configured transport gateway.
+  4. **Test Conversation Dual-Mode Support**: Test conversations default to customer simulation (`direction = inbound`, `sender_type = customer`), dispatching `ProcessConversationMessage` for end-to-end sandbox verification, while also permitting operator messages when `sender === 'operator'` without dispatching real external WhatsApp sends.
+  5. **Domain Boundary Defense in Depth**: `ConversationService::simulateCustomerMessage()` verifies `$conversation->isTest()` and throws `\DomainException` if ever invoked on a real conversation, preventing any internal service, job, command, or future controller endpoint from forging customer messages.
+  6. **Audit Traceability**: All simulated customer messages are permanently stamped in metadata with `simulated => true`, `is_test => true`, `transport => 'test'`, and `simulated_at => timestamp`.
+
+---
+
+### ADR-020: Restaurant Workspace Role-Based Access Control (OP-RST-007)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Server-enforced role-based access control across Restaurant workspaces sitting strictly on top of tenant isolation (`EnsureBusinessMember`). Replaces naive "is active member" check with canonical role-based permissions (`owner`, `manager`, `operator`).
+- **Rules**:
+  1. **Canonical Roles Preserved**: Canonical roles defined in `App\Enums\BusinessMemberRole` (`owner`, `manager`, `operator`, plus platform administrative equivalents). Case-insensitive role normalization handled in `BusinessMember::role()` attribute.
+  2. **Owner Scope**: Full restaurant workspace authority. Only role allowed to mutate WhatsApp connections (`connect`, `qr`, `reconnect`, `disconnect`, `meta-connect`, `switch-baileys`), modify business legal identity (`name`, `currency`, `timezone`), modify sensitive payment/bank settings (`payment_methods`, `payment_settings`), or toggle the AI master switch (`ai_active`).
+  3. **Manager Scope**: Operational management. Permitted to mutate catalog (categories, items, deals, flyers, add-ons), manage knowledge base (FAQs, document/website sources), manage table ordering settings, view operational analytics, and update operational store settings (`hours`, `delivery_fee`, `min_order`, `delivery_zones`, `phone`, `email`, `description`, `address`, `city`, `area`, `ai_reply_style`, `ai_instructions`). Explicitly denied owner-only actions with HTTP 403 `FORBIDDEN_ACTION`.
+  4. **Operator Scope**: Frontline support and operations. Permitted to view and reply in conversations, take over / return to AI, view and create manual orders, progress order statuses, perform manual payment verification/rejection, view/create/update customers, view read-only menu/catalog, view read-only knowledge base, view read-only table settings, and view WhatsApp connection status. Explicitly denied settings mutation (`PATCH workspace` -> 403), WhatsApp mutations, catalog mutations, knowledge mutations, table setting updates, and analytics.
+  5. **Centralized Architecture**:
+     - `App\Domain\Restaurant\Services\RestaurantRbacService`: Canonical authority mapping role permissions and field-level update restrictions (`OWNER_ONLY_WORKSPACE_FIELDS`).
+     - `App\Http\Middleware\EnsureBusinessRole` (aliased as `business.role`): Enforces route permissions cleanly without scattering `if ($role !== 'owner')` in controllers.
+     - `WorkspaceController::update`: Uses `RestaurantRbacService::validateWorkspaceUpdateFields()` to reject unauthorized field mutations from non-owner roles with 403 `FORBIDDEN_ACTION`.
+  6. **Immutability on Rejection**: All unauthorized mutation attempts halt before persistence with zero database changes.
+  7. **Tenant Isolation & Inactivity Precedence**: `EnsureBusinessMember` executes first. Inactive memberships (`is_active = false`) and non-members receive 403 `FORBIDDEN_WORKSPACE` regardless of role claim.
+
+---
+
+### ADR-021: Deterministic Restaurant Payment Selection Boundary (OP-RST-008)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: The restaurant checkout job accepts a payment-method selection only when `conversation.metadata.pending_clarification.type` is `payment_selection`, which `CreateOrderTool` records whenever a multi-method checkout lacks grounded customer evidence.
+- **Rules**:
+  1. `ProcessConversationMessage` derives `$trimmedContent` once from the current inbound `Message::content` and passes it to `PaymentMethodResolver`.
+  2. Before creating an order, the job resolves the canonical enabled-method configuration through `BusinessPaymentMethodService`; unsupported, disabled, or unconfigured choices retain the active cart and payment-selection clarification and receive a deterministic available-method reply.
+  3. A valid selection creates an order through `RestaurantOrderService` only, then clears the pending clarification. The existing stable cart/method idempotency key remains in force.
+  4. Payment selection is never payment verification: COD remains `payment_status = pending`; configured manual methods remain `payment_status = awaiting_receipt` when receipts are required, with verification reserved for an authorized staff action.
+  5. Valid deterministic selections return before `ChatbotEngine::respond`; payment-like messages outside the pending selection state continue through the normal AI pipeline and cannot create an order through this interceptor.
+
+---
+
+### ADR-022: Canonical Restaurant Order Lifecycle and Payment Verification Guard (OP-RST-009)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Restaurant order status mutations use `RestaurantOrderStateMachine` as the single lifecycle authority. The existing dashboard behavior permits forward-stage jumps while preventing backward movement and terminal resurrection.
+- **Transition matrix**:
+  - `pending` (legacy) -> `new`, `confirmed`, `preparing`, `ready`, `completed`, or `cancelled`.
+  - `new` -> `confirmed`, `preparing`, `ready`, `completed`, or `cancelled`.
+  - `confirmed` -> `preparing`, `ready`, `completed`, or `cancelled`.
+  - `preparing` -> `ready`, `completed`, or `cancelled`.
+  - `ready` -> `completed` or `cancelled`.
+  - `completed` and `cancelled` are terminal; no later status is legal.
+  - Same-status requests are idempotent no-ops and do not rewrite timestamps or notify customers.
+- **Rules**:
+  1. Invalid status transitions return `INVALID_ORDER_STATUS_TRANSITION` before persistence, metrics mutation, or notification dispatch.
+  2. `completed_at` is set once when entering `completed`; rejected transitions cannot alter it.
+  3. Manual payment verification remains separate from fulfillment status. Non-terminal orders may be verified; `pending`/`new` move to `confirmed`, while later active stages retain their current status.
+  4. Verification and rejection are rejected for terminal `completed`/`cancelled` orders, preventing payment actions from resurrecting fulfillment or creating notifications.
+  5. Already-paid and already-rejected payment actions remain deterministic no-ops/errors; no refund or automatic payment integration is introduced.
+
+---
+
+### ADR-023: Server-Authoritative Restaurant Table Ordering Settings (OP-RST-010)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Public restaurant table-order creation reads current `businesses.metadata['table_ordering']` settings on the server; client payloads cannot disable configured customer requirements or table-ordering availability.
+- **Rules**:
+  1. `SetTenantContext` is the canonical tenant source and mirrors the resolved business onto the request; `EnsureBusinessMember` and `EnsureBusinessRole` remain the authorization boundary for settings APIs.
+  2. Defaults are `enabled=false`, `tables=[]`, `require_customer_name=false`, `require_customer_phone=false`, and `auto_confirm=true`.
+  3. Required customer fields reject null, empty, and whitespace-only values before any customer/order/item transaction starts.
+  4. A non-empty configured table list is the active table registry; HMAC tokens must match both the current business and requested table. Empty lists retain the existing free-form behavior.
+  5. Settings booleans and table identifiers are validated before metadata mutation. Manual payment remains unchanged.
+
+---
+
+### ADR-024: Restaurant Order Number and Idempotency Concurrency Boundary (OP-RST-011)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Restaurant order creation allocates business-scoped order numbers from a persistent sequence while holding the business row lock; idempotency checks occur inside the same transaction before customer/order-item side effects.
+- **Rules**:
+  1. `restaurant_order_sequences.business_id` is the tenant-scoped sequence key and `next_number` is incremented transactionally; existing numeric orders seed the sequence during migration.
+  2. Customer-facing order numbers remain `OP-####`; cancelled/deleted orders do not cause reuse after sequence initialization, and gaps are acceptable.
+  3. QR/storefront, AI/cart, and manual order paths use `RestaurantOrderService::generateOrderNumber()` rather than `COUNT(*) + 1` or `MAX(...) + 1`.
+  4. QR and manual idempotency checks run after the business lock and before customer/order/item creation. The existing unique `(business_id, idempotency_key)` constraint remains the database backstop.
+  5. A same-tenant retry returns the original order without mutating it; reusing a key with different payload safely returns the original canonical order. A different tenant may reuse the same key.
+  6. SQLite `:memory:` tests cover deterministic transaction and uniqueness behavior but cannot reproduce true multi-process row-lock contention; production PostgreSQL/MySQL locking is required for final concurrency certification.
+
+---
+
+### ADR-025: Versioned Restaurant QR Table Token Lifecycle (requested OP-RST-012)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: QR/table tokens are long-lived, versioned HMAC credentials bound to business, table, and server-owned per-table token version. Rotation and table removal revoke old credentials without rotating `APP_KEY`.
+- **Rules**:
+  1. Token payload is `business_id|table_{number}|version_{n}` and comparison remains timing-safe through `hash_equals`.
+  2. Version state is persistent in `businesses.metadata.table_ordering.token_versions`; no process-memory revocation is used.
+  3. Owner and manager may rotate one configured table through the authenticated mutation route; operators remain forbidden.
+  4. A non-empty configured table list rejects removed tables before order creation. Removal increments retained version state so later re-addition cannot revive a previous token.
+  5. No automatic expiry is used for printed/laminated QR usability. Hard cutover rejects pre-versioned deterministic tokens; no indefinite legacy bypass exists.
+  6. Rotation affects only future table authorization and never mutates historical orders. QR token reuse by multiple customers remains valid; order idempotency remains separate.
+
+---
+
+### ADR-026: Per-Order Public Tracking Authorization (requested OP-RST-013; master item OP-RST-021)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: Public QR order status requires both the order identifier and a random 256-bit tracking credential issued at order creation. Only the SHA-256 verifier is stored on the order; the plaintext credential is returned once in the creation response.
+- **Rules**:
+  1. The status endpoint accepts `X-Order-Tracking-Token` (with a query-token compatibility fallback) and returns the same generic `NOT_FOUND` response for missing, invalid, legacy, or unknown credentials.
+  2. Tracking credentials are order-specific and separate from table QR HMAC credentials, order idempotency keys, and lifecycle state; table-token rotation does not invalidate existing tracking links.
+  3. The public tracking DTO excludes internal order IDs, payment method/configuration, customer contact data, notes, receipt paths, and internal metadata while retaining order number, fulfillment/table context, items, totals, and timestamps.
+  4. Credentials do not expire automatically so customers can track completed/cancelled orders; legacy rows without a hash remain inaccessible rather than receiving predictable backfilled tokens.
+  5. QR/storefront orders are the only public tracking channel because the existing public endpoint is QR-scoped; AI and dashboard orders remain on their existing private/customer-channel contracts.
+
+---
+
+### ADR-027: Restaurant AI Transaction Truth Boundaries
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-21
+- **Valid-To**: Indefinite
+- **Decision**: The LLM may interpret conversational wording, but transaction continuation, cart reads, mutation eligibility, catalog availability, and committed-mutation acknowledgements are server-owned.
+- **Rules**:
+  1. `RestaurantCartService::assertMutationAllowed()` is the shared gate for cart mutations; closed restaurants reject cart changes unless `accept_orders_when_closed` is explicitly enabled. Menu and read tools remain available.
+  2. `Get_Cart` is read-only. `Set_Delivery_Address` owns address persistence and delivery recalculation, and requires customer-provided address context through the tool orchestration contract.
+  3. Search/browse and variant grounding expose only active options; an explicit `is_available=false` variant is rejected again by canonical cart pricing. Legacy `NULL` availability remains compatible with existing data and is treated as available.
+  4. Obvious cart-display requests and unambiguous pending variant replies are intercepted before Gemini and formatted from canonical cart/tool receipts.
+  5. After a successful transactional tool call, `AgentRuntime` replaces model prose with a deterministic acknowledgement derived from the mutation result. No deferred-processing promise is introduced.
+  6. Durable multi-item transaction plans, burst coalescing/stale-response suppression, and live-tenant provenance reporting remain follow-up audit work; existing per-conversation serialization and tool grounding remain active meanwhile.

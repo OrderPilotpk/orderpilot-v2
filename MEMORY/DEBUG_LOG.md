@@ -24,6 +24,58 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-21] Entry ID: ERR-035 | Component: @w-backend / @w-inbox / @w-security
+- **Task: OP-RST-006: Block Customer Impersonation on Real Restaurant Conversations**
+- **Symptoms / Anti-Patterns Discovered**:
+  1. Real Conversation Impersonation Loophole: In `ConversationController::sendMessage`, the condition was:
+     ```php
+     if ($conversation->isTest() || $request->boolean('as_customer'))
+     ```
+     Because of logical OR (`||`), any authenticated user or API caller could send `{"as_customer": true, "content": "..."}` or `{"sender": "customer", ...}` to a **real customer WhatsApp conversation** (`$conversation->isTest() === false`).
+  2. Forged Inbound Customer Pipeline: The message was persisted with `direction = 'inbound'` and `sender_type = 'customer'`, and `ProcessConversationMessage::dispatch($conversation->id, $message->id)` dispatched the full AI order and cart pipeline. This allowed unauthorized modification of real customer carts, order placement, and conversation session state.
+  3. Indiscriminate Test Mode Simulation: In test conversations, any message previously defaulted to customer simulation, even when an operator wanted to send an outbound message in takeover mode.
+- **Root Cause**:
+  `sendMessage()` coupled test-mode detection and the `as_customer` boolean using `||` without validating that the conversation target was actually a sandbox/test conversation (`$conversation->isTest()`), and lacked domain-boundary invariant enforcement in `simulateCustomerMessage()`.
+- **Resolutions [SUCCESS]**:
+  1. **Strict Real Conversation Invariant**: In `ConversationController::sendMessage`, if `!$conversation->isTest()`, any request with `as_customer: true` or `sender === 'customer'` is rejected immediately with HTTP 403 `CUSTOMER_IMPERSONATION_PROHIBITED`.
+  2. **Zero Mutation on Rejection**: Rejections abort before database writes or queue dispatch; carts, orders, handling modes, and AI session markers remain completely unmodified.
+  3. **Preserved Operator Messaging**: Normal staff replies (`sender: 'operator'`) on real conversations continue to send legitimately via `sendMessage()` and dispatch `SendWhatsAppMessage`.
+  4. **Test Conversation Dual-Mode Support**: Test conversations default to customer simulation for AI testing while properly supporting operator outbound messages (`sender: 'operator'`) without dispatching real WhatsApp sends.
+  5. **Domain Boundary Defense in Depth**: In `ConversationService::simulateCustomerMessage()`, added `if (!$conversation->isTest()) throw new \DomainException(...)` to fail closed if called directly from any service or job.
+  6. **Traceability Markers**: Enhanced simulated message metadata with `is_test => true`, `simulated => true`, `transport => 'test'`, and `simulated_at => timestamp`.
+  7. **Comprehensive Regression Suite**: Created `CustomerImpersonationProtectionTest` with 9 tests (52 assertions) covering real conversation rejections, job suppression, cart/order immutability, test simulation, operator replies, tenant isolation, substring safety, and domain defense. Full backend suite passed: 367 passed (1907 assertions).
+- **Anti-Pattern / Rule Learned**:
+  Simulation or mock flags (`as_customer`, `simulated`) must never be accepted on production/operational entities. Server-side validation must enforce that the target entity itself is an explicitly recognized test/sandbox resource before permitting simulation branches. Domain service methods executing simulations must enforce the invariant at their own boundary (defense in depth).
+
+### [2026-09-21] Entry ID: ERR-034 | Component: @w-backend / @w-ai / @w-restaurant
+- **Task: Conversation Session Expiry, Inactivity Timeout Boundary, and Server-Side Reset Commands**
+- **Symptoms / Anti-Patterns Discovered**:
+  1. Inactivity Session Bleed: Dialogues had no time boundary; `NativeChatbotEngine` loaded the latest 10 messages from the database even if they were sent days or weeks ago, causing the AI to continue old conversations (e.g. asking "Anything else with your 2 Fajita Jumbo?" when customer says "Assalam o Alaikum" the next day).
+  2. Indefinite Active Cart Lifespan: An uncompleted cart created on Day 1 remained `status = 'active'` indefinitely. When a customer messaged on Day 2 to order a pizza, `RestaurantCartService::getOrCreateActiveCart` retrieved the stale cart and merged new items with the previous day's unfinished items.
+  3. Stale Clarification Leakage: Ephemeral clarification requests (`pending_clarification`, variant/add-on/deal clarifications) from yesterday remained in conversation metadata.
+  4. Permanent Greeting Suppression: Once `conversation.metadata['greeted_at']` was stamped, the bot would never greet the customer again across future days or distinct ordering sessions.
+  5. Placed Order Current Context Ambiguity: `ConversationStateSnapshotService` included `latest_placed_order` in the unprompted state snapshot without verifying if it was from the current session or hours/days ago, risking the bot confusing yesterday's placed order with an in-progress transaction.
+  6. Missing Deterministic Reset Commands: Reset commands like `/clear`, `clear`, `reset`, `start over`, `new order`, `fresh order` were not recognized, and `/reset` was only partially handled in queue jobs rather than at the synchronous engine boundary.
+- **Root Causes**:
+  1. No server-side session start marker existed (`ai_session_started_at`).
+  2. No idle timeout or session rollover mechanism was implemented between consecutive customer messages.
+  3. `RestaurantCartService::resetCart()` previously used `status = 'cancelled'` rather than the canonical `'abandoned'` schema status.
+  4. `NativeChatbotEngine::respond()` lacked an interceptor for reset commands before forwarding messages to Gemini.
+- **Resolutions [SUCCESS]**:
+  1. **Canonical Inactivity Session Manager**: Created `App\Domain\AI\Services\ConversationSessionManager` configured via `config('ai.conversation_idle_hours')` (default 24h via `AI_CONVERSATION_IDLE_HOURS`).
+  2. **Inactivity Rollover on Inbound**: Evaluates customer activity time delta upon inbound messages. If $\ge 24\text{h}$, automatically and idempotently executes session rollover with row-level locking (`Conversation::lockForUpdate()`).
+  3. **Cart Abandonment**: Marks stale active carts as `status = 'abandoned'`, ensuring fresh orders start with clean empty carts without deleting or modifying placed orders.
+  4. **State Purging**: Ephemeral keys (`pending_clarification`, `greeted_at`, `fulfillment_type`, `delivery_address`) are wiped on session rollover, preserving customer profile, saved phone, and historical orders.
+  5. **Session-Bounded History**: `NativeChatbotEngine` filters dialogue history with `where('created_at', '>=', $sessionStart)`, excluding previous session messages.
+  6. **Greeting Scoped to Active Session**: `CustomerChoiceGrounder::isAlreadyGreeted()` checks whether `greeted_at` or outbound greeting messages occurred at or after `ai_session_started_at`.
+  7. **Historical Order Isolation**: `ConversationStateSnapshotService` exposes `latest_placed_order` only if created within the active session, returning `null` on unprompted fresh sessions to prevent past orders (e.g. OP-0050) from being treated as active.
+  8. **Pre-Gemini Deterministic Reset Interceptor**: Exact normalized reset commands (`/reset`, `/reset-chat`, `/clear`, `reset`, `clear chat`, `start over`, `new order`, `fresh order`, and exact normalized `clear`) are intercepted before Gemini and return immediate deterministic Urdu acknowledgement. Substring expressions (e.g. `"clear soup add krdo"`) are strictly ignored.
+  9. **Human Takeover Preservation**: If `conversation.handling_mode = 'human'`, reset commands clean session state but strictly preserve `handling_mode = 'human'`.
+  10. **Zero Order Modification**: Placed orders (`pending_confirmation`, `confirmed`, etc.) are never cancelled or deleted by resets.
+  11. **Regression Suite**: Created `ConversationSessionExpiryAndResetTest` covering all 15 scenarios (S1-S15). All 15 tests passed (45 assertions). Full test suite passed: 358 passed (1855 assertions) in 78.59s with zero failures.
+- **Anti-Pattern / Rule Learned**:
+  A customer conversation is not an unbounded chronological stream; it must have a bounded active AI session. Historical messages and placed orders remain permanently in the database, but conversational history, active cart items, and ephemeral clarification state must never cross the session boundary. Reset commands must be evaluated server-side before LLM invocation, using strict exact-match normalization to prevent accidental substring triggering.
+
 ### [2026-09-20] Entry ID: ERR-033 | Component: @w-backend / @w-ci / @w-ai
 - **Symptom / Verbatim Error**:
   ```
@@ -1851,3 +1903,90 @@
   6. Wrapped auto mark-read and click mark-read in `.catch(...)` in `WhatsAppInbox.tsx`, logging error without mutating unread count.
   7. Removed `'Ali'` fallback in `RestaurantDashboard.tsx` (renders `Assalam-o-Alaikum{firstName ? `, ${firstName}` : ''}! 👋`). Removed fake defaults in `workspace.api.ts` (`aiReplyStyle`, `aiResponseLength`, `aiLanguages`, `allowHumanTakeover` preserve `null`).
 - **Anti-Pattern / Rule Learned**: Async callbacks must strictly validate against `pending_generation_id` and be idempotent for `current_generation_id`; domain services must never derive privileges from payload fields; frontend must never replicate backend quotation engines; manual orders must always use stable idempotency keys.
+
+### [2026-09-21] Entry ID: ERR-026 | Component: @w-backend / @w-security / @w-rbac
+- **Symptom / Residual Issues**:
+  1. Excessive Tenant-Wide Authority: Once a user was authenticated as an active business member, all tenant routes permitted mutations regardless of whether the user was `owner`, `manager`, or `operator`. Operators could disconnect WhatsApp, overwrite bank transfer details, modify business names, alter catalog items, and toggle the AI engine.
+  2. Mixed-Case Role Incompatibility: Eloquent backed enum casting in `BusinessMember` (`'role' => BusinessMemberRole::class`) threw an uncaught `ValueError: "Owner" is not a valid backing value for enum` whenever seeds, legacy tests, or client calls provided capitalized values (`'Owner'`).
+- **Root Cause**: Missing role-level route middleware and lack of field-level guards on composite workspace update endpoints (`PATCH /workspace`), combined with strict lowercase-only enum casting on `BusinessMember`.
+- **Resolution [SUCCESS]**:
+  1. Created `App\Domain\Restaurant\Services\RestaurantRbacService` with canonical role permission map and `OWNER_ONLY_WORKSPACE_FIELDS = ['name', 'currency', 'timezone', 'payment_methods', 'payment_settings', 'ai_active']`.
+  2. Created `App\Http\Middleware\EnsureBusinessRole` (aliased as `business.role` in `bootstrap/app.php`) to enforce route-level authorization (e.g. `business.role:owner`, `business.role:owner,manager`) returning 403 `FORBIDDEN_ACTION`.
+  3. Integrated `RestaurantRbacService::validateWorkspaceUpdateFields` in `WorkspaceController::update` to reject non-owner attempts to modify sensitive financial and identity fields.
+  4. Updated `BusinessMember::role()` cast to a custom attribute with `strtolower(trim($value))` normalization, seamlessly handling `'Owner'`, `'Manager'`, and `'Operator'`.
+  5. Created comprehensive test suite `RestaurantRbacTest.php` (18 tests, 43 assertions) verifying all role allowances and prohibitions, cross-tenant isolation, inactive membership rejections, and state immutability on rejections.
+- **Anti-Pattern / Rule Learned**: Tenant membership is not authorization. Every privileged operation must verify both tenant membership (`is_active`) and action-level role permission. Backed enums stored in database attributes should always have normalizing accessors/mutators to prevent fatal runtime exceptions from string casing discrepancies.
+
+### [2026-09-21] Entry ID: ERR-036 | Component: @w-backend / @w-ai / @w-orders
+- **Symptom / Verbatim Error**: `ProcessConversationMessage` called `PaymentMethodResolver::resolve($trimmedContent)` in the deterministic payment checkout branch without defining `$trimmedContent`, causing an undefined-variable failure whenever an active delivery cart with an address reached the branch.
+- **Root Cause**: Resolver alias coverage was tested through `CreateOrderTool`, but no integration test exercised the queued conversation job that owns the deterministic checkout interceptor. The interceptor also inferred payment-selection context from cart/address state alone.
+- **Resolution [SUCCESS]**:
+  1. Derived `$trimmedContent = trim((string) $message->content)` once from the current inbound message in `ProcessConversationMessage`.
+  2. Added canonical `pending_clarification.type = payment_selection` storage in `CustomerChoiceGrounder`, invoked by `CreateOrderTool` when multi-method payment grounding requires the customer to choose.
+  3. Gated the interceptor on that pending state and validated the resolved method against `BusinessPaymentMethodService` before calling `RestaurantOrderService`; invalid or disabled methods preserve cart and pending state and receive deterministic enabled options.
+  4. Cleared the pending clarification only after successful canonical order creation. Manual payment methods preserve `awaiting_receipt`; no payment gateway or automatic verification was added.
+  5. Added `DeterministicPaymentMethodCheckoutTest` (cash/COD, bank transfer, JazzCash alias, disabled/unsupported input, outside-state safety, pending-state storage, cart/order integrity, and Gemini bypass). Focused regression: 112 tests / 531 assertions passed. Full backend suite: 391 tests / 1,971 assertions passed.
+- **Anti-Pattern / Rule Learned**: Resolver unit tests do not prove queue-job integration. Every deterministic conversation interceptor must use the current message as its sole input, require an explicit server-owned state boundary before mutation, validate tenant configuration before order creation, and leave state untouched on rejected choices.
+
+### [2026-09-21] Entry ID: ERR-037 | Component: @w-backend / @w-orders / @w-payments
+- **Symptom / Verbatim Error**: The order status endpoint accepted backward and terminal transitions, and manual payment verification unconditionally persisted `status = confirmed`, allowing a `cancelled` or `completed` order with a verifiable receipt to be resurrected into an active fulfillment state.
+- **Root Cause**: `RestaurantOrderController::updateStatus()` validated only the target enum and `verifyPayment()` combined payment settlement with an unconditional fulfillment status assignment. No canonical transition policy existed, and only `completed_at` was available to preserve completion history.
+- **Resolution [SUCCESS]**:
+  1. Created `RestaurantOrderStateMachine` with an explicit forward-progress/cancellation matrix and terminal `completed`/`cancelled` states.
+  2. Routed dashboard status changes through the policy; invalid changes return before any order, customer metric, timestamp, or notification mutation. Same-status requests are idempotent.
+  3. Guarded manual verify/reject actions against terminal orders. Verification confirms only `pending`/`new`; later active stages retain their current fulfillment status while payment becomes paid.
+  4. Added `RestaurantOrderLifecycleTest` covering legal/illegal transitions, terminal immutability, timestamp preservation, manual verify/reject protection, active verification, and no fulfillment rollback. Focused lifecycle/RBAC/status regression: 27 tests / 92 assertions passed.
+- **Anti-Pattern / Rule Learned**: Payment state and fulfillment state are separate state machines. Never let a payment action assign a lifecycle status without validating the current order state through the canonical lifecycle policy.
+
+### [2026-09-21] Entry ID: ERR-038 | Component: @w-backend / @w-restaurant / @w-tenancy
+- **Symptom / Verbatim Error**: Table-ordering settings exposed `require_customer_name` and `require_customer_phone`, but public `POST /storefront/{slug}/orders` validation declared both fields nullable and created orders without enforcing the configured requirements. Whitespace-only names were accepted as customer input.
+- **Finding**: The suspected settings resolver defect was already fixed by OP-RST-007: `SetTenantContext` sets both `CurrentBusinessResolver` and the request `business` attribute, while membership middleware rejects wrong, inactive, and unassigned tenants.
+- **Root Cause**: Storefront order validation never consulted the restaurant's current `metadata.table_ordering` requirement flags. Settings defaults and public enforcement were also duplicated across methods.
+- **Resolution [SUCCESS]**:
+  1. Centralized table-ordering defaults and server settings resolution in `StorefrontController`.
+  2. Added deterministic `CUSTOMER_NAME_REQUIRED` and `CUSTOMER_PHONE_REQUIRED` guards with whitespace normalization before the transactional customer/order/item path.
+  3. Preserved and covered enabled-state, configured-table, and HMAC business/table token validation; tightened settings value validation.
+  4. Added `RestaurantTableOrderingTest` covering RBAC, tenant isolation, required fields, malformed settings, token/table binding, disabled ordering, valid placement, and no side effects on rejection.
+- **Anti-Pattern / Rule Learned**: A dashboard checkbox is not an authorization boundary. Public order endpoints must resolve current tenant configuration server-side and reject required-field failures before creating guest/customer or order records.
+
+### [2026-09-21] Entry ID: ERR-039 | Component: @w-backend / @w-orders / @w-db
+- **Symptom / Verbatim Error**: `SQLSTATE[23000]: Integrity constraint violation: 19 UNIQUE constraint failed: customers.business_id, customers.phone` while creating rapid sequential QR orders. The generated guest phone was `table-1-20260921154959`, so multiple orders in one second collided before order-number assertions ran.
+- **Root Cause**: QR order creation used second-resolution synthetic guest identity and `COUNT(*) + 1` order numbers; its idempotency pre-check also ran outside the transaction. The domain service allocator locked only the latest order row and did not preserve a durable counter after deletion.
+- **Resolution [SUCCESS]**:
+  1. Added and migrated `restaurant_order_sequences`, seeded from existing `OP-####` values.
+  2. Changed `RestaurantOrderService::generateOrderNumber()` to lock the business and persistent sequence row, preserving tenant scope and no-reuse semantics.
+  3. Moved QR idempotency lookup inside the business-locked transaction before customer creation and added the same early guard to manual orders.
+  4. Replaced second-resolution guest phone generation with a bounded UUID suffix; failed item creation remains transactionally rolled back.
+  5. Added retry, cross-tenant key, cancellation/deletion history, independent sequence, rollback, and sequential-number regression coverage. Focused order/table regression: 64 tests / 265 assertions passed; full backend: 416 tests / 2,089 assertions passed.
+- **Anti-Pattern / Rule Learned**: Database uniqueness constraints must be paired with an in-transaction canonical retry path; latest-row locks and count-derived identifiers do not protect empty, deleted, or concurrent sequences. SQLite in-memory tests cannot substitute for multi-process database-lock validation.
+
+### [2026-09-21] Entry ID: ERR-040 | Component: @w-backend / @w-restaurant / @w-security
+- **Symptom / Verbatim Error**: `TableToken` generated `hash_hmac('sha256', "{$businessId}|table_{$tableNumber}", config('app.key'))`; validity had no expiry, version, nonce, or server-side revocation state.
+- **Root Cause**: QR credentials were deterministic from application-wide key, business, and table only. Rotation would have required changing `APP_KEY`, which is unsafe and globally disruptive.
+- **Resolution [SUCCESS]**:
+  1. Added versioned HMAC payloads and persistent per-table `token_versions` metadata.
+  2. Added transactional owner/manager single-table rotation; old versions fail without affecting other tables.
+  3. Preserved table-list and business binding, revoked removed/disabled tables before transactional order work, and rejected legacy unversioned tokens via hard cutover.
+  4. Added `RestaurantTableOrderingTest` coverage for rotation, persistence, RBAC, removal/disable, unaffected tables, history preservation, and zero side effects.
+- **Anti-Pattern / Rule Learned**: Do not rotate `APP_KEY` to revoke one QR credential. Printed QR security needs server-owned revocation state, while token reuse must remain distinct from order idempotency.
+
+### [2026-09-21] Entry ID: ERR-041 | Component: @w-backend / @w-restaurant / @w-security
+- **Symptom / Verbatim Error**: Public `GET /api/v1/storefront/orders/{orderId}/status` authorized any QR order using only its internal UUID and returned a broad order DTO.
+- **Root Cause**: The endpoint filtered by order ID/source but had no per-order authorization credential and reused a response containing internal ID and payment fields.
+- **Resolution [SUCCESS]**:
+  1. Added a random 256-bit per-order tracking credential, persisted only as a SHA-256 hash, and returned it once from QR order creation.
+  2. Required the credential through `X-Order-Tracking-Token` or the compatibility `token` query parameter; all failures use the same generic 404 response.
+  3. Added a minimized tracking response without internal IDs, payment configuration, customer contact data, receipt paths, notes, or metadata.
+  4. Kept tracking independent from table QR token rotation and allowed completed/cancelled orders to remain trackable. Legacy rows without a hash fail closed.
+- **Anti-Pattern / Rule Learned**: An opaque database identifier is not an authorization secret. Public order status must use a separate, random, order-bound capability and must not reuse internal/private order serializers.
+
+### [2026-09-21] Entry ID: ERR-042 | Component: @w-backend / @w-restaurant / @w-ai
+- **Symptom / Verbatim Error**: Restaurant AI audit identified closed-store cart mutations, model-dependent `cart dikha`, unavailable variant exposure, and successful mutations followed by unconstrained model prose.
+- **Root Cause**: Operating-hours enforcement existed at final order creation but not at every cart mutation; `Get_Cart` combined read and address persistence; catalog/variant availability was inconsistently filtered; and the runtime allowed final Gemini text to override a mutation receipt.
+- **Resolution [SUCCESS]**:
+  1. Added shared closed-store mutation gating to cart tools and explicit variant availability rejection while preserving legacy `NULL` availability semantics.
+  2. Made catalog search/browse and variant grounding available-only and introduced `Set_Delivery_Address` for explicit address mutation.
+  3. Added deterministic cart-read and pending-variant interceptors before the model and deterministic post-mutation response synthesis.
+  4. Added regression coverage through the existing AI orchestration, BotIntegrity, transaction-truth, and adversarial architecture suites.
+- **Known Follow-Up**: Durable multi-item plans, inbound burst coalescing, lock/worker lease alignment, and live tenant provenance diagnostics are not claimed complete by this entry.
+- **Anti-Pattern / Rule Learned**: Prompt instructions are not transaction control. Keep customer intent interpretation separate from server-owned state transitions and response receipts.
