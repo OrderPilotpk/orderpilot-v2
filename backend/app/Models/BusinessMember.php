@@ -22,9 +22,20 @@ class BusinessMember extends Model
     protected function casts(): array
     {
         return [
-            'role' => BusinessMemberRole::class,
             'is_active' => 'boolean',
         ];
+    }
+
+    protected function role(): \Illuminate\Database\Eloquent\Casts\Attribute
+    {
+        return \Illuminate\Database\Eloquent\Casts\Attribute::make(
+            get: fn ($value) => $value instanceof BusinessMemberRole
+                ? $value
+                : (BusinessMemberRole::tryFrom(strtolower(trim((string) $value))) ?? BusinessMemberRole::OPERATOR),
+            set: fn ($value) => $value instanceof BusinessMemberRole
+                ? $value->value
+                : strtolower(trim((string) $value))
+        );
     }
 
     public function business(): BelongsTo

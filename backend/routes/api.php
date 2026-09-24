@@ -85,28 +85,35 @@ Route::prefix('v1')->group(function () {
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {
 
-            // Subscription & Plans
-            Route::get('subscription', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'show']);
-            Route::get('subscription/plans', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'plans']);
+            // Subscription & Plans (Owner & Manager)
+            Route::middleware('business.role:owner,manager')->group(function () {
+                Route::get('subscription', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'show']);
+                Route::get('subscription/plans', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'plans']);
+            });
 
             // Workspace
             Route::get('workspace', [WorkspaceController::class, 'show']);
-            Route::patch('workspace', [WorkspaceController::class, 'update']);
-            Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo']);
+            Route::patch('workspace', [WorkspaceController::class, 'update'])->middleware('business.role:owner,manager');
+            Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
 
             // Table Ordering Settings (Restaurant QR Menu)
             Route::get('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'tableSettings']);
-            Route::put('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateTableSettings']);
+            Route::put('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
+            Route::post('table-ordering/tables/{tableNumber}/rotate-token', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
 
             // WhatsApp Gateway Connection
             Route::prefix('whatsapp')->group(function () {
                 Route::get('connection', [WhatsAppConnectionController::class, 'show']);
-                Route::post('connect', [WhatsAppConnectionController::class, 'connect']);
-                Route::get('connection/qr', [WhatsAppConnectionController::class, 'qr']);
-                Route::post('reconnect', [WhatsAppConnectionController::class, 'reconnect']);
-                Route::delete('connection', [WhatsAppConnectionController::class, 'disconnect']);
-                Route::post('meta-connect', [MetaConnectController::class, 'connect']);
-                Route::post('switch-baileys', [MetaConnectController::class, 'switchToBaileys']);
+
+                // WhatsApp connection mutating actions (Owner only)
+                Route::middleware('business.role:owner')->group(function () {
+                    Route::post('connect', [WhatsAppConnectionController::class, 'connect']);
+                    Route::get('connection/qr', [WhatsAppConnectionController::class, 'qr']);
+                    Route::post('reconnect', [WhatsAppConnectionController::class, 'reconnect']);
+                    Route::delete('connection', [WhatsAppConnectionController::class, 'disconnect']);
+                    Route::post('meta-connect', [MetaConnectController::class, 'connect']);
+                    Route::post('switch-baileys', [MetaConnectController::class, 'switchToBaileys']);
+                });
             });
 
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
@@ -139,29 +146,34 @@ Route::prefix('v1')->group(function () {
 
                 // Deals & Combos Management (Must precede wildcard menu/{id} routes)
                 Route::get('menu/deals', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'index']);
-                Route::post('menu/deals', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'store']);
-                Route::post('menu/deals/bulk-delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'bulkDestroy']);
-                Route::post('menu/deals/groups/rename', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'renameGroup']);
-                Route::post('menu/deals/groups/delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'deleteGroup']);
-                Route::patch('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'update']);
-                Route::delete('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'destroy']);
-                Route::patch('menu/deals/{id}/availability', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'toggleAvailability']);
-
-                Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
-                Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
-                Route::post('menu/add-ons/delete-by-name', [RestaurantMenuController::class, 'deleteAddOnByName']);
-                Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
-                Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
-                Route::delete('menu/categories/{id}', [RestaurantMenuController::class, 'destroyCategory']);
-                Route::post('menu', [RestaurantMenuController::class, 'store']);
                 Route::get('menu/{id}', [RestaurantMenuController::class, 'show']);
-                Route::patch('menu/{id}', [RestaurantMenuController::class, 'update']);
-                Route::delete('menu/{id}', [RestaurantMenuController::class, 'destroy']);
 
                 // Menu Flyers / Documents Upload
                 Route::get('menu-flyers', [MenuFlyerController::class, 'index']);
-                Route::post('menu-flyers', [MenuFlyerController::class, 'store']);
-                Route::delete('menu-flyers/{id}', [MenuFlyerController::class, 'destroy']);
+
+                // Catalog Mutations (Owner & Manager only)
+                Route::middleware('business.role:owner,manager')->group(function () {
+                    Route::post('menu/deals', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'store']);
+                    Route::post('menu/deals/bulk-delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'bulkDestroy']);
+                    Route::post('menu/deals/groups/rename', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'renameGroup']);
+                    Route::post('menu/deals/groups/delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'deleteGroup']);
+                    Route::patch('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'update']);
+                    Route::delete('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'destroy']);
+                    Route::patch('menu/deals/{id}/availability', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'toggleAvailability']);
+
+                    Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
+                    Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
+                    Route::post('menu/add-ons/delete-by-name', [RestaurantMenuController::class, 'deleteAddOnByName']);
+                    Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
+                    Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
+                    Route::delete('menu/categories/{id}', [RestaurantMenuController::class, 'destroyCategory']);
+                    Route::post('menu', [RestaurantMenuController::class, 'store']);
+                    Route::patch('menu/{id}', [RestaurantMenuController::class, 'update']);
+                    Route::delete('menu/{id}', [RestaurantMenuController::class, 'destroy']);
+
+                    Route::post('menu-flyers', [MenuFlyerController::class, 'store']);
+                    Route::delete('menu-flyers/{id}', [MenuFlyerController::class, 'destroy']);
+                });
             });
 
             // Restaurant Orders (requires 'orders' capability)
@@ -189,20 +201,24 @@ Route::prefix('v1')->group(function () {
             // Knowledge Foundation (requires 'knowledge' capability)
             Route::middleware('capability:knowledge')->prefix('knowledge')->group(function () {
                 Route::get('faqs', [KnowledgeController::class, 'faqs']);
-                Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
-                Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq']);
-                Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
-
-                // Knowledge Sources (Website & Documents)
                 Route::get('sources', [KnowledgeController::class, 'sources']);
-                Route::post('sources/website', [KnowledgeController::class, 'syncWebsite']);
-                Route::post('sources/document', [KnowledgeController::class, 'storeDocument']);
-                Route::post('sources/{id}/resync', [KnowledgeController::class, 'resyncSource']);
-                Route::delete('sources/{id}', [KnowledgeController::class, 'destroySource']);
+
+                // Knowledge Mutations (Owner & Manager only)
+                Route::middleware('business.role:owner,manager')->group(function () {
+                    Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
+                    Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq']);
+                    Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
+
+                    // Knowledge Sources (Website & Documents)
+                    Route::post('sources/website', [KnowledgeController::class, 'syncWebsite']);
+                    Route::post('sources/document', [KnowledgeController::class, 'storeDocument']);
+                    Route::post('sources/{id}/resync', [KnowledgeController::class, 'resyncSource']);
+                    Route::delete('sources/{id}', [KnowledgeController::class, 'destroySource']);
+                });
             });
 
-            // Operational Analytics (requires 'analytics' capability)
-            Route::middleware('capability:analytics')->group(function () {
+            // Operational Analytics (requires 'analytics' capability, Owner & Manager only)
+            Route::middleware(['capability:analytics', 'business.role:owner,manager'])->group(function () {
                 Route::get('analytics/overview', [AnalyticsController::class, 'overview']);
                 Route::get('restaurant/analytics', [AnalyticsController::class, 'overview']);
             });
@@ -227,4 +243,3 @@ Route::prefix('internal/v1')->group(function () {
     // Baileys Gateway Webhooks
     Route::post('whatsapp/events', [WhatsAppEventWebhookController::class, 'handle']);
 });
-

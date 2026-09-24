@@ -23,6 +23,7 @@ class AppServiceProvider extends ServiceProvider
             $registry->register($app->make(\App\Domain\AI\Tools\BusinessInfoTool::class));
             $registry->register($app->make(\App\Domain\AI\Tools\SearchKnowledgeTool::class));
             $registry->register($app->make(\App\Domain\AI\Tools\GetCartTool::class));
+            $registry->register($app->make(\App\Domain\AI\Tools\SetDeliveryAddressTool::class));
             $registry->register($app->make(\App\Domain\AI\Tools\AddToCartTool::class));
             $registry->register($app->make(\App\Domain\AI\Tools\AddDealToCartTool::class));
             $registry->register($app->make(\App\Domain\AI\Tools\UpdateQuantityTool::class));
