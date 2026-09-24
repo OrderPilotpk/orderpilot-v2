@@ -417,3 +417,16 @@
   4. Obvious cart-display requests and unambiguous pending variant replies are intercepted before Gemini and formatted from canonical cart/tool receipts.
   5. After a successful transactional tool call, `AgentRuntime` replaces model prose with a deterministic acknowledgement derived from the mutation result. No deferred-processing promise is introduced.
   6. Durable multi-item transaction plans, burst coalescing/stale-response suppression, and live-tenant provenance reporting remain follow-up audit work; existing per-conversation serialization and tool grounding remain active meanwhile.
+
+---
+
+### ADR-028: Local Grouped Commit and Sync Boundary
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-24
+- **Valid-To**: Indefinite
+- **Decision**: Local feature work must be represented by logical commits before syncing with `origin/main`; database dumps and export helpers remain untracked unless explicitly approved.
+- **Rules**:
+  1. Preserve a local backup pointer before grouping work.
+  2. Fetch and rebase are local-only operations; no push or remote branch mutation is implied.
+  3. Verify migrations, tests, routes, ancestry, and untracked sensitive artifacts after sync.
+  4. Current validated state is `main` eight commits ahead of `origin/main`, with no rebase conflicts.
