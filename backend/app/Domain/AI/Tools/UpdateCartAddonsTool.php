@@ -93,6 +93,14 @@ class UpdateCartAddonsTool implements AiToolInterface
             ];
         }
 
+        if ($business) {
+            try {
+                $this->cartService->assertMutationAllowed($business);
+            } catch (\InvalidArgumentException $e) {
+                return ['success' => false, 'error' => 'BUSINESS_CLOSED', 'message' => $e->getMessage()];
+            }
+        }
+
         // Defense-in-depth: Reject mutations in diagnostic read-only mode
         if (!empty($context['diagnostic_read_only'])) {
             return [
