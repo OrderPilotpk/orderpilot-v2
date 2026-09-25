@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RestaurantOrder extends Model
 {
-    use HasFactory, HasUuids, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuids;
 
     protected $fillable = [
         'business_id',
@@ -37,6 +37,7 @@ class RestaurantOrder extends Model
         'table_number',
         'source',
         'idempotency_key',
+        'tracking_token_hash',
         'notes',
         'placed_at',
         'completed_at',

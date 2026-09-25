@@ -91,7 +91,7 @@ Use the same image with different commands:
 php artisan queue:work redis --sleep=1 --tries=3 --timeout=90 --memory=256
 ```
 
-- Scheduler service, if/when scheduled jobs are added:
+- Scheduler service (required for AI billing reconciliation, stale-reservation cleanup, and draft statements):
 
 ```bash
 php artisan schedule:work

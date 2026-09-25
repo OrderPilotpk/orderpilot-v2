@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant' => \App\Http\Middleware\SetTenantContext::class,
             'business.member' => \App\Http\Middleware\EnsureBusinessMember::class,
+            'business.role' => \App\Http\Middleware\EnsureBusinessRole::class,
             'capability' => \App\Http\Middleware\RequireCapability::class,
         ]);
     })

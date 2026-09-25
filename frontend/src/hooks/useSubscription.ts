@@ -5,7 +5,7 @@ export function useSubscription() {
   const subscriptionQuery = useQuery({
     queryKey: ['workspace-subscription'],
     queryFn: subscriptionApi.getSubscription,
-    refetchInterval: 15000,
+    refetchInterval: 300000,
   });
 
   const plansQuery = useQuery({

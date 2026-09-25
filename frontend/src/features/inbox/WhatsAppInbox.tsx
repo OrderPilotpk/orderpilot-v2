@@ -93,7 +93,7 @@ export function WhatsAppInbox() {
     pauseAi,
     resumeAi,
     markAsRead,
-  } = useInbox();
+  } = useInbox({ polling: true });
   const { customers } = useCustomers();
   const { openOrderDetail, openBookingDetail, openAppointmentDetail, openInquiryDetail } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();

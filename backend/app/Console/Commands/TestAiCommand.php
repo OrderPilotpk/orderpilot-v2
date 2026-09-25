@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Tools\AiToolRegistry;
+use App\Enums\BusinessType;
 use App\Models\AiRun;
+use App\Models\AiToolCall;
 use App\Models\Conversation;
 use App\Models\Message;
 use Illuminate\Console\Command;
@@ -37,17 +39,18 @@ class TestAiCommand extends Command
         $conversationId = $this->argument('conversation_id');
         $customText = $this->option('text');
 
-        $this->info("==================================================");
-        $this->info(" OrderPilot Native AI Diagnostic Test");
-        $this->info("==================================================");
+        $this->info('==================================================');
+        $this->info(' OrderPilot Native AI Diagnostic Test');
+        $this->info('==================================================');
 
         $engineLabel = 'NativeChatbotEngine (Direct Gemini Function Calling)';
 
         // 1. Load Conversation
         $conversation = Conversation::with(['business', 'customer'])->find($conversationId);
 
-        if (!$conversation) {
+        if (! $conversation) {
             $this->error("Conversation with ID '{$conversationId}' not found.");
+
             return Command::FAILURE;
         }
 
@@ -57,17 +60,17 @@ class TestAiCommand extends Command
 
         $this->line("<comment>Active Engine:</comment> {$engineLabel}");
         $this->line("<comment>Conversation ID:</comment> {$conversation->id} (handling_mode: {$conversation->handling_mode}, ai_status: {$conversation->ai_status})");
-        $businessType = $business->type instanceof \App\Enums\BusinessType ? $business->type->value : (string) $business->type;
-        $this->line("<comment>Business:</comment> {$business->name} (ID: {$business->id}, Type: {$businessType}, AI Enabled: " . ($business->isAiEnabled() ? 'YES' : 'NO') . ")");
-        $this->line("<comment>Customer:</comment> " . ($customer ? "{$customer->name} ({$customer->phone})" : 'None'));
+        $businessType = $business->type instanceof BusinessType ? $business->type->value : (string) $business->type;
+        $this->line("<comment>Business:</comment> {$business->name} (ID: {$business->id}, Type: {$businessType}, AI Enabled: ".($business->isAiEnabled() ? 'YES' : 'NO').')');
+        $this->line('<comment>Customer:</comment> '.($customer ? "{$customer->name} ({$customer->phone})" : 'None'));
 
         $isPersist = (bool) $this->option('persist');
-        $this->line("<comment>Diagnostic Isolation:</comment> " . ($isPersist ? '<comment>PERSIST (History will be saved)</comment>' : '<info>ISOLATED (Message history excluded; diagnostic AI audit retained)</info>'));
+        $this->line('<comment>Diagnostic Isolation:</comment> '.($isPersist ? '<comment>PERSIST (History will be saved)</comment>' : '<info>ISOLATED (Message history excluded; diagnostic AI audit retained)</info>'));
 
         $diagnosticMessageCreated = false;
 
         // 3. Resolve or Create Incoming Message
-        if (!empty($customText)) {
+        if (! empty($customText)) {
             $incomingMessage = Message::create([
                 'business_id' => $business->id,
                 'conversation_id' => $conversation->id,
@@ -85,7 +88,7 @@ class TestAiCommand extends Command
                 ->latest('created_at')
                 ->first();
 
-            if (!$isPersist) {
+            if (! $isPersist) {
                 // Preferred safer behavior:
                 // Always create a dedicated diagnostic message when isolation is requested,
                 // using existing inbound content or default text, rather than mutating/reusing an existing Message row.
@@ -102,7 +105,7 @@ class TestAiCommand extends Command
                 $diagnosticMessageCreated = true;
                 $this->line("<comment>Incoming Message (Diagnostic Copy):</comment> {$incomingMessage->content} [ID: {$incomingMessage->id}]");
             } else {
-                if (!$existingInbound) {
+                if (! $existingInbound) {
                     $incomingMessage = Message::create([
                         'business_id' => $business->id,
                         'conversation_id' => $conversation->id,
@@ -123,10 +126,10 @@ class TestAiCommand extends Command
         }
 
         // 4. Runtime Config Information
-        $this->line("<comment>Native Model:</comment> " . Config::get('ai.gemini.model', 'gemini-2.0-flash'));
-        $this->line("<comment>Tool Execution:</comment> Direct In-Memory (Zero HTTP Loopback)");
+        $this->line('<comment>Native Model:</comment> '.Config::get('ai.gemini.model', 'gemini-2.0-flash'));
+        $this->line('<comment>Tool Execution:</comment> Direct In-Memory (Zero HTTP Loopback)');
         $toolsList = array_keys($toolRegistry->all());
-        $this->line("<comment>Available Native Tools:</comment> [" . implode(', ', $toolsList) . "]");
+        $this->line('<comment>Available Native Tools:</comment> ['.implode(', ', $toolsList).']');
 
         $this->newLine();
         $this->info("Dispatching to {$engineLabel}...");
@@ -138,7 +141,7 @@ class TestAiCommand extends Command
         $durationMs = (int) ((microtime(true) - $startTime) * 1000);
 
         $this->newLine();
-        $this->info("------------------- Execution Result -------------------");
+        $this->info('------------------- Execution Result -------------------');
 
         // 6. Print Diagnostic Information
         $statusCode = $result['status_code'] ?? 'N/A';
@@ -149,15 +152,15 @@ class TestAiCommand extends Command
         $this->line("<comment>Model Used:</comment> {$model}");
         $this->line("<comment>Real HTTP Status:</comment> {$statusCode}");
         $this->line("<comment>Execution Duration:</comment> {$durationMs} ms");
-        $this->line("<comment>Success:</comment> " . ($result['success'] ? '<info>YES</info>' : '<error>NO</error>'));
+        $this->line('<comment>Success:</comment> '.($result['success'] ? '<info>YES</info>' : '<error>NO</error>'));
 
-        if (!empty($result['error'])) {
+        if (! empty($result['error'])) {
             $this->line("<comment>Error Code / Message:</comment> <error>{$result['error']}</error>");
         }
 
-        if (!empty($result['tool_traces'])) {
+        if (! empty($result['tool_traces'])) {
             $this->newLine();
-            $this->info("--- Live Native Function Calls & Tool Results ---");
+            $this->info('--- Live Native Function Calls & Tool Results ---');
             foreach ($result['tool_traces'] as $idx => $trace) {
                 $callNum = $idx + 1;
                 $toolName = $trace['tool'] ?? 'Unknown';
@@ -171,17 +174,17 @@ class TestAiCommand extends Command
         }
 
         $this->newLine();
-        $this->info("--- Final Model Output ---");
-        $this->line("<comment>Reply:</comment> " . ($result['reply'] ?? '<none>'));
-        $this->line("<comment>Intent:</comment> " . ($result['intent'] ?? '<none>'));
-        $this->line("<comment>Confidence:</comment> " . ($result['confidence'] ?? '<none>'));
-        $this->line("<comment>Handoff Required:</comment> " . (!empty($result['handoff_required']) ? 'YES' : 'NO'));
-        $this->line("<comment>Used Tools:</comment> " . json_encode($result['used_tools'] ?? []));
+        $this->info('--- Final Model Output ---');
+        $this->line('<comment>Reply:</comment> '.($result['reply'] ?? '<none>'));
+        $this->line('<comment>Intent:</comment> '.($result['intent'] ?? '<none>'));
+        $this->line('<comment>Confidence:</comment> '.($result['confidence'] ?? '<none>'));
+        $this->line('<comment>Handoff Required:</comment> '.(! empty($result['handoff_required']) ? 'YES' : 'NO'));
+        $this->line('<comment>Used Tools:</comment> '.json_encode($result['used_tools'] ?? []));
 
         // In isolated mode (!persist), cleanup only newly created diagnostic test messages so real customer messages are NEVER deleted
-        if (!$isPersist && $diagnosticMessageCreated && !empty($incomingMessage)) {
+        if (! $isPersist && $diagnosticMessageCreated && ! empty($incomingMessage)) {
             $incomingMessage->delete();
-        } elseif ($isPersist && $result['success'] && !empty($result['reply'])) {
+        } elseif ($isPersist && $result['success'] && ! empty($result['reply'])) {
             Message::create([
                 'business_id' => $business->id,
                 'conversation_id' => $conversation->id,
@@ -199,21 +202,21 @@ class TestAiCommand extends Command
 
         if ($latestAiRun) {
             $this->newLine();
-            $this->info("--- Database Audit (AiRun & AiToolCall) ---");
+            $this->info('--- Database Audit (AiRun & AiToolCall) ---');
             $this->line("<comment>AiRun ID:</comment> {$latestAiRun->id}");
             $this->line("<comment>Status:</comment> {$latestAiRun->status}");
             $this->line("<comment>Request ID:</comment> {$latestAiRun->request_id}");
             $this->line("<comment>Latency:</comment> {$latestAiRun->latency_ms} ms");
-            $this->line("<comment>Used Tools in DB:</comment> " . json_encode($latestAiRun->used_tools));
-            $this->line("<comment>Error in DB:</comment> " . ($latestAiRun->error_message ?? '<none>'));
+            $this->line('<comment>Used Tools in DB:</comment> '.json_encode($latestAiRun->used_tools));
+            $this->line('<comment>Error in DB:</comment> '.($latestAiRun->error_message ?? '<none>'));
 
-            $toolCalls = \App\Models\AiToolCall::where('ai_run_id', $latestAiRun->id)->get();
+            $toolCalls = AiToolCall::where('ai_run_id', $latestAiRun->id)->get();
             foreach ($toolCalls as $tc) {
                 $this->line("<comment>AiToolCall Row:</comment> ID {$tc->id} | Tool: {$tc->tool_name} | Status: {$tc->status}");
             }
         }
 
-        $this->info("==================================================");
+        $this->info('==================================================');
 
         return $result['success'] ? Command::SUCCESS : Command::FAILURE;
     }

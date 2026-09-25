@@ -84,6 +84,14 @@ class AddToCartTool implements AiToolInterface
             ];
         }
 
+        if ($business) {
+            try {
+                $this->cartService->assertMutationAllowed($business);
+            } catch (\InvalidArgumentException $e) {
+                return ['success' => false, 'error' => 'BUSINESS_CLOSED', 'message' => $e->getMessage()];
+            }
+        }
+
         // Defense-in-depth: Reject mutations in diagnostic read-only mode
         if (!empty($context['diagnostic_read_only'])) {
             return [
@@ -376,7 +384,7 @@ class AddToCartTool implements AiToolInterface
         }
 
         // 2. Resolve Variant & Enforce Selection Requirement with Grounding
-        $availableVariants = $menuItem->variants ?? collect();
+        $availableVariants = ($menuItem->variants ?? collect())->filter(fn($variant) => $variant->is_available !== false)->values();
         $rawVariantId = !empty($args['variant_id']) ? trim((string) $args['variant_id']) : null;
         $resolvedVariantId = null;
         $resolvedVariantName = null;
@@ -561,7 +569,7 @@ class AddToCartTool implements AiToolInterface
             if (!$grounded) {
                 // Customer has NOT chosen a variant. Save pending clarification and halt mutation!
                 if ($conversation) {
-                    $this->grounder->storePendingVariantClarification($conversation, $menuItem, $quantity, $instructions);
+                    $this->grounder->storePendingVariantClarification($conversation, $menuItem, $quantity, $instructions, $customerText);
                 }
 
                 $variantOptions = $availableVariants->map(function ($v) use ($menuItem) {

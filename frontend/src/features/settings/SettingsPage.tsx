@@ -45,6 +45,7 @@ import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
 import { useSubscription } from '../../hooks/useSubscription';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
+import { UsageApiSettings } from './components/UsageApiSettings';
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -339,14 +340,9 @@ export function SettingsPage() {
   const [accountError, setAccountError] = useState<string | null>(null);
 
   useEffect(() => {
-    authApi.me().then((res) => {
-      if (res.user) {
-        setUser({ id: res.user.id, name: res.user.name, email: res.user.email });
-        setAccountName(res.user.name);
-        setAccountEmail(res.user.email);
-      }
-    }).catch(() => {});
-  }, [setUser]);
+    setAccountName(currentUser.name || 'Store Admin');
+    setAccountEmail(currentUser.email || '');
+  }, [currentUser.name, currentUser.email]);
 
   // AI Preferences states
   const [aiReplyStyle, setAiReplyStyle] = useState<'professional' | 'friendly' | 'casual' | 'enthusiastic'>('friendly');
@@ -494,6 +490,7 @@ export function SettingsPage() {
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
+          <TabsTrigger value="usage_api">Usage &amp; API</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
           <TabsTrigger value="billing">Subscription & Billing</TabsTrigger>
         </TabsList>
@@ -2011,7 +2008,12 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 5. ACCOUNT */}
+        {/* 5. USAGE & API */}
+        <TabsContent value="usage_api" className="pt-4">
+          <UsageApiSettings isActive={activeTab === 'usage_api'} />
+        </TabsContent>
+
+        {/* 6. ACCOUNT */}
         <TabsContent value="account" className="pt-4">
           <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
             <div className="flex items-center gap-3 pb-4 border-b border-slate-100">

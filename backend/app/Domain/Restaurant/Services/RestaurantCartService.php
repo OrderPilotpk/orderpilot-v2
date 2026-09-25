@@ -12,10 +12,21 @@ use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use App\Models\MenuItemAddOn;
 use App\Models\MenuItemVariant;
+use App\Services\BusinessOperatingHoursService;
 use Illuminate\Support\Facades\DB;
 
 class RestaurantCartService
 {
+    public function assertMutationAllowed(Business $business): void
+    {
+        $status = app(BusinessOperatingHoursService::class)->resolve($business);
+        $acceptWhenClosed = !empty(($business->metadata ?? [])['accept_orders_when_closed']);
+
+        if ($status['is_open'] === false && !$acceptWhenClosed) {
+            throw new \InvalidArgumentException('BUSINESS_CLOSED: The restaurant is currently closed and not accepting cart changes.');
+        }
+    }
+
     /**
      * Retrieve or initialize an active cart for the conversation.
      */
@@ -68,7 +79,7 @@ class RestaurantCartService
         foreach ($activeCarts as $cart) {
             $cart->items()->delete();
             $cart->update([
-                'status' => 'cancelled',
+                'status' => 'abandoned',
                 'subtotal' => 0.00,
                 'delivery_fee' => 0.00,
                 'discount' => 0.00,
@@ -119,6 +130,9 @@ class RestaurantCartService
 
             if (!$variant) {
                 throw new \InvalidArgumentException("Invalid variant specified for '{$menuItem->name}'.");
+            }
+            if ($variant->is_available === false) {
+                throw new \InvalidArgumentException("Variant '{$variant->name}' is currently unavailable.");
             }
             $variantId = (string) $variant->id;
             $variantName = $variant->name;
@@ -784,7 +798,7 @@ class RestaurantCartService
     /**
      * Format cart into clean, authoritative structure for AI & frontend.
      */
-    public function formatForAi(Cart $cart): array
+    public function formatForAi(Cart $cart, ?string $areaOverride = null): array
     {
         $cart->loadMissing(['items.menuItem.addOns', 'items.variant', 'business', 'customer']);
 
@@ -846,7 +860,7 @@ class RestaurantCartService
             ];
         })->values()->all();
 
-        $areaString = ($cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area) 
+        $areaString = ($areaOverride ?: $cart->customer?->delivery_address ?: $cart->customer?->address ?: $cart->customer?->delivery_area ?: $cart->customer?->area)
             ?: ($cart->conversation?->customer?->delivery_address ?: $cart->conversation?->customer?->address ?: $cart->conversation?->customer?->delivery_area ?: $cart->conversation?->customer?->area)
             ?: ($cart->conversation?->metadata['delivery_address'] ?? null);
 
@@ -898,6 +912,10 @@ class RestaurantCartService
                 : "Customer delivery area/address NOT provided yet. Do NOT state a delivery fee or assumed total. Quote subtotal (Rs " . number_format($cart->subtotal, 0) . ") and ask customer for their delivery area/address.";
         }
 
+        $displayTotal = (!$cart->exists || $areaOverride !== null)
+            ? max(0.00, round((float) $cart->subtotal + ($canonicalFee !== null ? (float) $canonicalFee : 0.00) - (float) $cart->discount, 2))
+            : (float) $cart->total;
+
         return [
             'cart_id' => $cart->id,
             'status' => $cart->status,
@@ -917,7 +935,7 @@ class RestaurantCartService
             'has_saved_delivery_address' => $hasArea,
             'delivery_instruction' => $deliveryInstruction,
             'discount' => (float) $cart->discount,
-            'total' => (float) $cart->total,
+            'total' => $displayTotal,
             'version' => (int) $cart->version,
             'recent_order' => $recentOrderData,
         ];

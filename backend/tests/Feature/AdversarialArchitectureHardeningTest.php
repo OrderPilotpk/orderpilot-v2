@@ -646,9 +646,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
     }
 
     /**
-     * Invariant P0-6: Get_Cart address update never overwrites customer.notes.
+     * Invariant P0-6: Delivery address mutation never overwrites customer.notes.
      */
-    public function test_get_cart_tool_delivery_address_update_never_changes_customer_notes(): void
+    public function test_delivery_address_update_never_changes_customer_notes(): void
     {
         $customer = Customer::create([
             'business_id' => $this->business->id,
@@ -670,9 +670,8 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $cart = $cartService->getOrCreateCart((string) $this->business->id, (string) $conversation->id);
         $cartService->addItem($cart, (string) $this->menuItem->id, 1);
 
-        $tool = app(\App\Domain\AI\Tools\GetCartTool::class);
+        $tool = app(\App\Domain\AI\Tools\SetDeliveryAddressTool::class);
         $result = $tool->execute([
-            'cart_id' => (string) $cart->id,
             'delivery_address' => 'House 42, Street 7, Gulberg III, Lahore',
         ], [
             'business_id' => (string) $this->business->id,
@@ -946,4 +945,3 @@ class AdversarialArchitectureHardeningTest extends TestCase
         Carbon::setTestNow();
     }
 }
-

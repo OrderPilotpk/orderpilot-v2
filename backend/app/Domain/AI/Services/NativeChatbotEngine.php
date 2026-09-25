@@ -3,7 +3,14 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
+use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Metering\AiMeteringUnavailableException;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Runtime\AgentRuntime;
+use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
+use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
+use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Enums\BusinessType;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
@@ -22,11 +29,25 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService(),
         private readonly \App\Domain\AI\Services\EffectiveCapabilitiesResolver $capabilitiesResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver(),
         private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder(),
-        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer()
+        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer(),
+        private readonly \App\Domain\AI\Services\ConversationSessionManager $sessionManager = new \App\Domain\AI\Services\ConversationSessionManager(),
+        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new \App\Domain\AI\Pricing\AiPricingVersionResolver())
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
     {
+        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
+            || !empty($incomingMessage->metadata['is_diagnostic'])
+            || !empty($incomingMessage->metadata['diagnostic_read_only']);
+
+        // 0. Intercept deterministic session reset commands before LLM execution
+        if ($this->sessionManager->isResetCommand($incomingMessage->content)) {
+            return $this->sessionManager->handleResetCommand($conversation, $incomingMessage);
+        }
+
+        // 1. Ensure conversation session boundary is active and non-stale (idle rollover)
+        $this->sessionManager->ensureActiveSession($conversation, $incomingMessage, $isDiagnosticReadOnly);
+
         $requestId = (string) Str::uuid();
         $business = $conversation->business;
         if ($business) {
@@ -39,9 +60,6 @@ class NativeChatbotEngine implements ChatbotEngine
             ? $business->type->value
             : (string) $business->type;
 
-        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
-            || !empty($incomingMessage->metadata['is_diagnostic'])
-            || !empty($incomingMessage->metadata['diagnostic_read_only']);
 
         // Resolve vertical AI profile and filter through physical business capabilities
         $profile = $this->profileResolver->resolve($business);
@@ -65,13 +83,20 @@ class NativeChatbotEngine implements ChatbotEngine
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
         $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
-        // 1. Dialogue History (up to 10 previous messages, excluding diagnostic test messages)
-        $recentMessages = $conversation->messages()
+        // 2. Dialogue History (up to 10 previous messages belonging strictly to CURRENT session)
+        $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
+        $historyQuery = $conversation->messages()
             ->where('id', '!=', $incomingMessage->id)
             ->where(function ($q) {
                 $q->whereNull('metadata->is_diagnostic')
                   ->orWhere('metadata->is_diagnostic', false);
-            })
+            });
+
+        if ($sessionStart) {
+            $historyQuery->where('created_at', '>=', $sessionStart);
+        }
+
+        $recentMessages = $historyQuery
             ->latest('created_at')
             ->limit(10)
             ->get()
@@ -124,31 +149,36 @@ class NativeChatbotEngine implements ChatbotEngine
         ];
 
         $startTime = microtime(true);
+        $aiRun = $this->logAiRun(
+            $businessId,
+            (string) $conversation->id,
+            (string) $incomingMessage->id,
+            $requestId,
+            'running',
+            0,
+        );
 
         try {
+            $runtimeSelection = $this->runtimePolicy->resolve($business);
             $result = $this->runtime->run(
                 $systemInstruction,
                 $recentMessages,
                 (string) $incomingMessage->content,
                 $context,
-                $allowedTools
+                $allowedTools,
+                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel)
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
 
-            // Record successful AI Run
-            $aiRun = $this->logAiRun(
-                $businessId,
-                (string) $conversation->id,
-                (string) $incomingMessage->id,
-                $requestId,
-                'completed',
-                $latencyMs,
-                null,
-                $result['intent'],
-                $result['confidence'],
-                $result['used_tools']
-            );
+            $aiRun->update([
+                'status' => 'completed',
+                'latency_ms' => $latencyMs,
+                'error_message' => null,
+                'intent' => $result['intent'],
+                'confidence' => $result['confidence'],
+                'used_tools' => $result['used_tools'],
+            ]);
 
             // Record tool calls with precise status & redacted inputs/outputs (P0-51)
             if (!empty($result['tool_traces'])) {
@@ -215,19 +245,23 @@ class NativeChatbotEngine implements ChatbotEngine
                 'trace' => $sanitizedTrace,
             ]);
 
-            $this->logAiRun(
-                $businessId,
-                (string) $conversation->id,
-                (string) $incomingMessage->id,
-                $requestId,
-                'failed',
-                $latencyMs,
-                $sanitizedError
-            );
+            $aiRun->update([
+                'status' => 'failed',
+                'latency_ms' => $latencyMs,
+                'error_message' => $sanitizedError,
+            ]);
 
             return [
                 'success' => false,
                 'error' => $sanitizedError,
+                'error_code' => match (true) {
+                    $e instanceof BusinessApiCredentialRequiredException => BusinessApiCredentialRequiredException::ERROR_CODE,
+                    $e instanceof BusinessApiRuntimeNotEnabledException => BusinessApiRuntimeNotEnabledException::ERROR_CODE,
+                    $e instanceof AiSpendAuthorizationDeniedException && $e->result->reason === 'billing_configuration_required' => 'billing_configuration_required',
+                    $e instanceof AiMeteringUnavailableException => AiMeteringUnavailableException::ERROR_CODE,
+                    $e instanceof AiProviderAttemptFinalizationException => AiProviderAttemptFinalizationException::ERROR_CODE,
+                    default => null,
+                },
                 'status_code' => null,
                 'raw_body' => null,
             ];

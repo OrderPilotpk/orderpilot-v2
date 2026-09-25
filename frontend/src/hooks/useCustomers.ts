@@ -1,13 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { customersApi } from '../api/customers.api';
 
-export function useCustomers() {
+export function useCustomers(options: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
 
   const customersQuery = useQuery({
     queryKey: ['customers'],
     queryFn: customersApi.getCustomers,
-    refetchInterval: 3000,
+    enabled: options.enabled ?? true,
   });
 
   const updateNotesMutation = useMutation({

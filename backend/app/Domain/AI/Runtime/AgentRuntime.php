@@ -3,6 +3,7 @@
 namespace App\Domain\AI\Runtime;
 
 use App\Domain\AI\Clients\GeminiLlmClient;
+use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Tools\AiToolRegistry;
 use Illuminate\Support\Facades\Log;
 
@@ -29,7 +30,8 @@ class AgentRuntime
         array $history,
         string $incomingText,
         array $context,
-        ?array $allowedTools = null
+        ?array $allowedTools = null,
+        ?AiProviderCallContext $meteringContext = null,
     ): array {
         // 1. Build initial contents
         $contents = [];
@@ -83,7 +85,9 @@ class AgentRuntime
             $turns++;
 
             try {
-                $response = $this->client->generateContent($contents, $tools, $systemInstruction);
+                $response = $meteringContext === null
+                    ? $this->client->generateContent($contents, $tools, $systemInstruction)
+                    : $this->client->generateContent($contents, $tools, $systemInstruction, $meteringContext->forTurn($turns));
                 $lastHttpStatus = $response['http_status'] ?? 200;
             } catch (\Throwable $e) {
                 $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
@@ -199,6 +203,24 @@ class AgentRuntime
             break;
         }
 
+        if ($lastSuccessfulMutation !== null) {
+            $mTool = $lastSuccessfulMutation['tool'];
+            $mRes = $lastSuccessfulMutation['result'];
+            $itemName = $mRes['added_item']['name'] ?? ($mRes['deal_name'] ?? 'Item');
+            $total = $mRes['total'] ?? '';
+            $finalReply = match ($mTool) {
+                'Create_Order' => !empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
+                    ? "Order #" . ($mRes['order_number'] ?? '') . " receive ho gaya hai. Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: {$total} PKR. Shukriya!"
+                    : "Order #" . ($mRes['order_number'] ?? '') . " receive ho gaya hai. Total: {$total} PKR. Shukriya!",
+                'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
+                'Add_Deal_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
+                'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
+                'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
+                'Remove_From_Cart' => "Item order se hata diya gaya hai.",
+                default => "Aap ki request process kar di gayi hai.",
+            };
+        }
+
         if (empty($finalReply) && empty($usedTools)) {
             $finalReply = "Ji batayein, main aapki kya madad kar sakta hoon?";
         }
@@ -218,7 +240,7 @@ class AgentRuntime
             'confidence' => $confidence,
             'handoff_required' => false,
             'provider' => 'Gemini',
-            'model' => $this->client->getModel(),
+            'model' => $meteringContext?->requestedModel ?? $this->client->getModel(),
             'http_status' => $lastHttpStatus,
             'tool_traces' => $toolTraces,
         ];

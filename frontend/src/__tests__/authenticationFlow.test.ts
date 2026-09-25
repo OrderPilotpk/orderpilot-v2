@@ -58,6 +58,39 @@ describe('Real Authentication Flow', () => {
     expect(authApi.isAuthenticated()).toBe(true);
   });
 
+  it('deduplicates concurrent session checks to one /auth/me request', async () => {
+    const response = {
+      data: {
+        user: { id: 'u1', name: 'Owner', email: 'owner@example.com' },
+        businesses: [],
+      },
+    };
+    let resolveRequest!: (value: unknown) => void;
+    const pending = new Promise((resolve) => { resolveRequest = resolve; });
+    const fetchMock = vi.fn().mockReturnValue(pending);
+    global.fetch = fetchMock as any;
+
+    const first = authApi.me();
+    const second = authApi.me();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resolveRequest({ ok: true, json: async () => response });
+
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+  });
+
+  it('does not retry a failed login POST', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      json: async () => ({ message: 'Invalid credentials' }),
+    });
+    global.fetch = fetchMock as any;
+
+    await expect(authApi.login('owner@example.com', 'wrong')).rejects.toThrow('Invalid credentials');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('logout removes token and business id from localStorage', async () => {
     localStorage.setItem('orderpilot_token', 'token_to_remove');
     localStorage.setItem('orderpilot_business_id', 'biz_to_remove');

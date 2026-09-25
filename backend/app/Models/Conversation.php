@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Conversation extends Model
 {
-    use HasFactory, HasUuid, BelongsToBusiness;
+    use BelongsToBusiness, HasFactory, HasUuid;
 
     protected $fillable = [
         'business_id',
@@ -39,9 +39,9 @@ class Conversation extends Model
 
     public function isTest(): bool
     {
-        return $this->channel === 'test' 
-            || ($this->metadata['transport'] ?? '') === 'test' 
-            || !empty($this->metadata['is_test']);
+        return $this->channel === 'test'
+            || ($this->metadata['transport'] ?? '') === 'test'
+            || ! empty($this->metadata['is_test']);
     }
 
     public function customer(): BelongsTo

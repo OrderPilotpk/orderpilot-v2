@@ -108,9 +108,11 @@ function RecentOrderStatusBadge({ status }: { status: string }) {
 export function RestaurantDashboard() {
   const navigate = useNavigate();
   const { currentUser } = useWorkspaceStore();
-  const { orders } = useOrders();
-  const { data: analytics } = useAnalytics();
-  const { conversations } = useInbox();
+  const { orders } = useOrders({ pollingInterval: 15000 });
+  const { data: analytics } = useAnalytics(undefined, { pollingInterval: 30000 });
+  // The dashboard does not own Inbox data; avoid fetching the full conversation
+  // dataset just to render a best-effort activity feed.
+  const { conversations } = useInbox({ enabled: false });
   const { openOrderDetail } = useUIStore();
 
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';

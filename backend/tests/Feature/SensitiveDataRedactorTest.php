@@ -49,6 +49,14 @@ class SensitiveDataRedactorTest extends TestCase
         $this->assertStringContainsString('/v1beta/chat', $redacted);
     }
 
+    public function test_google_api_header_is_redacted(): void
+    {
+        $redacted = SensitiveDataRedactor::redact('x-goog-api-key: header-secret-value');
+
+        $this->assertStringContainsString('x-goog-api-key: [REDACTED]', $redacted);
+        $this->assertStringNotContainsString('header-secret-value', $redacted);
+    }
+
     /**
      * Test 3: Simulated Gemini/network exception containing secret URL does not leak into ai_runs or System Alerts.
      */

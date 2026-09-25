@@ -1,0 +1,127 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Domain\AI\Statements\BusinessAiBillingStatementService;
+use App\Models\AiModel;
+use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiCredential;
+use App\Models\BusinessAiSetting;
+use App\Models\BusinessMember;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class AiBillingApiTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_owner_reads_are_tenant_scoped_and_credential_secret_is_never_returned(): void
+    {
+        [$owner, $business] = $this->businessWithOwner();
+        $other = $this->business();
+
+        $response = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/ai/usage');
+
+        $response->assertOk()->assertJsonPath('data.business.id', $business->id);
+        $this->actingAs($owner)->withHeader('X-Business-Id', $other->id)
+            ->getJson('/api/v1/ai/usage')->assertForbidden();
+
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->putJson('/api/v1/ai/credential', ['api_key' => 'gemini-secret-key-123'])
+            ->assertCreated()
+            ->assertJsonMissing(['api_key' => 'gemini-secret-key-123'])
+            ->assertJsonMissingPath('data.encrypted_secret');
+
+        $credential = BusinessAiCredential::where('business_id', $business->id)->firstOrFail();
+        $this->assertNotSame('gemini-secret-key-123', $credential->getRawOriginal('encrypted_secret'));
+    }
+
+    public function test_manager_can_read_but_cannot_mutate_owner_ai_configuration(): void
+    {
+        [$owner, $business] = $this->businessWithOwner();
+        $manager = User::factory()->create();
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $manager->id, 'role' => 'manager', 'is_active' => true]);
+
+        $this->actingAs($manager)->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/ai/provider')->assertOk();
+        $this->actingAs($manager)->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'managed'])
+            ->assertForbidden();
+        $this->assertNotNull($owner);
+    }
+
+    public function test_owner_model_selection_is_limited_to_approved_gemini_models(): void
+    {
+        [$owner, $business] = $this->businessWithOwner();
+        $approved = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-2.5-flash', 'display_name' => 'Gemini Flash', 'status' => 'active', 'enabled_for_businesses' => true]);
+        $disabled = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-disabled', 'display_name' => 'Disabled', 'status' => 'disabled', 'enabled_for_businesses' => false]);
+
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/ai/models')->assertOk()->assertJsonFragment(['id' => $approved->id])
+            ->assertJsonMissing(['id' => $disabled->id]);
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'managed', 'selected_model_id' => $disabled->id])
+            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_model');
+    }
+
+    public function test_super_admin_can_configure_business_budget_and_read_safe_admin_surfaces(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business();
+        $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-admin', 'display_name' => 'Admin Model', 'status' => 'active', 'enabled_for_businesses' => true]);
+
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api', 'selected_model_id' => $model->id,
+        ])->assertOk()->assertJsonPath('data.provider_mode', 'business_api');
+        $this->actingAs($admin)->putJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential", ['api_key' => 'admin-secret-key-123'])
+            ->assertCreated()->assertJsonMissingPath('data.encrypted_secret');
+        $this->assertSame(BusinessAiSetting::PROVIDER_MODE_BUSINESS_API, $business->aiSetting()->first()->provider_mode);
+
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/ai/budget-entries", [
+            'amount' => '100.50', 'entry_type' => 'top_up', 'reference' => 'ADMIN-1',
+        ])->assertCreated()->assertJsonPath('data.amount_minor', 10050);
+
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/overview')->assertOk()->assertJsonStructure(['data' => ['businesses', 'financial']]);
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/businesses')->assertOk()->assertJsonFragment(['id' => $business->id]);
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/models')->assertOk()->assertJsonFragment(['id' => $model->id]);
+    }
+
+    public function test_super_admin_can_update_global_fee_without_repricing_existing_usage(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business();
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid', 'currency' => 'PKR', 'postpaid_spend_limit_minor' => 100000, 'billing_cycle_anchor' => 1]);
+
+        $this->actingAs($admin)->patchJson('/api/v1/superadmin/ai/settings/managed-fee', ['percent' => '17.500'])
+            ->assertOk()->assertJsonPath('data.percent', '17.500');
+        $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/settings/managed-fee')
+            ->assertOk()->assertJsonPath('data.percent', '17.500');
+    }
+
+    public function test_non_super_admin_cannot_use_admin_ai_controls(): void
+    {
+        $user = User::factory()->create(['is_superadmin' => false]);
+        $this->actingAs($user)->getJson('/api/v1/superadmin/ai/overview')->assertForbidden();
+    }
+
+    private function businessWithOwner(): array
+    {
+        $business = $this->business();
+        $owner = User::factory()->create();
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+
+        return [$owner, $business];
+    }
+
+    private function business(): Business
+    {
+        return Business::create([
+            'name' => 'API Test Business '.uniqid(), 'slug' => 'api-test-'.uniqid(),
+            'type' => 'restaurant', 'phone' => '+923001234567', 'plan' => 'Business',
+            'ai_enabled' => true, 'is_active' => true, 'approval_status' => 'approved',
+        ]);
+    }
+}

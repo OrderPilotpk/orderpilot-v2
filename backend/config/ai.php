@@ -22,4 +22,15 @@ return [
         'temperature' => (float) env('GEMINI_TEMPERATURE', 0.2),
         'timeout'     => (int) env('GEMINI_TIMEOUT', 30),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Conversation Session Inactivity Timeout
+    |--------------------------------------------------------------------------
+    |
+    | Default idle hours before an inbound customer message triggers a new
+    | conversation session, expiring stale carts and ephemeral clarification state.
+    |
+    */
+    'conversation_idle_hours' => (int) env('AI_CONVERSATION_IDLE_HOURS', 24),
 ];

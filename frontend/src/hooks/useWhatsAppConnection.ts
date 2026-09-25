@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { whatsappApi, WhatsAppConnectionData } from '../api/whatsapp.api';
+import { whatsappPollingInterval } from '../lib/queryPolicy';
 
 export function useWhatsAppConnection() {
   const queryClient = useQueryClient();
@@ -8,11 +9,7 @@ export function useWhatsAppConnection() {
     queryKey: ['whatsapp-connection'],
     queryFn: whatsappApi.getConnection,
     refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data || data.status === 'connecting' || data.status === 'qr_ready' || data.status === 'reconnecting') {
-        return 3000;
-      }
-      return 5000;
+      return whatsappPollingInterval(query.state.data?.status, query.state.status);
     },
   });
 

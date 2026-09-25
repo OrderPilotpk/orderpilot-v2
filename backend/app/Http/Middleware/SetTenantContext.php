@@ -39,6 +39,7 @@ class SetTenantContext
         }
 
         CurrentBusinessResolver::set($business);
+        $request->attributes->set('business', $business);
 
         $response = $next($request);
 

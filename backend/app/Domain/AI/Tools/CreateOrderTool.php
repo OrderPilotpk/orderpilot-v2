@@ -177,6 +177,8 @@ class CreateOrderTool implements AiToolInterface
 
                 if (!$isGrounded) {
                     $methodNames = array_map(fn($m) => $m['name'] ?? $m['code'], $enabledMethods);
+                    $this->grounder->storePendingPaymentSelection($cart->conversation, $enabledMethods);
+
                     return [
                         'error' => 'PAYMENT_SELECTION_REQUIRED',
                         'message' => 'Customer has not selected a payment method. Available options: ' . implode(', ', $methodNames) . '. Please ask the customer which payment method they prefer.',

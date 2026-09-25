@@ -59,7 +59,7 @@ class CatalogSearchService
                 'dietary_type' => $item->dietary_type ?? null,
                 'serving_size' => $item->serving_size ?? null,
                 'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                'variants' => $item->variants->map(fn ($v) => [
+                'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
                     'id' => (string) $v->id,
                     'name' => (string) $v->name,
                     'price' => (float) ($v->price_override ?? $item->price),
@@ -150,7 +150,7 @@ class CatalogSearchService
                     'dietary_type' => $item->dietary_type ?? null,
                     'serving_size' => $item->serving_size ?? null,
                     'prep_time_minutes' => $item->prep_time_minutes !== null ? (int) $item->prep_time_minutes : null,
-                    'variants' => $item->variants->map(fn ($v) => [
+                    'variants' => $item->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
                         'id' => (string) $v->id,
                         'name' => (string) $v->name,
                         'price' => (float) ($v->price_override ?? $item->price),

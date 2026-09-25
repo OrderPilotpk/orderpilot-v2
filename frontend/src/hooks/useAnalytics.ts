@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { analyticsApi, AnalyticsFilterParams } from '../api/analytics.api';
 import { useDateFilterStore } from '../store/dateFilter.store';
 
-export function useAnalytics(overrideFilter?: AnalyticsFilterParams) {
+export function useAnalytics(overrideFilter?: AnalyticsFilterParams, options: { pollingInterval?: number | false } = {}) {
   const { analyticsFilter } = useDateFilterStore();
 
   const effectiveFilter = overrideFilter ?? {
@@ -19,7 +19,7 @@ export function useAnalytics(overrideFilter?: AnalyticsFilterParams) {
       effectiveFilter.endDate,
     ],
     queryFn: () => analyticsApi.getOverview(effectiveFilter),
-    refetchInterval: 3000,
+    refetchInterval: options.pollingInterval ?? false,
   });
 
   return {

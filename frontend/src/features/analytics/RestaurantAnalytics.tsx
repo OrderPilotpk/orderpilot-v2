@@ -24,7 +24,7 @@ import {
 } from 'recharts';
 
 export function RestaurantAnalytics() {
-  const { data, isLoading, filter } = useAnalytics();
+  const { data, isLoading, filter } = useAnalytics(undefined, { pollingInterval: 30000 });
 
   if (isLoading || !data) {
     return (

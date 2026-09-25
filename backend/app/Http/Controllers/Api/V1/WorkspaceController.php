@@ -75,6 +75,18 @@ class WorkspaceController extends Controller
         ]);
 
         $business = CurrentBusinessResolver::get();
+
+        $user = $request->user();
+        $member = $request->attributes->get('business_member');
+        $userRole = ($user && $user->isSuperAdmin())
+            ? 'owner'
+            : ($member?->role instanceof \App\Enums\BusinessMemberRole ? $member->role->value : (string) ($member?->role ?? 'operator'));
+
+        $fieldError = \App\Domain\Restaurant\Services\RestaurantRbacService::validateWorkspaceUpdateFields($userRole, array_keys($validated));
+        if ($fieldError !== null) {
+            return ApiResponse::error('FORBIDDEN_ACTION', $fieldError, 403);
+        }
+
         $this->workspaceService->updateWorkspace($business, $validated);
         $updatedWorkspace = $this->workspaceService->getCurrentWorkspace($request->user());
 

@@ -46,6 +46,11 @@ interface MeApiResponse {
   };
 }
 
+let inFlightMeRequest: Promise<{
+  user: { id: string; name: string; email: string; phone?: string | null; role: any; avatarUrl: string; is_superadmin: boolean };
+  businesses: MeApiResponse['data']['businesses'];
+}> | null = null;
+
 export const authApi = {
   signup: async (payload: {
     name: string;
@@ -140,22 +145,30 @@ export const authApi = {
     return res.data;
   },
 
-  me: async () => {
-    const res = await apiClient<MeApiResponse>('/auth/me');
-    const { user, businesses } = res.data;
+  me: () => {
+    if (inFlightMeRequest) return inFlightMeRequest;
 
-    return {
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: (businesses[0]?.role || 'owner') as any,
-        avatarUrl: user.avatar_url || '',
-        is_superadmin: Boolean(user.is_superadmin),
-      },
-      businesses,
-    };
+    const request = (async () => {
+      const res = await apiClient<MeApiResponse>('/auth/me');
+      const { user, businesses } = res.data;
+      return {
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          role: (businesses[0]?.role || 'owner') as any,
+          avatarUrl: user.avatar_url || '',
+          is_superadmin: Boolean(user.is_superadmin),
+        },
+        businesses,
+      };
+    })();
+
+    inFlightMeRequest = request.finally(() => {
+      inFlightMeRequest = null;
+    });
+    return inFlightMeRequest;
   },
 
   logout: async () => {

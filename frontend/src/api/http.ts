@@ -5,6 +5,20 @@
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || '/api/v1';
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: unknown;
+
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestInit = {}
@@ -73,7 +87,7 @@ export async function apiClient<T>(
       }
     }
 
-    throw new Error(message);
+    throw new ApiError(message, response.status, errObj?.code, details);
   }
 
   return response.json();
