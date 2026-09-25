@@ -33,15 +33,16 @@
   3. **Backend Staging Path Filtering**: Updated `deploy-staging.yml` `push` trigger to add `paths: ['backend/**', 'infra/aws/ecs/backend-api-task-definition.json', '.github/workflows/deploy-staging.yml']`, preventing frontend pushes from triggering backend rebuilds.
   4. **Removed Unsupported AWS Action Input**: Removed `allowed-account-ids` from `deploy-staging.yml` while preserving explicit `aws sts get-caller-identity` account `074494041605` verification.
   5. **Production Workflow Isolation**: Production workflows (`deploy-backend-aws.yml` and `deploy-frontend-aws.yml`) and frontend source code remain 100% untouched.
-- **Commit Information**:
-  - Commit SHA: `4a420a5ae3200dfa451c8db09e938853460774eb`
+- **Commit & Push Information**:
+  - Commit SHA: `2979d03d9a57e7db7268f255f61022f02b3b70a1`
   - Commit Message: `ci: add isolated staging frontend deployment`
-  - Files Committed: `.github/workflows/deploy-frontend-staging.yml`, `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
+  - Push Target: `origin/develop` (Fast-forward push successful: `bf6726b..2979d03`)
+  - Files Pushed: `.github/workflows/deploy-frontend-staging.yml`, `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
 - **Validation / Tests**:
   - `git diff --check` passed with 0 whitespace errors.
   - Node.js simulation of static safety assertions passed 100%.
   - Verified `git status`: zero production workflows or application source files modified.
-  - **Status**: Local commit created on `develop`. Push to `origin/develop` and initial frontend staging deployment execution remain pending.
+  - **Status**: Commit `2979d03` pushed to `origin/develop`. Initial Frontend Staging deployment triggered on GitHub Actions. Backend Staging workflow will run once on this push because `.github/workflows/deploy-staging.yml` was modified; all future frontend-only pushes will be filtered out by path guards.
 - **Anti-Pattern / Rule Learned**:
   - Always enforce fail-closed CloudFront invalidation waits in CDN deployment pipelines so stale cached assets cannot produce false positive smoke test results.
 
