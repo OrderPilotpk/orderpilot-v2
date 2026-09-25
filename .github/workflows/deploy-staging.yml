@@ -143,7 +143,7 @@ jobs:
               (.containerDefinitions[0].environment // []) |
               set_env("APP_ENV"; "staging") |
               set_env("APP_DEBUG"; "false") |
-              set_env("RUN_MIGRATIONS"; "false") |
+              set_env("RUN_MIGRATIONS"; "true") |
               set_env("APP_URL"; "https://staging-api.orderpilot.pk")
             ) |
 
@@ -221,8 +221,8 @@ jobs:
 
           # 7. Assert RUN_MIGRATIONS
           ACTUAL_RUN_MIG=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="RUN_MIGRATIONS") | .value' "$TEMP_TASK_DEF")
-          if [ "$ACTUAL_RUN_MIG" != "false" ]; then
-            echo "::error::ASSERTION FAILED: RUN_MIGRATIONS must equal 'false', got '$ACTUAL_RUN_MIG'."
+          if [ "$ACTUAL_RUN_MIG" != "true" ]; then
+            echo "::error::ASSERTION FAILED: RUN_MIGRATIONS must equal 'true', got '$ACTUAL_RUN_MIG'."
             exit 1
           fi
 
@@ -313,57 +313,10 @@ jobs:
           container-name: orderpilot-api
           image: ${{ steps.build-image.outputs.image }}
 
-      - name: Run Staging Database Migrations and AI Pricing Catalog Sync
-        id: run-migrations
-        env:
-          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
-          ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
-        run: |
-          echo "Registering rendered task definition for staging migration..."
-          REGISTERED_TASK_DEF=$(aws ecs register-task-definition --cli-input-json "file://${{ steps.render-api-task-def.outputs.task-definition }}")
-          TASK_DEF_ARN=$(echo "$REGISTERED_TASK_DEF" | jq -r '.taskDefinition.taskDefinitionArn')
-          echo "Registered Task Definition ARN: $TASK_DEF_ARN"
-          echo "task-def-arn=$TASK_DEF_ARN" >> $GITHUB_OUTPUT
-
-          echo "Extracting network configuration from ECS service $ECS_API_SERVICE..."
-          SERVICE_DESC=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE")
-          NETWORK_CONFIG=$(echo "$SERVICE_DESC" | jq -c '.services[0].networkConfiguration')
-
-          echo "Running ephemeral ECS Fargate migration task..."
-          RUN_TASK_RES=$(aws ecs run-task \
-            --cluster "$ECS_CLUSTER" \
-            --task-definition "$TASK_DEF_ARN" \
-            --launch-type FARGATE \
-            --network-configuration "$NETWORK_CONFIG" \
-            --overrides '{"containerOverrides": [{"name": "orderpilot-api", "command": ["sh", "-c", "php artisan migrate --force && php artisan ai:sync-pricing-catalog"]}]}')
-
-          TASK_ARN=$(echo "$RUN_TASK_RES" | jq -r '.tasks[0].taskArn')
-          if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "null" ]; then
-            echo "::error::Failed to launch migration task. AWS response:"
-            echo "$RUN_TASK_RES" | jq .
-            exit 1
-          fi
-
-          echo "Migration task launched: $TASK_ARN. Waiting for completion..."
-          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
-
-          TASK_DESC=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN")
-          EXIT_CODE=$(echo "$TASK_DESC" | jq -r '.tasks[0].containers[0].exitCode')
-          STOP_REASON=$(echo "$TASK_DESC" | jq -r '.tasks[0].stoppedReason // "none"')
-
-          echo "Migration task stopped. Exit Code: $EXIT_CODE, Reason: $STOP_REASON"
-
-          if [ "$EXIT_CODE" != "0" ]; then
-            echo "::error::Staging database migration task failed with exit code $EXIT_CODE ($STOP_REASON)."
-            exit 1
-          fi
-
-          echo "✅ Staging database migrations and AI pricing catalog sync completed successfully."
-
       - name: Deploy Staging API Service to ECS Fargate
         uses: aws-actions/amazon-ecs-deploy-task-definition@v2
         with:
-          task-definition: ${{ steps.run-migrations.outputs.task-def-arn }}
+          task-definition: ${{ steps.render-api-task-def.outputs.task-definition }}
           service: ${{ vars.STAGING_ECS_API_SERVICE }}
           cluster: ${{ vars.STAGING_ECS_CLUSTER }}
           wait-for-service-stability: true

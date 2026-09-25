@@ -14,6 +14,7 @@ fi
 
 if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then
   php artisan migrate --force
+  php artisan ai:sync-pricing-catalog
 fi
 
 exec "$@"
