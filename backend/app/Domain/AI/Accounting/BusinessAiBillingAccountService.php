@@ -34,6 +34,9 @@ class BusinessAiBillingAccountService
         $query = AiProviderCall::query()
             ->where('business_id', $businessId)
             ->where('provider_mode', 'managed')
+            ->where(function ($query) {
+                $query->whereNull('metering_state')->orWhere('metering_state', AiProviderCall::METERING_STATE_FINALIZED);
+            })
             ->where('financial_status', 'calculated')
             ->whereNotNull('billable_ai_total_pkr');
         if ($cycle['start'] !== null) {
@@ -112,6 +115,7 @@ class BusinessAiBillingAccountService
     {
         return AiSpendReservation::query()->where('business_id', $businessId)->where('status', AiSpendReservation::STATUS_ACTIVE)
             ->whereNotNull('expires_at')->where('expires_at', '<=', $at ?: now())
+            ->whereDoesntHave('providerCalls', fn ($query) => $query->whereIn('metering_state', [AiProviderCall::METERING_STATE_PREPARED, AiProviderCall::METERING_STATE_INCOMPLETE]))
             ->update(['status' => AiSpendReservation::STATUS_EXPIRED, 'released_at' => now()]);
     }
 

@@ -16,6 +16,10 @@ class ProviderCallPricingService
 
     public function price(AiProviderCall $call): AiProviderCall
     {
+        if ($call->metering_state !== AiProviderCall::METERING_STATE_FINALIZED) {
+            return $call;
+        }
+
         if ($call->cost_status === 'calculated') {
             return $call;
         }

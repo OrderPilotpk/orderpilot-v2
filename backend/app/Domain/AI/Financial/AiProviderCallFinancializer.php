@@ -31,6 +31,10 @@ class AiProviderCallFinancializer
 
     public function financialize(AiProviderCall $call): AiProviderCall
     {
+        if ($call->metering_state !== AiProviderCall::METERING_STATE_FINALIZED) {
+            return $call;
+        }
+
         if (in_array($call->financial_status, [self::STATUS_CALCULATED, self::STATUS_NOT_BILLABLE], true)) {
             return $call;
         }

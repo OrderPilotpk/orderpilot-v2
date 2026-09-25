@@ -10,6 +10,7 @@ use App\Models\AiModel;
 use App\Models\AiModelPricingVersion;
 use App\Models\AiProviderCall;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -173,6 +174,7 @@ class AiProviderCostCalculationTest extends TestCase
     private function catalog(array $pricing, string $modelId = 'gemini-test'): array
     {
         $business = Business::create(['name' => 'Cost Test', 'slug' => 'cost-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567']);
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
         $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => $modelId, 'display_name' => $modelId]);
         $version = AiModelPricingVersion::create(['ai_model_id' => $model->id, 'version' => 'seed', 'effective_from' => now()->subDay(), 'pricing_data' => $pricing]);
 

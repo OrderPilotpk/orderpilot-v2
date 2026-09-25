@@ -140,6 +140,7 @@ class AiFinancializationTest extends TestCase
     {
         app(AiPricingCatalogSyncService::class)->sync();
         $business = $this->business();
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
         Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
             'modelVersion' => 'gemini-3.6-flash',
             'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 2, 'totalTokenCount' => 12],
