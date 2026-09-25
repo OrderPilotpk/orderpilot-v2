@@ -60,6 +60,13 @@ export const authApi = {
     business_name?: string;
     business_type?: string;
     requested_plan?: string;
+    city?: string;
+    area?: string;
+    cuisine?: string;
+    prep_time?: number;
+    delivery?: boolean;
+    takeaway?: boolean;
+    dine_in?: boolean;
   }) => {
     const res = await apiClient<any>('/auth/signup', {
       method: 'POST',
