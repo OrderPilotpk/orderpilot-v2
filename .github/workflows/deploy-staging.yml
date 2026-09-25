@@ -1,0 +1,343 @@
+name: Deploy Backend to AWS ECS (Staging)
+
+# OrderPilot AWS ECS Staging Backend Deployment Workflow
+#
+# REQUIRED REPOSITORY-LEVEL SECRETS:
+#   - AWS_STAGING_ROLE_ARN           : IAM Role ARN (arn:aws:iam::074494041605:role/GitHubActionsStagingDeployRole)
+#
+# REQUIRED REPOSITORY-LEVEL VARIABLES:
+#   - STAGING_AWS_REGION             : AWS Region (ap-south-1)
+#   - STAGING_AWS_ACCOUNT_ID         : 12-digit AWS Account ID (074494041605)
+#   - STAGING_ECR_REPOSITORY         : ECR Repository Name (orderpilot-backend)
+#   - STAGING_ECS_CLUSTER            : ECS Cluster Name (orderpilot-cluster)
+#   - STAGING_ECS_API_SERVICE        : ECS Staging API Service Name (orderpilot-api-staging-service)
+#   - STAGING_BACKEND_SECRET_ARN     : AWS Secrets Manager ARN (arn:aws:secretsmanager:ap-south-1:074494041605:secret:staging/orderpilot/backend-*)
+#   - STAGING_ECS_LOG_GROUP          : CloudWatch Log Group (/ecs/orderpilot-backend-staging)
+#   - STAGING_TASK_FAMILY_API        : ECS Task Family Name (orderpilot-backend-api-staging)
+#   - STAGING_ECS_EXECUTION_ROLE_ARN : ECS Execution Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole)
+#   - STAGING_ECS_TASK_ROLE_ARN      : ECS Task Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole)
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: orderpilot-backend-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-staging:
+    name: Build & Deploy Backend to AWS ECS (Staging)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Required Staging Configuration & Exact Values
+        env:
+          AWS_STAGING_ROLE_ARN: ${{ secrets.AWS_STAGING_ROLE_ARN }}
+          STAGING_AWS_REGION: ${{ vars.STAGING_AWS_REGION }}
+          STAGING_AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
+          STAGING_ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
+          STAGING_ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          STAGING_ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          STAGING_BACKEND_SECRET_ARN: ${{ vars.STAGING_BACKEND_SECRET_ARN }}
+          STAGING_ECS_LOG_GROUP: ${{ vars.STAGING_ECS_LOG_GROUP }}
+          STAGING_TASK_FAMILY_API: ${{ vars.STAGING_TASK_FAMILY_API }}
+          STAGING_ECS_EXECUTION_ROLE_ARN: ${{ vars.STAGING_ECS_EXECUTION_ROLE_ARN }}
+          STAGING_ECS_TASK_ROLE_ARN: ${{ vars.STAGING_ECS_TASK_ROLE_ARN }}
+        run: |
+          echo "== VALIDATING STAGING SECRETS & VARIABLES PRESENCE =="
+          test -n "$AWS_STAGING_ROLE_ARN" || { echo "::error::AWS_STAGING_ROLE_ARN repository secret is missing"; exit 1; }
+          test -n "$STAGING_AWS_REGION" || { echo "::error::STAGING_AWS_REGION repository variable is missing"; exit 1; }
+          test -n "$STAGING_AWS_ACCOUNT_ID" || { echo "::error::STAGING_AWS_ACCOUNT_ID repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECR_REPOSITORY" || { echo "::error::STAGING_ECR_REPOSITORY repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_CLUSTER" || { echo "::error::STAGING_ECS_CLUSTER repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_API_SERVICE" || { echo "::error::STAGING_ECS_API_SERVICE repository variable is missing"; exit 1; }
+          test -n "$STAGING_BACKEND_SECRET_ARN" || { echo "::error::STAGING_BACKEND_SECRET_ARN repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_LOG_GROUP" || { echo "::error::STAGING_ECS_LOG_GROUP repository variable is missing"; exit 1; }
+          test -n "$STAGING_TASK_FAMILY_API" || { echo "::error::STAGING_TASK_FAMILY_API repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_EXECUTION_ROLE_ARN" || { echo "::error::STAGING_ECS_EXECUTION_ROLE_ARN repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_TASK_ROLE_ARN" || { echo "::error::STAGING_ECS_TASK_ROLE_ARN repository variable is missing"; exit 1; }
+
+          echo "== VALIDATING EXACT STATIC VALUES =="
+          [ "$AWS_STAGING_ROLE_ARN" = "arn:aws:iam::074494041605:role/GitHubActionsStagingDeployRole" ] || { echo "::error::AWS_STAGING_ROLE_ARN mismatch"; exit 1; }
+          [ "$STAGING_AWS_REGION" = "ap-south-1" ] || { echo "::error::STAGING_AWS_REGION mismatch"; exit 1; }
+          [ "$STAGING_AWS_ACCOUNT_ID" = "074494041605" ] || { echo "::error::STAGING_AWS_ACCOUNT_ID mismatch"; exit 1; }
+          [ "$STAGING_ECR_REPOSITORY" = "orderpilot-backend" ] || { echo "::error::STAGING_ECR_REPOSITORY mismatch"; exit 1; }
+          [ "$STAGING_ECS_CLUSTER" = "orderpilot-cluster" ] || { echo "::error::STAGING_ECS_CLUSTER mismatch"; exit 1; }
+          [ "$STAGING_ECS_API_SERVICE" = "orderpilot-api-staging-service" ] || { echo "::error::STAGING_ECS_API_SERVICE mismatch"; exit 1; }
+          [ "$STAGING_ECS_LOG_GROUP" = "/ecs/orderpilot-backend-staging" ] || { echo "::error::STAGING_ECS_LOG_GROUP mismatch"; exit 1; }
+          [ "$STAGING_TASK_FAMILY_API" = "orderpilot-backend-api-staging" ] || { echo "::error::STAGING_TASK_FAMILY_API mismatch"; exit 1; }
+          [ "$STAGING_ECS_EXECUTION_ROLE_ARN" = "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole" ] || { echo "::error::STAGING_ECS_EXECUTION_ROLE_ARN mismatch"; exit 1; }
+          [ "$STAGING_ECS_TASK_ROLE_ARN" = "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole" ] || { echo "::error::STAGING_ECS_TASK_ROLE_ARN mismatch"; exit 1; }
+
+          CLEAN_SECRET_ARN=$(echo "$STAGING_BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
+          if [[ ! "$CLEAN_SECRET_ARN" =~ ^arn:aws:secretsmanager:ap-south-1:074494041605:secret:staging/orderpilot/backend- ]]; then
+            echo "::error::STAGING_BACKEND_SECRET_ARN prefix mismatch"
+            exit 1
+          fi
+          if [[ "$CLEAN_SECRET_ARN" =~ prod/orderpilot ]]; then
+            echo "::error::CRITICAL SAFETY FAILURE: STAGING_BACKEND_SECRET_ARN contains 'prod/orderpilot'"
+            exit 1
+          fi
+
+          echo "✅ All static configuration assertions passed 100%."
+
+      - name: Transform Staging Task Definition using JQ
+        env:
+          BACKEND_SECRET_ARN: ${{ vars.STAGING_BACKEND_SECRET_ARN }}
+          AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.STAGING_AWS_REGION }}
+          EXECUTION_ROLE_ARN: ${{ vars.STAGING_ECS_EXECUTION_ROLE_ARN }}
+          TASK_ROLE_ARN: ${{ vars.STAGING_ECS_TASK_ROLE_ARN }}
+          LOG_GROUP: ${{ vars.STAGING_ECS_LOG_GROUP }}
+          ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
+          TASK_FAMILY_API: ${{ vars.STAGING_TASK_FAMILY_API }}
+          TEMP_DIR: ${{ runner.temp }}
+        run: |
+          CLEAN_SECRET_ARN=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
+          TEMP_TASK_DEF="$TEMP_DIR/backend-api-task-definition.json"
+
+          echo "Copying infra/aws/ecs/backend-api-task-definition.json to $TEMP_TASK_DEF..."
+          cp infra/aws/ecs/backend-api-task-definition.json "$TEMP_TASK_DEF"
+
+          echo "Transforming temporary task definition using jq..."
+
+          jq \
+            --arg family "$TASK_FAMILY_API" \
+            --arg execRole "$EXECUTION_ROLE_ARN" \
+            --arg taskRole "$TASK_ROLE_ARN" \
+            --arg logGroup "$LOG_GROUP" \
+            --arg region "$AWS_REGION" \
+            --arg accountId "$AWS_ACCOUNT_ID" \
+            --arg ecrRepo "$ECR_REPOSITORY" \
+            --arg secretArn "$CLEAN_SECRET_ARN" \
+            '
+            def set_env($k; $v):
+              if (any(.[]?; .name == $k)) then
+                map(if .name == $k then .value = $v else . end)
+              else
+                . + [{"name": $k, "value": $v}]
+              end;
+
+            .family = $family |
+            .executionRoleArn = $execRole |
+            .taskRoleArn = $taskRole |
+            .containerDefinitions[0].logConfiguration.options["awslogs-group"] = $logGroup |
+            .containerDefinitions[0].logConfiguration.options["awslogs-region"] = $region |
+            .containerDefinitions[0].image = ($accountId + ".dkr.ecr." + $region + ".amazonaws.com/" + $ecrRepo + ":IMAGE_TAG") |
+            
+            .containerDefinitions[0].environment = (
+              (.containerDefinitions[0].environment // []) |
+              set_env("APP_ENV"; "staging") |
+              set_env("APP_DEBUG"; "false") |
+              set_env("RUN_MIGRATIONS"; "false") |
+              set_env("APP_URL"; "https://staging-api.orderpilot.pk")
+            ) |
+
+            .containerDefinitions[0].secrets = (
+              .containerDefinitions[0].secrets | map(
+                .name as $n |
+                .valueFrom as $v |
+                ($v | split(":")[-3]) as $key |
+                {name: $n, valueFrom: ($secretArn + ":" + $key + "::")}
+              )
+            ) |
+
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else
+              .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}]
+            end) |
+
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else
+              .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
+            end)
+            ' "$TEMP_TASK_DEF" > "$TEMP_TASK_DEF.tmp" && mv "$TEMP_TASK_DEF.tmp" "$TEMP_TASK_DEF"
+
+      - name: Hard Safety Preflight Assertions
+        env:
+          BACKEND_SECRET_ARN: ${{ vars.STAGING_BACKEND_SECRET_ARN }}
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          TEMP_DIR: ${{ runner.temp }}
+        run: |
+          TEMP_TASK_DEF="$TEMP_DIR/backend-api-task-definition.json"
+          CLEAN_SECRET_ARN=$(echo "$BACKEND_SECRET_ARN" | sed -E 's|:[A-Za-z0-9_]+::$||; s|/*$||')
+
+          echo "== RUNNING HARD TASK DEFINITION PREFLIGHT ASSERTIONS =="
+
+          # 1. Assert Task Family
+          ACTUAL_FAMILY=$(jq -r '.family' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_FAMILY" != "orderpilot-backend-api-staging" ]; then
+            echo "::error::ASSERTION FAILED: Task family must equal 'orderpilot-backend-api-staging', got '$ACTUAL_FAMILY'."
+            exit 1
+          fi
+
+          # 2. Assert Execution Role
+          ACTUAL_EXEC_ROLE=$(jq -r '.executionRoleArn' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_EXEC_ROLE" != "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole" ]; then
+            echo "::error::ASSERTION FAILED: executionRoleArn must equal 'arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole', got '$ACTUAL_EXEC_ROLE'."
+            exit 1
+          fi
+
+          # 3. Assert Task Role
+          ACTUAL_TASK_ROLE=$(jq -r '.taskRoleArn' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_TASK_ROLE" != "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole" ]; then
+            echo "::error::ASSERTION FAILED: taskRoleArn must equal 'arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole', got '$ACTUAL_TASK_ROLE'."
+            exit 1
+          fi
+
+          # 4. Assert Log Group
+          ACTUAL_LOG_GROUP=$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_LOG_GROUP" != "/ecs/orderpilot-backend-staging" ]; then
+            echo "::error::ASSERTION FAILED: awslogs-group must equal '/ecs/orderpilot-backend-staging', got '$ACTUAL_LOG_GROUP'."
+            exit 1
+          fi
+
+          # 5. Assert APP_ENV
+          ACTUAL_APP_ENV=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="APP_ENV") | .value' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_APP_ENV" != "staging" ]; then
+            echo "::error::ASSERTION FAILED: APP_ENV must equal 'staging', got '$ACTUAL_APP_ENV'."
+            exit 1
+          fi
+
+          # 6. Assert APP_DEBUG
+          ACTUAL_APP_DEBUG=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="APP_DEBUG") | .value' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_APP_DEBUG" != "false" ]; then
+            echo "::error::ASSERTION FAILED: APP_DEBUG must equal 'false', got '$ACTUAL_APP_DEBUG'."
+            exit 1
+          fi
+
+          # 7. Assert RUN_MIGRATIONS
+          ACTUAL_RUN_MIG=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="RUN_MIGRATIONS") | .value' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_RUN_MIG" != "false" ]; then
+            echo "::error::ASSERTION FAILED: RUN_MIGRATIONS must equal 'false', got '$ACTUAL_RUN_MIG'."
+            exit 1
+          fi
+
+          # 8. Assert APP_URL
+          ACTUAL_APP_URL=$(jq -r '.containerDefinitions[0].environment[] | select(.name=="APP_URL") | .value' "$TEMP_TASK_DEF")
+          if [ "$ACTUAL_APP_URL" != "https://staging-api.orderpilot.pk" ]; then
+            echo "::error::ASSERTION FAILED: APP_URL must equal 'https://staging-api.orderpilot.pk', got '$ACTUAL_APP_URL'."
+            exit 1
+          fi
+
+          # 9. Assert Staging Secret ARN in all secret valueFrom entries
+          MISSING_SECRET_REF=$(jq -r --arg sArn "$CLEAN_SECRET_ARN" '.containerDefinitions[0].secrets[] | select(.valueFrom | contains($sArn) | not) | .name' "$TEMP_TASK_DEF")
+          if [ -n "$MISSING_SECRET_REF" ]; then
+            echo "::error::ASSERTION FAILED: The following secrets do not point to staging secret ARN ($CLEAN_SECRET_ARN): $MISSING_SECRET_REF"
+            exit 1
+          fi
+
+          # 10. Assert NO prod/orderpilot secret reference anywhere in transformed JSON
+          if grep "prod/orderpilot" "$TEMP_TASK_DEF"; then
+            echo "::error::CRITICAL SAFETY FAILURE: Task definition contains 'prod/orderpilot' reference!"
+            exit 1
+          fi
+
+          # 11. Assert REDIS_DB and REDIS_CACHE_DB secret mappings exist
+          HAS_REDIS_DB=$(jq -r '.containerDefinitions[0].secrets[] | select(.name=="REDIS_DB") | .name' "$TEMP_TASK_DEF")
+          HAS_REDIS_CACHE_DB=$(jq -r '.containerDefinitions[0].secrets[] | select(.name=="REDIS_CACHE_DB") | .name' "$TEMP_TASK_DEF")
+
+          if [ "$HAS_REDIS_DB" != "REDIS_DB" ]; then
+            echo "::error::ASSERTION FAILED: REDIS_DB secret mapping missing from transformed task definition."
+            exit 1
+          fi
+          if [ "$HAS_REDIS_CACHE_DB" != "REDIS_CACHE_DB" ]; then
+            echo "::error::ASSERTION FAILED: REDIS_CACHE_DB secret mapping missing from transformed task definition."
+            exit 1
+          fi
+
+          echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."
+
+      - name: Configure AWS Credentials using GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_AWS_REGION }}
+          audience: sts.amazonaws.com
+          allowed-account-ids: "074494041605"
+
+      - name: Verify AWS Identity
+        run: |
+          echo "Verifying AWS STS Caller Identity..."
+          IDENTITY=$(aws sts get-caller-identity)
+          echo "Caller Identity: $IDENTITY"
+
+          ACCOUNT=$(echo "$IDENTITY" | jq -r '.Account')
+          ARN=$(echo "$IDENTITY" | jq -r '.Arn')
+
+          if [ "$ACCOUNT" != "074494041605" ]; then
+            echo "::error::IDENTITY ASSERTION FAILED: AWS Account must equal '074494041605', got '$ACCOUNT'."
+            exit 1
+          fi
+
+          if [[ ! "$ARN" =~ assumed-role/GitHubActionsStagingDeployRole/ ]]; then
+            echo "::error::IDENTITY ASSERTION FAILED: Assumed ARN must contain 'assumed-role/GitHubActionsStagingDeployRole/', got '$ARN'."
+            exit 1
+          fi
+
+          echo "✅ AWS Identity verified: Account $ACCOUNT, Role $ARN"
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, Tag, and Push Docker Image to ECR
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -f backend/Dockerfile.aws -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -t $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest backend
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:staging-latest
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      - name: Render Amazon ECS Task Definition for Staging API
+        id: render-api-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/backend-api-task-definition.json
+          container-name: orderpilot-api
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Staging API Service to ECS Fargate
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-api-task-def.outputs.task-definition }}
+          service: ${{ vars.STAGING_ECS_API_SERVICE }}
+          cluster: ${{ vars.STAGING_ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Staging API Health Smoke Test
+        run: |
+          echo "Testing Staging API Health Endpoint (https://staging-api.orderpilot.pk/up)..."
+          MAX_RETRIES=12
+          RETRY_INTERVAL=10
+          SUCCESS=false
+
+          for i in $(seq 1 $MAX_RETRIES); do
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://staging-api.orderpilot.pk/up || true)
+            echo "Attempt $i/$MAX_RETRIES: HTTP Status $HTTP_STATUS"
+            if [ "$HTTP_STATUS" = "200" ]; then
+              SUCCESS=true
+              break
+            fi
+            sleep $RETRY_INTERVAL
+          done
+
+          if [ "$SUCCESS" = "true" ]; then
+            echo "✅ Staging API health check passed (HTTP 200)."
+          else
+            echo "::error::Staging API health check failed (HTTP 200 expected, got '$HTTP_STATUS')."
+            exit 1
+          fi

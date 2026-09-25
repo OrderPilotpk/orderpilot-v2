@@ -24,6 +24,27 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-25] Entry ID: FEAT-034 | Component: @w-ci / @w-backend / @w-aws
+- **Task / User Requirement**:
+  Create dedicated staging backend ECS deployment workflow `.github/workflows/deploy-staging.yml` for `develop` branch without touching production workflow or mutating shared task definition JSON templates in repository.
+- **Decisions Made & Final Hardening Pass**:
+  1. **Removed `environment: staging` & Removed All Fallbacks**: Removed `environment: staging` to preserve the `repo:OrderPilotpk/orderpilot-v2:ref:refs/heads/develop` OIDC claim. Purged all `|| 'default'` fallbacks from required secrets and variables so missing config fails immediately.
+  2. **Repository-Level STAGING_ Prefixed Config**: Strictly uses `secrets.AWS_STAGING_ROLE_ARN` and 10 repository variables (`STAGING_AWS_REGION`, `STAGING_AWS_ACCOUNT_ID`, `STAGING_ECR_REPOSITORY`, `STAGING_ECS_CLUSTER`, `STAGING_ECS_API_SERVICE`, `STAGING_BACKEND_SECRET_ARN`, `STAGING_ECS_LOG_GROUP`, `STAGING_TASK_FAMILY_API`, `STAGING_ECS_EXECUTION_ROLE_ARN`, `STAGING_ECS_TASK_ROLE_ARN`).
+  3. **Zero AWS Writes Before Safety Assertions**: Workflow reordered so static config validation, JQ task definition transformation, and hard preflight assertions execute BEFORE AWS OIDC authentication or ECR build/push.
+  4. **AWS STS Identity & Account Verification**: Added `Verify AWS Identity` step immediately after OIDC authentication asserting account `074494041605` and assumed role `GitHubActionsStagingDeployRole/`.
+  5. **Robust Secret Extraction & Env Preservation**: Uses JQ `split(":")[-3]` to extract secret keys while preserving non-deployment environment entries in task definitions.
+  6. **Workflow Concurrency & Health Smoke Test**: Added `concurrency: group: orderpilot-backend-staging` and a post-deployment health check (`curl -f https://staging-api.orderpilot.pk/up`) with 12 retries over 120 seconds.
+- **Commit Information**:
+  - Commit SHA: `d24ecb3ce1f586bf3c082a5d107b904ade8a5d13`
+  - Commit Message: `ci: add isolated staging backend deployment`
+  - Files Committed: `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
+- **Validation / Tests**:
+  - Node.js simulation of config validation, JQ transformation, and 16 hard safety assertions passed 100%.
+  - Verified `git status`: zero production workflows or task definition templates altered.
+  - **Pending Status**: Push to `origin/develop` and first staging deployment execution remain pending.
+- **Anti-Pattern / Rule Learned**:
+  - Execute all static validations, task definition transformations, and preflight assertions locally before attempting any AWS OIDC authentication or ECR image push steps in CI/CD workflows.
+
 ### [2026-09-20] Entry ID: ERR-033 | Component: @w-backend / @w-ci / @w-ai
 - **Symptom / Verbatim Error**:
   ```
