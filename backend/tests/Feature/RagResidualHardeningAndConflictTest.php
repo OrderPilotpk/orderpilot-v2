@@ -10,6 +10,7 @@ use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Jobs\IndexKnowledgeSource;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessHour;
 use App\Models\Conversation;
 use App\Models\Customer;
@@ -64,6 +65,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
                 'ai_languages' => ['english' => true, 'romanUrdu' => true],
             ],
         ]);
+        BusinessAiBillingSetting::create(['business_id' => $this->business->id, 'billing_type' => 'postpaid']);
 
         $this->customer = Customer::create([
             'business_id' => $this->business->id,

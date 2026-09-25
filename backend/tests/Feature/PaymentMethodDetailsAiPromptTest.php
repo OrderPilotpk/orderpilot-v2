@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
@@ -51,6 +52,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
                 ],
             ],
         ]);
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
 
         // 1. Verify BusinessPaymentMethodService returns normalized details for each method
         $paymentService = new BusinessPaymentMethodService();
