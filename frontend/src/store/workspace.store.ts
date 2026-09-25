@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { Workspace, BusinessVertical, User } from '../types';
+import { useNotificationStore } from './notification.store';
 
 export type WorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -84,6 +85,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     localStorage.removeItem('orderpilot_business_id');
     localStorage.removeItem('orderpilot_impersonating_from_admin');
     localStorage.removeItem('orderpilot_impersonated_business_name');
+    localStorage.removeItem('orderpilot_notifications_store');
+    useNotificationStore.getState().resetStore();
     set({
       currentWorkspace: defaultWorkspace,
       currentUser: defaultUser,
