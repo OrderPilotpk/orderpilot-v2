@@ -34,7 +34,12 @@ class AuthController extends Controller
             'prep_time' => 'nullable|integer',
             'delivery' => 'nullable|boolean',
             'takeaway' => 'nullable|boolean',
-            'dine_in' => 'nullable|boolean',
+            'address' => 'nullable|string|max:500',
+            'hours' => 'nullable|array',
+            'hours.*.day_of_week' => 'required_with:hours|integer|between:0,6',
+            'hours.*.open_time' => 'nullable|string',
+            'hours.*.close_time' => 'nullable|string',
+            'hours.*.is_closed' => 'nullable|boolean',
         ], [
             'email.unique' => 'This email address is already registered. Please log in or use another email.',
             'phone.unique' => 'This WhatsApp phone number is already registered. Please log in or use another number.',

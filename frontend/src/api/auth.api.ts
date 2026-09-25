@@ -67,6 +67,15 @@ export const authApi = {
     delivery?: boolean;
     takeaway?: boolean;
     dine_in?: boolean;
+    address?: string;
+    timezone?: string;
+    currency?: string;
+    hours?: Array<{
+      day_of_week: number;
+      open_time: string;
+      close_time: string;
+      is_closed?: boolean;
+    }>;
   }) => {
     const res = await apiClient<any>('/auth/signup', {
       method: 'POST',

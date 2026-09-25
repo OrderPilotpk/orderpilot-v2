@@ -48,6 +48,7 @@ class AuthService
                 'approval_status' => 'pending',
                 'requested_plan' => $requestedPlan,
                 'metadata' => [
+                    'address' => $data['address'] ?? null,
                     'city' => $data['city'] ?? null,
                     'area' => $data['area'] ?? null,
                     'cuisine' => $data['cuisine'] ?? null,
