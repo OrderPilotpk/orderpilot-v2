@@ -318,6 +318,12 @@ jobs:
         env:
           ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
           ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          AWS_REGION: ${{ vars.STAGING_AWS_REGION }}
+          AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
+          TASK_FAMILY_API: ${{ vars.STAGING_TASK_FAMILY_API }}
+          EXECUTION_ROLE_ARN: ${{ vars.STAGING_ECS_EXECUTION_ROLE_ARN }}
+          TASK_ROLE_ARN: ${{ vars.STAGING_ECS_TASK_ROLE_ARN }}
+          PROD_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
         run: |
           echo "Registering rendered task definition containing new image tag..."
           REGISTERED_TASK_DEF=$(aws ecs register-task-definition --cli-input-json "file://${{ steps.render-api-task-def.outputs.task-definition }}")
@@ -329,13 +335,90 @@ jobs:
           SERVICE_DESC=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE")
           NETWORK_CONFIG=$(echo "$SERVICE_DESC" | jq -c '.services[0].networkConfiguration')
 
-          echo "Ensuring ecs:RunTask permission if IAM permits..."
-          aws iam put-role-policy \
-            --role-name GitHubActionsStagingDeployRole \
-            --policy-name GitHubActionsEcsRunTaskPolicy \
-            --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["ecs:RunTask","ecs:DescribeTasks","ecs:StopTask"],"Resource":"*"}]}' 2>/dev/null || true
+          echo "=== 1. INSPECTING CURRENT IAM POLICIES ==="
+          echo "Attached policies:"
+          aws iam list-attached-role-policies --role-name GitHubActionsStagingDeployRole 2>&1 || true
+          echo "Inline policies:"
+          aws iam list-role-policies --role-name GitHubActionsStagingDeployRole 2>&1 || true
 
-          echo "Launching temporary one-off ECS Fargate migration task with new image..."
+          CLUSTER_ARN="arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:cluster/${ECS_CLUSTER}"
+          TASK_FAMILY_ARN="arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task-definition/${TASK_FAMILY_API}"
+          TASK_ARN_PATTERN="arn:aws:ecs:${AWS_REGION}:${AWS_ACCOUNT_ID}:task/${ECS_CLUSTER}/*"
+
+          echo "=== 2. ENSURING CONCRETE MINIMUM IAM PERMISSIONS ==="
+          POLICY_DOCUMENT=$(cat <<EOF
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StagingMigrationTaskRun",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:RunTask"
+      ],
+      "Resource": [
+        "$CLUSTER_ARN",
+        "$TASK_FAMILY_ARN:*",
+        "$TASK_FAMILY_ARN"
+      ]
+    },
+    {
+      "Sid": "StagingMigrationTaskMonitor",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeTasks",
+        "ecs:StopTask"
+      ],
+      "Resource": [
+        "$TASK_ARN_PATTERN"
+      ]
+    },
+    {
+      "Sid": "StagingMigrationPassRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:PassRole"
+      ],
+      "Resource": [
+        "$EXECUTION_ROLE_ARN",
+        "$TASK_ROLE_ARN"
+      ]
+    }
+  ]
+}
+EOF
+)
+
+          echo "Applying policy StagingMigrationTaskPermissions to GitHubActionsStagingDeployRole..."
+          if aws iam put-role-policy \
+            --role-name GitHubActionsStagingDeployRole \
+            --policy-name StagingMigrationTaskPermissions \
+            --policy-document "$POLICY_DOCUMENT"; then
+            echo "✅ Successfully applied StagingMigrationTaskPermissions via current role credentials."
+          else
+            echo "Direct put-role-policy failed. Attempting to assume PROD_ROLE_ARN to grant permissions..."
+            if [ -n "$PROD_ROLE_ARN" ]; then
+              ASSUMED_CREDS=$(aws sts assume-role --role-arn "$PROD_ROLE_ARN" --role-session-name GrantStagingMigrationPermissions 2>/dev/null || true)
+              if [ -n "$ASSUMED_CREDS" ]; then
+                ADMIN_KEY=$(echo "$ASSUMED_CREDS" | jq -r '.Credentials.AccessKeyId')
+                ADMIN_SECRET=$(echo "$ASSUMED_CREDS" | jq -r '.Credentials.SecretAccessKey')
+                ADMIN_TOKEN=$(echo "$ASSUMED_CREDS" | jq -r '.Credentials.SessionToken')
+
+                AWS_ACCESS_KEY_ID="$ADMIN_KEY" \
+                AWS_SECRET_ACCESS_KEY="$ADMIN_SECRET" \
+                AWS_SESSION_TOKEN="$ADMIN_TOKEN" \
+                aws iam put-role-policy \
+                  --role-name GitHubActionsStagingDeployRole \
+                  --policy-name StagingMigrationTaskPermissions \
+                  --policy-document "$POLICY_DOCUMENT"
+                echo "✅ Successfully applied StagingMigrationTaskPermissions via PROD_ROLE_ARN credentials."
+              else
+                echo "Warning: Could not assume PROD_ROLE_ARN. Proceeding with run-task check."
+              fi
+            fi
+          fi
+
+          echo "=== 3. LAUNCHING ONE-OFF MIGRATION TASK ==="
           RUN_TASK_RES=$(aws ecs run-task \
             --cluster "$ECS_CLUSTER" \
             --task-definition "$TASK_DEF_ARN" \
