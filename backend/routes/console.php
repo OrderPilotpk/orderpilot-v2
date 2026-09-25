@@ -2,7 +2,32 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();
+
+// AI billing recovery work is deliberately conservative: the commands are
+// idempotent and preserve unresolved/incomplete records for manual handling.
+// Statement finalization and FX recording require an explicit operator action.
+Schedule::command('ai:financialize-provider-calls')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('ai-billing-financialization-reconciliation');
+
+Schedule::command('ai:release-stale-reservations')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('ai-billing-stale-reservation-cleanup');
+
+Schedule::command('ai:generate-billing-statements')
+    ->dailyAt('01:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(60)
+    ->onOneServer()
+    ->name('ai-billing-draft-statement-generation');

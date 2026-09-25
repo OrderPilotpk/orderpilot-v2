@@ -5,8 +5,10 @@ namespace App\Console\Commands;
 use App\Domain\AI\Accounting\AiSpendReservationSettlementService;
 use App\Domain\AI\Financial\AiProviderCallFinancializer;
 use App\Models\AiProviderCall;
+use App\Services\SensitiveDataRedactor;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 
 class AiFinancializeProviderCallsCommand extends Command
 {
@@ -20,7 +22,12 @@ class AiFinancializeProviderCallsCommand extends Command
 
     public function handle(AiProviderCallFinancializer $financializer, AiSpendReservationSettlementService $settlements): int
     {
+        $startedAt = microtime(true);
+        Log::info('AI billing financialization reconciliation started');
         $query = AiProviderCall::query()
+            ->where(function ($query) {
+                $query->whereNull('metering_state')->orWhere('metering_state', AiProviderCall::METERING_STATE_FINALIZED);
+            })
             ->where('cost_status', 'calculated')
             ->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee']);
         if ($this->option('business')) {
@@ -37,16 +44,31 @@ class AiFinancializeProviderCallsCommand extends Command
         }
 
         $counts = [];
-        foreach ($query->orderBy('created_at')->get() as $call) {
-            $result = $financializer->financialize($call);
-            $settlements->settleForProviderCall($call->refresh());
-            $counts[$result->financial_status] = ($counts[$result->financial_status] ?? 0) + 1;
+        try {
+            foreach ($query->orderBy('created_at')->get() as $call) {
+                $result = $financializer->financialize($call);
+                $settlements->settleForProviderCall($call->refresh());
+                $counts[$result->financial_status] = ($counts[$result->financial_status] ?? 0) + 1;
+            }
+        } catch (\Throwable $exception) {
+            Log::error('AI billing financialization reconciliation failed', [
+                'processed' => array_sum($counts),
+                'error' => SensitiveDataRedactor::redact($exception->getMessage()),
+            ]);
+            $this->error('Financialization reconciliation failed. See application logs for safe diagnostics.');
+
+            return self::FAILURE;
         }
 
         $this->line('Processed '.array_sum($counts).' provider calls.');
         foreach ($counts as $status => $count) {
             $this->line("{$status}: {$count}");
         }
+        Log::info('AI billing financialization reconciliation completed', [
+            'processed' => array_sum($counts),
+            'statuses' => $counts,
+            'duration_ms' => (int) ((microtime(true) - $startedAt) * 1000),
+        ]);
 
         return self::SUCCESS;
     }
