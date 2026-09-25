@@ -41,4 +41,22 @@ class BusinessAiBillingSetting extends Model
             'billing_cycle_anchor' => 'integer',
         ];
     }
+
+    public function isValidManagedConfiguration(): bool
+    {
+        if (! in_array($this->billing_type, [self::BILLING_TYPE_PREPAID, self::BILLING_TYPE_POSTPAID], true)) {
+            return false;
+        }
+
+        if ($this->currency !== 'PKR' || ! in_array($this->managed_fee_mode, [self::FEE_MODE_GLOBAL, self::FEE_MODE_CUSTOM], true)) {
+            return false;
+        }
+
+        if ($this->managed_fee_mode === self::FEE_MODE_CUSTOM
+            && (! is_numeric($this->managed_fee_percent) || (float) $this->managed_fee_percent < 0 || (float) $this->managed_fee_percent > 100)) {
+            return false;
+        }
+
+        return $this->billing_cycle_anchor === null || ($this->billing_cycle_anchor >= 1 && $this->billing_cycle_anchor <= 31);
+    }
 }

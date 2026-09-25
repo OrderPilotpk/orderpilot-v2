@@ -3,14 +3,19 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Metering\AiMeteringUnavailableException;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Runtime\AgentRuntime;
+use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
+use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
+use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Enums\BusinessType;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
 use App\Models\Conversation;
 use App\Models\Message;
-use App\Models\BusinessAiSetting;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -25,7 +30,8 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly \App\Domain\AI\Services\EffectiveCapabilitiesResolver $capabilitiesResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver(),
         private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder(),
         private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer(),
-        private readonly \App\Domain\AI\Services\ConversationSessionManager $sessionManager = new \App\Domain\AI\Services\ConversationSessionManager()
+        private readonly \App\Domain\AI\Services\ConversationSessionManager $sessionManager = new \App\Domain\AI\Services\ConversationSessionManager(),
+        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new \App\Domain\AI\Pricing\AiPricingVersionResolver())
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
@@ -153,13 +159,14 @@ class NativeChatbotEngine implements ChatbotEngine
         );
 
         try {
+            $runtimeSelection = $this->runtimePolicy->resolve($business);
             $result = $this->runtime->run(
                 $systemInstruction,
                 $recentMessages,
                 (string) $incomingMessage->content,
                 $context,
                 $allowedTools,
-                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, BusinessAiSetting::PROVIDER_MODE_MANAGED)
+                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel)
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
@@ -247,6 +254,14 @@ class NativeChatbotEngine implements ChatbotEngine
             return [
                 'success' => false,
                 'error' => $sanitizedError,
+                'error_code' => match (true) {
+                    $e instanceof BusinessApiCredentialRequiredException => BusinessApiCredentialRequiredException::ERROR_CODE,
+                    $e instanceof BusinessApiRuntimeNotEnabledException => BusinessApiRuntimeNotEnabledException::ERROR_CODE,
+                    $e instanceof AiSpendAuthorizationDeniedException && $e->result->reason === 'billing_configuration_required' => 'billing_configuration_required',
+                    $e instanceof AiMeteringUnavailableException => AiMeteringUnavailableException::ERROR_CODE,
+                    $e instanceof AiProviderAttemptFinalizationException => AiProviderAttemptFinalizationException::ERROR_CODE,
+                    default => null,
+                },
                 'status_code' => null,
                 'raw_body' => null,
             ];

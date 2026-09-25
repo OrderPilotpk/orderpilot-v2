@@ -13,6 +13,7 @@ use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessAiSetting;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class AiSpendAuthorizationService
 {
@@ -29,10 +30,16 @@ class AiSpendAuthorizationService
             return new AiSpendAuthorizationResult(true, null, 'business_api_bypass', null, '0.000000000000');
         }
 
-        return DB::transaction(function () use ($context, $requestedModel) {
+        return DB::transaction(function () use ($context, $requestedModel, $mode) {
             $setting = BusinessAiBillingSetting::query()->where('business_id', $context->businessId)->lockForUpdate()->first();
-            if (! $setting) {
-                return new AiSpendAuthorizationResult(true, null, 'billing_configuration_missing_legacy_allow', null, '0.000000000000');
+            if (! $setting || ! $setting->isValidManagedConfiguration()) {
+                Log::notice('Managed AI billing configuration is required before execution.', [
+                    'business_id' => $context->businessId,
+                    'provider_mode' => $mode,
+                    'denial_code' => 'billing_configuration_required',
+                ]);
+
+                return $this->denied('billing_configuration_required', null);
             }
 
             $this->accounts->releaseExpired($context->businessId);

@@ -602,6 +602,20 @@ class ProcessConversationMessage implements ShouldQueue
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
+                if (in_array(($result['error_code'] ?? null), [
+                    \App\Domain\AI\Runtime\BusinessApiCredentialRequiredException::ERROR_CODE,
+                    \App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException::ERROR_CODE,
+                    'billing_configuration_required',
+                    \App\Domain\AI\Metering\AiMeteringUnavailableException::ERROR_CODE,
+                    \App\Domain\AI\Metering\AiProviderAttemptFinalizationException::ERROR_CODE,
+                ], true)) {
+                    Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable.");
+                    $conversation->update(['ai_status' => 'needs_attention']);
+                    event(new ConversationUpdated($conversation));
+
+                    return;
+                }
+
                 $errorMsg = \App\Services\SensitiveDataRedactor::redact((string) ($result['error'] ?? 'unknown_error'));
                 $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
                                 str_contains(strtolower($errorMsg), 'quota') ||

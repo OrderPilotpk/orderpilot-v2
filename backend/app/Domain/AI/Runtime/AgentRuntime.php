@@ -240,7 +240,7 @@ class AgentRuntime
             'confidence' => $confidence,
             'handoff_required' => false,
             'provider' => 'Gemini',
-            'model' => $this->client->getModel(),
+            'model' => $meteringContext?->requestedModel ?? $this->client->getModel(),
             'http_status' => $lastHttpStatus,
             'tool_traces' => $toolTraces,
         ];
