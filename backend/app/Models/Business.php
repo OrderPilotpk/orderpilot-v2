@@ -113,14 +113,14 @@ class Business extends Model
 
     public function latestSubscription(): HasOne
     {
-        return $this->hasOne(Subscription::class)->latestOfMany();
+        return $this->hasOne(Subscription::class)->latest('created_at');
     }
 
     public function activeSubscription(): HasOne
     {
         return $this->hasOne(Subscription::class)
             ->whereIn('status', ['active', 'trialing', 'grace_period'])
-            ->latestOfMany();
+            ->latest('created_at');
     }
 
     public function hasFeature(string $featureKey): bool
