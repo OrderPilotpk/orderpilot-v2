@@ -2399,3 +2399,30 @@
 - **Validation**: Dedicated PG suite `php vendor/bin/phpunit -c phpunit.pgsql.xml` passed 21 tests / 152 assertions; 10/10 consecutive stability runs passed (100% stable). Task 8, 9, 11.1-11.4 feature regression passed 61 tests / 208 assertions; full backend suite passed 533 tests / 2,559 assertions. Local developer SQLite database was never touched (users: 7, businesses: 23, John Cena: 1).
 - **Next pending**: Task 11.6 — Non-Production Full Financial Cycle Verification.
 
+### [2026-09-25] Entry ID: SYNC-LOCAL-001 | Component: @w-git / @w-ai-billing / @w-local-sync
+- **Task**: Safe local organization of AI Usage / API / Pricing / Billing / Metering work into dedicated local branch `feature/ai-usage-api-billing`, synchronization with `origin/main`, validation, and zero-push invariant enforcement.
+- **Safety Base & Pointer**:
+  - Local base branch: `main` (10 commits ahead of `origin/main`).
+  - Safety backup branch created: `backup/pre-ai-usage-api-sync` pointing to `8cb5654`.
+  - Feature branch created: `feature/ai-usage-api-billing`.
+- **Grouped Commits Formed**:
+  1. `a0bb43b` feat(ai-runtime): add business provider policy and credential routing
+  2. `99f743c` feat(ai-metering): add durable provider call lifecycle tracking
+  3. `b3605ee` feat(ai-pricing): financialize provider usage and enforce spend controls
+  4. `a2a85d6` feat(ai-billing): expose business usage billing and statements
+  5. `bcbcd69` feat(ai-ops): add billing reconciliation readiness and scheduled jobs
+  6. `db37424` fix(ai): harden metered runtime integration and fallback behavior
+  7. `a0f5e55` test(ai-billing): add PostgreSQL concurrency and financial cycle coverage
+  8. `894123a` docs(memory): update AI usage billing and runtime implementation state
+- **Remote Synchronization**:
+  - Fetched `origin/main` with `--prune`. `origin/main` was at `936a83f` (0 new commits since last sync).
+  - Switched to `main`: `git pull --ff-only origin main` was already up to date.
+  - Merged `main` into `feature/ai-usage-api-billing`: already up to date, 0 conflicts.
+- **Validation**:
+  - Focused AI test suites (10 test files): 100 passed (461 assertions) in 8.02s.
+  - Changed regression tests (Payment prompt & RAG conflict): 12 passed (88 assertions) in 7.37s.
+  - PostgreSQL 16 suites (`phpunit.pgsql.xml`): 32 passed (274 assertions) in 21.47s.
+  - Full backend test suite (`php artisan test`): 582 passed (2789 assertions) in 63.11s with 0 failures.
+- **Zero Push Invariant**:
+  - **NO REMOTE PUSH WAS PERFORMED**. All work remains local on this machine.
+
