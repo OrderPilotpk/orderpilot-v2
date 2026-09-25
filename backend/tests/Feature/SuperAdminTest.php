@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\Conversation;
+use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -319,6 +321,57 @@ class SuperAdminTest extends TestCase
         $purgeRes->assertStatus(200);
 
         $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+    }
+
+    public function test_superadmin_can_view_business_detail_by_uuid_or_slug(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Chill & Chase',
+            'slug' => 'chill-and-chase',
+            'type' => 'restaurant',
+            'phone' => '+923001122334',
+            'is_active' => true,
+            'approval_status' => 'approved',
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Ebad Customer',
+            'phone' => '+923005551122',
+        ]);
+
+        Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'customer_phone' => '+923005551122',
+            'handling_mode' => 'human',
+            'status' => 'open',
+        ]);
+
+        // 1. Lookup by UUID
+        $uuidRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/{$business->id}");
+
+        $uuidRes->assertStatus(200)
+            ->assertJsonPath('data.id', $business->id)
+            ->assertJsonPath('data.name', 'Chill & Chase')
+            ->assertJsonPath('data.ai.humanTakeoversCount', 1);
+
+        // 2. Lookup by slug
+        $slugRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/{$business->slug}");
+
+        $slugRes->assertStatus(200)
+            ->assertJsonPath('data.id', $business->id)
+            ->assertJsonPath('data.name', 'Chill & Chase');
+
+        // 3. Lookup non-existent returns 404
+        $notFoundRes = $this->actingAs($admin)
+            ->getJson("/api/v1/superadmin/businesses/non-existent-uuid-or-slug");
+
+        $notFoundRes->assertStatus(404)
+            ->assertJsonPath('error.code', 'BUSINESS_NOT_FOUND');
     }
 }
 

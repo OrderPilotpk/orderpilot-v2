@@ -218,10 +218,20 @@ class SuperAdminController extends Controller
      */
     public function showBusiness(string $id): JsonResponse
     {
-        $business = Business::withTrashed()->with(['users', 'whatsappConnection'])->find($id);
+        $isUuid = Str::isUuid($id);
+        $business = Business::withTrashed()
+            ->with(['users', 'whatsappConnection'])
+            ->where(function ($query) use ($id, $isUuid) {
+                if ($isUuid) {
+                    $query->where('id', $id);
+                } else {
+                    $query->where('slug', $id);
+                }
+            })
+            ->first();
 
         if (!$business) {
-            return ApiResponse::error('Business not found', 404);
+            return ApiResponse::error('BUSINESS_NOT_FOUND', 'Business not found', 404);
         }
 
         $orderCount = RestaurantOrder::where('business_id', $business->id)->count();
@@ -410,7 +420,7 @@ class SuperAdminController extends Controller
                 'messagesCount' => $businessAiMessages,
                 'toolCallsCount' => $businessToolCallsCount,
                 'failedCount' => $businessAiFailures,
-                'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('requires_human', true)->count(),
+                'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('handling_mode', 'human')->count(),
                 'avgResponseTimeMs' => $avgLatency > 0 ? $avgLatency : null,
                 'tokensUsed' => null,
                 'toolBreakdown' => [],

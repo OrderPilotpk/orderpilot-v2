@@ -323,7 +323,7 @@ export function Business360DetailPage() {
         <AlertCircle className="w-10 h-10 text-rose-500" />
         <div>
           <h3 className="text-base font-bold text-brand-navy">Business Not Found</h3>
-          <p className="text-xs text-brand-muted mt-1">The store ID "{businessId}" could not be found in the database.</p>
+          <p className="text-xs text-brand-muted mt-1">The business ID "{businessId}" could not be found or loaded.</p>
         </div>
         <button
           onClick={() => navigate('/admin/businesses')}
