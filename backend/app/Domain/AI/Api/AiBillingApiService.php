@@ -168,7 +168,9 @@ class AiBillingApiService
             $usedPercent = bcdiv(bcmul((string) $used, '100', 24), (string) $basis, 3);
         }
 
-        return ['billing_type' => $account['billing_type'], 'currency' => $account['currency'], 'accounting' => $account, 'used_percent' => $usedPercent, 'allocated_budget' => $this->money($account['allocated_budget'], $account['currency']), 'consumed' => $this->money($account['consumed'], $account['currency']), 'remaining_balance' => $this->money($account['remaining_balance'], $account['currency']), 'current_accrued_charges' => $this->money($account['current_accrued_charges'], $account['currency']), 'spend_limit' => $this->money($account['spend_limit'], $account['currency']), 'remaining_spend_limit' => $this->money($account['remaining_spend_limit'], $account['currency']), 'hard_stop_enabled' => $account['hard_stop_enabled'], 'alert_thresholds' => $account['alert_thresholds']];
+        $configured = $setting?->isValidManagedConfiguration() ?? false;
+
+        return ['billing_configuration_status' => $configured ? 'configured' : 'required', 'billing_configured' => $configured, 'billing_type' => $configured ? $account['billing_type'] : null, 'currency' => $configured ? $account['currency'] : null, 'accounting' => $account, 'used_percent' => $usedPercent, 'allocated_budget' => $this->money($account['allocated_budget'], $account['currency']), 'consumed' => $this->money($account['consumed'], $account['currency']), 'remaining_balance' => $this->money($account['remaining_balance'], $account['currency']), 'current_accrued_charges' => $this->money($account['current_accrued_charges'], $account['currency']), 'spend_limit' => $this->money($account['spend_limit'], $account['currency']), 'remaining_spend_limit' => $this->money($account['remaining_spend_limit'], $account['currency']), 'hard_stop_enabled' => $account['hard_stop_enabled'], 'alert_thresholds' => $account['alert_thresholds']];
     }
 
     /** @return array<string, mixed> */
@@ -232,7 +234,30 @@ class AiBillingApiService
     public function provider(?BusinessAiSetting $setting, ?BusinessAiCredential $credential): array
     {
         $mode = $setting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
-        return ['provider' => $setting?->provider ?: BusinessAiSetting::PROVIDER_GEMINI, 'provider_mode' => $mode, 'runtime_state' => $mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API ? 'runtime_not_enabled' : 'operational', 'selected_model' => $setting?->selectedModel ? $this->model($setting->selectedModel) : null, 'connection_status' => $setting?->connection_status ?: BusinessAiSetting::CONNECTION_UNVERIFIED, 'credential' => $credential ? ['configured' => true, 'last_four' => $credential->key_last_four, 'status' => $credential->status, 'verified_at' => $credential->verified_at?->toIso8601String(), 'configured_by' => $credential->configured_by_type] : ['configured' => false, 'last_four' => null, 'status' => null, 'verified_at' => null, 'configured_by' => null]];
+        $hasCredential = $credential !== null && ! in_array($credential->status, [BusinessAiCredential::STATUS_REVOKED, BusinessAiCredential::STATUS_INVALID], true);
+
+        return [
+            'provider' => $setting?->provider ?: BusinessAiSetting::PROVIDER_GEMINI,
+            'provider_mode' => $mode,
+            'runtime_state' => $mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API
+                ? ($hasCredential ? 'operational' : 'credential_required')
+                : 'operational',
+            'selected_model' => $setting?->selectedModel ? $this->model($setting->selectedModel) : null,
+            'connection_status' => $setting?->connection_status ?: BusinessAiSetting::CONNECTION_UNVERIFIED,
+            'credential' => $credential ? [
+                'configured' => true,
+                'last_four' => $credential->key_last_four,
+                'status' => $credential->status,
+                'verified_at' => $credential->verified_at?->toIso8601String(),
+                'configured_by' => $credential->configured_by_type,
+            ] : [
+                'configured' => false,
+                'last_four' => null,
+                'status' => null,
+                'verified_at' => null,
+                'configured_by' => null,
+            ],
+        ];
     }
 
     /** @return array<string, mixed> */

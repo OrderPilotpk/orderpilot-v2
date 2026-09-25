@@ -99,7 +99,7 @@ class AiBillingController
                 $totals[$field] = \App\Domain\AI\Pricing\DecimalMath::add($totals[$field], (string) ($call->{$field} ?: '0'));
             }
         }
-        return ApiResponse::success(['businesses' => ['ai_enabled' => $businesses->filter(fn (Business $business) => $business->isAiEnabled())->count(), 'managed' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'managed')->count(), 'business_api_configured' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'business_api' && $business->aiCredential !== null)->count()], 'financial' => ['provider_cost_pkr' => $this->api->money($totals['provider_cost_pkr'], 'PKR'), 'managed_service_fee_pkr' => $this->api->money($totals['managed_service_fee_pkr'], 'PKR'), 'billable_ai_total_pkr' => $this->api->money($totals['billable_ai_total_pkr'], 'PKR')], 'financial_unresolved_calls' => AiProviderCall::query()->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])->count(), 'provider_health' => ['gemini' => ['calls' => $calls->count(), 'status' => $calls->isEmpty() ? 'no_data' : 'active']]]);
+        return ApiResponse::success(['businesses' => ['ai_enabled' => $businesses->filter(fn (Business $business) => $business->isAiEnabled())->count(), 'managed' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'managed')->count(), 'business_api_configured' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'business_api' && $business->aiCredential !== null)->count()], 'financial' => ['provider_cost_pkr' => $this->api->money($totals['provider_cost_pkr'], 'PKR'), 'managed_service_fee_pkr' => $this->api->money($totals['managed_service_fee_pkr'], 'PKR'), 'billable_ai_total_pkr' => $this->api->money($totals['billable_ai_total_pkr'], 'PKR')], 'financial_unresolved_calls' => AiProviderCall::query()->where('provider_mode', 'managed')->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])->count(), 'provider_health' => ['gemini' => ['calls' => $calls->count(), 'status' => $calls->isEmpty() ? 'no_data' : 'active']]]);
     }
 
     public function adminBusinesses(Request $request): JsonResponse
@@ -116,11 +116,12 @@ class AiBillingController
         $pageBusinesses = collect($paginator->items());
         $unresolvedBusinessIds = AiProviderCall::query()
             ->whereIn('business_id', $pageBusinesses->pluck('id'))
+            ->where('provider_mode', 'managed')
             ->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])
             ->distinct()
             ->pluck('business_id')
             ->flip();
-        $items = $pageBusinesses->map(fn (Business $business) => ['id' => $business->id, 'name' => $business->name, 'type' => $business->type?->value ?? (string) $business->type, 'ai_enabled' => $business->isAiEnabled(), 'provider_mode' => $business->aiSetting?->provider_mode, 'selected_model' => $business->aiSetting?->selectedModel ? $this->api->model($business->aiSetting->selectedModel) : null, 'billing_type' => $business->aiBillingSetting?->billing_type, 'connection_status' => $business->aiSetting?->connection_status, 'financial_health' => $unresolvedBusinessIds->has($business->id) ? 'unresolved' : 'healthy']);
+        $items = $pageBusinesses->map(fn (Business $business) => ['id' => $business->id, 'name' => $business->name, 'type' => $business->type?->value ?? (string) $business->type, 'ai_enabled' => $business->isAiEnabled(), 'provider_mode' => $business->aiSetting?->provider_mode, 'selected_model' => $business->aiSetting?->selectedModel ? $this->api->model($business->aiSetting->selectedModel) : null, 'billing_type' => $business->aiBillingSetting?->billing_type, 'billing_configuration_status' => $business->aiBillingSetting?->isValidManagedConfiguration() ? 'configured' : 'required', 'connection_status' => $business->aiSetting?->connection_status, 'financial_health' => $unresolvedBusinessIds->has($business->id) ? 'unresolved' : 'healthy']);
         return ApiResponse::success($items->values(), ['current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total()]);
     }
 

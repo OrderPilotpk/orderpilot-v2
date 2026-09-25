@@ -122,7 +122,7 @@ class BusinessAiBillingStatementService
     /** @return array{0: BusinessAiBillingSetting, 1: Carbon, 2: Carbon, 3: string, 4: string} */
     private function resolvePeriod(Business $business, ?CarbonInterface $periodStart, ?CarbonInterface $periodEnd): array
     {
-        $setting = BusinessAiBillingSetting::query()->where('business_id', $business->id)->first();
+        $setting = BusinessAiBillingSetting::query()->where('business_id', $business->id)->lockForUpdate()->first();
         if (! $setting) {
             throw new BillingStatementException('AI billing configuration is missing.');
         }
@@ -166,6 +166,9 @@ class BusinessAiBillingStatementService
     private function aggregate(string $businessId, Carbon $start, Carbon $end): array
     {
         $calls = AiProviderCall::query()->where('business_id', $businessId)->where('provider_mode', 'managed')
+            ->where(function ($query) {
+                $query->whereNull('metering_state')->orWhere('metering_state', AiProviderCall::METERING_STATE_FINALIZED);
+            })
             ->where('financial_status', 'calculated')->whereNotNull('billable_ai_total_pkr')
             ->where(function ($query) use ($start, $end) {
                 $query->where(function ($inner) use ($start, $end) {
@@ -199,7 +202,8 @@ class BusinessAiBillingStatementService
                 });
             });
         $unresolved = (clone $allCalls)->where(function ($query) {
-            $query->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])
+            $query->whereIn('metering_state', [AiProviderCall::METERING_STATE_PREPARED, AiProviderCall::METERING_STATE_INCOMPLETE])
+                ->orWhereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])
                 ->orWhere(function ($inner) {
                     $inner->where('status', '!=', AiProviderCall::STATUS_FAILED)
                         ->where(function ($status) {
