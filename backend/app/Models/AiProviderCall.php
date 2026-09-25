@@ -16,9 +16,17 @@ class AiProviderCall extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    public const STATUS_PREPARED = 'prepared';
+
+    public const METERING_STATE_PREPARED = 'prepared';
+
+    public const METERING_STATE_FINALIZED = 'finalized';
+
+    public const METERING_STATE_INCOMPLETE = 'incomplete';
+
     protected $fillable = [
         'business_id', 'spend_reservation_id', 'ai_run_id', 'conversation_id', 'provider', 'call_type', 'provider_mode',
-        'requested_model', 'actual_model', 'response_id', 'turn_index', 'attempt_index', 'status',
+        'requested_model', 'actual_model', 'response_id', 'turn_index', 'attempt_index', 'status', 'metering_state', 'failure_stage',
         'http_status', 'provider_error_code', 'provider_error_message', 'latency_ms', 'input_tokens',
         'output_tokens', 'thinking_tokens', 'cached_input_tokens', 'tool_use_prompt_tokens',
         'audio_input_tokens', 'audio_output_tokens', 'total_tokens', 'raw_usage_metadata',
@@ -44,6 +52,13 @@ class AiProviderCall extends Model
             'raw_usage_metadata' => 'array', 'raw_response_metadata' => 'array',
             'priced_at' => 'datetime', 'started_at' => 'datetime', 'completed_at' => 'datetime',
         ];
+    }
+
+    public function getMeteringStateAttribute(?string $value): string
+    {
+        // Rows created before the additive lifecycle migration are completed
+        // historical attempts and must remain eligible for pricing/accounting.
+        return $value ?: self::METERING_STATE_FINALIZED;
     }
 
     public function aiRun(): BelongsTo

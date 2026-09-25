@@ -8,6 +8,7 @@ use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Models\AiProviderCall;
 use App\Models\AiRun;
 use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
@@ -189,11 +190,14 @@ class AiProviderCallMeteringTest extends TestCase
 
     private function business(): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Metering Test Business',
             'slug' => 'metering-test-'.uniqid(),
             'type' => 'restaurant',
             'phone' => '+923001234567',
         ]);
+        BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
+
+        return $business;
     }
 }

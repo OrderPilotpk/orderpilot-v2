@@ -5,7 +5,14 @@ namespace App\Domain\AI\Clients;
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
+use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\GeminiProviderCallRecorder;
+use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
+use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
+use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
+use App\Models\AiProviderCall;
+use App\Models\BusinessAiSetting;
 use App\Services\SensitiveDataRedactor;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
@@ -37,18 +44,22 @@ class GeminiLlmClient
 
     private ?GeminiProviderCallRecorder $providerCallRecorder;
 
+    private ?BusinessAiCredentialResolver $credentialResolver;
+
     public function __construct(
         ?string $apiKey = null,
         ?string $model = null,
         ?float $temperature = null,
         ?int $timeout = null,
         ?GeminiProviderCallRecorder $providerCallRecorder = null,
+        ?BusinessAiCredentialResolver $credentialResolver = null,
     ) {
         $this->apiKey = $apiKey ?: (string) (Config::get('ai.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
         $this->model = $model ?: (string) Config::get('ai.gemini.model', 'gemini-3.6-flash');
         $this->temperature = $temperature !== null ? $temperature : (float) Config::get('ai.gemini.temperature', 0.2);
         $this->timeout = $timeout ?: (int) Config::get('ai.gemini.timeout', 30);
         $this->providerCallRecorder = $providerCallRecorder;
+        $this->credentialResolver = $credentialResolver;
     }
 
     public function getModel(): string
@@ -57,9 +68,9 @@ class GeminiLlmClient
     }
 
     /** @return array<int, string> */
-    public function getRuntimeCandidateModels(): array
+    public function getRuntimeCandidateModels(?string $requestedModel = null): array
     {
-        return array_values(array_unique([$this->model, ...self::FALLBACK_MODELS]));
+        return array_values(array_unique([$requestedModel ?: $this->model, ...self::FALLBACK_MODELS]));
     }
 
     /** @return array<int, string> */
@@ -83,15 +94,26 @@ class GeminiLlmClient
         ?string $systemInstruction = null,
         ?AiProviderCallContext $meteringContext = null,
     ): array {
-        if (empty($this->apiKey)) {
-            if (app()->environment('testing') || Http::isFaking()) {
-                $this->apiKey = 'testing_dummy_gemini_api_key';
-            } else {
-                throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
-            }
+        if ($meteringContext === null) {
+            throw new AiMeteringUnavailableException();
         }
 
-        $candidateModels = $this->getRuntimeCandidateModels();
+        $providerMode = $meteringContext->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
+
+        if ($providerMode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
+            $activeApiKey = ($this->credentialResolver ??= app(BusinessAiCredentialResolver::class))->resolve($meteringContext->businessId);
+        } else {
+            if (empty($this->apiKey)) {
+                if (app()->runningUnitTests() || app()->environment('testing', 'pgsql.testing')) {
+                    $this->apiKey = 'testing_dummy_gemini_api_key';
+                } else {
+                    throw new \RuntimeException('GEMINI_API_KEY is missing or empty. Live Gemini execution requires a valid API key.');
+                }
+            }
+            $activeApiKey = $this->apiKey;
+        }
+
+        $candidateModels = $this->getRuntimeCandidateModels($meteringContext?->requestedModel);
         $candidateIndex = 0;
         $activeModel = $candidateModels[$candidateIndex];
 
@@ -153,7 +175,7 @@ class GeminiLlmClient
 
                 try {
                     $attemptContext = $meteringContext;
-                    if ($meteringContext !== null) {
+                    if ($providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
                         $authorization = app(AiSpendAuthorizationService::class)->authorize($meteringContext, $activeModel);
                         if (! $authorization->authorized) {
                             throw new AiSpendAuthorizationDeniedException($authorization);
@@ -161,12 +183,18 @@ class GeminiLlmClient
                         $attemptContext = $meteringContext->withReservation($authorization->reservationId);
                     }
                     $attemptStartedAt = Carbon::now();
+                    $preparedAttempt = ($this->providerCallRecorder ??= app(GeminiProviderCallRecorder::class))->prepare(
+                        $attemptContext,
+                        $activeModel,
+                        $attemptIndex,
+                        $attemptStartedAt,
+                    );
                     $attemptStartTime = microtime(true);
                     $response = Http::timeout($this->timeout)
                         ->withHeaders([
                             'Content-Type' => 'application/json',
                             'Accept' => 'application/json',
-                            'x-goog-api-key' => $this->apiKey,
+                            'x-goog-api-key' => $activeApiKey,
                         ])
                         ->post($url, $payload);
 
@@ -176,14 +204,11 @@ class GeminiLlmClient
 
                     if ($response->successful()) {
                         $data = $response->json();
-                        $this->recordProviderAttempt(
-                            $attemptContext,
-                            $activeModel,
-                            $attemptIndex,
+                        $this->finalizeProviderAttempt(
+                            $preparedAttempt,
                             'success',
                             $httpStatus,
                             $attemptLatencyMs,
-                            $attemptStartedAt,
                             $attemptCompletedAt,
                             is_array($data['usageMetadata'] ?? null) ? $data['usageMetadata'] : null,
                             $this->safeResponseMetadata($data),
@@ -195,14 +220,11 @@ class GeminiLlmClient
 
                     $body = $response->body();
                     $error = $this->providerError($response->json(), $body);
-                    $this->recordProviderAttempt(
-                        $attemptContext,
-                        $activeModel,
-                        $attemptIndex,
+                    $this->finalizeProviderAttempt(
+                        $preparedAttempt,
                         'failed',
                         $httpStatus,
                         $attemptLatencyMs,
-                        $attemptStartedAt,
                         $attemptCompletedAt,
                         null,
                         null,
@@ -231,20 +253,23 @@ class GeminiLlmClient
                         continue;
                     }
 
+                    if ($providerMode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API && $this->isExplicitCredentialInvalidError($httpStatus, $body)) {
+                        ($this->credentialResolver ??= app(BusinessAiCredentialResolver::class))->markInvalid($meteringContext->businessId);
+                    }
+
                     $sanitizedBody = SensitiveDataRedactor::redact($body);
                     Log::error("Gemini API error [{$httpStatus}] on {$activeModel}: {$sanitizedBody}");
                     $lastException = new \RuntimeException("Gemini API request failed with status {$httpStatus}: {$sanitizedBody}");
-                    break;
+                    break 2;
+                } catch (AiProviderAttemptFinalizationException $e) {
+                    throw $e;
                 } catch (ConnectionException $e) {
                     $attemptCompletedAt = Carbon::now();
-                    $this->recordProviderAttempt(
-                        $attemptContext,
-                        $activeModel,
-                        $attemptIndex,
+                    $this->finalizeProviderAttempt(
+                        $preparedAttempt,
                         'failed',
                         null,
                         (int) ((microtime(true) - $attemptStartTime) * 1000),
-                        $attemptStartedAt,
                         $attemptCompletedAt,
                         null,
                         null,
@@ -334,14 +359,11 @@ class GeminiLlmClient
         ];
     }
 
-    private function recordProviderAttempt(
-        ?AiProviderCallContext $context,
-        string $requestedModel,
-        int $attemptIndex,
+    private function finalizeProviderAttempt(
+        AiProviderCall $preparedAttempt,
         string $status,
         ?int $httpStatus,
         ?int $latencyMs,
-        Carbon $startedAt,
         Carbon $completedAt,
         ?array $usageMetadata = null,
         ?array $responseMetadata = null,
@@ -350,18 +372,11 @@ class GeminiLlmClient
         ?string $errorCode = null,
         ?string $errorMessage = null,
     ): void {
-        if ($context === null) {
-            return;
-        }
-
-        ($this->providerCallRecorder ??= app(GeminiProviderCallRecorder::class))->record(
-            $context,
-            $requestedModel,
-            $attemptIndex,
+        ($this->providerCallRecorder ??= app(GeminiProviderCallRecorder::class))->finalize(
+            $preparedAttempt,
             $status,
             $httpStatus,
             $latencyMs,
-            $startedAt,
             $completedAt,
             $usageMetadata,
             $responseMetadata,
@@ -370,5 +385,25 @@ class GeminiLlmClient
             $errorCode,
             $errorMessage,
         );
+    }
+
+    private function isExplicitCredentialInvalidError(int $httpStatus, string $body): bool
+    {
+        if ($httpStatus === 401) {
+            return true;
+        }
+
+        $upperBody = strtoupper($body);
+
+        return str_contains($upperBody, 'API_KEY_INVALID')
+            || str_contains($upperBody, 'API_KEY_SERVICE_BLOCKED')
+            || str_contains($upperBody, 'API_KEY_IP_BLOCKED')
+            || str_contains($upperBody, 'API_KEY_HTTP_REFERRER_BLOCKED')
+            || str_contains($upperBody, 'API_KEY_EXPIRED')
+            || str_contains($upperBody, 'API_KEY_REVOKED')
+            || str_contains($upperBody, 'API_KEY_DELETED')
+            || str_contains($upperBody, 'API KEY NOT VALID')
+            || str_contains($upperBody, 'API KEY EXPIRED')
+            || str_contains($upperBody, 'CONSUMER_INVALID');
     }
 }
