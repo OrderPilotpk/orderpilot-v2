@@ -1,5 +1,127 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-25] Entry ID: BACKEND-TASK-012C.1 | Component: @w-backend / @w-ai / @w-byok / @w-gemini / @w-operations
+- **Request**: Task 12C.1 BYOK Auth Failure Classification Hardening.
+- **Incident & Fix**:
+  - *Previous Loophole*: In Task 12C, any HTTP 403 response blindly triggered `markInvalid()`. Generic 403s (e.g. disabled API in GCP project, organizational policy restrictions, model permission mismatches) incorrectly marked valid business credentials as `invalid`.
+  - *Hardened Invalidation Rule*: Added `isExplicitCredentialInvalidError()` in `GeminiLlmClient.php`. Credential is only marked invalid on 401 UNAUTHENTICATED or when the provider error body explicitly contains key failure reasons (`API_KEY_INVALID`, `API_KEY_SERVICE_BLOCKED`, `API_KEY_IP_BLOCKED`, `API_KEY_EXPIRED`, `API_KEY_REVOKED`, `CONSUMER_INVALID`). Generic 403s fail the current request safely without invalidating the business credential.
+- **Validation**:
+  - 15 focused tests in `BusinessApiOperationalHardeningTest.php` (67 assertions): 100% PASS.
+  - Task 12A & 12B regression: 33 tests (162 assertions): 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12C.1 Status**: PASS.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-012C | Component: @w-backend / @w-ai / @w-byok / @w-gemini / @w-operations
+- **Request**: Task 12C BYOK Failure, Rotation & Operational Hardening.
+- **Incident & Errors Encountered**:
+  1. `AiModelPricingVersion` test fixture:
+     - *Root Cause*: `ai_model_pricing_versions.pricing_data` is a mandatory JSON column in the database schema.
+     - *Resolution [SUCCESS]*: Populated `pricing_data` in test fixtures.
+  2. `Conversation` test creation:
+     - *Root Cause*: `conversations.customer_id` is a required foreign key.
+     - *Resolution [SUCCESS]*: Created explicit `Customer` record before attaching to `Conversation`.
+  3. `ProcessConversationMessage` constructor:
+     - *Root Cause*: Job constructor requires 2 arguments: `($conversationId, $messageId)`.
+     - *Resolution [SUCCESS]*: Passed both conversation and message IDs.
+  4. Credential Invalidation on Auth Rejection:
+     - *Requirement*: 401/403/API_KEY_INVALID must mark `business_ai_credentials.status = 'invalid'` safely and idempotently, while 429/503/timeouts must NOT mark invalid.
+     - *Resolution [SUCCESS]*: Implemented `BusinessAiCredentialResolver::markInvalid($businessId)` and integrated with `GeminiLlmClient` upon 401/403 auth rejection.
+  5. Operator Diagnostics:
+     - *Requirement*: `ai:billing-readiness` must support BYOK diagnostic audits.
+     - *Resolution [SUCCESS]*: Extended `AiBillingReadinessCommand` with `--mode=managed|business_api|all` option (default: `managed`).
+- **Key Operational & Failure Guarantees**:
+  - Missing or revoked credentials fail-closed before provider HTTP with `business_api_credential_required`.
+  - 401/403 provider auth failures terminate immediately (`break 2`) after 1 attempt, avoiding useless candidate fallback loops on an invalid key, and idempotently update credential status to `invalid`.
+  - Model 404 falls back to candidate models using the SAME business-owned credential (zero platform-key fallback).
+  - 429/503/timeouts retry within strict bounds (2 attempts per model, maximum 12 HTTP attempts per request across all candidate models) without invalidating credentials.
+  - Deterministic credential exceptions halt queue processing, update `ai_status = 'needs_attention'`, and prevent queue retry storms.
+  - Credential rotation takes effect on next request; in-flight executions retain resolved snapshot. Deletion/revocation fails closed for subsequent calls without corrupting historical calls.
+  - Tenant isolation and secret masking verified: zero secret leaks in APIs, logs, exceptions, or provider call tables.
+- **Validation**:
+  - 14 dedicated tests in `BusinessApiOperationalHardeningTest.php` (59 assertions): 100% PASS.
+  - Task 12B Financial Hardening: 14 tests, 73 assertions: 100% PASS.
+  - Task 12A Runtime Routing: 19 tests, 89 assertions: 100% PASS.
+  - Task 11.5B PG Concurrency Suite: 21 tests, 152 assertions: 100% PASS.
+  - Task 11.6 PG Financial Cycle Suite: 11 tests, 121 assertions: 100% PASS.
+  - Full backend suite: 581 tests, 2,781 assertions: 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12C Status**: PASS. Ready for Task 12D.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-012B | Component: @w-backend / @w-ai / @w-byok / @w-billing / @w-statements
+- **Request**: Task 12B BYOK Metering + Financial Semantics Audit & Hardening (Audit Current Business API Runtime for Financial Integrity).
+- **Incident & Errors Encountered**:
+  1. Audit of `AiBillingController::adminOverview` & `AiBillingController::adminBusinesses`:
+     - *Symptom/Bug*: `financial_unresolved_calls` counter and `$unresolvedBusinessIds` list in Super Admin overview and businesses endpoints queried all `AiProviderCall` where `financial_status IN ('unresolved_fx', 'unresolved_fee', 'unresolved_pricing')` without filtering by `provider_mode = 'managed'`. Unresolved FX or unpriced custom models on BYOK calls incorrectly counted as OrderPilot financial system health issues.
+     - *Root Cause*: Missing `where('provider_mode', 'managed')` scope on administrative financial health counters.
+     - *Resolution [SUCCESS]*: Scoped both queries to `->where('provider_mode', 'managed')` so only OrderPilot-billable managed calls with missing financial components trigger platform-level financial warnings.
+  2. `BusinessApiFinancialHardeningTest` statement test method name:
+     - *Symptom*: `Error: Call to undefined method BusinessAiBillingStatementService::finalizeStatement()`.
+     - *Resolution [SUCCESS]*: Updated test to call `finalize($statement->id)` with closed period timestamp (`Carbon::setTestNow()`).
+  3. `BusinessAiStatementCollectionService` collection method name:
+     - *Symptom*: `Error: Call to undefined method BusinessAiStatementCollectionService::recordManualPayment()`.
+     - *Resolution [SUCCESS]*: Updated test to invoke `recordCollection(...)`.
+- **Audited Financial Semantics & Hardening Invariants**:
+  - `provider_mode` snapshot immutability: Derived strictly from historical call row snapshot (`ai_provider_calls.provider_mode`), not from current `BusinessAiSetting->provider_mode`.
+  - Mode switches (managed -> BYOK, BYOK -> managed, mixed 1-2-3-4-5 history): Managed calls remain billable with exact historical calculations; BYOK calls remain non-billable forever with 0 fee and 0 billable total.
+  - Balance & Spend Limits: Prepaid balances are not consumed by BYOK; postpaid debt is not accrued by BYOK; managed spend limit hard stops do not block BYOK runtime execution; `ai_enabled = false` blocks all modes universally.
+  - Billing Configuration: BYOK mode does NOT require managed billing settings (`BusinessAiBillingSetting`) to execute.
+  - Statement Finalization: Missing FX or unpriced models on BYOK calls do not block managed statement finalization.
+  - Historical Pricing/FX/Fee Changes: Newer pricing versions, FX rates, or global/custom fee modifications never retroactively alter existing BYOK snapshots.
+  - In-flight Mode/Credential Changes: In-flight execution adheres to the snapshot at attempt start; credential rotation/deletion only takes effect on subsequent attempts without corrupting historical calls.
+  - Secret Redaction: Verified zero credential leaks across loggers, JSON serializers, error formatters, and HTTP headers (`x-goog-api-key` only).
+- **Validation**:
+  - 14 dedicated tests in `BusinessApiFinancialHardeningTest.php` with 73 assertions: 100% PASS.
+  - Task 12A `BusinessApiRuntimeRoutingTest.php`: 19 tests, 89 assertions: 100% PASS.
+  - Task 7 financialization/pricing tests: 19 tests, 68 assertions: 100% PASS.
+  - Task 8 accounting tests: 21 tests, 49 assertions: 100% PASS.
+  - Task 9 statement tests: 14 tests, 36 assertions: 100% PASS.
+  - Task 10A billing API tests: 12 tests, 57 assertions: 100% PASS.
+  - Task 11.5B PG Concurrency Suite: 21 tests, 152 assertions: 100% PASS.
+  - Task 11.6 PG Financial Cycle Suite: 11 tests, 121 assertions: 100% PASS.
+  - Full backend suite: 567 tests, 2,722 assertions: 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12B Status**: PASS. Ready for Task 12C.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-012A | Component: @w-backend / @w-ai / @w-byok / @w-gemini / @w-billing
+- **Request**: Task 12A Secure Business API / BYOK Gemini Runtime Routing (Real Business-Owned Credential Execution).
+- **Incident & Errors Encountered**:
+  1. `QueryException: SQLSTATE[HY000]: General error: 1 no such table: business_ai_threshold_events`.
+     - *Root Cause*: Test queried non-existent table name `business_ai_threshold_events` instead of canonical model `BusinessAiBillingEvent`.
+     - *Resolution [SUCCESS]*: Updated test assertion to query `BusinessAiBillingEvent::where('business_id', $business->id)->count()`.
+  2. `BadMethodCallException / Error: Call to undefined method App\Domain\AI\Statements\BusinessAiBillingStatementService::generateMonthlyStatement()`.
+     - *Root Cause*: Test invoked obsolete method name `generateMonthlyStatement` instead of canonical `generateDraft($business->id)`.
+     - *Resolution [SUCCESS]*: Updated test to call `generateDraft($business->id)` and assert `billable_ai_total_pkr = 0.000000000000` and `final_payable_amount_minor = 0`.
+  3. `GeminiLlmClient` model loop on non-retriable provider errors (400 / 401):
+     - *Root Cause*: Line 259 `break;` inside `while ($attempt < $maxRetriesPerModel)` only exited the retry loop, causing the outer `foreach ($candidateModels)` to attempt 5 subsequent models on fatal authentication/argument failures.
+     - *Resolution [SUCCESS]*: Changed to `break 2;` on non-overload, non-404, non-transient provider failures, halting immediately upon first fatal rejection and preventing duplicate failed calls.
+- **Key Deliverables**:
+  - Implemented `BusinessApiCredentialRequiredException` (code: `business_api_credential_required`, message: "Business API credential is required before AI can run.").
+  - Implemented `BusinessAiCredentialResolver` resolving and decrypting business-owned secrets strictly at point of use.
+  - Updated `BusinessAiRuntimePolicyResolver` to validate credential existence before returning runtime selection.
+  - Updated `GeminiLlmClient`: resolves business key when `provider_mode = business_api`, sends via `x-goog-api-key`, bypasses managed spend authorization and spend reservations, retains provider costing in USD/PKR for analytics, and sets managed fee = 0 and billable total = 0.
+  - Updated `AiBillingApiService::provider()` to return `runtime_state = 'operational'` when configured or `'credential_required'` when missing/revoked.
+- **Validation**:
+  - 19 new focused tests in `BusinessApiRuntimeRoutingTest.php` with 89 assertions: 100% PASS.
+  - Task 11.5B PG Concurrency Suite: 21 tests, 154 assertions: 100% PASS.
+  - Task 11.6 PG Financial Cycle Suite: 11 tests, 121 assertions: 100% PASS.
+  - Full backend suite: 553 tests, 2,649 assertions: 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12A Status**: PASS. Ready for Task 12B.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.6 | Component: @w-backend / @w-postgres / @w-financial-cycle
+- **Request**: Task 11.6 Non-Production Full AI Financial Cycle Verification (Final Task 11 Validation).
+- **Incident & Errors Encountered**:
+  1. `PDOException: SQLSTATE[42883]: Undefined function: 7 ERROR: function max(uuid) does not exist`. Line 1: `select subscriptions.* from subscriptions inner join (select MAX(subscriptions.id) as id_aggregate ...`. Occurred in `Business::isAiEnabled()` -> `latestSubscription()->first()`.
+     - *Root Cause*: Laravel Eloquent's `ofMany()` / `latestOfMany()` unconditionally appends `MAX(primary_key)` as a tie-breaker. On PostgreSQL, primary key `id` is of type `UUID`, and PostgreSQL defines no `MAX(uuid)` aggregate function.
+     - *Resolution [SUCCESS]*: Changed `Business::latestSubscription()` and `Business::activeSubscription()` in `backend/app/Models/Business.php` to use `->latest('created_at')` instead of `->latestOfMany()`. Clean SQL generated without nested max inner join: `select * from subscriptions where business_id = ? order by created_at desc`.
+  2. `BadMethodCallException: Method Illuminate\Http\Client\PendingRequest::isFaking does not exist`. Occurred in `GeminiLlmClient.php:100`.
+     - *Root Cause*: `Http::isFaking()` was invoked when `APP_ENV=pgsql.testing`. Laravel's `Http` facade forwards unknown calls to `PendingRequest`, which does not define `isFaking()`.
+     - *Resolution [SUCCESS]*: Updated `GeminiLlmClient.php` to `app()->runningUnitTests() || app()->environment('testing', 'pgsql.testing')` and added `GEMINI_API_KEY` to `phpunit.pgsql.xml`.
+  3. `PDOException: SQLSTATE[42703]: Undefined column: 7 ERROR: column "type" of relation "system_settings" does not exist`.
+     - *Resolution [SUCCESS]*: Corrected test helper `configureGlobalManagedFee` to store JSON `{'percent': $val}` into `value` without passing obsolete `type` column.
+- **Validation**: 11 dedicated full-cycle tests with 121 assertions ran 5/5 consecutive times with 100% deterministic success; Task 11.5B PG suite remained 100% green (21 tests / 152 assertions); full SQLite backend suite passed 533 tests / 2,559 assertions. Developer SQLite verified untouched (users: 7, businesses: 23, John Cena: 1).
+- **Task 11 Status**: PASS. Task 12 BYOK is fully unblocked and safe to begin.
+
 ### [2026-09-24] Entry ID: BACKEND-TASK-006.1 | Component: @w-backend / @w-gemini / @w-pricing / @w-safety
 - **Request**: Harden Task 5 metering and Task 6 provider costing before financial billing.
 - **Resolution [SUCCESS]**:
@@ -2200,3 +2322,80 @@
 - **Validation [PASS]**: Frontend Vitest 21 files / 138 tests; frontend TypeScript/Vite production build; backend `AiBillingApiTest` 6 tests / 35 assertions.
 - **Browser**: `AUTOMATED AUTHENTICATED BROWSER VERIFICATION: BLOCKED BY ENVIRONMENT`; no credentials were guessed or reset.
 - **Safety**: No mock operational data, database changes, migrations, financial formulas, payment integration, BYOK runtime switching, deployment, or push.
+
+### [2026-09-25] Entry ID: AUDIT-TASK-011 | Component: @w-ai-billing / @w-security-audit
+- **Result**: PASS WITH ISSUES. Audit-only; no production behavior, source implementation, migration, pricing, FX, credential, or developer database changes.
+- **P1 confirmed**: `NativeChatbotEngine` passes `PROVIDER_MODE_MANAGED` into every runtime context, so saved Business API mode/selected model do not control the actual Gemini request; `GeminiProviderCallRecorder` catches and logs persistence failures after a provider attempt, permitting an unmetered/unaccounted external call.
+- **P1 design gap**: Missing business billing configuration returns `billing_configuration_missing_legacy_allow`, allowing managed execution without the complete accounting configuration.
+- **P2 operational/test gaps**: No scheduler registration found for AI financialization, stale reservation cleanup, catalog synchronization, or statement generation; PostgreSQL concurrency was not exercised; developer DB contains 0 FX snapshots and no billable financialized calls.
+- **Positive controls**: Header-only Gemini authentication, encrypted hidden business credentials, sensitive-data redaction, historical half-open pricing/FX resolution, high-precision call totals, reservation locks/unique linkage, statement collection protections, tenant owner/manager RBAC, super-admin authorization, and bounded frontend retry policy were source-reviewed and covered by existing tests.
+- **Validation**: Focused AI tests 79 / 292; full backend 507 / 2,436; frontend 21 / 138; TypeScript/Vite production build passed. Developer DB verified: users 7, businesses 23, John Cena user 1, John-named business 1.
+- **Follow-up order**: Task 11.1 runtime mode/model policy; Task 11.2 metering failure durability; Task 11.3 configuration fail-closed decision; Task 11.4 scheduler/operations; Task 11.5 PostgreSQL concurrency validation. Task 12 not started.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.1 | Component: @w-ai-runtime / @w-gemini-policy
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.2 | Component: @w-ai-metering / @w-financial-integrity
+- **Resolution [SUCCESS]**: Replaced post-HTTP provider-call creation with durable prepare/finalize lifecycle. `ai_provider_calls.id` is the attempt identity; additive state tracks prepared/finalized/incomplete. Prepare failure releases reservations and blocks HTTP. Finalization failure has one transient DB retry, retains incomplete evidence/reservation, blocks fallback/customer delivery, and emits a redacted correlated critical log.
+- **Safety**: Incomplete attempts are excluded from pricing, financialization, accounts, statements, backfill, and stale cleanup. `ai:list-incomplete-provider-calls` exposes safe reconciliation fields only. No BYOK, formulas, credentials, frontend, or deployment work was performed.
+- **Validation**: Task 11.2 fault-injection suite 9 / 38; Task 5-11.1/API regression 79 / 284; full backend 521 / 2,495. Task 11.2.1 safely applied migration 000009 to developer SQLite after a timestamped backup: the schema now contains the lifecycle columns/index, 5 historical provider-call rows remain finalized, and users 7, businesses 23, John Cena user 1, John-named business 1 remain intact.
+- **Next pending**: Task 11.3 billing configuration policy. Task 12 not started.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.3 | Component: @w-ai-accounting / @w-runtime-policy
+- **Resolution [SUCCESS]**: Removed `billing_configuration_missing_legacy_allow`. Managed authorization now requires a valid explicit billing setting and otherwise returns `billing_configuration_required` before account snapshot, reservation, durable provider-call creation, Gemini HTTP, pricing, or financialization. Queue handling marks attention with no AI/customer fallback.
+- **API/operations**: Existing Super Admin billing update creates the row through `firstOrNew`; owner permissions were not broadened. Existing read responses add safe `billing_configuration_status` and `billing_configured` fields. Added `ai:billing-readiness`, using canonical `Business::isAiEnabled()` state, to list only managed businesses that need configuration.
+- **Safety**: No migration, bulk configuration, financial default, formula, provider credential/BYOK runtime, payment, deployment, or developer DB mutation was performed. Business API remains `business_api_runtime_not_enabled` before managed billing logic.
+- **Validation**: New Task 11.3 policy suite 8 / 32; combined metering/accounting/statement/API regression 79 / 286; full backend 529 / 2,527; frontend 21 / 138 and production build passed. Developer DB verification stayed users 7, businesses 23, John Cena user 1, John-named business 1. Readiness: managed AI-enabled 2, configured 1, required 1.
+- **Next pending**: Task 11.4 — Operational Scheduling. Task 12 not started.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.4 | Component: @w-ai-billing-operations / @w-scheduler
+- **Resolution [SUCCESS]**: Registered Laravel 11 scheduler entries for financialization reconciliation and stale reservation cleanup every five minutes, plus daily 01:00 draft statement generation. All use application timezone, `withoutOverlapping`, and `onOneServer`; statements do not receive `--finalize`.
+- **Operational policy**: `ai:sync-pricing-catalog` is deployment-only. `fx:record-rate`, pricing/billing readiness, and incomplete provider-call listing remain manual. Added aggregate-safe command lifecycle logs and `docs/AI_BILLING_OPERATIONS.md`; AWS scheduler service is now documented as required alongside the existing queue worker.
+- **Safety**: Scheduler tests prove financialization is idempotent and excludes incomplete calls, stale cleanup preserves incomplete-attempt reservations, and repeated statement generation creates one draft without finalization. No FX ingestion, financial formula, BYOK, payment, schema/migration, deployment, or developer DB mutation was performed.
+- **Validation**: Scheduler-focused suite 4 / 32; Task 5-11.4 regression 82 / 316; full backend 533 / 2,559. `schedule:list` shows exactly the three approved AI billing entries. Developer DB: users 7, businesses 23, John Cena user 1, John-named business 1.
+- **Next pending**: Task 11.5 — PostgreSQL Concurrency Validation. Task 12 not started.
+
+- **Request**: Eliminate saved provider/model runtime divergence without implementing Task 12 BYOK routing.
+- **Resolution [SUCCESS]**: Added `BusinessAiRuntimePolicyResolver` and a typed `BusinessApiRuntimeNotEnabledException`. Managed execution resolves an active enabled business selection or catalog default, propagates that provider model ID as `requested_model`, and keeps the existing fallback candidates internal. `business_api` is blocked with stable code `business_api_runtime_not_enabled` before spend authorization or Gemini HTTP; `GeminiLlmClient` repeats that gate defensively. Queue processing marks the conversation for attention without sending a generic/legacy fallback AI reply.
+- **Safety**: No Business API credential is decrypted or used at runtime; no BYOK routing, pricing/FX/fee/budget/statement formula, schema/migration, payment, frontend, or deployment change was made. Existing Business API configuration remains available and correctly reports runtime disabled.
+- **Validation**: New focused runtime policy suite passed 5 tests / 21 assertions. Focused Task 11.1 policy/API/metering group passed 23 / 116; Tasks 5-8 plus Task 10A group passed 66 / 228; full backend passed 512 / 2,457. Developer SQLite read-only verification remained users 7, businesses 23, John Cena user 1, John-named business 1.
+- **Next pending**: Task 11.2 — Durable Metering Failure Handling. Task 12 was not started.
+
+### [2026-09-25] Entry ID: ENV-TASK-011.5A | Component: @w-postgresql / @w-ai-billing-validation
+- **Resolution [SUCCESS]**: Installed local PostgreSQL 16.15 with `psql` and `pg_isready`; enabled the bundled PostgreSQL extensions in the active XAMPP PHP 8.2.12 CLI configuration. Created dedicated local role `orderpilot_test` and empty disposable database `orderpilot_concurrency_test`.
+- **Safety**: Local Laravel credentials reside only in ignored `backend/.env.pgsql.testing`; no password was committed or displayed. `backend/.gitignore` explicitly ignores that file. No production, staging, Supabase, OCI, or developer SQLite database was used.
+- **Validation**: Laravel reported `pgsql`, `orderpilot_concurrency_test`, and `orderpilot_test`; all migrations through `2026_09_25_000009` passed. Transaction, `SELECT FOR UPDATE`, UUID, numeric precision, JSON, and migrated key/constraint smoke checks passed. Read-only SQLite verification remained users 7, businesses 23, John Cena user 1, John-named business 1.
+- **Boundary**: Task 11.5 concurrency/race validation was not started.
+
+### [2026-09-25] Entry ID: BACKEND-TASK-011.5B | Component: @w-postgresql / @w-concurrency / @w-ai-billing
+- **Request**: Execute real multi-process PostgreSQL concurrency validation across all 22 domain/accounting race scenarios.
+- **Bugs Encountered & Fixed**:
+  1. `TypeError: stream_get_contents(): supplied resource is not a valid stream resource` in Codex's partial harness: Worker pipe resources were appended to class property `$this->pipes[]` across worker invocations, causing subsequent worker invocations to read from closed streams. Fixed by making pipe arrays local to each `workers()` execution.
+  2. `Fatal error: Access level to PostgresConcurrencyTest::call() must be public`: Helper method collided with base `Illuminate\Foundation\Testing\TestCase::call()`. Renamed to `createProviderCall()`.
+  3. `SQLSTATE[23505]: Unique violation on business_ai_billing_statements_active_period_key_unique`: Confirmed real PostgreSQL race in `BusinessAiBillingStatementService::generateDraft`. Concurrent workers both did `SELECT ... FOR UPDATE` for an absent period key, both received null, and both attempted INSERT, with the second failing on unique constraint. Fixed by locking the parent `business_ai_billing_settings` row with `lockForUpdate()` during period resolution inside the transaction, guaranteeing strictly serialized draft creation per tenant.
+  4. Sequence collisions in repeated runs: Fixed by resetting the sequence for the randomized test period key prior to running independent workers.
+- **Concurrency Invariants Validated**:
+  1. Prepaid concurrent authorization: Capacity for only 1 request reserves exactly 1; 2nd is rejected with zero overspend.
+  2. Finite postpaid: Near spend limit, only 1 request authorized.
+  3. Unlimited postpaid: Allows concurrent execution without reserving finite capacity.
+  4. Real PostgreSQL row locks: Connection A holds lock; Connection B times out with 'lock timeout'.
+  5. Lock released before Gemini HTTP: Authorization transaction commits and releases lock on billing settings before HTTP begins.
+  6. Double settlement: Two workers settle same call; exactly 1 authoritative settlement occurs.
+  7. Release-vs-settlement: Reaches valid terminal state without corrupted totals.
+  8. Concurrent stale cleanup: Multiple workers expire stale reservations idempotently without deadlocks.
+  9. Incomplete attempt protection: Reservations attached to prepared/incomplete calls are preserved.
+  10. Statement sequence: 12 concurrent workers produce 12 strictly sequential, unique statement numbers (`AI-YYYYMM-######`).
+  11. Concurrent draft creation: Exactly 1 statement created; both workers succeed without uncaught unique violation.
+  12. Statement finalization: Idempotent across concurrent workers.
+  13. Partial collection overpayment: Excess collection rejected; correct settled and outstanding maintained.
+  14. Double full collection: Exactly 1 succeeds; second rejected as already paid.
+  15. Collection reversal: Reversal serialized; double reversal prevented.
+  16. Void vs collection: Mutual exclusion strictly enforced.
+  17. Waiver vs collection: Total relief cannot exceed original payable.
+  18. Threshold events: Idempotency keys prevent duplicate events under concurrent settlement.
+  19. PostgreSQL NUMERIC: High-precision decimal string arithmetic retains exact values without float rounding.
+  20. Date/cycle boundaries: Leap year Feb 29 and month-end half-open boundaries validated.
+  21. JSON metadata: PostgreSQL JSON roundtrips nested structures and types without alteration.
+  22. Deadlock freedom: Multi-worker contention cleanly serializes without PostgreSQL deadlocks (`40P01`).
+- **Validation**: Dedicated PG suite `php vendor/bin/phpunit -c phpunit.pgsql.xml` passed 21 tests / 152 assertions; 10/10 consecutive stability runs passed (100% stable). Task 8, 9, 11.1-11.4 feature regression passed 61 tests / 208 assertions; full backend suite passed 533 tests / 2,559 assertions. Local developer SQLite database was never touched (users: 7, businesses: 23, John Cena: 1).
+- **Next pending**: Task 11.6 — Non-Production Full Financial Cycle Verification.
+

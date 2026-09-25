@@ -673,3 +673,187 @@
 - **Decision**: Recreate the approved pre-integration Super Admin AI presentation around the existing live API integration rather than restoring mock modules or changing backend behavior.
 - **Rules**: Keep API contracts, query keys, mutations, permissions, statement collection actions, budget actions, credential protections, and cache invalidation. Render only backend-provided values; use explicit unavailable/empty states where a list endpoint lacks row-level financial aggregates or a time-series endpoint is absent. Never render raw pricing JSON or platform-secret values.
 - **Validation**: Frontend Vitest passed 21 files / 138 tests; frontend production build passed; backend `AiBillingApiTest` passed 6 tests / 35 assertions. Authenticated browser verification was unavailable.
+
+### ADR-048: Task 11 Audit Gate Before BYOK Runtime
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Do not begin Task 12 BYOK runtime work until Task 11 follow-up resolves the mode/model runtime divergence, makes metering persistence failure-safe, decides the missing-billing-setting policy, and establishes command scheduling/PostgreSQL validation.
+- **Evidence**: `NativeChatbotEngine` creates every runtime metering context as managed; `GeminiProviderCallRecorder` catches persistence failures after external attempts. Existing tests pass but do not exercise these negative paths or PostgreSQL concurrency.
+
+### ADR-049: Task 11.1 Managed Runtime Selection and Business API Fail-Closed Gate
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Runtime resolves the saved business AI setting before a Gemini attempt. Managed businesses use only an active, enabled catalog-selected model; absent selection resolves the active catalog default, with normalized server configuration retained solely as a legacy catalog-pre-sync fallback.
+- **Rules**:
+  1. `business_api` always throws `business_api_runtime_not_enabled` before authorization, provider HTTP, provider-call rows, or managed billing mutations. It does not alter `businesses.ai_enabled`.
+  2. Gemini defensively rejects any direct Business API metering context too. Task 11.1 does not decrypt, read, or transmit a `BusinessAiCredential`.
+  3. The resolved managed model becomes the primary requested model for Gemini HTTP, metering, pricing, and result metadata. Existing fallback models remain internal candidates and cannot be saved as a normal business selection.
+  4. Queue handling records the blocked capability as attention-required without sending a generic AI/fallback reply; it does not route to legacy bot behavior.
+  5. No pricing, FX, fee, budget, statement, collection, API surface, schema, payment, or deployment behavior changed. Task 11.2 durable metering failure handling remains next.
+
+### ADR-050: Task 11.2 Durable Provider-Attempt Ledger Before Gemini HTTP
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Gemini HTTP requires a prior durable `ai_provider_calls` row with `metering_state=prepared`; its existing UUID is the immutable attempt ID. The same row is finalized before pricing, financialization, and settlement.
+- **Rules**: Prepare failure is fail-closed and releases an active reservation. Finalization retries once only for recognized transient database errors; otherwise it propagates `ai_provider_attempt_finalization_failed`, retains the attempt/reservation, blocks retry/fallback and customer delivery, and logs safely. Prepared/incomplete rows are excluded from pricing, accounting, statements, and stale expiry. Migration 000009 was applied normally to developer SQLite on 2026-09-25 after a timestamped backup, with existing calls retained as finalized. Task 11.3 and Task 12 remain out of scope.
+
+### ADR-051: Task 11.3 Managed Billing Configuration Is an Explicit Runtime Prerequisite
+- **Status**: ACTIVE (supersedes Task 8.1 legacy missing-configuration allow behavior)
+- **Valid-From**: 2026-09-25
+- **Decision**: A managed Gemini attempt is authorized only when `business_ai_billing_settings` exists and has a valid supported billing type (`prepaid` or `postpaid`) plus existing currency/fee/cycle constraints. Missing or invalid configuration returns stable `billing_configuration_required` with the safe message: "AI billing configuration is required before managed AI can run."
+- **Rules**:
+  1. The check is after Task 11.1 provider runtime resolution and before account snapshot, reservation, durable attempt preparation, or provider HTTP. No zero-cost call or accounting artifact records the denial.
+  2. Configured prepaid with zero capacity retains `insufficient_available_budget`; configured finite postpaid retains its limit behavior; configured null-limit postpaid is intentionally unlimited and valid.
+  3. `business_api` remains denied by `business_api_runtime_not_enabled` before managed billing logic. Billing policy remains Super Admin controlled; owner reads receive readiness state only.
+  4. A deterministic configuration denial marks the conversation `needs_attention` without an AI/customer fallback or retry storm, and logs only safe business/mode/denial-code context.
+  5. No billing configuration is bulk-created and no financial formula, credential, BYOK runtime, payment, schema, or deployment behavior changes. Task 11.4 is next; Task 12 remains out of scope.
+
+### ADR-052: Task 11.4 Conservative AI Billing Scheduler
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Laravel 11 schedules only idempotent AI billing recovery work: `ai:financialize-provider-calls` and `ai:release-stale-reservations` every five minutes, plus `ai:generate-billing-statements` daily at 01:00 in `APP_TIMEZONE`, without `--finalize`.
+- **Rules**:
+  1. Every scheduled command uses `withoutOverlapping()` and `onOneServer()`. Production must provide shared Redis cache locks; local database cache is not a multi-instance production substitute.
+  2. Financialization retains Task 11.2 finalized-only filtering, stale cleanup retains incomplete/prepared reservation protection, and statements remain draft-only with all Task 9 blockers intact.
+  3. Pricing sync runs as an explicit deployment step. Pricing readiness, billing readiness, incomplete-attempt listing, and `fx:record-rate` remain manual; no scheduler creates configurations, invents FX, or reconciles provider usage.
+  4. Scheduled commands log aggregate start/completion/failure metadata only. Production needs exactly one `schedule:work` process and its existing separate queue worker. Task 11.5 is next; Task 12 remains out of scope.
+
+### ADR-053: Task 11.5A Isolated PostgreSQL Validation Environment
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: PostgreSQL-dependent validation uses only the local `orderpilot_concurrency_test` database through the ignored `pgsql.testing` environment and dedicated `orderpilot_test` role. The active Laravel PHP CLI uses its bundled `pdo_pgsql` and `pgsql` extensions.
+- **Rules**: Destructive PostgreSQL preparation is permitted only after confirming driver `pgsql` and the explicit disposable database name. Developer SQLite, cloud databases, and production/staging credentials are out of scope. Task 11.5 concurrency scenarios remain pending; this ADR records environment readiness only.
+
+### ADR-054: Task 11.5B PostgreSQL Financial Concurrency Validation and Draft Race Resolution
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: All financial accounting, reservation, settlement, statement numbering, draft generation, collection, and void/waiver invariants are authoritatively proven against real multi-process PostgreSQL 16 row locking.
+- **Rules & Findings**:
+  1. **Absent-Row Draft Creation Race**: PostgreSQL does not lock non-existent rows. `generateDraft` was confirmed to throw unhandled `UniqueConstraintViolationException` on `active_period_key` under concurrent execution. Fixed by acquiring `lockForUpdate()` on the business's `BusinessAiBillingSetting` in `resolvePeriod` inside the draft transaction, serializing creation and letting subsequent workers safely find and reuse the newly committed draft.
+  2. **Row Locks Released Before Gemini HTTP**: Proved via direct PDO testing that the transaction in `AiSpendAuthorizationService::authorize()` commits and releases its row lock on `business_ai_billing_settings` before the outbound network request to Gemini begins, preventing database lock starvation during slow or retried LLM calls.
+  3. **Collection & Settlement Invariants**: Strict `lockForUpdate()` prevents partial overpayment (rejecting excess collection), double full collection (only 1 succeeds), double settlement (exactly 1 settled amount), and simultaneous void/waiver vs collection races.
+  4. **Validation**: 21 dedicated PostgreSQL concurrency tests with 152 assertions passed; 10/10 consecutive test runs confirmed 100% stable; full SQLite backend regression passed 533 tests / 2,559 assertions. Local developer SQLite remained untouched at users: 7, businesses: 23, John Cena: 1.
+
+---
+
+### ADR-055: Task 11.6 Non-Production Full AI Financial Cycle Verification (Final Task 11 Validation)
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: The entire OrderPilot managed AI financial cycle was proven end-to-end against real PostgreSQL 16 (`orderpilot_concurrency_test`) with zero real Gemini spend using deterministic `Http::fake` at the network boundary.
+- **Rules & Verifications**:
+  1. **Complete Lifecycle Integration**: Proved authorization -> capacity reservation -> durable attempt preparation -> mocked HTTP -> token metering -> catalog model pricing -> historical FX resolution -> managed fee calculation -> billable AI total -> reservation settlement -> account balance update -> statement draft -> statement finalization -> collections -> Owner/SuperAdmin APIs.
+  2. **Deterministic Financial Reconciliation**:
+     - 10,000 prompt tokens ($0.0025) + 2,000 candidate tokens ($0.0030) = $0.005500000000 USD on `gemini-3.1-flash-lite`.
+     - Deterministic FX: 280.000000000000 PKR/USD => Provider Cost PKR = 1.540000000000 PKR.
+     - Managed Service Fee: 15.000% => 0.231000000000 PKR.
+     - Billable AI Total: 1.771000000000 PKR.
+     - Statement Final Payable: Exactly one HALF-UP rounding at statement finalization (1.771 * 100 = 177.1 => 177 minor units = Rs 1.77).
+  3. **High-Precision Sub-Paisa Accumulation**: Multiple fractional calls (1.775 PKR * 2 = 3.550 PKR) sum high-precision values before final statement rounding, yielding 355 minor units rather than premature rounding drift (which would yield 178 + 178 = 356).
+  4. **Negative Controls Verified**: Business API fail-closed (`business_api_runtime_not_enabled`), missing billing config fail-closed (`billing_configuration_required`), insufficient budget denial (`insufficient_available_budget`), and incomplete metering retention (reservation preserved, no financialization).
+  5. **PostgreSQL Compatibility Fixes**:
+     - Fixed `Business::latestSubscription()` and `Business::activeSubscription()` in `Business.php` to use `->latest('created_at')` instead of `->latestOfMany()`, resolving PostgreSQL `Undefined function: 7 ERROR: function max(uuid) does not exist`.
+     - Fixed `GeminiLlmClient.php` testing check to use standard `app()->runningUnitTests() || app()->environment('testing', 'pgsql.testing')` without calling non-existent `Http::isFaking()`.
+  6. **Stability**: 11 dedicated full-cycle tests with 121 assertions ran 5/5 consecutive times with 100% deterministic success; Task 11.5B PG suite remained 100% green (21 tests / 152 assertions); full SQLite backend suite passed 533 tests / 2,559 assertions. Developer SQLite verified untouched (users: 7, businesses: 23, John Cena: 1).
+  7. **Task 11 Outcome**: PASS. Task 12 BYOK is fully unblocked and safe to begin.
+
+
+
+---
+
+### ADR-056: Task 12A Secure Business API / BYOK Gemini Runtime Routing
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Implemented real Business API / BYOK runtime execution, superseding the temporary fail-closed block (`business_api_runtime_not_enabled`) from Task 11.1.
+- **Rules & Invariants**:
+  1. **Dual-Mode Credential Routing**:
+     - `provider_mode = managed`: Uses platform-managed Gemini secret from config/env; enforces spend authorization and spend reservation; incurs managed service fee; settles into account balance and billing statements.
+     - `provider_mode = business_api`: Resolves business-owned encrypted secret from `business_ai_credentials` table via `BusinessAiCredentialResolver`; decrypts strictly at point of runtime use; sends via `x-goog-api-key` HTTP header (never in URL); bypasses managed spend authorization and spend reservation.
+  2. **Fail-Closed on Missing/Invalid Credential**:
+     - If `provider_mode = business_api` and credential is missing, unconfigured, revoked, or invalid, execution halts immediately with `BusinessApiCredentialRequiredException` (code: `business_api_credential_required`, message: "Business API credential is required before AI can run.").
+     - HALT occurs BEFORE Gemini HTTP, before provider-call preparation, before spend reservation, and without platform-key fallback or legacy bot fallback. Inbound message handler marks conversation `needs_attention` without queue retry storms.
+  3. **Non-Billable Financial Semantics**:
+     - BYOK provider calls are durably metered in `ai_provider_calls` with `provider_mode = 'business_api'` and `spend_reservation_id = null`.
+     - Provider cost in USD and PKR is calculated for visibility/analytics if catalog pricing exists.
+     - Managed Service Fee is strictly `0.000000000000` (fee snapshot mode: `not_applicable`).
+     - Billable AI Total is strictly `0.000000000000`.
+     - Financial status is `not_billable` with `orderpilot_billable = false`.
+     - Excluded from prepaid balance consumption, postpaid debt accrual, spend limit enforcement, threshold events, and billing statements final payable.
+  4. **Security & Redaction**:
+     - Credential encrypted at rest with Laravel native encryption; masked on serialization (`$hidden = ['encrypted_secret']`).
+     - Tenant-scoped resolution: Business A cannot resolve Business B credential.
+     - Secret is never logged, never returned via API, and redacted by `SensitiveDataRedactor` on exception traces.
+  5. **Validation**:
+     - 19 new focused tests in `BusinessApiRuntimeRoutingTest.php` with 89 assertions passed.
+     - Task 11.5B PG Concurrency Suite: 21 tests / 154 assertions passed.
+     - Task 11.6 PG Financial Cycle Suite: 11 tests / 121 assertions passed.
+     - Full backend suite: 553 tests / 2,649 assertions passed.
+     - Developer SQLite DB verified intact: users: 7, businesses: 23, John Cena: 1.
+
+---
+
+### ADR-057: Task 12B BYOK Metering + Financial Semantics Audit & Hardening
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Audited and hardened all financial accounting, statements, provider pricing, FX resolution, and administrative API endpoints to guarantee that Business API / BYOK usage never contaminates OrderPilot managed billing.
+- **Rules & Invariants**:
+  1. **Historical Snapshot Immutability**:
+     - All billing calculations, statement aggregations, and account snapshot services derive billability strictly from `ai_provider_calls.provider_mode` snapshot at execution time, never from current `BusinessAiSetting->provider_mode`.
+     - Switching between `managed` and `business_api` never mutates or reclassifies historical provider call records.
+  2. **Zero Managed Charges Guarantee**:
+     - `managed_service_fee_pkr` is strictly `0.000000000000`.
+     - `billable_ai_total_pkr` is strictly `0.000000000000`.
+     - `orderpilot_billable` is `false`.
+     - Prepaid balance is NEVER decremented; postpaid debt is NEVER accrued.
+     - BYOK calls NEVER trigger 50%, 80%, 90%, 95%, or 100% managed threshold events.
+  3. **Resilience to Missing FX & Pricing**:
+     - Missing FX or unpriced custom models on BYOK calls do not block draft generation or finalization of managed billing statements.
+     - BYOK provider cost analytics may remain `unresolved_fx` or `no_provider_cost` for reporting without becoming managed debt.
+  4. **Billing Configuration Independence**:
+     - `business_api` mode with a valid credential executes cleanly without requiring `BusinessAiBillingSetting` (prepaid/postpaid config).
+     - Global `ai_enabled = false` remains a universal master switch blocking all AI calls.
+  5. **Admin Health Metric Filtering**:
+     - Fixed `AiBillingController::adminOverview` and `adminBusinesses` to filter `where('provider_mode', 'managed')` when counting unresolved financial health calls, ensuring BYOK analytics gaps do not pollute platform-level managed financial health status.
+  6. **Validation**:
+     - 14 dedicated tests in `BusinessApiFinancialHardeningTest.php` (73 assertions) passed.
+     - Full regression suites across Task 7, 8, 9, 10A, 11.5B (PG), 11.6 (PG), 12A, and full backend (567 tests, 2,722 assertions) passed 100%.
+
+---
+
+### ADR-058: Task 12C BYOK Failure, Rotation & Operational Hardening
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Implemented operational failure classification, bounded retries, auth rejection credential invalidation, in-flight rotation immutability, and queue failure handling for Business API / BYOK Gemini runtime.
+- **Rules & Operational Invariants**:
+  1. **Fail-Closed Before HTTP**:
+     - Missing, unconfigured, or revoked credentials halt immediately with `BusinessApiCredentialRequiredException` (`business_api_credential_required`) before network calls or provider call preparations.
+     - Queue worker intercepts this exception, marks conversation `needs_attention`, and terminates without queue retry storms.
+  2. **Auth Rejection Immediate Termination & Invalidation**:
+     - 401, 403, `API_KEY_INVALID`, or `API_KEY_SERVICE_BLOCKED` halts the provider request immediately (`break 2`), preventing redundant fallback attempts using the same invalid key.
+     - Idempotently marks `BusinessAiCredential->status = 'invalid'` via `BusinessAiCredentialResolver::markInvalid()`.
+     - 429, 503, timeouts, 404, or network connection failures NEVER mark credentials invalid.
+  3. **Strict Bounded Attempt Limits**:
+     - Single logical BYOK execution is bounded to at most `6 candidate models * 2 attempts = 12 HTTP attempts maximum`.
+     - Model 404 falls back to approved candidate models using the SAME business credential.
+     - Under NO condition does BYOK fall back to the platform Gemini key or managed billing path.
+  4. **Credential Rotation & Concurrency**:
+     - In-flight provider attempts complete using the decrypted key resolved at attempt start.
+     - Subsequent attempts immediately pick up the rotated or new credential.
+     - Credential deletion/revocation causes the next request to fail closed while keeping historical provider calls intact.
+  5. **Operator Visibility & Diagnostics**:
+     - `php artisan ai:billing-readiness --mode=business_api` provides real-time CLI diagnostic visibility into AI-enabled BYOK businesses missing or having invalid credentials.
+     - Owner and Super Admin APIs expose `runtime_state = 'operational'|'credential_required'` and masked `key_last_four` with zero secret leakage.
+  6. **Validation**:
+     - 14 dedicated tests in `BusinessApiOperationalHardeningTest.php` (59 assertions) passed 100%.
+     - Full regression suites across Task 12A, 12B, 11.5B (PG), 11.6 (PG), and full backend (581 tests, 2,781 assertions) passed 100%.
+
+---
+
+### ADR-059: Task 12C.1 BYOK Auth Failure Classification Hardening
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-25
+- **Decision**: Hardened credential invalidation logic in `GeminiLlmClient` so generic HTTP 403 errors do not mark business credentials as `invalid`.
+- **Rules & Invariants**:
+  1. **Explicit Key Invalidation Only**: Credential is only transitioned to `status = 'invalid'` when the provider returns 401 or the response explicitly indicates the API key is unusable (`API_KEY_INVALID`, `API_KEY_SERVICE_BLOCKED`, `API_KEY_EXPIRED`, etc.).
+  2. **Generic 403 Behavior**: Generic 403 (`PERMISSION_DENIED` / project configuration / disabled API) fails the active request safely, logs redacted error, but preserves the stored credential status as `valid`.
+  3. **Transient/Model Errors**: 429, 5xx, timeout, and 404 model errors never invalidate credentials.
+  4. **Security**: Zero platform-key fallback, zero secret leakage.
