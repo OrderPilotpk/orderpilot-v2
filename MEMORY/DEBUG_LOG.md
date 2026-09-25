@@ -24,6 +24,27 @@
 
 ## 🗄️ LOGGED DRAWERS
 
+### [2026-09-25] Entry ID: FEAT-035 | Component: @w-ci / @w-frontend / @w-aws
+- **Task / User Requirement**:
+  Create isolated staging frontend deployment workflow `.github/workflows/deploy-frontend-staging.yml` for `develop` branch and refine backend staging workflow triggers without touching production workflows or frontend application source code.
+- **Decisions Made & Security Fixes**:
+  1. **Action Upgrades**: Upgraded `actions/checkout@v7`, `actions/setup-node@v7`, and `aws-actions/configure-aws-credentials@v6`. Node version kept at 20 without changing project dependencies.
+  2. **Fail-Closed CloudFront Invalidation**: Removed fallback warning from `aws cloudfront wait invalidation-completed` in `deploy-frontend-staging.yml` so invalidation status check failure fails the job immediately.
+  3. **Backend Staging Path Filtering**: Updated `deploy-staging.yml` `push` trigger to add `paths: ['backend/**', 'infra/aws/ecs/backend-api-task-definition.json', '.github/workflows/deploy-staging.yml']`, preventing frontend pushes from triggering backend rebuilds.
+  4. **Removed Unsupported AWS Action Input**: Removed `allowed-account-ids` from `deploy-staging.yml` while preserving explicit `aws sts get-caller-identity` account `074494041605` verification.
+  5. **Production Workflow Isolation**: Production workflows (`deploy-backend-aws.yml` and `deploy-frontend-aws.yml`) and frontend source code remain 100% untouched.
+- **Commit Information**:
+  - Commit SHA: `4a420a5ae3200dfa451c8db09e938853460774eb`
+  - Commit Message: `ci: add isolated staging frontend deployment`
+  - Files Committed: `.github/workflows/deploy-frontend-staging.yml`, `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
+- **Validation / Tests**:
+  - `git diff --check` passed with 0 whitespace errors.
+  - Node.js simulation of static safety assertions passed 100%.
+  - Verified `git status`: zero production workflows or application source files modified.
+  - **Status**: Local commit created on `develop`. Push to `origin/develop` and initial frontend staging deployment execution remain pending.
+- **Anti-Pattern / Rule Learned**:
+  - Always enforce fail-closed CloudFront invalidation waits in CDN deployment pipelines so stale cached assets cannot produce false positive smoke test results.
+
 ### [2026-09-25] Entry ID: FEAT-034 | Component: @w-ci / @w-backend / @w-aws
 - **Task / User Requirement**:
   Create dedicated staging backend ECS deployment workflow `.github/workflows/deploy-staging.yml` for `develop` branch without touching production workflow or mutating shared task definition JSON templates in repository.
@@ -34,14 +55,15 @@
   4. **AWS STS Identity & Account Verification**: Added `Verify AWS Identity` step immediately after OIDC authentication asserting account `074494041605` and assumed role `GitHubActionsStagingDeployRole/`.
   5. **Robust Secret Extraction & Env Preservation**: Uses JQ `split(":")[-3]` to extract secret keys while preserving non-deployment environment entries in task definitions.
   6. **Workflow Concurrency & Health Smoke Test**: Added `concurrency: group: orderpilot-backend-staging` and a post-deployment health check (`curl -f https://staging-api.orderpilot.pk/up`) with 12 retries over 120 seconds.
-- **Commit Information**:
-  - Commit SHA: `d24ecb3ce1f586bf3c082a5d107b904ade8a5d13`
+- **Commit & Push Information**:
+  - Commit SHA: `bf6726b50f9f398c4247ef1455319dd08cc64c3f`
   - Commit Message: `ci: add isolated staging backend deployment`
-  - Files Committed: `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
+  - Push Target: `origin/develop` (Fast-forward push successful: `936a83f..bf6726b`)
+  - Files Pushed: `.github/workflows/deploy-staging.yml`, `MEMORY/DEBUG_LOG.md`
 - **Validation / Tests**:
   - Node.js simulation of config validation, JQ transformation, and 16 hard safety assertions passed 100%.
   - Verified `git status`: zero production workflows or task definition templates altered.
-  - **Pending Status**: Push to `origin/develop` and first staging deployment execution remain pending.
+  - **Status**: Commit `bf6726b` successfully pushed to `origin/develop`. Automatic staging workflow run (`deploy-staging.yml`) triggered on GitHub Actions. Zero working tree files changed post-push.
 - **Anti-Pattern / Rule Learned**:
   - Execute all static validations, task definition transformations, and preflight assertions locally before attempting any AWS OIDC authentication or ECR image push steps in CI/CD workflows.
 

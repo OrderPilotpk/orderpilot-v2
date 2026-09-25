@@ -21,6 +21,10 @@ on:
   push:
     branches:
       - develop
+    paths:
+      - 'backend/**'
+      - 'infra/aws/ecs/backend-api-task-definition.json'
+      - '.github/workflows/deploy-staging.yml'
   workflow_dispatch:
 
 concurrency:
@@ -263,7 +267,6 @@ jobs:
           role-to-assume: ${{ secrets.AWS_STAGING_ROLE_ARN }}
           aws-region: ${{ vars.STAGING_AWS_REGION }}
           audience: sts.amazonaws.com
-          allowed-account-ids: "074494041605"
 
       - name: Verify AWS Identity
         run: |
