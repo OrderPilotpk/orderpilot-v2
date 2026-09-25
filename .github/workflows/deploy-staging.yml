@@ -262,8 +262,6 @@ jobs:
           echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."
 
       - name: Configure AWS Admin Credentials to Update Staging IAM
-        id: admin-auth
-        continue-on-error: true
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
@@ -271,7 +269,6 @@ jobs:
           audience: sts.amazonaws.com
 
       - name: Ensure Minimum Staging Migration IAM Permissions
-        if: steps.admin-auth.outcome == 'success'
         env:
           ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
           AWS_REGION: ${{ vars.STAGING_AWS_REGION }}
