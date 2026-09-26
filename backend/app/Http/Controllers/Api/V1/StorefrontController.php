@@ -54,6 +54,14 @@ class StorefrontController extends Controller
         $meta = $business->metadata ?? [];
         $tableOrdering = $this->tableOrderingSettings($business);
 
+        $bankMethod = collect($payments['methods'])->firstWhere('code', 'bank_transfer');
+        $bankDetails = $bankMethod ? [
+            'bankName' => $bankMethod['bank_name'] ?? null,
+            'accountTitle' => $bankMethod['account_title'] ?? null,
+            'accountNumber' => $bankMethod['account_number'] ?? null,
+            'iban' => $bankMethod['iban'] ?? null,
+        ] : null;
+
         // 1. Restaurant Summary (Canonical source of truth)
         $restaurant = [
             'id' => $business->id,
@@ -78,12 +86,7 @@ class StorefrontController extends Controller
             'minOrder' => $profile['min_order'],
             'paymentMethods' => $payments['methods'],
             'paymentInstructions' => $payments['instructions'],
-            'bankDetails' => $meta['bank_details'] ?? [
-                'bankName' => 'Meezan Bank',
-                'accountTitle' => $business->name,
-                'accountNumber' => '0217-0104567890',
-                'iban' => 'PK15MEZN0002170104567890',
-            ],
+            'bankDetails' => $bankDetails,
             'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false),
         ];
 
@@ -184,7 +187,8 @@ class StorefrontController extends Controller
             'table_number' => 'required|string|max:16',
             'token' => 'required|string|size:64',
             'items' => 'required|array|min:1',
-            'items.*.menu_item_id' => 'required|uuid',
+            'items.*.menu_item_id' => 'nullable|uuid',
+            'items.*.menu_deal_id' => 'nullable|uuid',
             'items.*.quantity' => 'required|integer|min:1|max:50',
             'items.*.variant_id' => 'nullable|uuid',
             'items.*.add_on_ids' => 'nullable|array',
@@ -193,7 +197,7 @@ class StorefrontController extends Controller
             'customer_name' => 'nullable|string|max:180',
             'customer_phone' => 'nullable|string|max:32',
             'notes' => 'nullable|string|max:1000',
-            'payment_method' => 'nullable|string|in:cod,card',
+            'payment_method' => 'nullable|string|max:50',
             'idempotency_key' => 'nullable|string|max:128',
         ]);
 
@@ -202,6 +206,13 @@ class StorefrontController extends Controller
         }
 
         $validated = $validator->validated();
+
+        // Ensure each item specifies at least a menu_item_id or a menu_deal_id
+        foreach ($validated['items'] as $idx => $cartItem) {
+            if (empty($cartItem['menu_item_id']) && empty($cartItem['menu_deal_id'])) {
+                return ApiResponse::error('VALIDATION_ERROR', "Item at index {$idx} must have either menu_item_id or menu_deal_id", 422);
+            }
+        }
 
         // 2. Resolve business
         $business = Business::where('slug', $slug)
@@ -219,7 +230,8 @@ class StorefrontController extends Controller
         }
 
         $customerName = trim((string) ($validated['customer_name'] ?? ''));
-        $customerPhone = trim((string) ($validated['customer_phone'] ?? ''));
+        $rawPhone = trim((string) ($validated['customer_phone'] ?? ''));
+        $customerPhone = $rawPhone !== '' ? (\App\Support\PhoneNormalizer::normalize($rawPhone) ?? $rawPhone) : '';
 
         if ($tableOrdering['require_customer_name'] && $customerName === '') {
             return ApiResponse::error('CUSTOMER_NAME_REQUIRED', 'Customer name is required for table ordering', 422);
@@ -244,145 +256,217 @@ class StorefrontController extends Controller
             return ApiResponse::error('INVALID_TOKEN', 'Invalid or tampered table token', 403);
         }
 
+        // Validate payment method against business configuration
+        $paymentMethod = $validated['payment_method'] ?? 'cod';
+        try {
+            $resolvedPayment = app(\App\Services\BusinessPaymentMethodService::class)->validateForOrder($business, $paymentMethod);
+            $paymentMethod = $resolvedPayment['method'] ?? $resolvedPayment['code'] ?? $paymentMethod;
+        } catch (\Throwable $e) {
+            // For dine-in table ordering, if payment settings are not explicitly configured, default to table COD
+            if ($paymentMethod === 'cod' && empty($business->metadata['payment_settings'])) {
+                $paymentMethod = 'cod';
+            } else {
+                return ApiResponse::error('PAYMENT_METHOD_INVALID', $e->getMessage(), 422);
+            }
+        }
+
+        // Dine-In table orders only support Cash / Pay at Table (receipt verification flow is not supported for Dine-In)
+        if ($paymentMethod !== 'cod') {
+            return ApiResponse::error('PAYMENT_METHOD_INVALID', 'Dine-in table orders only support Cash / Pay at Table (COD).', 422);
+        }
+
         // 6. Build order atomically
         $wasIdempotentRetry = false;
         $trackingToken = null;
         $orderService = app(RestaurantOrderService::class);
-        $order = DB::transaction(function () use ($business, $validated, $orderService, &$wasIdempotentRetry, &$trackingToken) {
-            $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+        $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, &$wasIdempotentRetry, &$trackingToken) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
 
-            if (!empty($validated['idempotency_key'])) {
-                $existing = RestaurantOrder::where('business_id', $business->id)
-                    ->where('idempotency_key', $validated['idempotency_key'])
-                    ->with('items')
-                    ->first();
+                if (!empty($validated['idempotency_key'])) {
+                    $existing = RestaurantOrder::where('business_id', $business->id)
+                        ->where('idempotency_key', $validated['idempotency_key'])
+                        ->with('items')
+                        ->first();
 
-                if ($existing) {
-                    $wasIdempotentRetry = true;
-                    return $existing;
-                }
-            }
-
-            // Resolve or create guest customer
-            $customerId = $this->resolveGuestCustomer(
-                $business->id,
-                $validated['customer_name'] ?? null,
-                $validated['customer_phone'] ?? null,
-                $validated['table_number']
-            );
-
-            // Validate and price all items from DB
-            $orderItems = [];
-            $subtotal = 0;
-
-            foreach ($validated['items'] as $cartItem) {
-                $menuItem = MenuItem::where('id', $cartItem['menu_item_id'])
-                    ->where('business_id', $business->id)
-                    ->where('is_available', true)
-                    ->first();
-
-                if (!$menuItem) {
-                    throw new \InvalidArgumentException("Item not found or unavailable: {$cartItem['menu_item_id']}");
+                    if ($existing) {
+                        $wasIdempotentRetry = true;
+                        if ($existing->encrypted_tracking_token) {
+                            try {
+                                $trackingToken = \Illuminate\Support\Facades\Crypt::decryptString($existing->encrypted_tracking_token);
+                            } catch (\Throwable $e) {
+                                $trackingToken = null;
+                            }
+                        }
+                        return $existing;
+                    }
                 }
 
-                $unitPrice = (float) $menuItem->price;
-                $variantName = null;
-                $variantAdj = 0;
+                // Resolve or create guest customer
+                $customerId = $this->resolveGuestCustomer(
+                    $business->id,
+                    $validated['customer_name'] ?? null,
+                    $validated['customer_phone'] ?? null,
+                    $validated['table_number']
+                );
 
-                // Resolve variant
-                if (!empty($cartItem['variant_id'])) {
-                    $variant = $menuItem->variants()->where('id', $cartItem['variant_id'])->first();
-                    if ($variant) {
+                // Validate and price all items from DB
+                $orderItems = [];
+                $subtotal = 0;
+
+                foreach ($validated['items'] as $cartItem) {
+                    if (!empty($cartItem['menu_deal_id'])) {
+                        $deal = MenuDeal::where('id', $cartItem['menu_deal_id'])
+                            ->where('business_id', $business->id)
+                            ->where('is_available', true)
+                            ->with('items')
+                            ->first();
+
+                        if (!$deal) {
+                            throw new \InvalidArgumentException("Deal not found or unavailable: {$cartItem['menu_deal_id']}");
+                        }
+
+                        $dealPrice = (float) $deal->price;
+                        $lineTotal = $dealPrice * (int) $cartItem['quantity'];
+                        $subtotal += $lineTotal;
+
+                        $orderItems[] = [
+                            'menu_item_id' => null,
+                            'menu_deal_id' => $deal->id,
+                            'item_name_snapshot' => $deal->name,
+                            'unit_price' => $dealPrice,
+                            'quantity' => (int) $cartItem['quantity'],
+                            'variant_name_snapshot' => null,
+                            'variant_price_adjustment' => 0,
+                            'add_ons_snapshot' => null,
+                            'deal_snapshot' => [
+                                'id' => $deal->id,
+                                'name' => $deal->name,
+                                'price' => $dealPrice,
+                                'items' => $deal->items->map(fn($di) => [
+                                    'item_name' => $di->item_name,
+                                    'quantity' => (int) ($di->quantity ?? 1),
+                                ])->values()->all(),
+                            ],
+                            'special_instructions' => $cartItem['special_instructions'] ?? null,
+                            'line_total' => $lineTotal,
+                        ];
+                        continue;
+                    }
+
+                    $menuItem = MenuItem::where('id', $cartItem['menu_item_id'])
+                        ->where('business_id', $business->id)
+                        ->where('is_available', true)
+                        ->first();
+
+                    if (!$menuItem) {
+                        throw new \InvalidArgumentException("Item not found or unavailable: {$cartItem['menu_item_id']}");
+                    }
+
+                    $unitPrice = (float) $menuItem->price;
+                    $variantName = null;
+                    $variantAdj = 0;
+
+                    // Resolve variant
+                    if (!empty($cartItem['variant_id'])) {
+                        $variant = $menuItem->variants()->where('id', $cartItem['variant_id'])->first();
+                        if (!$variant) {
+                            throw new \InvalidArgumentException("Variant {$cartItem['variant_id']} does not belong to menu item {$cartItem['menu_item_id']}");
+                        }
                         $variantName = $variant->name;
                         // If variant has a price_override, use it as the base price
-                        if ($variant->price_override && $variant->price_override > 0) {
+                        if ($variant->price_override !== null && (float) $variant->price_override > 0) {
                             $unitPrice = (float) $variant->price_override;
                         }
                         $variantAdj = (float) ($variant->price_adjustment ?? 0);
                     }
+
+                    // Resolve add-ons snapshot if present (legacy standalone add-ons deferred in Menu audit)
+                    $addOnsSnapshot = [];
+                    $addOnsTotal = 0;
+                    if (!empty($cartItem['add_on_ids'])) {
+                        $addOns = $menuItem->addOns()
+                            ->whereIn('id', $cartItem['add_on_ids'])
+                            ->where('is_available', true)
+                            ->get();
+
+                        foreach ($addOns as $addOn) {
+                            $addOnsSnapshot[] = [
+                                'id' => $addOn->id,
+                                'name' => $addOn->name,
+                                'price' => (float) $addOn->price,
+                            ];
+                            $addOnsTotal += (float) $addOn->price;
+                        }
+                    }
+
+                    $effectivePrice = $unitPrice + $variantAdj + $addOnsTotal;
+                    $lineTotal = $effectivePrice * (int) $cartItem['quantity'];
+                    $subtotal += $lineTotal;
+
+                    $orderItems[] = [
+                        'menu_item_id' => $menuItem->id,
+                        'menu_deal_id' => null,
+                        'item_name_snapshot' => $menuItem->name,
+                        'unit_price' => $effectivePrice,
+                        'quantity' => (int) $cartItem['quantity'],
+                        'variant_name_snapshot' => $variantName,
+                        'variant_price_adjustment' => $variantAdj,
+                        'add_ons_snapshot' => !empty($addOnsSnapshot) ? $addOnsSnapshot : null,
+                        'deal_snapshot' => null,
+                        'special_instructions' => $cartItem['special_instructions'] ?? null,
+                        'line_total' => $lineTotal,
+                    ];
                 }
 
-                // Resolve add-ons
-                $addOnsSnapshot = [];
-                $addOnsTotal = 0;
-                if (!empty($cartItem['add_on_ids'])) {
-                    $addOns = $menuItem->addOns()
-                        ->whereIn('id', $cartItem['add_on_ids'])
-                        ->where('is_available', true)
-                        ->get();
+                $orderNumber = $orderService->generateOrderNumber($business->id);
+                $trackingCredential = OrderTrackingToken::issue();
+                $trackingToken = $trackingCredential['plain'];
+                $encryptedTrackingToken = \Illuminate\Support\Facades\Crypt::encryptString($trackingCredential['plain']);
 
-                    foreach ($addOns as $addOn) {
-                        $addOnsSnapshot[] = [
-                            'id' => $addOn->id,
-                            'name' => $addOn->name,
-                            'price' => (float) $addOn->price,
-                        ];
-                        $addOnsTotal += (float) $addOn->price;
+                // Dine-in = no delivery fee
+                $autoConfirm = (bool) (($business->metadata ?? [])['table_ordering']['auto_confirm'] ?? true);
+
+                $order = RestaurantOrder::create([
+                    'business_id' => $business->id,
+                    'order_number' => $orderNumber,
+                    'customer_id' => $customerId,
+                    'conversation_id' => null,
+                    'status' => $autoConfirm ? 'confirmed' : 'new',
+                    'fulfillment_type' => 'dine_in',
+                    'table_number' => $validated['table_number'],
+                    'delivery_address' => null,
+                    'area' => null,
+                    'subtotal' => $subtotal,
+                    'delivery_fee' => 0,
+                    'discount' => 0,
+                    'total' => $subtotal,
+                    'payment_method' => $paymentMethod,
+                    'payment_status' => 'pending',
+                    'source' => 'qr_menu',
+                    'idempotency_key' => $validated['idempotency_key'] ?? null,
+                    'tracking_token_hash' => $trackingCredential['hash'],
+                    'encrypted_tracking_token' => $encryptedTrackingToken,
+                    'notes' => $validated['notes'] ?? null,
+                    'placed_at' => now(),
+                ]);
+
+                // Create order items
+                foreach ($orderItems as $itemData) {
+                    RestaurantOrderItem::create(array_merge($itemData, [
+                        'restaurant_order_id' => $order->id,
+                    ]));
+                }
+
+                // Update customer stats
+                if ($customerId) {
+                    $cust = Customer::find($customerId);
+                    if ($cust) {
+                        \App\Domain\Restaurant\Services\CustomerMetricsService::recalculate($cust);
                     }
                 }
 
-                $effectivePrice = $unitPrice + $variantAdj + $addOnsTotal;
-                $lineTotal = $effectivePrice * (int) $cartItem['quantity'];
-                $subtotal += $lineTotal;
-
-                $orderItems[] = [
-                    'menu_item_id' => $menuItem->id,
-                    'item_name_snapshot' => $menuItem->name,
-                    'unit_price' => $effectivePrice,
-                    'quantity' => (int) $cartItem['quantity'],
-                    'variant_name_snapshot' => $variantName,
-                    'variant_price_adjustment' => $variantAdj,
-                    'add_ons_snapshot' => !empty($addOnsSnapshot) ? $addOnsSnapshot : null,
-                    'special_instructions' => $cartItem['special_instructions'] ?? null,
-                    'line_total' => $lineTotal,
-                ];
-            }
-
-            $orderNumber = $orderService->generateOrderNumber($business->id);
-            $trackingCredential = OrderTrackingToken::issue();
-            $trackingToken = $trackingCredential['plain'];
-
-            // Dine-in = no delivery fee
-            $autoConfirm = (bool) (($business->metadata ?? [])['table_ordering']['auto_confirm'] ?? true);
-
-            $order = RestaurantOrder::create([
-                'business_id' => $business->id,
-                'order_number' => $orderNumber,
-                'customer_id' => $customerId,
-                'conversation_id' => null,
-                'status' => $autoConfirm ? 'confirmed' : 'new',
-                'fulfillment_type' => 'dine_in',
-                'table_number' => $validated['table_number'],
-                'delivery_address' => null,
-                'area' => null,
-                'subtotal' => $subtotal,
-                'delivery_fee' => 0,
-                'discount' => 0,
-                'total' => $subtotal,
-                'payment_method' => $validated['payment_method'] ?? 'cod',
-                'payment_status' => 'pending',
-                'source' => 'qr_menu',
-                'idempotency_key' => $validated['idempotency_key'] ?? null,
-                'tracking_token_hash' => $trackingCredential['hash'],
-                'notes' => $validated['notes'] ?? null,
-                'placed_at' => now(),
-            ]);
-
-            // Create order items
-            foreach ($orderItems as $itemData) {
-                RestaurantOrderItem::create(array_merge($itemData, [
-                    'restaurant_order_id' => $order->id,
-                ]));
-            }
-
-            // Update customer stats
-            if ($customerId) {
-                Customer::where('id', $customerId)->increment('total_orders');
-                Customer::where('id', $customerId)->update(['last_active_at' => now()]);
-            }
-
-            return $order;
-        });
+                return $order;
+            });
 
         $order->load('items');
 

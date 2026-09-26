@@ -161,7 +161,7 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
   notes?: string;
-  source: 'whatsapp' | 'manual' | 'qr_menu';
+  source: 'whatsapp' | 'manual' | 'qr_menu' | 'web';
   tableNumber?: string | null;
   fulfillmentType?: 'delivery' | 'pickup' | 'dine_in';
 }

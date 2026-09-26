@@ -361,10 +361,10 @@ class RestaurantTableOrderingTest extends TestCase
         $second = $this->postOrder(['idempotency_key' => 'tracking-retry'])->assertOk();
 
         $this->assertSame($first->json('data.id'), $second->json('data.id'));
-        $this->assertNull($second->json('data.trackingToken'));
+        $this->assertSame($first->json('data.trackingToken'), $second->json('data.trackingToken'));
 
         $this->getJson('/api/v1/storefront/orders/' . $first->json('data.id') . '/status', [
-            'X-Order-Tracking-Token' => $first->json('data.trackingToken'),
+            'X-Order-Tracking-Token' => $second->json('data.trackingToken'),
         ])->assertOk();
     }
 

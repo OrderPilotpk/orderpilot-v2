@@ -42,7 +42,7 @@ Route::prefix('v1')->group(function () {
     Route::prefix('storefront')->group(function () {
         Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
         Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])->middleware('throttle:30,1');
-        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus']);
+        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus'])->middleware('throttle:60,1');
     });
 
     // Authenticated Routes
@@ -223,6 +223,7 @@ Route::prefix('v1')->group(function () {
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                     Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
@@ -233,6 +234,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                 Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);

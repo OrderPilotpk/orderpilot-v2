@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react"
 import {
   BrowserRouter,
   Link,
-  Navigate,
   Route,
   Routes,
   useNavigate,
+  useParams,
   useSearchParams,
 } from "react-router-dom"
 
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CustomerCheckoutPage } from "@/features/storefront/customer-checkout-page"
 import {
@@ -22,8 +23,10 @@ import {
   type MenuProduct,
 } from "@/features/storefront/customer-menu-page"
 import {
+  fetchOrderStatus,
   fetchStorefrontMenu,
   placeStorefrontOrder,
+  type OrderStatusResponse,
   type PlaceOrderPayload,
   type StorefrontCatalog,
 } from "@/lib/api"
@@ -31,7 +34,6 @@ import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-
 import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
-  type ProductAddOnOption,
   type ProductPriceOption,
 } from "@/features/storefront/customer-product-customization-dialog"
 import {
@@ -127,6 +129,142 @@ function StoreNotFound() {
   )
 }
 
+function LiveOrderTrackingRoute({
+  currencyLabel,
+  restaurantName,
+  tableNumber,
+  isDineInMode,
+  searchParams,
+  currentSlug,
+}: {
+  currencyLabel: string
+  restaurantName?: string
+  tableNumber?: string | null
+  isDineInMode: boolean
+  searchParams: URLSearchParams
+  currentSlug: string
+}) {
+  const navigate = useNavigate()
+  const { orderId, publicOrderId } = useParams()
+  const activeOrderId = orderId || publicOrderId || ""
+  const trackingToken = searchParams.get("token") || ""
+
+  const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+
+    if (!activeOrderId) {
+      setError("No order ID specified.")
+      setLoading(false)
+      return
+    }
+
+    function loadStatus() {
+      fetchOrderStatus(activeOrderId, trackingToken)
+        .then((data) => {
+          if (!active) return
+          setOrderData(data)
+          setError(null)
+          setLoading(false)
+        })
+        .catch((err) => {
+          if (!active) return
+          setError((err as { message?: string })?.message || "Unable to verify order tracking credential.")
+          setLoading(false)
+        })
+    }
+
+    loadStatus()
+    const interval = window.setInterval(loadStatus, 10000)
+
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [activeOrderId, trackingToken])
+
+  if (loading) {
+    return (
+      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
+        <div className="flex items-center gap-2 text-sm text-slate-700">
+          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+          <span>Fetching real-time order status...</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (error || !orderData) {
+    return (
+      <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
+        <Card className="w-full max-w-md border-rose-200 bg-white">
+          <CardHeader>
+            <CardTitle className="text-xl text-rose-700">Order Not Found</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 text-slate-600 text-sm">
+            <p>Order could not be found or tracking link is invalid.</p>
+            <Button
+              onClick={() => navigate(withTenantQuery("/", searchParams, currentSlug))}
+              className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl"
+            >
+              Return to Store Menu
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  const mappedStatus: "order_placed" | "preparing" | "out_for_delivery" | "delivered" =
+    orderData.status === "completed"
+      ? "delivered"
+      : orderData.status === "ready"
+      ? "out_for_delivery"
+      : orderData.status === "preparing"
+      ? "preparing"
+      : "order_placed"
+
+  const trackingItems = (orderData.items || []).map((item, idx) => ({
+    id: `item-${idx}`,
+    name: item.name + (item.variant ? ` (${item.variant})` : ""),
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+  }))
+
+  const isDineIn = Boolean(orderData.tableNumber || isDineInMode)
+  const displayTable = orderData.tableNumber || tableNumber
+
+  return (
+    <CustomerOrderTrackingPage
+      activeMobileTab="cart"
+      currencyLabel={currencyLabel}
+      deliveryAddress={isDineIn ? `Table ${displayTable} (Dine-In)` : ""}
+      deliveryFee={0}
+      discountAmount={0}
+      estimatedArrival={isDineIn ? "Coming to your table" : "35 mins"}
+      isOpeningWhatsApp={false}
+      items={trackingItems}
+      onMobileTabChange={(tab) => {
+        if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
+        if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
+      }}
+      onWhatsAppConfirmation={() => undefined}
+      orderId={`#${orderData.orderNumber}`}
+      riderEtaValue={isDineIn ? "Your food is being crafted in the kitchen" : ""}
+      status={mappedStatus}
+      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
+      successMessage={
+        isDineIn
+          ? `Your dine-in order for Table ${displayTable} has been received and is being prepared.`
+          : "Your order has been placed successfully."
+      }
+    />
+  )
+}
+
 function StoreApp() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -138,7 +276,6 @@ function StoreApp() {
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
-  const [placedOrder, setPlacedOrder] = useState<{ id: string; orderNumber: string } | null>(null)
 
   const currentSlug = useMemo(() => getStoreSlug(searchParams), [searchParams])
 
@@ -211,7 +348,10 @@ function StoreApp() {
     })
   }
 
-  async function handlePlaceOrder() {
+  async function handlePlaceOrder(orderData?: {
+    customer?: { fullName: string; phone: string }
+    paymentMethod?: string
+  }) {
     if (!isDineInMode || !tableNumber || !tableToken) return
     if (cartItems.length === 0) return
 
@@ -221,13 +361,27 @@ function StoreApp() {
       const payload: PlaceOrderPayload = {
         table_number: tableNumber,
         token: tableToken,
+        customer_name: orderData?.customer?.fullName || undefined,
+        customer_phone: orderData?.customer?.phone || undefined,
+        payment_method: orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod",
         items: cartItems.map((item) => {
-          const customItem = item as typeof item & { variantId?: string; addOnIds?: string[]; specialInstructions?: string }
+          const customItem = item as typeof item & {
+            variantId?: string
+            isDeal?: boolean
+            dealId?: string
+            specialInstructions?: string
+          }
+          if (customItem.isDeal || customItem.dealId) {
+            return {
+              menu_deal_id: customItem.dealId || item.productId,
+              quantity: item.quantity,
+              special_instructions: customItem.specialInstructions || null,
+            }
+          }
           return {
             menu_item_id: item.productId,
             quantity: item.quantity,
-            variant_id: customItem.variantId || null,
-            add_on_ids: customItem.addOnIds || [],
+            variant_id: (customItem.variantId && customItem.variantId !== "standard") ? customItem.variantId : null,
             special_instructions: customItem.specialInstructions || null,
           }
         }),
@@ -236,9 +390,9 @@ function StoreApp() {
 
       const result = await placeStorefrontOrder(currentSlug, payload)
 
-      setPlacedOrder({ id: result.id, orderNumber: result.orderNumber })
       setCartItems([])
-      navigate(withTenantQuery(`/order/${result.id}/success`, searchParams, currentSlug))
+      const tokenQuery = result.trackingToken ? `&token=${encodeURIComponent(result.trackingToken)}` : ""
+      navigate(withTenantQuery(`/order/${result.id}/track`, searchParams, currentSlug) + tokenQuery)
     } catch (err: unknown) {
       const errorObj = err as { message?: string }
       console.error("Order placement failed:", err)
@@ -257,7 +411,7 @@ function StoreApp() {
           </CardHeader>
           <CardContent className="space-y-3 text-[#59635a]">
             <p>Hostname: {window.location.hostname || "localhost"}</p>
-            <p>Prototype shell is matching the public store against the PRD route contract.</p>
+            <p>Matching the public store against the route contract.</p>
           </CardContent>
         </Card>
       </div>
@@ -343,6 +497,8 @@ function StoreApp() {
                     {
                       id: crypto.randomUUID(),
                       productId: deal.id,
+                      dealId: deal.id,
+                      isDeal: true,
                       name: deal.title,
                       imageUrl: deal.imageUrl,
                       price: deal.price ?? 0,
@@ -363,7 +519,7 @@ function StoreApp() {
               />
               <CustomerProductCustomizationDialog
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-                extras={(selectedProduct as unknown as { addOns?: ProductAddOnOption[] })?.addOns || []}
+                extras={[]}
                 frequentlyBoughtTogether={[]}
                 initialSizeId={(selectedProduct as unknown as { variants?: ProductPriceOption[] })?.variants?.[0]?.id || "standard"}
                 key={selectedProduct?.id ?? "dialog-closed"}
@@ -371,22 +527,21 @@ function StoreApp() {
                   const product = selectedProduct ?? (storeCatalog?.products[0] as unknown as MenuProduct)
                   const variants = ((product as unknown as { variants?: ProductPriceOption[] })?.variants || []) as ProductPriceOption[]
                   const sizeLabel = variants.find((size) => size.id === payload.sizeId)?.name
-                  const extras = (((product as unknown as { addOns?: ProductAddOnOption[] })?.addOns || []) as ProductAddOnOption[])
-                    .filter((entry) => payload.extraIds.includes(entry.id))
-                    .map((entry) => entry.name)
 
                   setCartItems((current) => [
                     ...current,
                     {
                       id: crypto.randomUUID(),
                       productId: product.id,
+                      variantId: payload.sizeId,
+                      specialInstructions: payload.specialInstructions,
                       name: product.name,
                       imageUrl: product.imageUrl,
                       price: payload.unitPrice,
                       quantity: payload.quantity,
                       details: formatDetails({
                         sizeLabel,
-                        extras,
+                        extras: [],
                         suggestions: [],
                         notes: payload.specialInstructions,
                       }),
@@ -422,12 +577,8 @@ function StoreApp() {
           element={
             <CustomerCheckoutPage
               activeMobileTab="cart"
-              bankDetails={storeCatalog?.restaurant.bankDetails || {
-                bankName: "Meezan Bank",
-                accountNumber: "0217-0104567890",
-                accountTitle: storeCatalog?.restaurant.name || "OrderPilot Store",
-                iban: "PK15MEZN0002170104567890",
-              }}
+              bankDetails={storeCatalog?.restaurant.bankDetails ?? undefined}
+              currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
               deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
               initialCustomerDetails={{
                 fullName: "",
@@ -435,16 +586,17 @@ function StoreApp() {
                 deliveryAddress: isDineInMode ? `Table ${tableNumber}` : "",
               }}
               isApplyingCoupon={false}
+              isDineIn={isDineInMode}
               isSubmitting={isSubmittingOrder}
+              isWebOrderingDisabled={!isDineInMode}
               items={checkoutItems}
               onApplyCoupon={() => undefined}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
                 if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
               }}
-              onPlaceOrder={isDineInMode ? handlePlaceOrder : () =>
-                navigate(withTenantQuery("/order/OP-12345/success", searchParams, currentSlug))
-              }
+              onPlaceOrder={isDineInMode ? handlePlaceOrder : () => {}}
+              tableNumber={tableNumber || undefined}
               tax={0}
             />
           }
@@ -452,43 +604,29 @@ function StoreApp() {
         />
         <Route
           element={
-            <CustomerOrderTrackingPage
-              activeMobileTab="cart"
-              deliveryAddress={isDineInMode ? `Table ${tableNumber}` : "Street 5, Qasimabad, Hyderabad"}
-              deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? 150 : 0)}
-              discountAmount={0}
-              estimatedArrival={isDineInMode ? "Coming to your table" : "35 mins"}
-              isOpeningWhatsApp={false}
-              items={checkoutItems.length > 0 ? checkoutItems.map((item) => ({
-                id: item.id,
-                name: item.name,
-                quantity: item.quantity,
-                unitPrice: item.unitPrice,
-              })) : [{
-                id: "placeholder",
-                name: "Your order items",
-                quantity: 1,
-                unitPrice: 0,
-              }]}
-              onMobileTabChange={(tab) => {
-                if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
-              }}
-              onWhatsAppConfirmation={() => undefined}
-              orderId={placedOrder ? `#${placedOrder.orderNumber}` : "#OP-12345"}
-              riderEtaValue={isDineInMode ? "Your food is being prepared" : "8 mins to delivery point"}
-              status="preparing"
-              successMessage={isDineInMode
-                ? `Your dine-in order for Table ${tableNumber} has been placed successfully! It will be served to your table shortly.`
-                : "Your order was created directly in OrderPilot without WhatsApp dependency."
-              }
+            <LiveOrderTrackingRoute
+              currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
+              currentSlug={currentSlug}
+              isDineInMode={isDineInMode}
+              restaurantName={storeCatalog?.restaurant.name || "Restaurant"}
+              searchParams={searchParams}
+              tableNumber={tableNumber}
+            />
+          }
+          path="/order/:orderId/track"
+        />
+        <Route
+          element={
+            <LiveOrderTrackingRoute
+              currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
+              currentSlug={currentSlug}
+              isDineInMode={isDineInMode}
+              restaurantName={storeCatalog?.restaurant.name || "Restaurant"}
+              searchParams={searchParams}
+              tableNumber={tableNumber}
             />
           }
           path="/order/:publicOrderId/success"
-        />
-        <Route
-          element={<Navigate replace to="/order/OP-12345/success" />}
-          path="/track/:trackingToken"
         />
         <Route element={<StoreUnavailable />} path="/store-unavailable" />
         <Route element={<StoreNotFound />} path="/store-not-found" />
@@ -497,7 +635,7 @@ function StoreApp() {
             <div className="flex min-h-svh items-center justify-center px-4">
               <Card className="w-full max-w-2xl">
                 <CardHeader>
-                  <CardTitle>Prototype links</CardTitle>
+                  <CardTitle>Store Links</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-wrap gap-3">
                   <Link

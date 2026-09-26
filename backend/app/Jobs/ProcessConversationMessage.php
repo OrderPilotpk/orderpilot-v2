@@ -481,21 +481,15 @@ class ProcessConversationMessage implements ShouldQueue
                 if ($pendingOrder) {
                     $receiptPath = $message->metadata['media_path'] ?? null;
                     if (!$receiptPath && !empty($message->metadata['image_base64'])) {
-                        $imageBytes = base64_decode(preg_replace('#^data:image/\w+;base64,#i', '', $message->metadata['image_base64']));
-                        $receiptDir = storage_path('app/public/payment_receipts');
-                        if (!file_exists($receiptDir)) {
-                            mkdir($receiptDir, 0755, true);
-                        }
-                        $fileName = "receipt_{$conversation->business_id}_{$message->id}.jpg";
-                        file_put_contents("{$receiptDir}/{$fileName}", $imageBytes);
-                        $receiptPath = "payment_receipts/{$fileName}";
-                    } elseif ($receiptPath) {
-                        $receiptPath = ltrim(str_replace([storage_path('app/public'), '/storage/'], '', $receiptPath), '/\\');
+                        $storage = app(\App\Services\PaymentReceiptStorageService::class);
+                        $receiptPath = $storage->storeBase64($message->metadata['image_base64'], $conversation->business_id, $pendingOrder->id);
                     }
 
                     $pendingOrder->update([
                         'payment_receipt_path' => $receiptPath,
                         'payment_status' => 'verification_pending',
+                        'payment_rejection_reason' => null,
+                        'payment_rejected_at' => null,
                     ]);
 
                     $conversation->update([

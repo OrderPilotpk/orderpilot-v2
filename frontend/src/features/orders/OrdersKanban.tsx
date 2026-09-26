@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { toast } from 'sonner';
 import {
   DndContext,
   DragOverlay,
@@ -19,6 +20,16 @@ import { formatPKR, timeAgo } from '../../lib/utils';
 import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp, QrCode } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { StatusBadge } from '../../components/shared/StatusBadge';
+
+const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  new: ['confirmed', 'cancelled'],
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['preparing', 'cancelled'],
+  preparing: ['ready', 'cancelled'],
+  ready: ['completed', 'cancelled'],
+  completed: [],
+  cancelled: [],
+};
 
 export interface ColumnConfig {
   id: string;
@@ -206,6 +217,7 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
     const order = orders.find((o) => o.id === event.active.id);
     if (!order) return;
     if (order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending') {
+      toast.error('Payment verification required before order status can be advanced.');
       return;
     }
     setActiveOrder(order);
@@ -220,15 +232,23 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
     const order = orders.find((o) => o.id === active.id);
     if (!order) return;
 
+    const targetStatus = over.id as OrderStatus;
+    if (targetStatus === order.status) return;
+
     if (order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending') {
+      if (targetStatus !== 'cancelled') {
+        toast.error('Payment verification required before order status can be advanced.');
+        return;
+      }
+    }
+
+    const allowed = ALLOWED_STATUS_TRANSITIONS[order.status] || [];
+    if (!allowed.includes(targetStatus)) {
+      toast.error(`Invalid transition: cannot move order from ${order.status} to ${targetStatus}`);
       return;
     }
 
-    const targetStatus = over.id as string;
-
-    if (['new', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'].includes(targetStatus)) {
-      updateStatus({ id: order.id, status: targetStatus as OrderStatus });
-    }
+    updateStatus({ id: order.id, status: targetStatus });
   };
 
   return (

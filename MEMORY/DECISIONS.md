@@ -886,4 +886,59 @@
   6. **No-Data Truth**: `avgFulfillmentMinutes` is `null` when 0 completed orders exist. `aiHandledPercentage` is `null` when 0 conversations exist.
   7. **Exact Duration Previous-Period Math**: Previous period duration is calculated using exact equivalent duration in seconds (`subSeconds($duration - 1)`), guaranteeing a 1-day period compares strictly against the 1-day previous period.
 
+---
+
+### ADR-062: Orders Module Production Hardening & Operational Integrity
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Implementation of all 23 confirmed Orders Module audit fixes across backend, frontend dashboard, and webui storefront.
+- **Canonical Domain Decisions & Invariants**:
+  1. **Canonical Order Lifecycle**:
+     - Sequential transitions: `new` -> `confirmed` -> `preparing` -> `ready` -> `completed`.
+     - Terminal states: `completed` (cannot be mutated/resurrected), `cancelled` (terminal from any non-completed state with explicit user confirmation).
+     - Backward drag / illegal status jumps strictly rejected at both frontend (toast feedback) and backend (`RestaurantOrderStateMachine::canTransition()`).
+  2. **Canonical Payment State Machine**:
+     - Verification allowed only for manual online methods (`bank_transfer`, `jazzcash`, `easypaisa`) in `awaiting_receipt` or `verification_pending`.
+     - COD orders do not use manual-online payment verification (`PAYMENT_METHOD_NOT_MANUAL_ONLINE`).
+     - Payment rejection allowed only from `verification_pending` with receipt present (`PAYMENT_REJECTION_NOT_ALLOWED`).
+     - `paid` / `verified` is terminal from rejection.
+     - New receipt submission resets `payment_status = 'verification_pending'` and cleans stale rejection metadata (`payment_rejection_reason = null`, `payment_rejected_at = null`).
+  3. **Payment Gate on Order Advancement**:
+     - Payment-sensitive manual-online orders in `awaiting_receipt` or `verification_pending` cannot advance to fulfillment states (`confirmed`, `preparing`, `ready`, `completed`) until verified.
+     - Enforced authoritatively at backend (`RestaurantOrderStateMachine::assertCanAdvanceStatus()`) and reflected in Kanban/Drawer UI.
+  4. **Atomic Concurrency & Row Locking**:
+     - All sensitive order state mutations (`updateStatus`, `verifyPayment`, `rejectPayment`, `cancel`) execute inside `DB::transaction()` with `RestaurantOrder::whereKey($id)->lockForUpdate()->firstOrFail()`.
+     - Real isolated PostgreSQL concurrency verification passes: `verify` vs `reject`, `cancel` vs `verify`, and duplicate transitions are fully race-safe.
+  5. **Private Payment Receipts & Secure Ingestion**:
+     - Receipts stored privately under `storage/app/private/payment_receipts` with strict MIME inspection (`JPEG`, `PNG`, `WebP`, `PDF`), binary magic byte verification, and 10MB limit.
+     - Zero direct public URL access. Streamed securely via authenticated, tenant-authorized endpoint `GET /api/v1/restaurant/orders/{id}/receipt`.
+     - Frontend UI renders image receipts via authenticated blob preview and PDF receipts via file viewer/download.
+  6. **Real Tracking Contract & Idempotent Replay Recoverability**:
+     - Order tracking tokens are cryptographically secure random 64-character tokens hashed at rest (`sha256`).
+     - Replaying order creation with identical `idempotency_key` returns the same real tracking token via reversible encrypted-at-rest token material (`encrypted_tracking_token`).
+     - Status tracking endpoint `/api/v1/storefront/orders/{id}/status` requires real token and is throttled (`60 req/min`).
+     - Fake frontend tracking (`/track/:trackingToken` -> OP-12345) removed completely.
+  7. **Tenant Scoped Customer & Strict Fulfillment**:
+     - Manual order creation validates `customer.business_id === current_business_id`. Foreign tenant customer IDs fail with `INVALID_CUSTOMER`.
+     - Fulfillment type strictly validated against enum: `['delivery', 'pickup', 'dine_in']`.
+  8. **Pakistan Phone Normalization**:
+     - Canonical server normalizer `PhoneNormalizer::normalize()` standardizes Pakistani numbers (`0300...`, `3...`, `+923...`, `92 3...`, `+92 03...` -> `+923XXXXXXXXX`).
+  9. **Customer Lifetime Metrics Consistency**:
+     - `CustomerMetricsService::recalculate($customer)` provides single source of truth for customer metrics: `total_orders` (count of `status != 'cancelled'`), `total_spend` (sum of `total` for `status != 'cancelled'`), `last_active_at`.
+  10. **Orders List Scalability & Data Truth**:
+      - Orders page enforces bounded pagination/limits (`limit=100` max per request) and server-side filtering (`status`, `search`).
+      - Inactive / empty list distinguished truthfully from API error states (with Retry button).
+      - Drawer refetches authoritative order data on open.
+      - Source badges reflect exact operational origin: `WhatsApp`, `QR Menu`, `Manual Order`, `Web Storefront`.
+      - WhatsApp status messages are fulfillment-aware (delivery, pickup, dine-in) and outbound messages are marked `'queued'` rather than falsely marked `'sent'` before transport confirmation.
+  11. **Deferred Menu Add-On Architecture Decision**:
+      - **Explicit Recording**: Legacy standalone add-on/order `add_on_ids` hardening is deferred. Menu audit will replace add-ons with existing menu-item relationships.
+      - Current QR and Manual order flows fix variants, deals, special instructions, and order identity, while legacy add-on selections are cleanly disabled/unavailable in UI without creating temporary legacy architectures.
+  12. **Historical Payment Receipt Migration & Production Deployment Requirement**:
+      - Migration command implemented in `php artisan receipts:migrate-private` (`PaymentReceiptStorageService::migrateHistoricalPublicReceipts()`).
+      - Verified idempotent, byte-size verified before database update, legacy public files removed only after verified private preservation. Tested against test fixtures only.
+      - **Production Deployment Checklist**: After deploying the private receipt code to production and before declaring historical receipt exposure closed in production, an authorized operator must run `php artisan receipts:migrate-private` and verify `migrated count` with `failed count = 0`.
+
+
 

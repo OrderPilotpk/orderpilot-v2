@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useUIStore } from '../../store/ui.store';
 import { useOrders } from '../../hooks/useOrders';
+import { ordersApi } from '../../api/orders.api';
 import {
   Sheet,
   SheetContent,
@@ -26,25 +28,20 @@ import {
   AlertCircle,
   Eye,
   Image as ImageIcon,
+  FileText,
   ShieldCheck,
   CreditCard,
+  Download,
+  Utensils,
+  Store,
+  Truck,
+  Globe,
 } from 'lucide-react';
 import { OrderStatus } from '../../types';
 
-function getReceiptUrl(path: string | null | undefined): string {
-  if (!path) return '';
-  if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) {
-    return path;
-  }
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  if (cleanPath.startsWith('/storage/')) {
-    return cleanPath;
-  }
-  return `/storage/${path.replace(/^\/+/, '')}`;
-}
-
 export function OrderDetailDrawer() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { orderDetailOpen, selectedOrderId, closeOrderDetail } = useUIStore();
   const {
     orders,
@@ -58,20 +55,90 @@ export function OrderDetailDrawer() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [receiptBlobUrl, setReceiptBlobUrl] = useState<string | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState(false);
 
-  const order = orders.find((o) => o.id === selectedOrderId);
+  // Authoritative fresh order detail fetch on drawer open
+  const { data: freshOrder, isLoading: isFreshLoading } = useQuery({
+    queryKey: ['order', selectedOrderId],
+    queryFn: () => (selectedOrderId ? ordersApi.getOrderById(selectedOrderId) : undefined),
+    enabled: orderDetailOpen && Boolean(selectedOrderId),
+  });
+
+  const cachedOrder = orders.find((o) => o.id === selectedOrderId);
+  const order = freshOrder || cachedOrder;
+
+  // Authenticated receipt blob fetch and object URL management
+  useEffect(() => {
+    let active = true;
+    let urlToRevoke: string | null = null;
+
+    if (order?.id && order?.paymentReceiptPath) {
+      setReceiptLoading(true);
+      setReceiptError(false);
+      ordersApi.getReceiptBlob(order.id)
+        .then(({ blob }) => {
+          if (!active) return;
+          const objectUrl = URL.createObjectURL(blob);
+          urlToRevoke = objectUrl;
+          setReceiptBlobUrl(objectUrl);
+        })
+        .catch(() => {
+          if (!active) return;
+          setReceiptError(true);
+        })
+        .finally(() => {
+          if (!active) return;
+          setReceiptLoading(false);
+        });
+    } else {
+      setReceiptBlobUrl(null);
+    }
+
+    return () => {
+      active = false;
+      if (urlToRevoke) {
+        URL.revokeObjectURL(urlToRevoke);
+      }
+    };
+  }, [order?.id, order?.paymentReceiptPath]);
 
   if (!order) return null;
 
   const nextStatusMap: Partial<Record<OrderStatus, { next: OrderStatus; label: string }>> = {
     new: { next: 'confirmed', label: 'Confirm Order' },
     confirmed: { next: 'preparing', label: 'Send to Kitchen' },
-    preparing: { next: 'ready', label: 'Mark Ready for Pickup' },
+    preparing: { next: 'ready', label: 'Mark Ready' },
     ready: { next: 'completed', label: 'Mark as Completed' },
   };
 
   const nextAction = nextStatusMap[order.status];
   const hasReceipt = Boolean(order.paymentReceiptPath);
+  const isPdfReceipt = Boolean(order.paymentReceiptPath?.toLowerCase().endsWith('.pdf'));
+
+  // Check if status advancement is gated by payment
+  const isPaymentPending =
+    order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending';
+  const isStatusAdvancementBlocked =
+    isPaymentPending && ['new', 'confirmed', 'preparing', 'ready'].includes(order.status);
+
+  const getSourceIconAndLabel = () => {
+    switch (order.source) {
+      case 'qr_menu':
+        return { icon: <Utensils className="w-3.5 h-3.5" />, label: 'QR Menu' };
+      case 'manual':
+        return { icon: <Store className="w-3.5 h-3.5" />, label: 'Manual Order' };
+      case 'web':
+        return { icon: <Globe className="w-3.5 h-3.5" />, label: 'Web Storefront' };
+      case 'whatsapp':
+      default:
+        return { icon: <MessageSquare className="w-3.5 h-3.5" />, label: 'WhatsApp' };
+    }
+  };
+
+  const sourceInfo = getSourceIconAndLabel();
 
   return (
     <>
@@ -93,9 +160,9 @@ export function OrderDetailDrawer() {
                 {timeAgo(order.createdAt)}
               </span>
               <span>•</span>
-              <span className="text-[#16A34A] font-semibold flex items-center gap-1">
-                <MessageSquare className="w-3.5 h-3.5" />
-                WhatsApp Channel
+              <span className="text-slate-700 font-semibold flex items-center gap-1">
+                {sourceInfo.icon}
+                {sourceInfo.label}
               </span>
             </div>
           </div>
@@ -106,34 +173,63 @@ export function OrderDetailDrawer() {
               <div className="flex items-center justify-between">
                 <div>
                   <h4 className="font-bold text-sm text-slate-900">
-                    {order.customerName}
+                    {order.customerName || 'Walk-in / Guest Customer'}
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {order.customerPhone}
+                    {order.customerPhone || 'No phone provided'}
                   </p>
                 </div>
-                <button
-                  onClick={() => {
-                    closeOrderDetail();
-                    navigate(`/inbox?customer=${order.customerId}&phone=${order.customerPhone}`);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-xs font-semibold hover:bg-emerald-100 transition-colors"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  WhatsApp
-                </button>
+                {order.customerPhone && (
+                  <button
+                    onClick={() => {
+                      closeOrderDetail();
+                      navigate(`/inbox?customer=${order.customerId}&phone=${order.customerPhone}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    WhatsApp
+                  </button>
+                )}
               </div>
 
+              {/* Fulfillment Details */}
               <div className="flex items-start gap-2 pt-3 border-t border-slate-100 text-xs text-slate-600">
-                <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold text-slate-900 block mb-0.5">
-                    Delivery Area: {order.area}
-                  </span>
-                  <span className="text-slate-500 leading-relaxed">
-                    {order.deliveryAddress}
-                  </span>
-                </div>
+                {order.fulfillmentType === 'dine_in' ? (
+                  <>
+                    <Utensils className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-slate-900 block mb-0.5">
+                        Dine-In Service
+                      </span>
+                      <span className="text-slate-500">
+                        Table Number: <strong>{order.tableNumber || 'Unassigned'}</strong>
+                      </span>
+                    </div>
+                  </>
+                ) : order.fulfillmentType === 'pickup' ? (
+                  <>
+                    <Store className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-slate-900 block mb-0.5">
+                        Takeaway / Pickup Order
+                      </span>
+                      <span className="text-slate-500">Customer will collect from restaurant counter</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-slate-900 block mb-0.5">
+                        Delivery Area: {order.area || 'Standard'}
+                      </span>
+                      <span className="text-slate-500 leading-relaxed">
+                        {order.deliveryAddress || 'No address specified'}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               {order.notes && (
@@ -158,13 +254,13 @@ export function OrderDetailDrawer() {
                 <div>
                   <span className="text-slate-400 block text-[11px]">Payment Method</span>
                   <span className="font-semibold uppercase tracking-wider text-slate-900">
-                    {order.paymentMethod?.replace('_', ' ')}
+                    {order.paymentMethod ? order.paymentMethod.replace('_', ' ') : 'Not set'}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
                   <span className="font-semibold text-slate-900">
-                    {hasReceipt ? 'Yes (Available)' : 'No Receipt'}
+                    {hasReceipt ? (isPdfReceipt ? 'PDF Document' : 'Image Proof') : 'No Receipt'}
                   </span>
                 </div>
               </div>
@@ -179,46 +275,81 @@ export function OrderDetailDrawer() {
                 </div>
               )}
 
-              {/* Receipt Preview Thumbnail */}
+              {/* Receipt Preview Thumbnail / PDF Action */}
               {hasReceipt && order.paymentReceiptPath && (
                 <div className="pt-3 border-t border-slate-100">
                   <span className="text-xs font-semibold text-slate-900 block mb-2">
                     Payment Receipt Proof
                   </span>
                   <div className="flex items-center gap-3">
-                    <div
-                      onClick={() => setLightboxOpen(true)}
-                      className="relative group cursor-pointer w-20 h-20 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 hover:border-[#16A34A] transition-all shadow-xs"
-                      title="Click to enlarge"
-                    >
-                      <img
-                        src={getReceiptUrl(order.paymentReceiptPath)}
-                        alt="Payment Receipt"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                      <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                        <Eye className="w-4 h-4" />
+                    {isPdfReceipt ? (
+                      <div className="w-16 h-16 rounded-xl border border-slate-200 bg-rose-50 flex items-center justify-center shrink-0 text-rose-600">
+                        <FileText className="w-8 h-8" />
                       </div>
-                    </div>
+                    ) : (
+                      <div
+                        onClick={() => {
+                          if (receiptBlobUrl) setLightboxOpen(true);
+                        }}
+                        className="relative group cursor-pointer w-20 h-20 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 hover:border-[#16A34A] transition-all shadow-xs"
+                        title={receiptBlobUrl ? "Click to enlarge" : "Loading receipt..."}
+                      >
+                        {receiptLoading ? (
+                          <div className="w-4 h-4 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+                        ) : receiptError ? (
+                          <span className="text-[10px] text-rose-500 font-medium text-center px-1">Failed to load</span>
+                        ) : receiptBlobUrl ? (
+                          <>
+                            <img
+                              src={receiptBlobUrl}
+                              alt="Payment Receipt"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                            <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                              <Eye className="w-4 h-4" />
+                            </div>
+                          </>
+                        ) : (
+                          <ImageIcon className="w-6 h-6 text-slate-400" />
+                        )}
+                      </div>
+                    )}
 
                     <div className="space-y-1.5">
                       <p className="text-xs font-medium text-slate-600 flex items-center gap-1">
-                        <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
-                        Uploaded Receipt Image
+                        {isPdfReceipt ? <FileText className="w-3.5 h-3.5 text-rose-500" /> : <ImageIcon className="w-3.5 h-3.5 text-slate-400" />}
+                        {isPdfReceipt ? 'PDF Receipt Document' : 'Uploaded Receipt Image'}
                       </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-xs px-3 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
-                        onClick={() => setLightboxOpen(true)}
-                      >
-                        <Eye className="w-3.5 h-3.5 mr-1" />
-                        Preview Full Receipt
-                      </Button>
+                      {isPdfReceipt ? (
+                        receiptBlobUrl ? (
+                          <a
+                            href={receiptBlobUrl}
+                            download={`receipt-${order.orderNumber}.pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 h-8 text-xs px-3 rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 font-semibold"
+                          >
+                            <Download className="w-3.5 h-3.5 mr-1" />
+                            View / Download PDF
+                          </a>
+                        ) : receiptLoading ? (
+                          <span className="text-xs text-slate-400">Loading document...</span>
+                        ) : (
+                          <span className="text-xs text-rose-500">Failed to load PDF</span>
+                        )
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!receiptBlobUrl || receiptLoading}
+                          className="h-8 text-xs px-3 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
+                          onClick={() => setLightboxOpen(true)}
+                        >
+                          <Eye className="w-3.5 h-3.5 mr-1" />
+                          Preview Full Receipt
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -227,9 +358,9 @@ export function OrderDetailDrawer() {
               {/* Informational Banner for Awaiting Receipt */}
               {order.paymentStatus === 'awaiting_receipt' && (
                 <div className="pt-3 border-t border-slate-100">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>Waiting for customer payment receipt.</span>
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>Waiting for customer payment receipt. Order advancement is gated.</span>
                   </div>
                 </div>
               )}
@@ -242,6 +373,7 @@ export function OrderDetailDrawer() {
                     disabled={isVerifyingPayment || isRejectingPayment}
                     onClick={async () => {
                       await verifyPaymentAsync(order.id);
+                      queryClient.invalidateQueries({ queryKey: ['order', order.id] });
                     }}
                   >
                     <ShieldCheck className="w-4 h-4 mr-1.5" />
@@ -290,6 +422,11 @@ export function OrderDetailDrawer() {
                             Add-ons: {item.addOns.map((a) => a.name).join(', ')}
                           </p>
                         )}
+                        {item.specialInstructions && (
+                          <p className="text-xs text-slate-500 italic mt-0.5">
+                            Note: {item.specialInstructions}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <span className="font-semibold text-slate-900 shrink-0">
@@ -306,10 +443,12 @@ export function OrderDetailDrawer() {
                 <span>Subtotal</span>
                 <span className="font-medium text-slate-900">{formatPKR(order.subtotal)}</span>
               </div>
-              <div className="flex items-center justify-between text-slate-500">
-                <span>Delivery Fee ({order.area})</span>
-                <span className="font-medium text-slate-900">{formatPKR(order.deliveryFee)}</span>
-              </div>
+              {order.fulfillmentType === 'delivery' && (
+                <div className="flex items-center justify-between text-slate-500">
+                  <span>Delivery Fee ({order.area || 'Standard'})</span>
+                  <span className="font-medium text-slate-900">{formatPKR(order.deliveryFee)}</span>
+                </div>
+              )}
               {order.discount > 0 && (
                 <div className="flex items-center justify-between text-[#16A34A]">
                   <span>Discount / Promo</span>
@@ -327,7 +466,9 @@ export function OrderDetailDrawer() {
           <div className="p-4 border-t border-slate-100 bg-white sticky bottom-0 flex items-center gap-2.5">
             {nextAction && (
               <Button
-                className="flex-1 font-semibold h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs"
+                className="flex-1 font-semibold h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs disabled:opacity-50"
+                disabled={isStatusAdvancementBlocked}
+                title={isStatusAdvancementBlocked ? 'Payment verification required before order can be advanced.' : undefined}
                 onClick={() => {
                   updateStatus({ id: order.id, status: nextAction.next });
                   closeOrderDetail();
@@ -342,10 +483,7 @@ export function OrderDetailDrawer() {
               <Button
                 variant="outline"
                 className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-11 rounded-xl font-semibold"
-                onClick={() => {
-                  updateStatus({ id: order.id, status: 'cancelled' });
-                  closeOrderDetail();
-                }}
+                onClick={() => setCancelModalOpen(true)}
               >
                 <XCircle className="w-4 h-4 mr-1" />
                 Cancel
@@ -355,7 +493,7 @@ export function OrderDetailDrawer() {
         </SheetContent>
       </Sheet>
 
-      {/* Lightbox Dialog for Receipt */}
+      {/* Lightbox Dialog for Image Receipt */}
       <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
         <DialogContent className="max-w-2xl p-4 overflow-hidden rounded-2xl">
           <DialogHeader>
@@ -364,9 +502,9 @@ export function OrderDetailDrawer() {
             </DialogTitle>
           </DialogHeader>
           <div className="mt-2 max-h-[75vh] overflow-auto flex items-center justify-center bg-slate-50 rounded-xl border border-slate-200/80 p-2">
-            {hasReceipt && order.paymentReceiptPath && (
+            {hasReceipt && !isPdfReceipt && receiptBlobUrl && (
               <img
-                src={getReceiptUrl(order.paymentReceiptPath)}
+                src={receiptBlobUrl}
                 alt="Payment Receipt"
                 className="max-h-[70vh] w-auto object-contain rounded-lg shadow-xs"
               />
@@ -415,11 +553,47 @@ export function OrderDetailDrawer() {
               onClick={async () => {
                 if (!rejectReason.trim()) return;
                 await rejectPaymentAsync({ id: order.id, reason: rejectReason.trim() });
+                queryClient.invalidateQueries({ queryKey: ['order', order.id] });
                 setRejectModalOpen(false);
               }}
               className="rounded-xl font-semibold h-10 px-4 text-xs"
             >
               {isRejectingPayment ? 'Rejecting...' : 'Confirm Rejection'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Terminal Cancellation Confirmation Modal (Fix 21) */}
+      <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
+        <DialogContent className="max-w-md p-6 rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Cancel Order {order.orderNumber}</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">
+              Are you sure you want to cancel order <strong>{order.orderNumber}</strong>? This action is terminal and cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setCancelModalOpen(false)}
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
+            >
+              Back
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                updateStatus({ id: order.id, status: 'cancelled' });
+                setCancelModalOpen(false);
+                closeOrderDetail();
+              }}
+              className="rounded-xl font-semibold h-10 px-4 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Confirm Cancellation
             </Button>
           </DialogFooter>
         </DialogContent>

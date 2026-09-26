@@ -91,31 +91,17 @@ class ConversationService
         $messageType = 'text';
 
         if ($imageFile) {
-            $receiptDir = storage_path('app/public/payment_receipts');
-            if (!file_exists($receiptDir)) {
-                mkdir($receiptDir, 0755, true);
-            }
-            $ext = $imageFile->getClientOriginalExtension() ?: 'jpg';
-            $fileName = "receipt_{$businessId}_" . time() . '_' . Str::random(6) . '.' . $ext;
-            $imageFile->move($receiptDir, $fileName);
-
-            $metadata['media_path'] = "payment_receipts/{$fileName}";
-            $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+            $storage = app(\App\Services\PaymentReceiptStorageService::class);
+            $receiptPath = $storage->storeUploadedFile($imageFile, $businessId);
+            $metadata['media_path'] = $receiptPath;
             $messageType = 'image';
             if (empty($content)) {
                 $content = 'Payment receipt image uploaded';
             }
         } elseif ($imageBase64) {
-            $imageBytes = base64_decode(preg_replace('#^data:image/\w+;base64,#i', '', $imageBase64));
-            $receiptDir = storage_path('app/public/payment_receipts');
-            if (!file_exists($receiptDir)) {
-                mkdir($receiptDir, 0755, true);
-            }
-            $fileName = "receipt_{$businessId}_" . time() . '_' . Str::random(6) . '.jpg';
-            file_put_contents("{$receiptDir}/{$fileName}", $imageBytes);
-
-            $metadata['media_path'] = "payment_receipts/{$fileName}";
-            $metadata['media_url'] = "/storage/payment_receipts/{$fileName}";
+            $storage = app(\App\Services\PaymentReceiptStorageService::class);
+            $receiptPath = $storage->storeBase64($imageBase64, $businessId);
+            $metadata['media_path'] = $receiptPath;
             $messageType = 'image';
             if (empty($content)) {
                 $content = 'Payment receipt image uploaded';

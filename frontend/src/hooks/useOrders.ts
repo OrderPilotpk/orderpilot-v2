@@ -3,14 +3,26 @@ import { ordersApi } from '../api/orders.api';
 import { Order, OrderStatus } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
 
-export function useOrders(options: { enabled?: boolean; pollingInterval?: number | false; limit?: number } = {}) {
+export function useOrders(options: {
+  enabled?: boolean;
+  pollingInterval?: number | false;
+  limit?: number;
+  status?: string;
+  search?: string;
+  page?: number;
+} = {}) {
   const queryClient = useQueryClient();
   const { currentWorkspace } = useWorkspaceStore();
   const businessId = currentWorkspace?.id;
 
   const ordersQuery = useQuery({
-    queryKey: ['orders', businessId, options.limit],
-    queryFn: () => ordersApi.getOrders({ limit: options.limit }),
+    queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page],
+    queryFn: () => ordersApi.getOrders({
+      limit: options.limit,
+      status: options.status,
+      search: options.search,
+      page: options.page,
+    }),
     enabled: (options.enabled ?? true) && !!businessId,
     refetchInterval: options.pollingInterval ?? false,
   });
@@ -66,6 +78,7 @@ export function useOrders(options: { enabled?: boolean; pollingInterval?: number
     orders: ordersQuery.data ?? [],
     isLoading: ordersQuery.isLoading,
     error: ordersQuery.error,
+    refetch: ordersQuery.refetch,
     updateStatus: updateStatusMutation.mutate,
     updateStatusAsync: updateStatusMutation.mutateAsync,
     createOrder: createOrderMutation.mutateAsync,

@@ -41,6 +41,7 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 21. **Restaurant Public Tracking Authorization**: `App\Support\OrderTrackingToken` plus `restaurant_orders.tracking_token_hash` (Random per-order credentials, hash-only persistence, generic failure responses, and minimized QR tracking DTOs independent of QR token rotation).
 22. **Restaurant AI Conversation Truth**: `ProcessConversationMessage`, `AgentRuntime`, `RestaurantCartService`, and typed catalog tools (Closed-store mutation gates, explicit delivery-address mutation, deterministic cart/variant interceptors, available-only catalog options, and authoritative mutation replies).
 23. **Dashboard & Analytics Operational Truth**: `AnalyticsController`, `RestaurantOrderStateMachine::activeStatuses()`, `purgeTenantState()`, and `HeaderDateFilter` (Tenant-isolated caches, exact equivalent duration previous-period windows, canonical active order status set including `'ready'`, gross booked revenue for active orders, limited 5-order polling queries, and truthful non-operational vertical previews).
+24. **Orders Production Hardening & Private Receipts**: `RestaurantOrderController`, `PaymentReceiptStorageService`, `CustomerMetricsService`, and `PhoneNormalizer` (Row locking with `lockForUpdate()`, payment gate on status advancement, private receipt stream with strict MIME, recoverable tracking on idempotent retry, tenant-scoped customer, Pakistan phone normalization, and deferred legacy add-ons to Menu audit).
 
 ---
 

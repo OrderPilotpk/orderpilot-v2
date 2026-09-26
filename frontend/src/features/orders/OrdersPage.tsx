@@ -3,6 +3,7 @@ import { OrdersKanban } from './OrdersKanban';
 import { OrdersTable } from './OrdersTable';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUIStore } from '../../store/ui.store';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { SearchInput } from '../../components/shared/SearchInput';
@@ -11,8 +12,9 @@ import {
   Kanban,
   Table as TableIcon,
   Plus,
-  Filter,
   CheckCircle2,
+  AlertTriangle,
+  RotateCw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -21,8 +23,11 @@ export function OrdersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const { setQuickOrderModalOpen } = useUIStore();
-  const { orders } = useOrders({ pollingInterval: 15000 });
+  const { currentWorkspace } = useWorkspaceStore();
+  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 15000 });
   const { isDateInFilter } = useDateFilterStore();
+
+  const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);
 
   const filteredByDate = orders.filter((o) => isDateInFilter(o.createdAt));
 
@@ -43,10 +48,17 @@ export function OrdersPage() {
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Orders Management
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-xs font-semibold">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping" />
-              Auto-syncing WhatsApp
-            </span>
+            {isWhatsAppConnected ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-xs font-semibold">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A] animate-ping" />
+                Auto-syncing WhatsApp
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-xs font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                WhatsApp Offline
+              </span>
+            )}
           </div>
           <p className="text-sm text-slate-500 mt-1">
             Drag orders across kitchen stages or click any card for details.
@@ -140,6 +152,28 @@ export function OrdersPage() {
           </div>
         )}
       </div>
+
+      {/* Error state if backend retrieval failed */}
+      {error && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div>
+              <p className="font-semibold text-rose-900">Failed to load orders</p>
+              <p className="text-xs text-rose-700">{(error as any)?.message || 'An unexpected error occurred while communicating with the server.'}</p>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            className="rounded-xl border-rose-200 text-rose-700 hover:bg-rose-100 font-semibold h-9 px-3 text-xs bg-white shrink-0"
+          >
+            <RotateCw className="w-3.5 h-3.5 mr-1" />
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Active View: Kanban vs Table */}
       {viewMode === 'board' ? (

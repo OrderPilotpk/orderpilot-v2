@@ -98,6 +98,9 @@ class RestaurantOrderService
                 ?? $cart->customer?->area;
 
             $fulfillmentType = $params['fulfillment_type'] ?? 'delivery';
+            if (!in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
+                throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
+            }
 
             if ($fulfillmentType === 'delivery' && empty($deliveryAddress) && empty($deliveryArea)) {
                 throw new InvalidArgumentException("DELIVERY_ADDRESS_REQUIRED: A valid delivery address or area is required for delivery orders.");
@@ -245,9 +248,10 @@ class RestaurantOrderService
             // 9. Convert active Cart
             $cart->update(['status' => 'converted']);
 
-            // 10. Increment Customer Metrics
-            $order->customer?->increment('total_orders');
-            $order->customer?->increment('total_spend', (float) $order->total);
+            // 10. Recalculate Customer Metrics
+            if ($order->customer_id) {
+                CustomerMetricsService::recalculate($order->customer_id);
+            }
 
             return $this->formatForAi($order->fresh(['items', 'customer']), false);
         });
@@ -299,11 +303,17 @@ class RestaurantOrderService
                 throw new InvalidArgumentException("CUSTOMER_REQUIRED: A valid customer_id or customer_phone is required.");
             }
 
-            if (!$customerId && $customerPhone) {
+            if ($customerId) {
+                $customer = Customer::where('business_id', $businessId)->find($customerId);
+                if (!$customer) {
+                    throw new InvalidArgumentException("INVALID_CUSTOMER: The specified customer does not belong to this business.");
+                }
+            } elseif ($customerPhone) {
+                $normalizedPhone = \App\Support\PhoneNormalizer::normalize($customerPhone) ?? $customerPhone;
                 $customer = Customer::firstOrCreate(
                     [
                         'business_id' => $businessId,
-                        'phone' => $customerPhone,
+                        'phone' => $normalizedPhone,
                     ],
                     [
                         'name' => $data['customer_name'] ?? 'Manual Order Customer',
@@ -403,6 +413,9 @@ class RestaurantOrderService
 
             // 4. Resolve Delivery Location & Server-Side Delivery Fee
             $fulfillmentType = $data['fulfillment_type'] ?? 'delivery';
+            if (!in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
+                throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
+            }
             $deliveryAddress = $data['delivery_address'] ?? null;
             $deliveryArea = $data['area'] ?? null;
 
@@ -512,6 +525,10 @@ class RestaurantOrderService
 
             foreach ($orderItemsData as $itemData) {
                 $order->items()->create($itemData);
+            }
+
+            if ($order->customer_id) {
+                CustomerMetricsService::recalculate($order->customer_id);
             }
 
             return $order;

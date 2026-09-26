@@ -1,5 +1,40 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-26] Entry ID: ORDERS-HARDENING-001 | Component: @w-backend / @w-frontend / @w-storefront / @w-orders
+- **Request**: Implementation of all 23 confirmed Orders Module audit fixes.
+- **Fixes Applied**:
+  1. *Fix 1 (Remove Fake Web Checkout Success)*: Removed fake `/order/OP-12345/success` route and fake timer redirect in web storefront; disabled normal web delivery/pickup order submission with honest non-operational notice.
+  2. *Fix 2 (Remove Hardcoded Bank Details)*: Removed Meezan Bank hardcoded fallbacks from backend storefront, frontend, and webui checkout. Unconfigured bank transfer displays zero fabricated details.
+  3. *Fix 3 (Show Only Actually Enabled Payment Methods)*: Storefront menu and place-order endpoints strictly validate and resolve enabled payment methods via `BusinessPaymentMethodService`.
+  4. *Fix 4 (Backend Payment Gate on Status Advancement)*: `RestaurantOrderStateMachine::assertCanAdvanceStatus()` blocks unpaid manual online orders (`awaiting_receipt`, `verification_pending`) from advancing to fulfillment states (`confirmed`, `preparing`, `ready`, `completed`).
+  5. *Fix 5 (Atomic Concurrency & DB Row Locking)*: `RestaurantOrderController` wraps sensitive order/payment mutations in `DB::transaction()` with `RestaurantOrder::whereKey($id)->lockForUpdate()->firstOrFail()`. PostgreSQL concurrency suite (`PostgresOrderConcurrencyTest`) passes 100%.
+  6. *Fix 6 (Private Payment Receipts & Secure Ingestion)*: Receipts stored privately under `storage/app/private/payment_receipts` with strict MIME and binary signature inspection. Public direct storage URLs replaced with authenticated tenant endpoint `GET /api/v1/restaurant/orders/{id}/receipt`.
+  7. *Fix 7 (Normal Web Order Contract / Dine-In Support)*: Disabled unconfigured normal delivery/pickup web ordering; preserved full dine-in table ordering with customer name/phone and authoritative server pricing.
+  8. *Fix 8 (QR Variant / Deal / Customization)*: Preserved variant ID, explicit `menu_deal_id`, special instructions, and server-authoritative pricing. Legacy add-on selection disabled/unavailable pending Menu audit.
+  9. *Fix 9 (Real Order Tracking Contract & Replay Recovery)*: Secure 64-char tracking token hashed at rest (`sha256`) and recoverable on idempotent replay via encrypted-at-rest token material (`encrypted_tracking_token`). Public tracking rate limited (60 req/min).
+  10. *Fix 10 (Tenant-Scoped Customer Reference)*: `RestaurantOrderService::createManualOrder` validates `customer.business_id === authenticated_business_id`. Foreign customer IDs fail with `INVALID_CUSTOMER`.
+  11. *Fix 11 (Strict Fulfillment Enum)*: Enforced fulfillment enum `['delivery', 'pickup', 'dine_in']`. Arbitrary strings fail validation.
+  12. *Fix 12 (Strict Payment & Order State Machines)*: Canonical order lifecycle (`new` -> `confirmed` -> `preparing` -> `ready` -> `completed`, `cancelled` terminal). Payment rejection allowed only from `verification_pending` with receipt. COD blocked from manual-online verify path.
+  13. *Fix 13 (Rejection State Reset on New Receipt)*: Corrected receipt upload resets `payment_status = 'verification_pending'` and clears `payment_rejection_reason` and `payment_rejected_at`.
+  14. *Fix 14 (Manual Variant / Deal Contract)*: Quick Order supports variants and explicit deals with server pricing. Legacy add-on selection disabled/unavailable pending Menu audit.
+  15. *Fix 15 (Truthful Source, Payment & Connection Labels)*: Truthful source badges (`WhatsApp`, `QR Menu`, `Manual Order`, `Web Storefront`), missing payment method labeled "Not set", truthful WhatsApp sync state.
+  16: *Fix 16 (Canonical Pakistan Phone Normalization)*: `PhoneNormalizer::normalize()` standardizes Pakistani phone numbers (`0300...`, `3...`, `+923...`, `92 3...` -> `+923XXXXXXXXX`).
+  17. *Fix 17 (Quick Order Form PII Reset)*: All customer fields (`name`, `phone`, `area`, `address`, `notes`, items) cleared on order creation and modal close.
+  18. *Fix 18 (Customer Lifetime Metrics Consistency)*: Canonical recalculation via `CustomerMetricsService::recalculate()` for `total_orders`, `total_spend` for `status != 'cancelled'`.
+  19. *Fix 19 (Orders List Scalability & Server Filtering)*: Bounded pagination (`limit=100` max), server-side `status` and `search` filtering, polling queries current page only.
+  20. *Fix 20 (Loading, Error, Empty & Fresh Detail States)*: Clear separation of initial loading, genuine empty, API error with retry; fresh order data refetched on Drawer open.
+  21. *Fix 21 (Cancellation Confirmation & Feedback)*: Terminal cancellation requires explicit confirmation modal. Invalid Kanban drag displays clear toast feedback.
+  22. *Fix 22 (Fulfillment-Aware WhatsApp Messaging)*: Dynamic message templates for delivery, pickup, dine-in; outbound messages marked `'queued'` before transport dispatch.
+  23. *Fix 23 (PDF Receipt Support)*: Secure file-type-aware receipt rendering: authenticated image preview, secure PDF open/download action.
+- **Validation**:
+  - Full Backend PHPUnit Suite: 612 tests, 2928 assertions PASS (100% GREEN).
+  - PostgreSQL Concurrency Suite: 3 tests, 23 assertions PASS (100% GREEN).
+  - Frontend Vitest Suite: 23 files, 150 tests PASS (100% GREEN).
+  - Frontend Production Build: `npm run build` PASS (0 errors).
+  - WebUI Storefront Production Build: `npm run build` PASS (0 errors).
+  - Developer SQLite DB verified intact (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Status**: PASS WITH DEFERRED MENU ADD-ON DEPENDENCY.
+
 ### [2026-09-26] Entry ID: DASHBOARD-HARDENING-001 | Component: @w-frontend / @w-backend / @w-dashboard
 - **Request**: Implementation of all 14 confirmed Dashboard Hardening audit fixes.
 - **Fixes Applied**:
