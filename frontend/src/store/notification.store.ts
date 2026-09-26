@@ -179,6 +179,21 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
         (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
 
+      // Prevent infinite re-render loops if notifications array contents haven't changed
+      if (
+        combined.length === state.notifications.length &&
+        combined.every(
+          (n, i) =>
+            n.id === state.notifications[i]?.id &&
+            n.read === state.notifications[i]?.read &&
+            n.title === state.notifications[i]?.title &&
+            n.message === state.notifications[i]?.message &&
+            n.timestamp === state.notifications[i]?.timestamp
+        )
+      ) {
+        return state;
+      }
+
       saveToStorage({
         notifications: combined,
         readNotificationIds: state.readNotificationIds,
