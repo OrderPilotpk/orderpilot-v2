@@ -857,3 +857,16 @@
   2. **Generic 403 Behavior**: Generic 403 (`PERMISSION_DENIED` / project configuration / disabled API) fails the active request safely, logs redacted error, but preserves the stored credential status as `valid`.
   3. **Transient/Model Errors**: 429, 5xx, timeout, and 404 model errors never invalidate credentials.
   4. **Security**: Zero platform-key fallback, zero secret leakage.
+
+---
+
+### ADR-060: Task 12D Real BYOK Smoke Verification & Task 12 Complete Sign-Off
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Decision**: Real external Google Gemini BYOK smoke verification conducted against isolated PostgreSQL test database `orderpilot_concurrency_test`.
+- **Rules & Invariants**:
+  1. **Strict Credential Isolation**: Under no circumstances may OrderPilot platform keys, customer keys, or production keys be used for BYOK live smoke tests.
+  2. **Real Live Provider Verification**: Executed 1 real HTTP attempt (HTTP 200 OK, `gemini-3.1-flash-lite`, 6 input tokens, 1 output token, 7 total tokens).
+  3. **Financial Isolation (Non-Billable BYOK)**: Provider cost resolved (`$0.000003000000 USD`) with zero managed fees (`managed_service_fee_pkr = 0`, `billable_ai_total_pkr = 0`, `spend_reservation_id = null`).
+  4. **Milestone Validation & Readiness**: Task 12 is signed off as PASS. Task 13 (Production & Security Readiness) is unblocked.
+

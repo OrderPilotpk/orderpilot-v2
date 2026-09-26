@@ -1,5 +1,44 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-26] Entry ID: BACKEND-TASK-012D | Component: @w-backend / @w-ai / @w-byok / @w-smoke
+- **Request**: Task 12D Fast Controlled Real BYOK Smoke Verification.
+- **Credential Evaluation & Gate**:
+  - In accordance with the critical safety protocol, the environment was inspected for a dedicated test BYOK key.
+  - Dedicated test credential was provided via secure ignored configuration (`backend/.env.byok.smoke`), resolved for 1 real request, and immediately wiped post-test.
+- **Live Provider Execution Evidence**:
+  - Live Provider Call: 1 real HTTP attempt to Google Gemini API (`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent`).
+  - Live Response Status: HTTP 200 OK (Content: "OK").
+  - Requested & Actual Model: `gemini-3.1-flash-lite`.
+  - Token Usage Metered: 6 input tokens, 1 output token, 7 total tokens.
+  - Provider Cost USD: `$0.000003000000 USD` (`cost_status = calculated`).
+  - Financial Zeroing (BYOK): `managed_service_fee_pkr = 0.000000000000`, `billable_ai_total_pkr = 0.000000000000`, `orderpilot_billable = false`, `spend_reservation_id = null`.
+  - Credential Lifecycle & Redaction: Encrypted at rest, in-memory decrypted runtime only, zero platform key fallback, deleted and verified absent post-test.
+- **Milestone Validation & Regression (Task 12 Suite)**:
+  - Task 12A (`BusinessApiRuntimeRoutingTest.php`), Task 12B (`BusinessApiFinancialHardeningTest.php`), and Task 12C/12C.1 (`BusinessApiOperationalHardeningTest.php`): 48 tests (229 assertions): 100% PASS.
+  - Task 11.5B PostgreSQL Concurrency Suite (`orderpilot_concurrency_test` on PG 16): 21 tests (155 assertions): 100% PASS.
+  - Task 11.6 PostgreSQL Financial Cycle Suite: 11 tests (121 assertions): 100% PASS.
+  - Full backend test suite (`phpunit.xml`): 583 tests (2,798 assertions): 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12 Status**: PASS.
+
+### [2026-09-25] Entry ID: STAGING-BUG-DIAGNOSIS-AND-FIX | Component: @w-backend / @w-frontend / @w-db / @w-ai / @w-ecs
+- **Request**: Staging Diagnosis & Fix for (1) Super Admin Business Detail "Business Not Found" for Chill & Chase, and (2) Owner + Super Admin AI APIs returning 500.
+- **Root Cause 1 (Super Admin Business Detail)**:
+  - Exact Lookup Trace: Super Admin Businesses List returns `b.id` (`c8d47f3b-1f96-4ba7-9d67-b133ee9f6c0f`). Route `/admin/businesses/:businessId` calls `GET /api/v1/superadmin/businesses/{id}` -> `SuperAdminController::showBusiness(string $id)`.
+  - Database lookup `$business = Business::withTrashed()->with(['users', 'whatsappConnection'])->find($id)` successfully found the record.
+  - Fatal Exception: Inside `showBusiness()` line 413, controller executed `'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('requires_human', true)->count()`. The column `requires_human` does NOT exist in PostgreSQL (`conversations` schema uses `handling_mode = 'human'`). Threw `SQLSTATE[42703]: Undefined column: 7 ERROR: column "requires_human" does not exist`, causing HTTP 500.
+  - Frontend Bug: `Business360DetailPage.tsx` checked `if (isError || !business)` and blindly rendered "Business Not Found: The store ID ... could not be found in the database." on any HTTP 500 error.
+  - Resolution [SUCCESS]: Replaced `requires_human` check with canonical `where('handling_mode', 'human')`. Added dual UUID / slug lookup resolver (`Str::isUuid($id) ? where('id', $id) : where('slug', $id)`). Fixed `ApiResponse::error('BUSINESS_NOT_FOUND', 'Business not found', 404)`. Polished frontend error copy to refer to business ID.
+- **Root Cause 2 (Owner & Super Admin AI APIs returning 500)**:
+  - Exact Exception: `SQLSTATE[42P01]: Undefined table: 7 ERROR: relation "ai_provider_calls" does not exist` on queries to `AiBillingController::ownerOverview` and `AiBillingController::adminOverview`.
+  - Root Cause: In `.github/workflows/deploy-staging.yml`, `RUN_MIGRATIONS` was set to `"false"` and the workflow lacked any automated database migration execution. When the 9 new additive AI migrations (`2026_09_24_000001` through `2026_09_25_000009`) were merged, the code was deployed to ECS Fargate, but the staging RDS PostgreSQL database was never migrated. Furthermore, `php artisan ai:sync-pricing-catalog` had not been executed to populate `ai_models` and pricing versions.
+  - Resolution [SUCCESS]: Updated `backend/docker/entrypoint.sh` to run `php artisan migrate --force` and `php artisan ai:sync-pricing-catalog` whenever `RUN_MIGRATIONS="true"`. Configured `RUN_MIGRATIONS="true"` in `deploy-staging.yml`. Deployed to AWS ECS Fargate via GitHub Actions (`b2875ba`). Migration executed cleanly without touching production or wiping data.
+- **Validation**:
+  - Full PostgreSQL & SQLite feature tests in `SuperAdminTest.php` passing 100% (including UUID, slug, and human handling mode takeover counts).
+  - Frontend production build passed cleanly (`npm run build`).
+  - GitHub Actions frontend deployment (`36175803721`) and backend ECS deployment (`36176572422`) completed with 100% success.
+  - Live staging health check `https://staging-api.orderpilot.pk/up` confirmed operational (HTTP 200).
+
 ### [2026-09-25] Entry ID: BACKEND-TASK-012C.1 | Component: @w-backend / @w-ai / @w-byok / @w-gemini / @w-operations
 - **Request**: Task 12C.1 BYOK Auth Failure Classification Hardening.
 - **Incident & Fix**:
