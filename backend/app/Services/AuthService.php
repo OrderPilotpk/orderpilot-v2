@@ -32,7 +32,7 @@ class AuthService
             // Create default business for user with pending approval
             $businessName = $data['business_name'] ?? ($data['name'] . "'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
-            $requestedPlan = strtolower($data['requested_plan'] ?? 'trial');
+            $requestedPlan = strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial');
 
             $defaultPlan = app(PlatformSettingsService::class)->getDefaultPlan();
 

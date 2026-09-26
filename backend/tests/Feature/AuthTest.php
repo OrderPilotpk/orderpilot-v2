@@ -20,6 +20,7 @@ class AuthTest extends TestCase
             'business_name' => 'Ali Burger Lab',
             'business_type' => 'restaurant',
             'phone' => '+923001112233',
+            'requested_plan' => 'growth',
         ]);
 
         $response->assertStatus(201)
@@ -33,7 +34,12 @@ class AuthTest extends TestCase
             ]);
 
         $this->assertDatabaseHas('users', ['email' => 'ali@example.com']);
-        $this->assertDatabaseHas('businesses', ['name' => 'Ali Burger Lab', 'type' => 'restaurant', 'approval_status' => 'pending']);
+        $this->assertDatabaseHas('businesses', [
+            'name' => 'Ali Burger Lab',
+            'type' => 'restaurant',
+            'approval_status' => 'pending',
+            'requested_plan' => 'growth',
+        ]);
     }
 
     public function test_user_can_login_with_valid_credentials(): void
