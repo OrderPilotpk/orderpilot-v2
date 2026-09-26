@@ -153,6 +153,14 @@ class AuthTest extends TestCase
 
         $this->assertNotEmpty($resetCode);
 
+        // Security assertion: Verify that using the raw DB hash directly as a token is rejected
+        $dbHash = \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', 'tariq@example.com')->value('token');
+        $this->postJson('/api/v1/auth/reset-password', [
+            'email' => 'tariq@example.com',
+            'token' => $dbHash,
+            'password' => 'HackerPassword123!',
+        ])->assertStatus(422);
+
         $resetRes = $this->postJson('/api/v1/auth/reset-password', [
             'email' => 'tariq@example.com',
             'token' => $resetCode,

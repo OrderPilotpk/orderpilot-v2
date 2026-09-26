@@ -228,8 +228,8 @@ class AuthService
             return false;
         }
 
-        // Verify token match (either direct or hashed match)
-        $isValidToken = $token === $record->token || Hash::check($token, $record->token);
+        // Verify token match strictly via Hash::check to prevent raw DB hash reuse
+        $isValidToken = Hash::check($token, $record->token);
 
         if (!$isValidToken) {
             return false;
