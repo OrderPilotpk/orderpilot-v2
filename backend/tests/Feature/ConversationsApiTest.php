@@ -83,6 +83,7 @@ class ConversationsApiTest extends TestCase
     public function test_can_send_manual_operator_message(): void
     {
         Queue::fake();
+        $this->conversation->update(['handling_mode' => 'human']);
 
         $response = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)

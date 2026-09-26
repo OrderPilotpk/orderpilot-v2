@@ -146,8 +146,8 @@ Route::prefix('v1')->group(function () {
             Route::prefix('whatsapp')->group(function () {
                 Route::get('connection', [WhatsAppConnectionController::class, 'show']);
 
-                // WhatsApp connection mutating actions (Owner only)
-                Route::middleware('business.role:owner')->group(function () {
+                // WhatsApp connection mutating actions (Owner only with rate limiting)
+                Route::middleware(['business.role:owner', 'throttle:15,1'])->group(function () {
                     Route::post('connect', [WhatsAppConnectionController::class, 'connect']);
                     Route::get('connection/qr', [WhatsAppConnectionController::class, 'qr']);
                     Route::post('reconnect', [WhatsAppConnectionController::class, 'reconnect']);
@@ -160,14 +160,15 @@ Route::prefix('v1')->group(function () {
             // Live WhatsApp Conversations & Inbox (requires 'inbox' capability)
             Route::middleware('capability:inbox')->group(function () {
                 Route::get('conversations', [ConversationController::class, 'index']);
-                Route::post('conversations/test', [ConversationController::class, 'createTestConversation']);
+                Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1']);
                 Route::get('conversations/{id}', [ConversationController::class, 'show']);
                 Route::get('conversations/{id}/messages', [ConversationController::class, 'messages']);
-                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage']);
-                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover']);
-                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi']);
-                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi']);
-                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi']);
+                Route::get('conversations/{id}/messages/{messageId}/media', [ConversationController::class, 'showMedia']);
+                Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware('throttle:60,1');
+                Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware('throttle:30,1');
+                Route::post('conversations/{id}/return-to-ai', [ConversationController::class, 'returnToAi'])->middleware('throttle:30,1');
+                Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware('throttle:30,1');
+                Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware('throttle:30,1');
                 Route::post('conversations/{id}/read', [ConversationController::class, 'markAsRead']);
             });
 

@@ -12,7 +12,7 @@ import path from 'path';
 import { Boom } from '@hapi/boom';
 import { logger } from './logger';
 import { WebhookDispatcher } from './webhook';
-import { resolveIncomingJidInfo, normalizeOutboundTarget } from './jidUtils';
+import { resolveIncomingJidInfo, normalizeOutboundTarget, isDirectPersonJid, validateSessionId } from './jidUtils';
 import { MessageStatusTracker } from './messageStatusTracker';
 
 export type SessionStatus =
@@ -49,11 +49,11 @@ export class SessionManager {
   private sessionQueues = new Map<string, Promise<void>>();
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
-    this.sessionsDir = sessionsDir;
+    this.sessionsDir = path.resolve(sessionsDir);
     this.dispatcher = dispatcher;
 
-    if (!fs.existsSync(sessionsDir)) {
-      fs.mkdirSync(sessionsDir, { recursive: true });
+    if (!fs.existsSync(this.sessionsDir)) {
+      fs.mkdirSync(this.sessionsDir, { recursive: true });
     }
   }
 
@@ -67,14 +67,22 @@ export class SessionManager {
 
   async initExistingSessions(): Promise<void> {
     try {
+      // Initialize durable outbox dispatcher on startup
+      await this.dispatcher.initOutbox();
+
       const entries = fs.readdirSync(this.sessionsDir, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isDirectory()) {
+        if (entry.isDirectory() && !entry.name.startsWith('.')) {
           const sessionId = entry.name;
-          logger.info({ sessionId }, 'Auto-restoring existing session from disk');
-          await this.createSession(sessionId).catch((err) => {
-            logger.warn({ sessionId, err: err?.message }, 'Failed to auto-restore session');
-          });
+          try {
+            validateSessionId(sessionId, this.sessionsDir);
+            logger.info({ sessionId }, 'Auto-restoring existing session from disk');
+            await this.createSession(sessionId).catch((err) => {
+              logger.warn({ sessionId, err: err?.message }, 'Failed to auto-restore session');
+            });
+          } catch (e: any) {
+            logger.warn({ sessionId, err: e?.message }, 'Skipping invalid session folder');
+          }
         }
       }
     } catch (err: any) {
@@ -83,6 +91,8 @@ export class SessionManager {
   }
 
   async createSession(sessionId: string): Promise<SessionInfo> {
+    validateSessionId(sessionId, this.sessionsDir);
+
     const existing = this.sessions.get(sessionId);
     if (existing && (existing.status === 'connected' || existing.status === 'connecting' || existing.status === 'qr_ready')) {
       return this.getSessionInfo(sessionId)!;
@@ -195,7 +205,7 @@ export class SessionManager {
         if (!msg.message) continue;
 
         if (msg.key.fromMe) {
-          logger.info({ sessionId, messageId: msg.key.id, remoteJid: msg.key.remoteJid }, 'Ignored message with fromMe=true (sent from this WhatsApp account / note to self)');
+          logger.info({ sessionId, messageId: msg.key.id, remoteJid: msg.key.remoteJid }, 'Ignored message with fromMe=true');
           continue;
         }
 
@@ -210,8 +220,10 @@ export class SessionManager {
         }
 
         const jidInfo = resolveIncomingJidInfo(msg.key);
-        if (jidInfo.remoteJid.endsWith('@g.us') || jidInfo.remoteJid === 'status@broadcast') {
-          // Ignore group messages and status broadcasts for OrderPilot 1:1 inbox
+
+        // Security Guard: Reject non-person JIDs at root ingestion (@newsletter, @g.us, status@broadcast)
+        if (!isDirectPersonJid(jidInfo.remoteJid)) {
+          logger.info({ sessionId, remoteJid: jidInfo.remoteJid }, 'Ignored non-person JID or group/broadcast at ingestion source');
           continue;
         }
 
@@ -315,24 +327,17 @@ export class SessionManager {
           }
         }
 
+        // Redacted routine logging: do not dump full message text or Base64 in standard logs
         logger.info({
           sessionId,
           messageId,
           remoteJid: jidInfo.remoteJid,
-          remoteJidAlt: jidInfo.remoteJidAlt,
-          senderPn: jidInfo.senderPn,
-          participant: jidInfo.participant,
-          participantAlt: jidInfo.participantAlt,
-          serverType: jidInfo.serverType,
-          alternatePnJid: jidInfo.alternatePnJid,
-          canonicalReplyJid: jidInfo.canonicalReplyJid,
-          realPhone: jidInfo.realPhone,
           messageType,
+          textLength: textContent.length,
           hasAudioPayload: !!audioPayload,
           hasImagePayload: !!imagePayload,
           hasDocPayload: !!docPayload,
-          textContent,
-        }, 'Incoming WhatsApp message received');
+        }, 'Incoming WhatsApp message processed');
 
         await this.safeDispatch('message.received', sessionId, {
           whatsapp_message_id: messageId,
@@ -366,13 +371,11 @@ export class SessionManager {
           update.update?.status
         );
 
-        // Safe temporary diagnostic logging (Requirement 2)
         logger.info({
           sessionId,
           whatsapp_message_id: update.key?.id,
           remoteJid: update.key?.remoteJid,
           fromMe: update.key?.fromMe,
-          rawStatus: update.update?.status,
           normalizedStatus: evaluation.normalizedStatus,
           shouldDispatch: evaluation.shouldDispatch,
           reason: evaluation.reason,
@@ -392,6 +395,7 @@ export class SessionManager {
   }
 
   getSessionInfo(sessionId: string): SessionInfo | null {
+    validateSessionId(sessionId, this.sessionsDir);
     const s = this.sessions.get(sessionId);
     if (!s) return null;
     return {
@@ -405,6 +409,7 @@ export class SessionManager {
   }
 
   async reconnectSession(sessionId: string): Promise<SessionInfo> {
+    validateSessionId(sessionId, this.sessionsDir);
     const s = this.sessions.get(sessionId);
     if (s?.socket) {
       try {
@@ -415,6 +420,7 @@ export class SessionManager {
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
+    validateSessionId(sessionId, this.sessionsDir);
     const s = this.sessions.get(sessionId);
     if (s?.socket) {
       try {
@@ -439,72 +445,82 @@ export class SessionManager {
     clientMessageId?: string,
     mediaOptions?: { mediaUrl?: string; mediaType?: string; caption?: string }
   ): Promise<{ success: boolean; messageId: string; targetJid: string }> {
+    validateSessionId(sessionId, this.sessionsDir);
+
     const s = this.sessions.get(sessionId);
     if (!s || s.status !== 'connected') {
       throw new Error('WhatsApp session is not connected');
     }
 
     const jid = normalizeOutboundTarget(target);
-    const assignedMessageId = `out_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-    logger.info({ sessionId, target, jid, content, mediaOptions }, 'Queueing outbound WhatsApp message');
+    logger.info({ sessionId, jid, contentLength: content?.length, hasMedia: !!mediaOptions?.mediaUrl }, 'Executing outbound WhatsApp message via socket');
 
-    // Perform socket transmission asynchronously in serialized background queue per session
-    const previousQueue = this.sessionQueues.get(sessionId) || Promise.resolve();
-    const nextQueue = previousQueue.then(async () => {
-      try {
-        let result;
-        if (mediaOptions?.mediaUrl) {
-          const mediaSource = this.resolveMediaSource(mediaOptions.mediaUrl);
-          const isPdf = mediaOptions.mediaType === 'document' || mediaOptions.mediaUrl.toLowerCase().endsWith('.pdf');
+    // Await socket transmission in serialized pacing queue before acknowledging HTTP send success
+    return new Promise((resolve, reject) => {
+      const previousQueue = this.sessionQueues.get(sessionId) || Promise.resolve();
+      const nextQueue = previousQueue.then(async () => {
+        try {
+          let result: any;
+          if (mediaOptions?.mediaUrl) {
+            const mediaSource = this.resolveMediaSource(mediaOptions.mediaUrl);
+            const isPdf = mediaOptions.mediaType === 'document' || mediaOptions.mediaUrl.toLowerCase().endsWith('.pdf');
 
-          if (isPdf) {
-            result = await s.socket.sendMessage(jid, {
-              document: mediaSource,
-              mimetype: 'application/pdf',
-              caption: mediaOptions.caption || content || undefined,
-              fileName: 'Menu_Flyer.pdf',
-            });
+            if (isPdf) {
+              result = await s.socket.sendMessage(jid, {
+                document: mediaSource,
+                mimetype: 'application/pdf',
+                caption: mediaOptions.caption || content || undefined,
+                fileName: 'Menu_Flyer.pdf',
+              });
+            } else {
+              result = await s.socket.sendMessage(jid, {
+                image: mediaSource,
+                caption: mediaOptions.caption || content || undefined,
+              });
+            }
           } else {
-            result = await s.socket.sendMessage(jid, {
-              image: mediaSource,
-              caption: mediaOptions.caption || content || undefined,
-            });
+            result = await s.socket.sendMessage(jid, { text: content });
           }
-        } else {
-          result = await s.socket.sendMessage(jid, { text: content });
+
+          const realMessageId = result?.key?.id;
+          if (!realMessageId) {
+            throw new Error('Baileys socket.sendMessage did not return a valid message ID');
+          }
+
+          this.statusTracker.trackOutboundMessage(sessionId, realMessageId, 'sent');
+          this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
+
+          await this.safeDispatch('message.sent', sessionId, {
+            whatsapp_message_id: realMessageId,
+            client_message_id: clientMessageId,
+            to_phone: target,
+            target_jid: jid,
+            status: 'sent',
+          });
+
+          // Pacing delay (300ms) between sequential outbound socket transmissions
+          await new Promise((r) => setTimeout(r, 300));
+
+          resolve({
+            success: true,
+            messageId: realMessageId,
+            targetJid: jid,
+          });
+        } catch (err: any) {
+          logger.error({ sessionId, jid, err: err?.message }, 'Failed to transmit outbound message via socket');
+          await this.safeDispatch('message.failed', sessionId, {
+            client_message_id: clientMessageId,
+            to_phone: target,
+            target_jid: jid,
+            status: 'failed',
+            error: err?.message || 'Socket transmission failed',
+          });
+          reject(err);
         }
-
-        const realMessageId = result?.key?.id || assignedMessageId;
-        this.statusTracker.trackOutboundMessage(sessionId, realMessageId, 'sent');
-        this.statusTracker.saveTrackedMessagesToDisk(sessionId, this.sessionsDir);
-
-        await this.safeDispatch('message.sent', sessionId, {
-          whatsapp_message_id: realMessageId,
-          client_message_id: clientMessageId,
-          to_phone: target,
-          target_jid: jid,
-          status: 'sent',
-        });
-      } catch (err: any) {
-        logger.error({ sessionId, jid, err: err?.message }, 'Failed to transmit outbound message via socket');
-        await this.safeDispatch('message.status', sessionId, {
-          whatsapp_message_id: assignedMessageId,
-          client_message_id: clientMessageId,
-          status: 'failed',
-          error: err?.message,
-        });
-      }
-      // Pacing delay (300ms) between sequential outbound socket transmissions
-      await new Promise((r) => setTimeout(r, 300));
+      });
+      this.sessionQueues.set(sessionId, nextQueue.catch(() => {}));
     });
-    this.sessionQueues.set(sessionId, nextQueue.catch(() => {}));
-
-    return {
-      success: true,
-      messageId: assignedMessageId,
-      targetJid: jid,
-    };
   }
 
   private resolveMediaSource(mediaUrl: string): { url: string } | Buffer {
@@ -520,7 +536,7 @@ export class SessionManager {
 
         for (const localPath of candidatePaths) {
           if (fs.existsSync(localPath)) {
-            logger.info({ mediaUrl, localPath }, 'Resolved media file directly from local disk buffer');
+            logger.info({ localPath }, 'Resolved media file directly from local disk buffer');
             return fs.readFileSync(localPath);
           }
         }
@@ -532,6 +548,7 @@ export class SessionManager {
   }
 
   private destroySessionFolder(sessionId: string): void {
+    validateSessionId(sessionId, this.sessionsDir);
     const sessionPath = path.join(this.sessionsDir, sessionId);
     if (fs.existsSync(sessionPath)) {
       try {

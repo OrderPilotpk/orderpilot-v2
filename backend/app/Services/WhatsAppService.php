@@ -80,9 +80,29 @@ class WhatsAppService
     public function reconnect(Business $business): array
     {
         $connection = $this->getConnection($business);
-        $connection->update(['status' => 'reconnecting']);
+        $connection->update([
+            'status' => 'reconnecting',
+        ]);
 
         $res = $this->gateway->reconnect($connection);
+
+        if (isset($res['status']) && $res['status'] === 'failed') {
+            $connection->update([
+                'status' => 'failed',
+                'last_error' => $res['error'] ?? 'Reconnection failed',
+            ]);
+        } elseif (isset($res['status']) && $res['status'] === 'connected') {
+            $connection->update([
+                'status' => 'connected',
+                'last_error' => null,
+                'last_seen_at' => now(),
+            ]);
+        } elseif (isset($res['status'])) {
+            $connection->update([
+                'status' => $res['status'],
+                'last_error' => null,
+            ]);
+        }
 
         event(new WhatsAppConnectionUpdated($connection));
 
@@ -93,7 +113,11 @@ class WhatsAppService
     {
         $connection = $this->getConnection($business);
 
-        $success = $this->gateway->disconnect($connection);
+        try {
+            $this->gateway->disconnect($connection);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('WhatsApp gateway disconnect call failed', ['error' => $e->getMessage()]);
+        }
 
         $connection->update([
             'status' => 'disconnected',
@@ -106,10 +130,11 @@ class WhatsAppService
             'coex_status' => null,
             'qr_code' => null,
             'disconnected_at' => now(),
+            'last_error' => null,
         ]);
 
         event(new WhatsAppConnectionUpdated($connection));
 
-        return $success;
+        return true;
     }
 }

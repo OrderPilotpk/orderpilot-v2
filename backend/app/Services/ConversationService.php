@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Jobs\ProcessConversationMessage;
@@ -10,6 +11,7 @@ use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 
@@ -17,15 +19,53 @@ class ConversationService
 {
     public function getConversations(): Collection
     {
-        return Conversation::with(['customer', 'messages' => fn ($q) => $q->latest()->limit(50)])
+        $business = CurrentBusinessResolver::get();
+
+        return Conversation::with(['customer', 'messages'])
+            ->where('business_id', $business->id)
             ->orderByDesc('last_message_at')
             ->get();
     }
 
+    public function getConversationSummaries(int $perPage = 20, int $page = 1, ?string $search = null): LengthAwarePaginator
+    {
+        $business = CurrentBusinessResolver::get();
+        $query = Conversation::with(['customer'])
+            ->where('business_id', $business->id)
+            ->orderByDesc('last_message_at');
+
+        if (!empty($search)) {
+            $trimmed = trim($search);
+            $query->where(function ($q) use ($trimmed) {
+                $q->where('last_message_preview', 'like', "%{$trimmed}%")
+                  ->orWhereHas('customer', function ($cq) use ($trimmed) {
+                      $cq->where('name', 'like', "%{$trimmed}%")
+                         ->orWhere('phone', 'like', "%{$trimmed}%");
+                  });
+            });
+        }
+
+        return $query->paginate($perPage, ['*'], 'page', $page);
+    }
+
     public function getConversation(string $id): Conversation
     {
+        $business = CurrentBusinessResolver::get();
+
         return Conversation::with(['customer', 'messages' => fn ($q) => $q->orderBy('created_at')])
+            ->where('business_id', $business->id)
             ->findOrFail($id);
+    }
+
+    public function getConversationMessages(string $id, int $perPage = 50, int $page = 1): LengthAwarePaginator
+    {
+        $business = CurrentBusinessResolver::get();
+        $conv = Conversation::where('business_id', $business->id)->findOrFail($id);
+
+        return Message::where('conversation_id', $conv->id)
+            ->where('business_id', $business->id)
+            ->orderBy('created_at', 'asc')
+            ->paginate($perPage, ['*'], 'page', $page);
     }
 
     public function createTestConversation(string $businessId): Conversation
@@ -145,18 +185,21 @@ class ConversationService
         $businessId = $conversation->business_id;
         $clientMessageId = 'msg_' . (string) Str::uuid();
 
-        // Persist message record
+        // Enforce staff sender type to operator server-side
+        $senderType = ($sender === 'operator' || !$conversation->isTest()) ? 'operator' : 'ai';
+
+        // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
         $message = Message::create([
             'business_id' => $businessId,
             'conversation_id' => $conversation->id,
             'client_message_id' => $clientMessageId,
             'direction' => 'outbound',
-            'sender_type' => $sender === 'operator' ? 'operator' : 'ai',
+            'sender_type' => $senderType,
             'content' => $content,
             'message_type' => 'text',
             'status' => $conversation->isTest() ? 'sent' : 'queued',
             'metadata' => [
-                'sender_name' => $sender === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
+                'sender_name' => $senderType === 'operator' ? 'Staff Operator' : 'OrderPilot AI',
             ],
         ]);
 
@@ -279,60 +322,21 @@ class ConversationService
         return $conversation;
     }
 
-    /**
-     * Map model to frontend Conversation contract shape
-     */
-    public function formatForFrontend(Conversation $conv): array
+    public function formatSummaryForFrontend(Conversation $conv): array
     {
         $customer = $conv->customer;
         $isTest = $conv->isTest();
 
-        $messages = $conv->messages->sortBy('created_at')->values()->map(function (Message $m) {
-            $sender = $m->direction === 'inbound'
-                ? 'customer'
-                : ($m->sender_type === 'system' ? 'system' : ($m->sender_type === 'operator' ? 'operator' : 'ai'));
-
-            $isSystemEvent = $m->message_type === 'system_event' || !empty($m->metadata['is_system_event']);
-
-            $voiceFilePath = $m->metadata['voice_file_path'] ?? null;
-            $audioBase64 = $m->metadata['audio_base64'] ?? null;
-            $mediaUrl = null;
-
-            if (!empty($voiceFilePath) && file_exists($voiceFilePath)) {
-                $mediaUrl = asset('storage/voice_notes/' . basename($voiceFilePath));
-            } elseif (!empty($audioBase64)) {
-                $mediaUrl = 'data:audio/ogg;base64,' . $audioBase64;
-            } elseif ($m->message_type === 'image' || $m->message_type === 'document') {
-                $mediaUrl = $m->metadata['media_url'] ?? (str_starts_with($m->content, 'http') ? $m->content : null);
-            } else {
-                $mediaUrl = $m->metadata['media_url'] ?? null;
-            }
-
-            return [
-                'id' => $m->id,
-                'conversationId' => $m->conversation_id,
-                'sender' => $sender,
-                'senderName' => $m->metadata['sender_name'] ?? ($m->direction === 'inbound' ? ($m->metadata['push_name'] ?? 'Customer') : ($isSystemEvent ? 'System' : 'OrderPilot')),
-                'content' => $m->content,
-                'messageType' => $m->message_type,
-                'mediaUrl' => $mediaUrl,
-                'timestamp' => $m->created_at->format('h:i A'),
-                'createdAt' => $m->created_at->toIso8601String(),
-                'status' => in_array($m->status, ['queued', 'sent', 'delivered', 'read', 'failed', 'received']) ? $m->status : ($m->status ?: 'sent'),
-                'isSystemAlert' => ($m->sender_type === 'system' || !empty($m->metadata['is_system_alert'])) && !$isSystemEvent,
-                'isSystemEvent' => $isSystemEvent,
-            ];
-        });
-
         return [
             'id' => $conv->id,
-            'customerId' => $customer?->id ?? 'test_customer',
-            'customerName' => $customer?->name ?? 'Test Customer',
+            'customerId' => $customer?->id ?? ($isTest ? 'test_customer' : null),
+            'customerName' => $customer?->name ?? ($isTest ? 'Test Customer' : 'Unknown Customer'),
+            'customerPhone' => $customer?->phone ?? null,
             'area' => $customer?->delivery_area ?? $customer?->area ?? ($isTest ? 'Test Mode' : null),
-            'unreadCount' => $conv->unread_count,
-
-            'lastMessage' => $conv->last_message_preview ?? ($conv->messages->last()?->content ?? ''),
+            'unreadCount' => $conv->unread_count ?? 0,
+            'lastMessage' => $conv->last_message_preview ?? '',
             'lastMessageTime' => $conv->last_message_at ? $conv->last_message_at->diffForHumans() : 'Recently',
+            'lastMessageAt' => $conv->last_message_at?->toIso8601String(),
             'handlingMode' => $conv->handling_mode,
             'isAiHandled' => $conv->handling_mode === 'ai',
             'isAiPaused' => $conv->handling_mode === 'ai_paused',
@@ -340,7 +344,55 @@ class ConversationService
             'aiStatus' => $conv->ai_status ?? 'normal',
             'tags' => $isTest ? ['Test Mode'] : ['WhatsApp'],
             'isTest' => $isTest,
-            'messages' => $messages->values()->all(),
         ];
+    }
+
+    public function formatMessage(Message $m): array
+    {
+        $sender = $m->direction === 'inbound'
+            ? 'customer'
+            : ($m->sender_type === 'system' ? 'system' : ($m->sender_type === 'operator' ? 'operator' : 'ai'));
+
+        $isSystemEvent = $m->message_type === 'system_event' || !empty($m->metadata['is_system_event']);
+
+        $mediaPath = $m->metadata['media_path'] ?? null;
+        $mediaUrl = null;
+
+        if (!empty($mediaPath)) {
+            $mediaUrl = "/api/v1/conversations/{$m->conversation_id}/messages/{$m->id}/media";
+        } elseif (!empty($m->metadata['media_url'])) {
+            $mediaUrl = $m->metadata['media_url'];
+        } elseif (str_starts_with((string)$m->content, 'http')) {
+            $mediaUrl = $m->content;
+        }
+
+        return [
+            'id' => $m->id,
+            'conversationId' => $m->conversation_id,
+            'sender' => $sender,
+            'senderName' => $m->metadata['sender_name'] ?? ($m->direction === 'inbound' ? ($m->metadata['push_name'] ?? 'Customer') : ($isSystemEvent ? 'System' : 'OrderPilot')),
+            'content' => $m->content,
+            'messageType' => $m->message_type,
+            'mediaUrl' => $mediaUrl,
+            'fileName' => $m->metadata['file_name'] ?? null,
+            'timestamp' => $m->created_at->format('h:i A'),
+            'createdAt' => $m->created_at->toIso8601String(),
+            'status' => in_array($m->status, ['queued', 'sent', 'delivered', 'read', 'failed', 'received']) ? $m->status : ($m->status ?: 'sent'),
+            'isSystemAlert' => ($m->sender_type === 'system' || !empty($m->metadata['is_system_alert'])) && !$isSystemEvent,
+            'isSystemEvent' => $isSystemEvent,
+        ];
+    }
+
+    public function formatForFrontend(Conversation $conv): array
+    {
+        $summary = $this->formatSummaryForFrontend($conv);
+
+        $messages = $conv->relationLoaded('messages')
+            ? $conv->messages->sortBy('created_at')->values()->map(fn (Message $m) => $this->formatMessage($m))->all()
+            : [];
+
+        $summary['messages'] = $messages;
+
+        return $summary;
     }
 }

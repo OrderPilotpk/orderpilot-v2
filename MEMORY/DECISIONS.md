@@ -1010,8 +1010,21 @@
   8. **N+1 Query Elimination & Lazy Drawer**: Customers index eager-loads conversations with zero looped order queries. Globally mounted drawer fetches customer detail & timeline lazily only when open.
   9. **Unsupported Vertical Truthfulness**: Non-restaurant verticals (Clinic, Salon, Agency, Ecommerce, Other) display honest message ("Operational history is not available for this business type yet.") and do not call restaurant order endpoints to populate fake appointment history.
 
+---
 
-
-
-
+### ADR-045: WhatsApp & Inbox Production Hardening Architecture
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **QR & Pairing Security**: Generic `GET /api/v1/whatsapp/connection` excludes `qr_code` and internal `session_id`. Dedicated `GET /api/v1/whatsapp/connection/qr` is strictly restricted to workspace owners (`business.role:owner`). Disconnect/reconnect truthfulness verified.
+  2. **Tenant-Scoped React Query Keys**: Connection status (`['whatsapp-connection', businessId]`), QR (`['whatsapp-qr', businessId]`), and conversations (`['conversations', businessId, page, search]`) are scoped to active business to eliminate cross-tenant bleeding.
+  3. **Monotonic Message State Machine**: Outbound messages transition forward-only: `queued -> sent -> delivered -> read` (and `failed`). Backward status transitions (e.g. `read -> delivered` or `sent -> queued`) are strictly dropped.
+  4. **Provisional ID Reconciliation**: Inbound `message.sent` event from gateway with `client_message_id` matches provisional outbound messages (`out_*`) and reconciles them with real WhatsApp IDs (`BAE5...` or `wamid...`), transitioning status `queued -> sent`.
+  5. **Durable File-Backed Outbox**: Baileys Node gateway persists failed/pending webhook dispatches in `sessions/.outbox/{eventId}.json`, retries with exponential backoff + jitter, and performs crash recovery on startup.
+  6. **AI & Human Takeover Guard**: Staff manual messages on real customer conversations require `handling_mode === 'human'` (or auto-switches to human mode); simulated customer messages are strictly restricted to test conversations (`OP-RST-006`).
+  7. **Feature Revocation Guard**: If WhatsApp transport features are disabled (`baileys_gateway` / `meta_cloud_api`), outbound message dispatch is blocked with HTTP 403 `FEATURE_DISABLED` and inbound webhooks are safely ignored without customer/order creation.
+  8. **Private Media Isolation**: Inbound audio/images/documents are stored in private tenant storage (`storage/app/private/whatsapp_media/{business_id}/`) and served through authenticated streaming endpoint `/api/v1/conversations/{id}/messages/{msgId}/media` with `X-Content-Type-Options: nosniff`. Raw Base64 payloads and QR data URLs are stripped from persistent audit logs.
+  9. **Direct Person JID Allowlist**: Gateway and Laravel ingestion drop non-person JIDs (`@newsletter`, `@g.us`, `status@broadcast`) at the network boundary, preventing fake broadcast customer record creation.
+  10. **Session ID Traversal & Meta Multi-Tenant Asset Protection**: Session IDs validated against regex `^[a-zA-Z0-9_-]{1,64}$` to block path traversal. Meta `waba_id` and `phone_number_id` validated across all tenants (`withoutGlobalScopes()`) with HTTP 422 `META_ASSET_ALREADY_LINKED` error on collision.
 

@@ -37,4 +37,9 @@ class Message extends Model
     {
         return $this->belongsTo(Conversation::class);
     }
+
+    public function getMediaPathAttribute(): ?string
+    {
+        return $this->metadata['media_path'] ?? null;
+    }
 }

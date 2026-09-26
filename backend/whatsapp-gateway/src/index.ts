@@ -21,7 +21,8 @@ const dispatcher = new WebhookDispatcher(webhookUrl, secret);
 const sessionManager = new SessionManager(sessionsDir, dispatcher);
 
 const app = express();
-app.use(cors());
+// Gateway is strictly backend-to-backend internal microservice; open CORS is disabled
+// app.use(cors());
 app.use(express.json());
 
 // Internal Secret Auth Middleware

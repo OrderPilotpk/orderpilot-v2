@@ -73,7 +73,26 @@ class Business extends Model
             return $overrides[$featureKey]['enabled'] ?? null;
         }
 
-        return isset($overrides[$featureKey]) ? (bool) $overrides[$featureKey] : null;
+        if (isset($overrides[$featureKey])) {
+            return (bool) $overrides[$featureKey];
+        }
+
+        if (isset($this->attributes['features'])) {
+            $features = is_array($this->attributes['features'])
+                ? $this->attributes['features']
+                : json_decode((string) $this->attributes['features'], true);
+            if (is_array($features) && array_key_exists($featureKey, $features)) {
+                return (bool) $features[$featureKey];
+            }
+        }
+
+        if (isset($this->metadata['features']) && is_array($this->metadata['features'])) {
+            if (array_key_exists($featureKey, $this->metadata['features'])) {
+                return (bool) $this->metadata['features'][$featureKey];
+            }
+        }
+
+        return null;
     }
 
     public function getFeatureOverrideReason(string $featureKey): string
