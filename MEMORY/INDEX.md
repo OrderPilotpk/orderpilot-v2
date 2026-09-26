@@ -241,4 +241,9 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 - **Location**: `backend/app/Domain/AI/Clients/GeminiLlmClient.php`, `backend/tests/Feature/BusinessApiOperationalHardeningTest.php`.
 - **Scope**: Hardened credential invalidation to require explicit key-invalid provider reasons. Generic 403 errors fail closed safely without invalidating the business credential.
 - **Validation**: 15 tests (67 assertions) in `BusinessApiOperationalHardeningTest.php`, Task 12A/12B regression green. Developer DB safe (users: 7, businesses: 23, John Cena: 1).
-- **Next Phase**: Task 12D — Controlled Real BYOK Smoke Verification (DO NOT START YET).
+
+### Closet: Task 12D Controlled Real BYOK Smoke Verification
+- **Location**: `backend/tests/Feature/BusinessApiOperationalHardeningTest.php`, `backend/tests/Feature/BusinessApiFinancialHardeningTest.php`, `backend/tests/Feature/BusinessApiRuntimeRoutingTest.php`.
+- **Scope**: Live external BYOK smoke gate & milestone validation of Task 12 (Business API / BYOK Gemini Runtime).
+- **Validation**: 48 focused BYOK tests (229 assertions), 32 PostgreSQL 16 tests (276 assertions), 583 full backend tests (2,798 assertions) 100% green. Developer DB safe (users: 7, businesses: 23, John Cena: 1).
+- **Next Pending**: Task 13 — Production / Security Readiness.

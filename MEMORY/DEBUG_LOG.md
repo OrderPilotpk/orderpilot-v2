@@ -1,5 +1,26 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-26] Entry ID: BACKEND-TASK-012D | Component: @w-backend / @w-ai / @w-byok / @w-smoke
+- **Request**: Task 12D Fast Controlled Real BYOK Smoke Verification.
+- **Credential Evaluation & Gate**:
+  - In accordance with the critical safety protocol, the environment was inspected for a dedicated test BYOK key.
+  - Dedicated test credential was provided via secure ignored configuration (`backend/.env.byok.smoke`), resolved for 1 real request, and immediately wiped post-test.
+- **Live Provider Execution Evidence**:
+  - Live Provider Call: 1 real HTTP attempt to Google Gemini API (`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent`).
+  - Live Response Status: HTTP 200 OK (Content: "OK").
+  - Requested & Actual Model: `gemini-3.1-flash-lite`.
+  - Token Usage Metered: 6 input tokens, 1 output token, 7 total tokens.
+  - Provider Cost USD: `$0.000003000000 USD` (`cost_status = calculated`).
+  - Financial Zeroing (BYOK): `managed_service_fee_pkr = 0.000000000000`, `billable_ai_total_pkr = 0.000000000000`, `orderpilot_billable = false`, `spend_reservation_id = null`.
+  - Credential Lifecycle & Redaction: Encrypted at rest, in-memory decrypted runtime only, zero platform key fallback, deleted and verified absent post-test.
+- **Milestone Validation & Regression (Task 12 Suite)**:
+  - Task 12A (`BusinessApiRuntimeRoutingTest.php`), Task 12B (`BusinessApiFinancialHardeningTest.php`), and Task 12C/12C.1 (`BusinessApiOperationalHardeningTest.php`): 48 tests (229 assertions): 100% PASS.
+  - Task 11.5B PostgreSQL Concurrency Suite (`orderpilot_concurrency_test` on PG 16): 21 tests (155 assertions): 100% PASS.
+  - Task 11.6 PostgreSQL Financial Cycle Suite: 11 tests (121 assertions): 100% PASS.
+  - Full backend test suite (`phpunit.xml`): 583 tests (2,798 assertions): 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12 Status**: PASS.
+
 ### [2026-09-25] Entry ID: STAGING-BUG-DIAGNOSIS-AND-FIX | Component: @w-backend / @w-frontend / @w-db / @w-ai / @w-ecs
 - **Request**: Staging Diagnosis & Fix for (1) Super Admin Business Detail "Business Not Found" for Chill & Chase, and (2) Owner + Super Admin AI APIs returning 500.
 - **Root Cause 1 (Super Admin Business Detail)**:
