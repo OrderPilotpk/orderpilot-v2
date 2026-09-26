@@ -208,7 +208,13 @@ class AuthController extends Controller
             }
         }
 
-        $businesses = $user->businesses()->wherePivot('is_active', true)->get();
+        $businesses = $user->businesses()
+            ->wherePivot('is_active', true)
+            ->where('businesses.is_active', true)
+            ->where('businesses.approval_status', 'approved')
+            ->get()
+            ->filter(fn ($b) => !$b->isTrialExpired() || $user->isSuperAdmin())
+            ->values();
 
         // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
         $targetBusinessId = $request->header('X-Business-Id') 

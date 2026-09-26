@@ -353,6 +353,57 @@ class AuthTest extends TestCase
         $loginRes->assertStatus(200);
         $loginRes->assertJsonPath('data.business.id', $activeBiz->id);
     }
+
+    public function test_auth_me_filters_out_inactive_or_unapproved_businesses(): void
+    {
+        $user = User::factory()->create();
+
+        $activeBiz = Business::create([
+            'name' => 'Active Business',
+            'slug' => 'active-biz',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(5),
+        ]);
+
+        $inactiveBiz = Business::create([
+            'name' => 'Inactive Business',
+            'slug' => 'inactive-biz',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'trial_ends_at' => now()->addDays(5),
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $activeBiz->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $inactiveBiz->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withToken($token)
+            ->getJson('/api/v1/auth/me');
+
+        $response->assertStatus(200);
+        $businesses = $response->json('data.businesses');
+        
+        $this->assertCount(1, $businesses);
+        $this->assertEquals($activeBiz->id, $businesses[0]['id']);
+    }
 }
+
 
 
