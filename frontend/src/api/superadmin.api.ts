@@ -175,10 +175,13 @@ export const superAdminApi = {
     return res.data;
   },
 
-  toggleBusinessStatus: async (id: string) => {
+  toggleBusinessStatus: async (id: string, payload?: { reason?: string; notes?: string }) => {
     const res = await apiClient<ApiResponse<{ id: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/toggle-status`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: payload ? JSON.stringify(payload) : undefined,
+      }
     );
     return res.data;
   },

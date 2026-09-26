@@ -204,4 +204,52 @@ class BusinessSuspensionTest extends TestCase
             ],
         ]);
     }
+
+    public function test_suspension_reason_and_notes_included_in_login_error(): void
+    {
+        $superadmin = User::factory()->create(['is_superadmin' => true]);
+        $user = User::factory()->create([
+            'email' => 'suspended_with_reason@orderpilot.pk',
+            'password' => Hash::make('Password123!'),
+            'is_superadmin' => false,
+        ]);
+
+        $business = $this->createBusiness(['name' => 'Kebab Express', 'is_active' => true]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $adminToken = $superadmin->createToken('admin-token')->plainTextToken;
+
+        // Suspend business with reason and custom notes
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer ' . $adminToken,
+        ])->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status", [
+            'reason' => 'Payment Issue',
+            'notes' => 'Invoice #9928 unpaid for over 30 days',
+        ]);
+
+        $response->assertStatus(200);
+
+        // Attempt login
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'suspended_with_reason@orderpilot.pk',
+            'password' => 'Password123!',
+        ]);
+
+        $loginRes->assertStatus(403);
+        $loginRes->assertJson([
+            'error' => [
+                'code' => 'BUSINESS_SUSPENDED',
+            ],
+        ]);
+
+        $msg = $loginRes->json('error.message');
+        $this->assertStringContainsString('Kebab Express', $msg);
+        $this->assertStringContainsString('Payment Issue', $msg);
+        $this->assertStringContainsString('Invoice #9928 unpaid for over 30 days', $msg);
+    }
 }

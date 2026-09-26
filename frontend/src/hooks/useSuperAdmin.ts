@@ -79,10 +79,16 @@ export function useSuperAdminMutations() {
   const queryClient = useQueryClient();
 
   const toggleStatusMutation = useMutation({
-    mutationFn: (id: string) => superAdminApi.toggleBusinessStatus(id),
+    mutationFn: (params: string | { id: string; reason?: string; notes?: string }) => {
+      if (typeof params === 'string') {
+        return superAdminApi.toggleBusinessStatus(params);
+      }
+      return superAdminApi.toggleBusinessStatus(params.id, { reason: params.reason, notes: params.notes });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail'] });
     },
   });
 

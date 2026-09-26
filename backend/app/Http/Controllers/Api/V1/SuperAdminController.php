@@ -531,6 +531,34 @@ class SuperAdminController extends Controller
     {
         $business = Business::findOrFail($id);
         $business->is_active = !$business->is_active;
+
+        // Persist or clean up suspension details in business metadata
+        $metadata = $business->metadata ?? [];
+        if (is_string($metadata)) {
+            $metadata = json_decode($metadata, true) ?? [];
+        }
+
+        if (!$business->is_active) {
+            $reason = $request->input('reason');
+            $notes = $request->input('notes');
+
+            if ($reason !== null && $reason !== '') {
+                $metadata['suspension_reason'] = $reason;
+            } else {
+                unset($metadata['suspension_reason']);
+            }
+
+            if ($notes !== null && $notes !== '') {
+                $metadata['suspension_notes'] = $notes;
+            } else {
+                unset($metadata['suspension_notes']);
+            }
+            $metadata['suspended_at'] = now()->toIso8601String();
+        } else {
+            // Remove suspension metadata when business is reactivated
+            unset($metadata['suspension_reason'], $metadata['suspension_notes'], $metadata['suspended_at']);
+        }
+        $business->metadata = $metadata;
         $business->save();
 
         // If the business was just suspended, revoke active user sessions

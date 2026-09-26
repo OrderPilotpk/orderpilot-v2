@@ -198,9 +198,9 @@ export function BusinessesListPage() {
     }
   };
 
-  const handleStatusChange = async (targetBusinessId: string, _newStatus: 'active' | 'suspended', _reason?: string) => {
+  const handleStatusChange = async (targetBusinessId: string, _newStatus: 'active' | 'suspended', reason?: string, notes?: string) => {
     try {
-      await toggleStatus(targetBusinessId);
+      await toggleStatus({ id: targetBusinessId, reason, notes });
     } catch (e) {
       console.error('Failed to toggle business status', e);
     }

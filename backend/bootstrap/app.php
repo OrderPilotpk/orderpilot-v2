@@ -37,7 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(
                     'UNAUTHENTICATED',
-                    'Unauthenticated or invalid token provided.',
+                    'Your session has expired. Please log in to continue.',
                     401
                 );
             }

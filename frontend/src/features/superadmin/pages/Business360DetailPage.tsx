@@ -1291,8 +1291,8 @@ export function Business360DetailPage() {
         business={business}
         isOpen={isSuspendModalOpen}
         onClose={() => setIsSuspendModalOpen(false)}
-        onConfirm={async (id) => {
-          await toggleStatus(id);
+        onConfirm={async (id, _status, reason, notes) => {
+          await toggleStatus({ id, reason, notes });
           setIsSuspendModalOpen(false);
         }}
       />

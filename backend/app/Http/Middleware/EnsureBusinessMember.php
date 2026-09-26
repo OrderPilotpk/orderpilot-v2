@@ -54,9 +54,25 @@ class EnsureBusinessMember
                 );
             }
 
+            $metadata = $business->metadata ?? [];
+            if (is_string($metadata)) {
+                $metadata = json_decode($metadata, true) ?? [];
+            }
+            $reason = $metadata['suspension_reason'] ?? null;
+            $notes = $metadata['suspension_notes'] ?? null;
+
+            $msg = "Your business '{$business->name}' has been suspended by administration.";
+            if (!empty($reason)) {
+                $msg .= " Reason: {$reason}.";
+            }
+            if (!empty($notes)) {
+                $msg .= " Note: {$notes}.";
+            }
+            $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
-                'This business account has been suspended by administration. Access is disabled.',
+                $msg,
                 403
             );
         }

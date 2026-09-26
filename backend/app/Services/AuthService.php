@@ -143,9 +143,24 @@ class AuthService
                 ->first();
 
             if ($suspendedBusiness) {
-                throw new BusinessSuspendedException(
-                    "Your business '{$suspendedBusiness->name}' has been suspended by administration. Please contact support for assistance."
-                );
+                $metadata = $suspendedBusiness->metadata ?? [];
+                if (is_string($metadata)) {
+                    $metadata = json_decode($metadata, true) ?? [];
+                }
+
+                $reason = $metadata['suspension_reason'] ?? null;
+                $notes = $metadata['suspension_notes'] ?? null;
+
+                $msg = "Your business '{$suspendedBusiness->name}' has been suspended by administration.";
+                if (!empty($reason)) {
+                    $msg .= " Reason: {$reason}.";
+                }
+                if (!empty($notes)) {
+                    $msg .= " Note: {$notes}.";
+                }
+                $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+
+                throw new BusinessSuspendedException($msg);
             }
 
             throw new BusinessSuspendedException(

@@ -90,16 +90,18 @@ export function LoginPage() {
             <div className={`p-3.5 mb-4 rounded-xl border text-xs font-medium flex items-start gap-2.5 ${
               apiError.includes('pending SuperAdmin approval')
                 ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : apiError.includes('trial period') && apiError.includes('expired')
+                : apiError.toLowerCase().includes('suspended') || (apiError.includes('trial period') && apiError.includes('expired'))
                   ? 'bg-rose-50 border-rose-200 text-rose-900'
                   : 'bg-red-50 border-red-200 text-red-700'
             }`}>
               <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
                 apiError.includes('pending SuperAdmin approval')
                   ? 'text-amber-600'
-                  : 'text-red-600'
+                  : apiError.toLowerCase().includes('suspended')
+                    ? 'text-rose-600'
+                    : 'text-red-600'
               }`} />
-              <div className="leading-relaxed">{apiError}</div>
+              <div className="leading-relaxed whitespace-pre-line">{apiError}</div>
             </div>
           )}
 
