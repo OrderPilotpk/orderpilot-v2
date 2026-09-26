@@ -47,6 +47,7 @@ export async function apiClient<T>(
     : `${API_BASE}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
 
   const response = await fetch(url, {
+    credentials: 'include',
     ...options,
     headers,
   });

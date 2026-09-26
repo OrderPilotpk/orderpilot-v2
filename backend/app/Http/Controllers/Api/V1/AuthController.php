@@ -67,7 +67,7 @@ class AuthController extends Controller
             ], [], 201);
         }
 
-        return ApiResponse::success([
+        $response = ApiResponse::success([
             'user' => [
                 'id' => $result['user']->id,
                 'name' => $result['user']->name,
@@ -85,6 +85,22 @@ class AuthController extends Controller
             ],
             'token' => $result['token'],
         ], [], 201);
+
+        if (!empty($result['token'])) {
+            $response->cookie(
+                'orderpilot_token',
+                $result['token'],
+                60 * 24 * 7,
+                '/',
+                null,
+                config('app.env') === 'production',
+                true, // HttpOnly
+                false,
+                'Lax'
+            );
+        }
+
+        return $response;
     }
 
     public function login(Request $request): JsonResponse
@@ -112,7 +128,7 @@ class AuthController extends Controller
             );
         }
 
-        return ApiResponse::success([
+        $response = ApiResponse::success([
             'user' => [
                 'id' => $result['user']->id,
                 'name' => $result['user']->name,
@@ -138,6 +154,22 @@ class AuthController extends Controller
             ] : null,
             'token' => $result['token'],
         ]);
+
+        if (!empty($result['token'])) {
+            $response->cookie(
+                'orderpilot_token',
+                $result['token'],
+                60 * 24 * 7,
+                '/',
+                null,
+                config('app.env') === 'production',
+                true, // HttpOnly
+                false,
+                'Lax'
+            );
+        }
+
+        return $response;
     }
 
     public function me(Request $request): JsonResponse
@@ -254,7 +286,9 @@ class AuthController extends Controller
     {
         $request->user()->currentAccessToken()?->delete();
 
-        return ApiResponse::success(['message' => 'Successfully logged out.']);
+        $cookie = cookie()->forget('orderpilot_token');
+
+        return ApiResponse::success(['message' => 'Successfully logged out.'])->withCookie($cookie);
     }
 
     public function forgotPassword(Request $request): JsonResponse

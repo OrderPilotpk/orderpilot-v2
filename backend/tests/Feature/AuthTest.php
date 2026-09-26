@@ -173,6 +173,55 @@ class AuthTest extends TestCase
             'password' => 'NewSecurePassword123!',
         ])->assertStatus(200);
     }
+
+    public function test_httponly_cookie_authenticates_requests_and_is_cleared_on_logout(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'cookie_user@example.com',
+            'password' => bcrypt('Password123!'),
+        ]);
+
+        $business = Business::create([
+            'name' => 'Cookie Store',
+            'slug' => 'cookie-store',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3),
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // 1. Login attaches orderpilot_token cookie
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'cookie_user@example.com',
+            'password' => 'Password123!',
+        ]);
+
+        $loginRes->assertStatus(200);
+        $loginRes->assertCookie('orderpilot_token');
+
+        $token = $loginRes->json('data.token');
+        $this->assertNotEmpty($token);
+
+        // 2. Request to /auth/me WITH cookie but WITHOUT Authorization header succeeds
+        $meRes = $this->call('GET', '/api/v1/auth/me', [], ['orderpilot_token' => $token], [], ['HTTP_ACCEPT' => 'application/json']);
+
+        $meRes->assertStatus(200);
+        $meRes->assertJsonPath('data.user.email', 'cookie_user@example.com');
+
+        // 3. Logout clears the cookie
+        $logoutRes = $this->call('POST', '/api/v1/auth/logout', [], ['orderpilot_token' => $token], [], ['HTTP_ACCEPT' => 'application/json']);
+
+        $logoutRes->assertStatus(200);
+        $logoutRes->assertCookieExpired('orderpilot_token');
+    }
 }
 
 
