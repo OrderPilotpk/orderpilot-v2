@@ -300,6 +300,59 @@ class AuthTest extends TestCase
         // Device 2 is revoked
         $this->withToken($token2)->getJson('/api/v1/auth/me')->assertStatus(401);
     }
+
+    public function test_multi_business_user_can_login_when_one_business_is_expired_and_another_is_active(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'multi_biz_user@example.com',
+            'password' => bcrypt('Password123!'),
+        ]);
+
+        // Expired Business A (First business)
+        $expiredBiz = Business::create([
+            'name' => 'Expired Business A',
+            'slug' => 'expired-biz-a',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(5), // Trial expired
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $expiredBiz->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // Active Business B (Second business)
+        $activeBiz = Business::create([
+            'name' => 'Active Business B',
+            'slug' => 'active-biz-b',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3), // Active trial
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $activeBiz->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // Login should succeed and return Active Business B
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'multi_biz_user@example.com',
+            'password' => 'Password123!',
+        ]);
+
+        $loginRes->assertStatus(200);
+        $loginRes->assertJsonPath('data.business.id', $activeBiz->id);
+    }
 }
 
 

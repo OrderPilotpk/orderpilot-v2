@@ -109,72 +109,74 @@ class AuthService
             ];
         }
 
-        // For regular users, resolve business account and check approval/trial status
-        $firstBusiness = $user->businesses()->first();
-
-        if ($firstBusiness) {
-            if ($firstBusiness->approval_status === 'pending') {
-                throw new RegistrationPendingException(
-                    "Your account registration for '{$firstBusiness->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
-                );
-            }
-
-            if ($firstBusiness->approval_status === 'rejected') {
-                throw new RegistrationRejectedException(
-                    "Your account registration request for '{$firstBusiness->name}' was rejected by administration."
-                );
-            }
-
-            if ($firstBusiness->isTrialExpired()) {
-                throw new TrialExpiredException(
-                    "Your 3-day trial period for '{$firstBusiness->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan and activate your subscription."
-                );
-            }
-        }
-
+        // 1. First search for a fully active, approved, non-trial-expired business the user belongs to
         $activeBusiness = $user->businesses()
             ->wherePivot('is_active', true)
             ->where('businesses.is_active', true)
-            ->first();
+            ->where('businesses.approval_status', 'approved')
+            ->get()
+            ->first(fn ($b) => !$b->isTrialExpired());
 
-        if (!$activeBusiness) {
-            $suspendedBusiness = $user->businesses()
-                ->where('businesses.is_active', false)
-                ->first();
+        // 2. If a valid active business exists, login succeeds immediately
+        if ($activeBusiness) {
+            $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
 
-            if ($suspendedBusiness) {
-                $metadata = $suspendedBusiness->metadata ?? [];
-                if (is_string($metadata)) {
-                    $metadata = json_decode($metadata, true) ?? [];
-                }
+            return [
+                'user' => $user,
+                'business' => $activeBusiness,
+                'token' => $token,
+            ];
+        }
 
-                $reason = $metadata['suspension_reason'] ?? null;
-                $notes = $metadata['suspension_notes'] ?? null;
+        // 3. If no active business is available, inspect user's businesses to throw specific status exceptions
+        $allBusinesses = $user->businesses()->get();
 
-                $msg = "Your business '{$suspendedBusiness->name}' has been suspended by administration.";
-                if (!empty($reason)) {
-                    $msg .= " Reason: {$reason}.";
-                }
-                if (!empty($notes)) {
-                    $msg .= " Note: {$notes}.";
-                }
-                $msg .= " Please contact support at support@orderpilot.pk for assistance.";
-
-                throw new BusinessSuspendedException($msg);
-            }
-
-            throw new BusinessSuspendedException(
-                'Your account does not have access to any active business workspaces.'
+        $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
+        if ($pendingBiz) {
+            throw new RegistrationPendingException(
+                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
             );
         }
 
-        $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
+        $rejectedBiz = $allBusinesses->firstWhere('approval_status', 'rejected');
+        if ($rejectedBiz) {
+            throw new RegistrationRejectedException(
+                "Your account registration request for '{$rejectedBiz->name}' was rejected by administration."
+            );
+        }
 
-        return [
-            'user' => $user,
-            'business' => $activeBusiness,
-            'token' => $token,
-        ];
+        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
+        if ($expiredBiz) {
+            throw new TrialExpiredException(
+                "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan and activate your subscription."
+            );
+        }
+
+        $suspendedBiz = $allBusinesses->firstWhere('is_active', false);
+        if ($suspendedBiz) {
+            $metadata = $suspendedBiz->metadata ?? [];
+            if (is_string($metadata)) {
+                $metadata = json_decode($metadata, true) ?? [];
+            }
+
+            $reason = $metadata['suspension_reason'] ?? null;
+            $notes = $metadata['suspension_notes'] ?? null;
+
+            $msg = "Your business '{$suspendedBiz->name}' has been suspended by administration.";
+            if (!empty($reason)) {
+                $msg .= " Reason: {$reason}.";
+            }
+            if (!empty($notes)) {
+                $msg .= " Note: {$notes}.";
+            }
+            $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+
+            throw new BusinessSuspendedException($msg);
+        }
+
+        throw new BusinessSuspendedException(
+            'Your account does not have access to any active business workspaces.'
+        );
     }
 
     public function forgotPassword(string $email): array
