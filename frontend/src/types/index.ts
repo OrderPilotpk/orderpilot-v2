@@ -161,7 +161,7 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
   notes?: string;
-  source: 'whatsapp' | 'manual' | 'qr_menu';
+  source: 'whatsapp' | 'manual' | 'qr_menu' | 'web';
   tableNumber?: string | null;
   fulfillmentType?: 'delivery' | 'pickup' | 'dine_in';
 }
@@ -182,10 +182,10 @@ export interface MenuItemAddOn {
 export interface MenuItemAIDetails {
   aliases: string[];
   ingredients: string[];
-  spiceLevel: 'none' | 'mild' | 'medium' | 'hot';
-  dietaryType: 'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other';
-  servingSize: string;
-  prepTimeMinutes: number;
+  spiceLevel?: string | null;
+  dietaryType?: string | null;
+  servingSize?: string | null;
+  prepTimeMinutes?: number | null;
   variants: { id?: string; name: string; price: number; price_override?: number }[];
   addOns: MenuItemAddOn[];
 }
@@ -199,6 +199,7 @@ export interface MenuItem {
   description: string;
   imageUrl?: string | null;
   isAvailable: boolean;
+  updated_at?: string;
   aiDetails?: MenuItemAIDetails;
   aliases?: string[];
   ingredients?: string[];
@@ -228,19 +229,38 @@ export interface MenuFlyer {
   createdAt: string;
 }
 
+export interface CustomerRecentOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  total: number;
+  placedAt?: string;
+  items: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    lineTotal: number;
+  }>;
+}
+
 export interface Customer {
   id: string;
   name: string;
-  phone: string;
-  email?: string;
-  area: string;
-  address: string;
+  phone?: string | null;
+  email?: string | null;
+  area?: string | null;
+  address?: string | null;
+  delivery_area?: string | null;
+  delivery_address?: string | null;
   totalOrders: number;
   totalSpent: number;
   lastOrderDate: string;
   isVip: boolean;
-  notes?: string;
+  notes?: string | null;
   tags: string[];
+  hasConversation?: boolean;
+  conversationId?: string | null;
+  recentOrders?: CustomerRecentOrder[];
 }
 
 export type MessageStatus = 'received' | 'queued' | 'sent' | 'delivered' | 'read' | 'failed';

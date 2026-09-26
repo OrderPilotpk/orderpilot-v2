@@ -129,7 +129,7 @@ class CreateOrderTool implements AiToolInterface
         if ($fulfillmentType === 'delivery') {
             $deliveryAddress = trim((string) ($args['delivery_address'] ?? ''));
             if (empty($deliveryAddress)) {
-                $customerAddress = $cart->customer?->address ?? null;
+                $customerAddress = $cart->customer?->delivery_address ?? $cart->customer?->address ?? null;
                 if (!empty($customerAddress)) {
                     $deliveryAddress = $customerAddress;
                 }

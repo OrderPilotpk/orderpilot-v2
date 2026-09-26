@@ -51,10 +51,82 @@ try {
         'number' => DB::transaction(fn () => ['number' => app(BillingStatementNumberGenerator::class)->next($payload['period_key'])]),
         'draft' => ['statement_id' => app(BusinessAiBillingStatementService::class)->generateDraft($payload['business_id'], Carbon\Carbon::parse($payload['start']), Carbon\Carbon::parse($payload['end']))->id],
         'finalize' => ['statement_id' => app(BusinessAiBillingStatementService::class)->finalize($payload['statement_id'])->id],
-        'collect' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->recordCollection($payload['statement_id'], (int) $payload['amount'])->id],
+        'collect' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->recordCollection($payload['statement_id'], (int) $payload['amount'], $payload['payment_method'] ?? 'cash', $payload['reference'] ?? 'REF-WORKER-'.(string) Str::uuid())->id],
+        'budget' => (function () use ($payload) {
+            $business = \App\Models\Business::query()->findOrFail($payload['business_id']);
+            $entry = app(\App\Domain\AI\Api\AiBillingApiService::class)->addBudget(
+                $business,
+                $payload['amount'],
+                $payload['entry_type'] ?? 'top_up',
+                $payload['notes'] ?? null,
+                $payload['reference'],
+                'super_admin',
+                $payload['user_id'] ?? null
+            );
+            return ['id' => $entry->id, 'amount_minor' => $entry->amount_minor];
+        })(),
         'reverse' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->reverseCollection($payload['collection_id'], 'concurrent validation')->id],
         'void' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->voidStatement($payload['statement_id'], 'concurrent validation')->id],
         'waive' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->waiveOutstanding($payload['statement_id'], 'concurrent validation')->id],
+        'order_verify_payment' => (function () use ($payload) {
+            return DB::transaction(function () use ($payload) {
+                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                    ->assertPaymentVerificationAllowed($order);
+
+                $order->update([
+                    'payment_status' => 'verified',
+                    'payment_verified_at' => now(),
+                    'payment_rejection_reason' => null,
+                ]);
+
+                return ['order_id' => $order->id, 'payment_status' => $order->payment_status];
+            });
+        })(),
+        'order_reject_payment' => (function () use ($payload) {
+            return DB::transaction(function () use ($payload) {
+                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                    ->assertPaymentRejectionAllowed($order);
+
+                $order->update([
+                    'payment_status' => 'rejected',
+                    'payment_rejected_at' => now(),
+                    'payment_rejection_reason' => $payload['reason'] ?? 'Invalid receipt',
+                ]);
+
+                return ['order_id' => $order->id, 'payment_status' => $order->payment_status];
+            });
+        })(),
+        'order_update_status' => (function () use ($payload) {
+            return DB::transaction(function () use ($payload) {
+                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $target = $payload['status'];
+                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                    ->assertCanAdvanceStatus($order, $target);
+
+                if (!\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::canTransition($order->status, $target)) {
+                    throw new \InvalidArgumentException("INVALID_STATUS_TRANSITION: Cannot transition from {$order->status} to {$target}");
+                }
+
+                $updates = ['status' => $target];
+                if ($target === 'completed' && !$order->completed_at) {
+                    $updates['completed_at'] = now();
+                }
+                $order->update($updates);
+
+                return ['order_id' => $order->id, 'status' => $order->status];
+            });
+        })(),
         default => throw new InvalidArgumentException('Unknown PostgreSQL worker action.'),
     };
     echo json_encode(['ok' => true, 'result' => $result], JSON_THROW_ON_ERROR);

@@ -28,7 +28,20 @@ function StatementDetail({ statement, onRefresh }: { statement: any; onRefresh: 
     if (kind !== 'collect' && !reason.trim()) return;
     setBusy(true);
     try {
-      if (kind === 'collect') { const amount = window.prompt('Amount in minor units') || ''; await adminAiApi.recordCollection(businessId, statement.id, { amount_minor: Number(amount), notes: reason }); }
+      if (kind === 'collect') {
+        const amount = window.prompt('Amount in minor units (e.g. 5000 for 50.00 PKR)') || '';
+        if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
+          toast.error('Valid positive collection amount is required.');
+          return;
+        }
+        const refInput = window.prompt('Payment Reference / Receipt ID (required, min 3 chars)') || '';
+        const trimmedRef = refInput.trim();
+        if (!trimmedRef || trimmedRef.length < 3 || trimmedRef.length > 255) {
+          toast.error('Payment reference is required (3 to 255 characters).');
+          return;
+        }
+        await adminAiApi.recordCollection(businessId, statement.id, { amount_minor: Number(amount), reference: trimmedRef, notes: reason });
+      }
       else if (kind === 'waive') await adminAiApi.waive(businessId, statement.id, reason);
       else if (kind === 'void') await adminAiApi.voidStatement(businessId, statement.id, reason);
       else { const collection = statement.collections?.find((item: { status: string }) => item.status === 'recorded'); if (collection) await adminAiApi.reverseCollection(businessId, statement.id, collection.id, reason); }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
@@ -12,31 +12,52 @@ import {
   TableCell,
 } from '../../components/ui/table';
 import { formatPKR } from '../../lib/utils';
-import { Users, Star, MessageSquare, Eye } from 'lucide-react';
+import { Star, MessageSquare, Eye, ChevronLeft, ChevronRight, AlertCircle, RefreshCw } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { getVerticalConfig } from '../../verticals/registry';
 
 export function CustomersPage() {
   const navigate = useNavigate();
-  const { customers } = useCustomers();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [filterTag, setFilterTag] = useState<'all' | 'vip' | 'frequent'>('all');
+  const [page, setPage] = useState(1);
+  const perPage = 20;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const {
+    customers,
+    total,
+    currentPage,
+    lastPage,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useCustomers({
+    page,
+    perPage,
+    search: debouncedSearch,
+    filter: filterTag,
+  });
+
   const { openCustomerDetail } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const config = getVerticalConfig(currentWorkspace.vertical);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterTag, setFilterTag] = useState<'all' | 'vip' | 'frequent'>('all');
+  const isRestaurant = currentWorkspace.vertical === 'restaurant';
 
-  const filteredCustomers = customers.filter((c) => {
-    if (filterTag === 'vip' && !c.isVip) return false;
-    if (filterTag === 'frequent' && c.totalOrders < 5) return false;
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.phone.includes(q) ||
-      c.area.toLowerCase().includes(q)
-    );
-  });
+  const handleFilterChange = (tag: 'all' | 'vip' | 'frequent') => {
+    setFilterTag(tag);
+    setPage(1);
+  };
 
   return (
     <div className="space-y-6">
@@ -48,7 +69,7 @@ export function CustomersPage() {
               Customers Directory
             </h1>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-              {customers.length} Profiles Saved
+              {total} Profiles Saved
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
@@ -63,7 +84,7 @@ export function CustomersPage() {
           {(['all', 'vip', 'frequent'] as const).map((tag) => (
             <button
               key={tag}
-              onClick={() => setFilterTag(tag)}
+              onClick={() => handleFilterChange(tag)}
               className={cn(
                 'px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all border whitespace-nowrap',
                 filterTag === tag
@@ -73,7 +94,7 @@ export function CustomersPage() {
             >
               {tag === 'all' && 'All Customers'}
               {tag === 'vip' && '⭐ VIP Buyers'}
-              {tag === 'frequent' && `Repeat (5+ ${config.terminology.operationsLabel})`}
+              {tag === 'frequent' && `Repeat (2+ ${config.terminology.operationsLabel})`}
             </button>
           ))}
         </div>
@@ -86,6 +107,28 @@ export function CustomersPage() {
           />
         </div>
       </div>
+
+      {/* Error Banner */}
+      {isError && (
+        <div className="rounded-2xl border border-red-200 bg-red-50/70 p-4 text-red-800 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold">Failed to load customers</p>
+              <p className="text-xs text-red-600 mt-0.5">
+                {(error as Error)?.message || 'An unexpected network error occurred while loading customer profiles.'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => refetch()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors shadow-xs shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Customers Table */}
       <div className="border border-slate-200/80 rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
@@ -102,14 +145,24 @@ export function CustomersPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredCustomers.length === 0 ? (
+            {isLoading ? (
+              Array.from({ length: 5 }).map((_, idx) => (
+                <TableRow key={idx} className="animate-pulse">
+                  <TableCell colSpan={7} className="h-16 text-center text-slate-300">
+                    <div className="h-4 bg-slate-100 rounded-md w-3/4 mx-auto" />
+                  </TableCell>
+                </TableRow>
+              ))
+            ) : customers.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-slate-400 text-sm">
-                  No customers match your search criteria.
+                  {debouncedSearch
+                    ? `No customers found matching "${debouncedSearch}".`
+                    : 'No customer profiles found.'}
                 </TableCell>
               </TableRow>
             ) : (
-              filteredCustomers.map((cust) => (
+              customers.map((cust) => (
                 <TableRow
                   key={cust.id}
                   onClick={() => openCustomerDetail(cust.id)}
@@ -118,7 +171,7 @@ export function CustomersPage() {
                   <TableCell>
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-full bg-slate-900 flex items-center justify-center text-white font-bold text-xs">
-                        {cust.name
+                        {(cust.name || 'C')
                           .split(' ')
                           .map((n) => n[0])
                           .join('')}
@@ -132,7 +185,7 @@ export function CustomersPage() {
                             <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
                           )}
                         </div>
-                        {cust.tags.length > 0 && (
+                        {cust.tags && cust.tags.length > 0 && (
                           <span className="text-[10px] text-slate-400">
                             {cust.tags[0]}
                           </span>
@@ -142,19 +195,19 @@ export function CustomersPage() {
                   </TableCell>
 
                   <TableCell className="font-mono text-xs text-slate-700">
-                    {cust.phone}
+                    {cust.phone || <span className="text-slate-400 italic">No phone</span>}
                   </TableCell>
 
                   <TableCell className="text-xs text-slate-700">
-                    {cust.area}
+                    {cust.area || <span className="text-slate-400 italic">Not provided</span>}
                   </TableCell>
 
                   <TableCell className="font-bold text-xs text-slate-900">
-                    {cust.totalOrders} {config.terminology.operationsLabel}
+                    {isRestaurant ? `${cust.totalOrders} ${config.terminology.operationsLabel}` : '—'}
                   </TableCell>
 
                   <TableCell className="font-bold text-xs text-[#16A34A]">
-                    {formatPKR(cust.totalSpent)}
+                    {isRestaurant ? formatPKR(cust.totalSpent) : '—'}
                   </TableCell>
 
                   <TableCell className="text-xs text-slate-400">
@@ -163,16 +216,30 @@ export function CustomersPage() {
 
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(`/inbox?customer=${cust.id}`);
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#16A34A] hover:bg-slate-100 transition-colors"
-                        title="Open Chat in System Inbox"
-                      >
-                        <MessageSquare className="w-4 h-4" />
-                      </button>
+                      {cust.hasConversation ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const url = cust.conversationId
+                              ? `/inbox?customer=${cust.id}&conversation=${cust.conversationId}`
+                              : `/inbox?customer=${cust.id}`;
+                            navigate(url);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-[#16A34A] hover:bg-slate-100 transition-colors"
+                          title="Open WhatsApp Chat in Inbox"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button
+                          disabled
+                          onClick={(e) => e.stopPropagation()}
+                          className="p-1.5 rounded-lg text-slate-300 cursor-not-allowed opacity-50"
+                          title="No WhatsApp conversation exists"
+                        >
+                          <MessageSquare className="w-4 h-4" />
+                        </button>
+                      )}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -190,6 +257,33 @@ export function CustomersPage() {
             )}
           </TableBody>
         </Table>
+
+        {/* Server Pagination Footer */}
+        {lastPage > 1 && (
+          <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
+            <span>
+              Showing Page <strong className="text-slate-900">{currentPage}</strong> of <strong className="text-slate-900">{lastPage}</strong> ({total} total)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                disabled={currentPage <= 1 || isLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Previous
+              </button>
+              <button
+                disabled={currentPage >= lastPage || isLoading}
+                onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs transition-colors"
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

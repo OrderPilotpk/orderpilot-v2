@@ -16,7 +16,7 @@ class BusinessAiStatementCollection extends Model
     public const STATUS_REVERSED = 'reversed';
 
     protected $fillable = [
-        'billing_statement_id', 'amount_minor', 'currency', 'payment_method', 'reference', 'notes',
+        'billing_statement_id', 'amount_minor', 'currency', 'payment_method', 'reference', 'idempotency_key', 'notes',
         'collected_at', 'recorded_by_type', 'recorded_by_id', 'status', 'reversed_at', 'reversal_reason',
     ];
 

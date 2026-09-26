@@ -51,22 +51,10 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   // Form State
   const [editingDeal, setEditingDeal] = useState<MenuDeal | null>(null);
   const [groupName, setGroupName] = useState('Special Deals');
-  const [customGroups, setCustomGroups] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('orderpilot_custom_deal_groups');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customGroups, setCustomGroups] = useState<string[]>([]);
 
   const saveCustomGroups = (groupsList: string[]) => {
     setCustomGroups(groupsList);
-    try {
-      localStorage.setItem('orderpilot_custom_deal_groups', JSON.stringify(groupsList));
-    } catch (e) {
-      console.error('Failed to save custom deal groups to localStorage', e);
-    }
   };
   const [dealName, setDealName] = useState('');
   const [description, setDescription] = useState('');
@@ -361,6 +349,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   };
 
   const availableCatalogItemsForPicker = catalogItems.filter((item) => {
+    if (!item.isAvailable) return false;
     if (!itemPickerQuery) return true;
     const q = itemPickerQuery.toLowerCase();
     return item.name.toLowerCase().includes(q) || item.categoryName?.toLowerCase().includes(q);

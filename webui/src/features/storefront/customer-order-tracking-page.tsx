@@ -63,14 +63,11 @@ type CustomerOrderTrackingPageProps = {
   className?: string
 }
 
-const DEFAULT_MAP_IMAGE =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuBuo4GLo2exoJjcUZV9llMKXIhyc_JTfWrzQCv6e_21xvuE9WhVcPZdQmfa-g45qFeK1rHkbmDl2sjVicLV0_cjkjCJqKmNn8pJRILw7xg4SlmEd9wSF9qNYbsjf14mhgqglFwAzpoNBTY6gA1khHgO1Umw5GHEaLwkQkwSFleoMsXzeWs2Aa5Z7WahAtew-NojCLytYhGEoe4ANjnWQBmieh_SairjUK0rmQESt1Cg5_vLsXShhBURMujBCKfy0V_Hcs9Z6RDa3Pyb"
-
 const DEFAULT_TRACKING_STEPS: OrderTrackingStep[] = [
   {
     id: "order_placed",
     label: "Order Placed",
-    timestamp: "12:45 PM",
+    description: "Order received by restaurant",
   },
   {
     id: "preparing",
@@ -79,34 +76,13 @@ const DEFAULT_TRACKING_STEPS: OrderTrackingStep[] = [
   },
   {
     id: "out_for_delivery",
-    label: "Out for Delivery",
-    description: "Your rider is heading to you",
+    label: "Ready / Serving",
+    description: "Order is ready and being served",
   },
   {
     id: "delivered",
-    label: "Delivered",
-    description: "Order delivered successfully",
-  },
-]
-
-const DEFAULT_ITEMS: TrackedOrderItem[] = [
-  {
-    id: "large-bbq-chicken-pizza",
-    name: "Large BBQ Chicken Pizza",
-    quantity: 1,
-    unitPrice: 1850,
-  },
-  {
-    id: "garlic-knots",
-    name: "Garlic Knots (4pc)",
-    quantity: 2,
-    unitPrice: 450,
-  },
-  {
-    id: "coke-15l",
-    name: "Coke 1.5L",
-    quantity: 1,
-    unitPrice: 350,
+    label: "Completed",
+    description: "Order completed successfully",
   },
 ]
 
@@ -136,18 +112,18 @@ function StatusIcon({
 }
 
 export function CustomerOrderTrackingPage({
-  orderId = "#OP-12345",
-  status = "preparing",
-  successTitle = "Order Successful!",
-  successMessage = "Your order has been placed successfully.",
-  estimatedArrival = "35 mins",
-  riderEtaLabel = "Rider arriving in",
-  riderEtaValue = "8 mins to delivery point",
-  mapImageUrl = DEFAULT_MAP_IMAGE,
-  deliveryAddress = "Main Auto Bhan Road, Hyderabad, Sindh, Pakistan",
+  orderId = "",
+  status = "order_placed",
+  successTitle = "Order Received",
+  successMessage = "Your order is being processed.",
+  estimatedArrival = "Coming to your table",
+  riderEtaLabel = "",
+  riderEtaValue = "",
+  mapImageUrl,
+  deliveryAddress = "",
   trackingSteps = DEFAULT_TRACKING_STEPS,
-  items = DEFAULT_ITEMS,
-  deliveryFee = 250,
+  items = [],
+  deliveryFee = 0,
   discountAmount = 0,
   tax = 0,
   currencyLabel = "Rs.",

@@ -166,15 +166,51 @@ class AiBillingController
     public function adminBudget(Request $request, string $business): JsonResponse
     {
         $record = Business::query()->findOrFail($business);
-        $validated = $request->validate(['amount' => 'required', 'entry_type' => ['required', Rule::in(['top_up', 'adjustment'])], 'notes' => 'nullable|string|max:2000', 'reference' => 'nullable|string|max:255']);
-        try { $entry = $this->api->addBudget($record, $validated['amount'], $validated['entry_type'], $validated['notes'] ?? null, $validated['reference'] ?? null, 'super_admin', $request->user()->id); return ApiResponse::success(['id' => $entry->id, 'amount_minor' => $entry->amount_minor, 'currency' => $entry->currency, 'entry_type' => $entry->entry_type, 'reference' => $entry->reference, 'created_at' => $entry->created_at?->toIso8601String()], [], 201); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
+        $validated = $request->validate([
+            'amount' => 'required',
+            'entry_type' => ['required', Rule::in(['top_up', 'adjustment'])],
+            'reference' => 'required|string|min:3|max:255',
+            'notes' => 'nullable|string|max:2000',
+        ]);
+        try {
+            $entry = $this->api->addBudget($record, $validated['amount'], $validated['entry_type'], $validated['notes'] ?? null, $validated['reference'], 'super_admin', $request->user()->id);
+            return ApiResponse::success([
+                'id' => $entry->id,
+                'amount_minor' => $entry->amount_minor,
+                'currency' => $entry->currency,
+                'entry_type' => $entry->entry_type,
+                'reference' => $entry->reference,
+                'created_at' => $entry->created_at?->toIso8601String(),
+            ], [], 201);
+        } catch (AiBillingApiException $exception) {
+            return $this->domainError($exception);
+        }
     }
 
     public function adminRecordCollection(Request $request, string $business, string $statement): JsonResponse
     {
         $this->statementForBusiness($business, $statement);
-        $validated = $request->validate(['amount_minor' => 'required|integer|min:1', 'payment_method' => 'nullable|string|max:100', 'reference' => 'nullable|string|max:255', 'notes' => 'nullable|string|max:2000']);
-        try { return ApiResponse::success($this->api->statement($this->collections->recordCollection($statement, $validated['amount_minor'], $validated['payment_method'] ?? null, $validated['reference'] ?? null, $validated['notes'] ?? null, 'super_admin', $request->user()->id))); } catch (BillingStatementException $exception) { return ApiResponse::error('STATEMENT_NOT_COLLECTIBLE', $exception->getMessage(), 422); }
+        $validated = $request->validate([
+            'amount_minor' => 'required|integer|min:1',
+            'reference' => 'required|string|min:3|max:255',
+            'payment_method' => 'nullable|string|max:100',
+            'notes' => 'nullable|string|max:2000',
+        ]);
+        try {
+            return ApiResponse::success($this->api->statement(
+                $this->collections->recordCollection(
+                    $statement,
+                    $validated['amount_minor'],
+                    $validated['payment_method'] ?? null,
+                    $validated['reference'],
+                    $validated['notes'] ?? null,
+                    'super_admin',
+                    $request->user()->id
+                )
+            ));
+        } catch (BillingStatementException $exception) {
+            return ApiResponse::error('STATEMENT_NOT_COLLECTIBLE', $exception->getMessage(), 422);
+        }
     }
 
     public function adminReverseCollection(Request $request, string $business, string $statement, string $collection): JsonResponse

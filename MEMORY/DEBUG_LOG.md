@@ -1,5 +1,190 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-26] Entry ID: ORDERS-HARDENING-001 | Component: @w-backend / @w-frontend / @w-storefront / @w-orders
+- **Request**: Implementation of all 23 confirmed Orders Module audit fixes.
+- **Fixes Applied**:
+  1. *Fix 1 (Remove Fake Web Checkout Success)*: Removed fake `/order/OP-12345/success` route and fake timer redirect in web storefront; disabled normal web delivery/pickup order submission with honest non-operational notice.
+  2. *Fix 2 (Remove Hardcoded Bank Details)*: Removed Meezan Bank hardcoded fallbacks from backend storefront, frontend, and webui checkout. Unconfigured bank transfer displays zero fabricated details.
+  3. *Fix 3 (Show Only Actually Enabled Payment Methods)*: Storefront menu and place-order endpoints strictly validate and resolve enabled payment methods via `BusinessPaymentMethodService`.
+  4. *Fix 4 (Backend Payment Gate on Status Advancement)*: `RestaurantOrderStateMachine::assertCanAdvanceStatus()` blocks unpaid manual online orders (`awaiting_receipt`, `verification_pending`) from advancing to fulfillment states (`confirmed`, `preparing`, `ready`, `completed`).
+  5. *Fix 5 (Atomic Concurrency & DB Row Locking)*: `RestaurantOrderController` wraps sensitive order/payment mutations in `DB::transaction()` with `RestaurantOrder::whereKey($id)->lockForUpdate()->firstOrFail()`. PostgreSQL concurrency suite (`PostgresOrderConcurrencyTest`) passes 100%.
+  6. *Fix 6 (Private Payment Receipts & Secure Ingestion)*: Receipts stored privately under `storage/app/private/payment_receipts` with strict MIME and binary signature inspection. Public direct storage URLs replaced with authenticated tenant endpoint `GET /api/v1/restaurant/orders/{id}/receipt`.
+  7. *Fix 7 (Normal Web Order Contract / Dine-In Support)*: Disabled unconfigured normal delivery/pickup web ordering; preserved full dine-in table ordering with customer name/phone and authoritative server pricing.
+  8. *Fix 8 (QR Variant / Deal / Customization)*: Preserved variant ID, explicit `menu_deal_id`, special instructions, and server-authoritative pricing. Legacy add-on selection disabled/unavailable pending Menu audit.
+  9. *Fix 9 (Real Order Tracking Contract & Replay Recovery)*: Secure 64-char tracking token hashed at rest (`sha256`) and recoverable on idempotent replay via encrypted-at-rest token material (`encrypted_tracking_token`). Public tracking rate limited (60 req/min).
+  10. *Fix 10 (Tenant-Scoped Customer Reference)*: `RestaurantOrderService::createManualOrder` validates `customer.business_id === authenticated_business_id`. Foreign customer IDs fail with `INVALID_CUSTOMER`.
+  11. *Fix 11 (Strict Fulfillment Enum)*: Enforced fulfillment enum `['delivery', 'pickup', 'dine_in']`. Arbitrary strings fail validation.
+  12. *Fix 12 (Strict Payment & Order State Machines)*: Canonical order lifecycle (`new` -> `confirmed` -> `preparing` -> `ready` -> `completed`, `cancelled` terminal). Payment rejection allowed only from `verification_pending` with receipt. COD blocked from manual-online verify path.
+  13. *Fix 13 (Rejection State Reset on New Receipt)*: Corrected receipt upload resets `payment_status = 'verification_pending'` and clears `payment_rejection_reason` and `payment_rejected_at`.
+  14. *Fix 14 (Manual Variant / Deal Contract)*: Quick Order supports variants and explicit deals with server pricing. Legacy add-on selection disabled/unavailable pending Menu audit.
+  15. *Fix 15 (Truthful Source, Payment & Connection Labels)*: Truthful source badges (`WhatsApp`, `QR Menu`, `Manual Order`, `Web Storefront`), missing payment method labeled "Not set", truthful WhatsApp sync state.
+  16: *Fix 16 (Canonical Pakistan Phone Normalization)*: `PhoneNormalizer::normalize()` standardizes Pakistani phone numbers (`0300...`, `3...`, `+923...`, `92 3...` -> `+923XXXXXXXXX`).
+  17. *Fix 17 (Quick Order Form PII Reset)*: All customer fields (`name`, `phone`, `area`, `address`, `notes`, items) cleared on order creation and modal close.
+  18. *Fix 18 (Customer Lifetime Metrics Consistency)*: Canonical recalculation via `CustomerMetricsService::recalculate()` for `total_orders`, `total_spend` for `status != 'cancelled'`.
+  19. *Fix 19 (Orders List Scalability & Server Filtering)*: Bounded pagination (`limit=100` max), server-side `status` and `search` filtering, polling queries current page only.
+  20. *Fix 20 (Loading, Error, Empty & Fresh Detail States)*: Clear separation of initial loading, genuine empty, API error with retry; fresh order data refetched on Drawer open.
+  21. *Fix 21 (Cancellation Confirmation & Feedback)*: Terminal cancellation requires explicit confirmation modal. Invalid Kanban drag displays clear toast feedback.
+  22. *Fix 22 (Fulfillment-Aware WhatsApp Messaging)*: Dynamic message templates for delivery, pickup, dine-in; outbound messages marked `'queued'` before transport dispatch.
+  23. *Fix 23 (PDF Receipt Support)*: Secure file-type-aware receipt rendering: authenticated image preview, secure PDF open/download action.
+- **Validation**:
+  - Full Backend PHPUnit Suite: 612 tests, 2928 assertions PASS (100% GREEN).
+  - PostgreSQL Concurrency Suite: 3 tests, 23 assertions PASS (100% GREEN).
+  - Frontend Vitest Suite: 23 files, 150 tests PASS (100% GREEN).
+  - Frontend Production Build: `npm run build` PASS (0 errors).
+  - WebUI Storefront Production Build: `npm run build` PASS (0 errors).
+  - Developer SQLite DB verified intact (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Status**: PASS WITH DEFERRED MENU ADD-ON DEPENDENCY.
+
+### [2026-09-26] Entry ID: DASHBOARD-HARDENING-001 | Component: @w-frontend / @w-backend / @w-dashboard
+- **Request**: Implementation of all 14 confirmed Dashboard Hardening audit fixes.
+- **Fixes Applied**:
+  1. *Fix 1 (Logout/Account Switch Isolation)*: `purgeTenantState()` called synchronously on logout, clearAuth, and login. Clears React Query cache, notification store, and closes all UI detail drawers. Tenant-scoped query keys (`['orders', businessId, limit]`, `['analytics-overview', businessId, ...]`).
+  2. *Fix 2 & 3 (Fake Vertical Data Removal & Honest Preview)*: Removed all fake demo charts, fake growth percentages (+15%), fake 16 customers, fallback revenue (14800, 34500), and fake live AI feeds from Clinic, Salon, Ecommerce, Agency, Other dashboards. Replaced with honest, clean non-operational preview banners and truthful zero metrics.
+  3. *Fix 4 (Analytics API Failure Handling)*: Removed frontend fallback catch in `analytics.api.ts` that coerced 500 errors into fake 0s and 100% AI. Errors now propagate truthfully.
+  4. *Fix 5 (Dashboard Date Filter Truth)*: Hidden `HeaderDateFilter` on `/` and `/dashboard` (where overview cards are fixed to Today). Enforced `start <= end` normalization for custom ranges in frontend store and UI handler.
+  5. *Fix 6 (Previous Period Math)*: Fixed period subtraction in `AnalyticsController.php` using exact duration in seconds (`subSeconds($durationInSeconds - 1)`), eliminating 2-day comparison bugs for single-day periods.
+  6. *Fix 7 (Loading/Error/Empty/Permission States)*: Distinct skeleton loaders, error states with retry, role permission guard banner for 403 analytics responses, and genuine empty states in `RestaurantDashboard.tsx`.
+  7. *Fix 8 (Recent Orders Query/Polling Limit)*: Added `limit` query param to `RestaurantOrderController` and `useOrders({ limit: 5 })`. Polling fetches only 5 recent orders instead of full business history. Consistent empty text: "No recent orders placed yet."
+  8. *Fix 9 (Notification Privacy & O(1) Performance)*: Tenant-scoped localStorage keys (`orderpilot_notifications_store_${businessId}`), O(1) `Map` lookup index in `syncNotificationsFromOrders`, max 50 items bounded, cleared on logout and account reset.
+  9. *Fix 10 (Revenue Metric Definition)*: Canonical domain defines Revenue Today as gross booked order value for active non-cancelled orders (`status != 'cancelled'`), consistent with Pakistan COD and verified online F&B ordering semantics.
+  10. *Fix 11 (WhatsApp Activity Truthfulness)*: Renamed "Live WhatsApp Activity" to "Recent WhatsApp Activity" and removed fake live pulses.
+  11. *Fix 12 (Analytics Correctness & Query Optimization)*: Replaced N+1 hourly loops with single period order fetch and memory time slots; `avgFulfillmentMinutes = null` when 0 completed orders; `aiHandledPercentage = null` when 0 conversations; single-denominator channel split.
+  12. *Fix 13 (Canonical Pending Order Definition)*: `RestaurantOrderStateMachine::activeStatuses()` defines canonical operational statuses `['pending', 'new', 'confirmed', 'preparing', 'ready']`. `'ready'` is included as active waiting for rider/handover.
+  13. *Fix 14 (Dashboard Regression Test Suite)*: 6 dedicated frontend regression tests in `dashboardHardening.test.ts` and 3 dedicated backend regression tests in `AnalyticsTest.php` and `RestaurantOrderLifecycleTest.php`.
+- **Validation**:
+  - Frontend Vitest Suite: 23 test files, 146 tests PASS (100%).
+  - Backend PHPUnit Suite: 593 tests, 2863 assertions PASS (100%).
+  - Frontend Production Build: `npm run build` PASS.
+  - Developer SQLite DB verified intact (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Status**: PASS — ALL 14 FIXES IMPLEMENTED.
+- **Request**: Task 13B.4 Final Financial Idempotency UX Hardening — Removal of Random Fallbacks & Explicit Reference Enforcement.
+- **Edge Case Addressed**:
+  - Auto-generated random fallback keys (`TOPUP-...`, `COLL-...`) protected in-memory component retries but could generate different keys if the browser reloaded or crashed before acknowledgment, causing duplicate transactions on retry.
+- **Fixes Applied**:
+  1. *Completely Removed Random Fallback Generators*: Purged all temporary key generators and random fallback logic from `BusinessUsageApiPanel.tsx` and `AiBillingStatements.tsx`.
+  2. *Super Admin Prepaid Top-Up (`BusinessUsageApiPanel.tsx`)*:
+     - Made `Transaction Reference` mandatory in the UI form with trimmed character length validation (`3 <= length <= 255`).
+     - Submit button disabled when reference or amount is invalid (`!isBudgetValid || budgetPending`), with visual validation error when touched and invalid (< 3 chars).
+  3. *Super Admin Statement Collection (`AiBillingStatements.tsx`)*:
+     - Prompt requires an explicit non-empty `Payment Reference / Receipt ID` (`3 <= length <= 255`). Aborts cleanly with error toast if omitted or invalid.
+  4. *Idempotency Invariant*: Same real-world payment/voucher reference is reused across browser reloads or retries without producing duplicate ledger rows; genuinely new transactions require distinct references.
+- **Validation**:
+  - Frontend Vitest Suite (`adminAiFinancialContract.test.ts` & `aiUsageApi.test.ts`): 6 tests passing (100% PASS).
+  - Frontend TypeScript Compilation (`tsc --noEmit`): 0 errors.
+  - Backend PHPUnit Suite (`AiFinancialWriteIdempotencyTest`, `AiBillingStatementsTest`, `AiBillingApiTest`): 25 tests, 111 assertions: 100% PASS.
+  - Developer SQLite DB verified untouched (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Task 13B Status**: PASS — FINAL.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-013B.3 | Component: @w-frontend / @w-backend / @w-idempotency-contract
+- **Request**: Task 13B.3 Financial Idempotency Caller Contract Verification & End-to-End Alignment.
+- **Audit of Real Callers & Fixes**:
+  1. *Super Admin Prepaid Top-Up (`BusinessUsageApiPanel.tsx`)*:
+     - Audit revealed the panel previously omitted `reference` in payload to `adminAiApi.addBudget`, which would trigger HTTP 422 under mandatory validation.
+     - [FIXED] Updated `BusinessUsageApiPanel.tsx` to include an optional reference input, bind a stable `clientKey` generated at form session instantiation (`TOPUP-{timestamp}-{rand}`), and disable the button while `budget.isPending`. On error/retry, `clientKey` is preserved for identical idempotent retries; on success, a fresh `clientKey` is created for new transactions.
+  2. *Super Admin Manual Statement Collection (`AiBillingStatements.tsx`)*:
+     - Audit revealed `StatementDetail` previously omitted `reference` in `adminAiApi.recordCollection`.
+     - [FIXED] Updated `AiBillingStatements.tsx` to prompt for payment reference or assign a stable key (`COLL-{timestamp}-{rand}`) and pass mandatory `reference` in payload. Form actions are disabled while `busy` is true.
+  3. *Frontend API Client (`adminAiApi.ts`)*:
+     - Updated TypeScript signatures for `addBudget` and `recordCollection` to strictly require `reference: string`.
+- **Validation**:
+  - `frontend/src/__tests__/adminAiFinancialContract.test.ts` & `aiUsageApi.test.ts`: 6 tests passing (100% PASS).
+  - Frontend typecheck (`tsc --noEmit`): 0 errors.
+  - Backend feature & concurrency suite (`AiFinancialWriteIdempotencyTest`, `AiBillingStatementsTest`, `AiBillingApiTest`): 25 tests, 111 assertions: 100% PASS.
+  - Developer SQLite DB verified untouched (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Task 13B Status**: PASS. Caller contracts verified end-to-end.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-013B.2 | Component: @w-backend / @w-postgres / @w-concurrency / @w-idempotency
+- **Request**: Task 13B.2 Financial Idempotency Final Hardening & Real PostgreSQL Concurrency Proof.
+- **Root Cause & Hardening Applied**:
+  1. *Mandatory API Reference Validation*:
+     - `POST /api/v1/superadmin/businesses/{business}/ai/budget/add` and `POST /api/v1/superadmin/businesses/{business}/ai/statements/{statement}/collections` updated with mandatory `'reference' => 'required|string|min:3|max:255'`.
+     - `AiBillingApiService::addBudget()` and `BusinessAiStatementCollectionService::recordCollection()` enforce non-empty reference validation at domain service boundaries. Omitting `reference` returns HTTP 422 `VALIDATION_ERROR`.
+  2. *Backward-Compatible Idempotency Schema*:
+     - Migration `2026_09_26_000010_add_idempotency_constraints_to_ai_financial_tables.php` introduces dedicated `idempotency_key` column with unique constraints:
+       - `business_ai_budget_entries_business_idempotency_unique` on `(business_id, idempotency_key)`
+       - `business_ai_statement_collections_statement_idempotency_unique` on `(billing_statement_id, idempotency_key)`
+     - Historical records retain `idempotency_key = NULL` (unconstrained in PostgreSQL/SQLite), preventing migration failure against pre-populated historical databases while strictly enforcing unique idempotency keys on all new financial writes.
+  3. *Real PostgreSQL Concurrency & Unique Violation Handling*:
+     - Added multi-process worker test suite in `PostgresConcurrencyTest.php` and `worker.php` testing 5 concurrent workers firing duplicate `addBudget` and `recordCollection` requests with the exact same reference.
+     - Handled unique constraint violations via `try/catch (UniqueConstraintViolationException | QueryException)` during concurrent insert race conditions. The race loser reloads and returns the existing entry idempotently with HTTP 200 (never 500).
+- **Validation**:
+  - PostgreSQL Concurrency Suite (`phpunit.pgsql.xml` on `orderpilot_concurrency_test`): 23 tests, 173 assertions: 100% PASS.
+  - SQLite Financial Idempotency & Statement Suite: 19 tests, 76 assertions: 100% PASS.
+  - Developer SQLite DB verified untouched (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Task 13B Status**: PASS. Financial idempotency is proven safe under real PostgreSQL concurrency.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-013B.1 | Component: @w-backend / @w-accounting / @w-idempotency / @w-production
+- **Request**: Task 13B.1 Financial Write Idempotency — Focused Production Check & Hardening.
+- **Audit of High-Risk Financial Mutations**:
+  1. *Prepaid Balance Allocation (`addBudget`)*: Previously, duplicate HTTP requests with the same `reference` inserted multiple rows into `business_ai_budget_entries`, doubling the allocated balance. [FIXED] Wrapped in transaction with lock-for-update on `(business_id, reference)` and added database unique constraint `business_ai_budget_entries_business_reference_unique`. Duplicate requests safely return the existing entry without double-crediting.
+  2. *Manual Statement Collection (`recordCollection`)*: Previously, duplicate collection requests with the same `reference` inserted multiple rows into `business_ai_statement_collections`, double-reducing outstanding. [FIXED] Wrapped in transaction with lock-for-update on `(billing_statement_id, reference)` and added database unique constraint `business_ai_statement_collections_statement_ref_unique`. Duplicate requests safely return the statement without double-reducing outstanding.
+  3. *Collection Reversal (`reverseCollection`)*: Naturally idempotent state transition (`status === STATUS_RECORDED`). Subsequent attempts throw a domain exception without double-reversing.
+  4. *Statement Waiver (`waiveOutstanding`)*: Naturally idempotent state transition (`collection_status !== PAID/WAIVED`). Subsequent attempts throw a domain exception without double-waiving.
+  5. *Statement Void (`voidStatement`)*: Naturally idempotent (`statement_status === STATUS_VOID` returns immediately).
+  6. *Statement Finalization (`finalize`)*: Naturally idempotent (`statement_status === STATUS_FINALIZED` returns immediately).
+- **Validation**:
+  - `AiFinancialWriteIdempotencyTest.php`: 4 dedicated tests (17 assertions) verifying single-application on retry, distinct application on new reference, and safe state transitions: 100% PASS.
+  - Regression suite (39 tests / 115 assertions) & feature suite (37 tests / 186 assertions): 100% PASS.
+  - Developer SQLite DB verified untouched (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Task 13B Status**: PASS. Local financial write idempotency is mathematically and relationally guaranteed.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-013B | Component: @w-backend / @w-production / @w-accounting / @w-safety
+- **Request**: Task 13B Local Application Production Readiness Audit & Hardening.
+- **Audit Findings across Application Gates**:
+  1. *Idempotency & Duplicate Request Safety*: Budget allocations, statement finalizations, collection recordings, reversals, voids, and waivers verified idempotent and protected against double-counting via unique active period keys and database locks (`lockForUpdate()`).
+  2. *Transaction Safety*: All multi-step financial and accounting mutations wrapped in strict `DB::transaction()` blocks. Partial exceptions roll back cleanly without leaving fragmented ledger states.
+  3. *Database Invariants & Constraints*: `business_ai_billing_statements.active_period_key` and `statement_number` enforced unique; `business_ai_statement_sequences.period_key` primary keyed; cascading foreign keys protect relational integrity.
+  4. *Input Validation*: Numeric boundaries, percentages (`0 <= percent <= 100`), billing anchors (`1 <= anchor <= 31`), and supported provider modes (`managed`, `business_api`) validated at API boundaries.
+  5. *Queue & Retry Safety*: Message processing serialized per conversation via atomic locks (`Cache::lock`); duplicate runs prevented via completed `AiRun` checks; non-retryable provider auth failures fail cleanly without infinite retry storms.
+  6. *Scheduled Command Safety*: `ai:financialize-provider-calls`, `ai:generate-billing-statements`, and `ai:release-stale-reservations` verified safe for repeated execution. Per-record exception handling prevents failure of one business from blocking others.
+  7. *Error & Failure Consistency*: Domain exceptions (`BillingStatementException`, `AiBillingApiException`) map to clean, structured error responses with safe error codes and redacted diagnostics.
+  8. *Financial Precision*: Strict BCMath decimal math (`DecimalMath`, `scale = 12`) used throughout; zero floating-point accumulation; half-up rounding applied only at minor-unit statement boundaries.
+  9. *Migration & Backward Compatibility*: All AI/billing migrations are purely additive and safe.
+- **Validation**:
+  - Focused feature suites (`AiBillingAccountingTest`, `AiBillingStatementsTest`, `AiBillingConfigurationPolicyTest`, `BusinessApiOperationalHardeningTest`, `BusinessApiFinancialHardeningTest`, `TenantIsolationTest`): 74 tests, 268 assertions: 100% PASS.
+  - Developer SQLite database verified untouched: `Users: 7, Businesses: 23, John Cena: 1`.
+- **Task 13B Status**: PASS. Local codebase is fully ready for production.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-013A | Component: @w-backend / @w-security / @w-audit / @w-gate
+- **Request**: Task 13A Production & Security Readiness — Critical Gate Audit + Fixes.
+- **Audit Findings across 10 Critical Gates**:
+  1. *Authentication & RBAC*: Super Admin routes strictly gated via `EnsureSuperAdmin`; workspace routes gated via `SetTenantContext`, `EnsureBusinessMember`, and `EnsureBusinessRole`. IDOR mitigated by model/query-level `business_id` scoping in all AI billing, statement, credential, and collection operations.
+  2. *Tenant Isolation*: Cross-tenant boundary verified for AI settings, credentials, provider calls, statements, and budgets. Added comprehensive cross-tenant assertions in `TenantIsolationTest.php`.
+  3. *Secret & Credential Security*: Business Gemini API keys encrypted at rest via `encrypted` cast, `hidden` on serialization, masked in all API responses (`key_last_four`), and transmitted exclusively via `x-goog-api-key` header (never in URL or log metadata).
+  4. *Logging & Error Redaction*: `SensitiveDataRedactor` redacts URLs, Google API keys (`AIza...`), tokens, and database passwords from logs, diagnostics, and HTTP exception payloads.
+  5. *Production Environment Safety*: Verified `backend/.env.example` templates; `APP_ENV=production` & `APP_DEBUG=false` ready; CORS configured with explicit non-wildcard credentials policy.
+  6. *Destructive Command Safety*: Verified runtime/entrypoints (`docker/entrypoint.sh`) execute only `migrate --force` and `ai:sync-pricing-catalog` when `RUN_MIGRATIONS=true`. Zero `migrate:fresh` or `db:wipe` operations in deploy pipelines.
+  7. *AI / BYOK Invariants*: `GeminiLlmClient` and `AiSpendAuthorizationService` fail closed; `business_api` never falls back to platform key; generic 403 does not invalidate business credential.
+  8. *Financial Mutation Security*: Budget allocations validate positive amounts; managed fee percent constrained to `0 <= percent <= 100` with 3 decimals; collection, waiver, and void transitions restricted to Super Admin.
+  9. *Rate Limiting*: Hardened `backend/routes/api.php` with explicit `throttle:10,1` on `v1/auth/*` routes and `throttle:30,1` on public storefront order placement (`v1/storefront/{slug}/orders`).
+  10. *Tracked Repository Secrets*: Verified git tracking does not contain `.env` files, private keys, AWS access keys (`AKIA...`), or live Gemini API keys.
+- **Validation**:
+  - `TenantIsolationTest.php` & `AuthTest.php`: 7 tests, 49 assertions: 100% PASS.
+  - Security & AI billing suite (`TenantIsolationTest`, `AiBillingApiTest`, `SensitiveDataRedactorTest`, `SuperAdminTest`, `BusinessApiRuntimeRoutingTest`, `BusinessApiFinancialHardeningTest`): 56 tests, 303 assertions: 100% PASS.
+  - Developer SQLite database verified untouched: `Users: 7, Businesses: 23, John Cena: 1`.
+- **Task 13A Status**: PASS. Remaining infra-only items documented for Task 13B.
+
+### [2026-09-26] Entry ID: BACKEND-TASK-012D | Component: @w-backend / @w-ai / @w-byok / @w-smoke
+- **Request**: Task 12D Fast Controlled Real BYOK Smoke Verification.
+- **Credential Evaluation & Gate**:
+  - In accordance with the critical safety protocol, the environment was inspected for a dedicated test BYOK key.
+  - Dedicated test credential was provided via secure ignored configuration (`backend/.env.byok.smoke`), resolved for 1 real request, and immediately wiped post-test.
+- **Live Provider Execution Evidence**:
+  - Live Provider Call: 1 real HTTP attempt to Google Gemini API (`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent`).
+  - Live Response Status: HTTP 200 OK (Content: "OK").
+  - Requested & Actual Model: `gemini-3.1-flash-lite`.
+  - Token Usage Metered: 6 input tokens, 1 output token, 7 total tokens.
+  - Provider Cost USD: `$0.000003000000 USD` (`cost_status = calculated`).
+  - Financial Zeroing (BYOK): `managed_service_fee_pkr = 0.000000000000`, `billable_ai_total_pkr = 0.000000000000`, `orderpilot_billable = false`, `spend_reservation_id = null`.
+  - Credential Lifecycle & Redaction: Encrypted at rest, in-memory decrypted runtime only, zero platform key fallback, deleted and verified absent post-test.
+- **Milestone Validation & Regression (Task 12 Suite)**:
+  - Task 12A (`BusinessApiRuntimeRoutingTest.php`), Task 12B (`BusinessApiFinancialHardeningTest.php`), and Task 12C/12C.1 (`BusinessApiOperationalHardeningTest.php`): 48 tests (229 assertions): 100% PASS.
+  - Task 11.5B PostgreSQL Concurrency Suite (`orderpilot_concurrency_test` on PG 16): 21 tests (155 assertions): 100% PASS.
+  - Task 11.6 PostgreSQL Financial Cycle Suite: 11 tests (121 assertions): 100% PASS.
+  - Full backend test suite (`phpunit.xml`): 583 tests (2,798 assertions): 100% PASS.
+  - Developer SQLite verified: users: 7, businesses: 23, John Cena: 1.
+- **Task 12 Status**: PASS.
+
 ### [2026-09-25] Entry ID: STAGING-BUG-DIAGNOSIS-AND-FIX | Component: @w-backend / @w-frontend / @w-db / @w-ai / @w-ecs
 - **Request**: Staging Diagnosis & Fix for (1) Super Admin Business Detail "Business Not Found" for Chill & Chase, and (2) Owner + Super Admin AI APIs returning 500.
 - **Root Cause 1 (Super Admin Business Detail)**:

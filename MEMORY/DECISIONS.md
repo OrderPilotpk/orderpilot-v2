@@ -857,3 +857,161 @@
   2. **Generic 403 Behavior**: Generic 403 (`PERMISSION_DENIED` / project configuration / disabled API) fails the active request safely, logs redacted error, but preserves the stored credential status as `valid`.
   3. **Transient/Model Errors**: 429, 5xx, timeout, and 404 model errors never invalidate credentials.
   4. **Security**: Zero platform-key fallback, zero secret leakage.
+
+---
+
+### ADR-060: Task 12D Real BYOK Smoke Verification & Task 12 Complete Sign-Off
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Decision**: Real external Google Gemini BYOK smoke verification conducted against isolated PostgreSQL test database `orderpilot_concurrency_test`.
+- **Rules & Invariants**:
+  1. **Strict Credential Isolation**: Under no circumstances may OrderPilot platform keys, customer keys, or production keys be used for BYOK live smoke tests.
+  2. **Real Live Provider Verification**: Executed 1 real HTTP attempt (HTTP 200 OK, `gemini-3.1-flash-lite`, 6 input tokens, 1 output token, 7 total tokens).
+  3. **Financial Isolation (Non-Billable BYOK)**: Provider cost resolved (`$0.000003000000 USD`) with zero managed fees (`managed_service_fee_pkr = 0`, `billable_ai_total_pkr = 0`, `spend_reservation_id = null`).
+  4. **Milestone Validation & Readiness**: Task 12 is signed off as PASS. Task 13 (Production & Security Readiness) is unblocked.
+
+---
+
+### ADR-061: Dashboard Hardening & Production Operational Truth Remediation
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Implementation of all 14 confirmed dashboard audit findings across frontend and backend boundaries.
+- **Canonical Domain Decisions**:
+  1. **Revenue Today Definition**: Canonical OrderPilot domain defines "Revenue Today" as gross booked order value for active/realized non-cancelled orders (`status != 'cancelled'`), consistent with Pakistan COD and verified online F&B ordering semantics.
+  2. **Canonical Pending Operational Orders**: Canonical active operational order status set is strictly `['pending', 'new', 'confirmed', 'preparing', 'ready']`. Status `'ready'` is explicitly active waiting for rider handover/customer pickup. Centralized in `RestaurantOrderStateMachine::activeStatuses()`.
+  3. **Dashboard Date Filter Behavior**: Dashboard overview cards are fixed to "Today". `HeaderDateFilter` is hidden on `/` and `/dashboard` routes to avoid misleading discrepancies, and custom ranges strictly enforce `start <= end`.
+  4. **Tenant Isolation & Zero Leakage**: Logout and account switching synchronously execute `purgeTenantState()`, purging React Query caches (`queryClient.clear()`), resetting notification stores (`localStorage.removeItem(tenantKey)`), and closing UI detail drawers.
+  5. **Unsupported Verticals Truth**: Clinic, Salon, Ecommerce, Agency, Other operational backends are in preview mode. Dashboards render clean, honest preview states with 0 fake KPIs, 0 fake customers, 0 fake charts, 0 fake WhatsApp messages, and 0 fake pulses.
+  6. **No-Data Truth**: `avgFulfillmentMinutes` is `null` when 0 completed orders exist. `aiHandledPercentage` is `null` when 0 conversations exist.
+  7. **Exact Duration Previous-Period Math**: Previous period duration is calculated using exact equivalent duration in seconds (`subSeconds($duration - 1)`), guaranteeing a 1-day period compares strictly against the 1-day previous period.
+
+---
+
+### ADR-062: Orders Module Production Hardening & Operational Integrity
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Implementation of all 23 confirmed Orders Module audit fixes across backend, frontend dashboard, and webui storefront.
+- **Canonical Domain Decisions & Invariants**:
+  1. **Canonical Order Lifecycle**:
+     - Sequential transitions: `new` -> `confirmed` -> `preparing` -> `ready` -> `completed`.
+     - Terminal states: `completed` (cannot be mutated/resurrected), `cancelled` (terminal from any non-completed state with explicit user confirmation).
+     - Backward drag / illegal status jumps strictly rejected at both frontend (toast feedback) and backend (`RestaurantOrderStateMachine::canTransition()`).
+  2. **Canonical Payment State Machine**:
+     - Verification allowed only for manual online methods (`bank_transfer`, `jazzcash`, `easypaisa`) in `awaiting_receipt` or `verification_pending`.
+     - COD orders do not use manual-online payment verification (`PAYMENT_METHOD_NOT_MANUAL_ONLINE`).
+     - Payment rejection allowed only from `verification_pending` with receipt present (`PAYMENT_REJECTION_NOT_ALLOWED`).
+     - `paid` / `verified` is terminal from rejection.
+     - New receipt submission resets `payment_status = 'verification_pending'` and cleans stale rejection metadata (`payment_rejection_reason = null`, `payment_rejected_at = null`).
+  3. **Payment Gate on Order Advancement**:
+     - Payment-sensitive manual-online orders in `awaiting_receipt` or `verification_pending` cannot advance to fulfillment states (`confirmed`, `preparing`, `ready`, `completed`) until verified.
+     - Enforced authoritatively at backend (`RestaurantOrderStateMachine::assertCanAdvanceStatus()`) and reflected in Kanban/Drawer UI.
+  4. **Atomic Concurrency & Row Locking**:
+     - All sensitive order state mutations (`updateStatus`, `verifyPayment`, `rejectPayment`, `cancel`) execute inside `DB::transaction()` with `RestaurantOrder::whereKey($id)->lockForUpdate()->firstOrFail()`.
+     - Real isolated PostgreSQL concurrency verification passes: `verify` vs `reject`, `cancel` vs `verify`, and duplicate transitions are fully race-safe.
+  5. **Private Payment Receipts & Secure Ingestion**:
+     - Receipts stored privately under `storage/app/private/payment_receipts` with strict MIME inspection (`JPEG`, `PNG`, `WebP`, `PDF`), binary magic byte verification, and 10MB limit.
+     - Zero direct public URL access. Streamed securely via authenticated, tenant-authorized endpoint `GET /api/v1/restaurant/orders/{id}/receipt`.
+     - Frontend UI renders image receipts via authenticated blob preview and PDF receipts via file viewer/download.
+  6. **Real Tracking Contract & Idempotent Replay Recoverability**:
+     - Order tracking tokens are cryptographically secure random 64-character tokens hashed at rest (`sha256`).
+     - Replaying order creation with identical `idempotency_key` returns the same real tracking token via reversible encrypted-at-rest token material (`encrypted_tracking_token`).
+     - Status tracking endpoint `/api/v1/storefront/orders/{id}/status` requires real token and is throttled (`60 req/min`).
+     - Fake frontend tracking (`/track/:trackingToken` -> OP-12345) removed completely.
+  7. **Tenant Scoped Customer & Strict Fulfillment**:
+     - Manual order creation validates `customer.business_id === current_business_id`. Foreign tenant customer IDs fail with `INVALID_CUSTOMER`.
+     - Fulfillment type strictly validated against enum: `['delivery', 'pickup', 'dine_in']`.
+  8. **Pakistan Phone Normalization**:
+     - Canonical server normalizer `PhoneNormalizer::normalize()` standardizes Pakistani numbers (`0300...`, `3...`, `+923...`, `92 3...`, `+92 03...` -> `+923XXXXXXXXX`).
+  9. **Customer Lifetime Metrics Consistency**:
+     - `CustomerMetricsService::recalculate($customer)` provides single source of truth for customer metrics: `total_orders` (count of `status != 'cancelled'`), `total_spend` (sum of `total` for `status != 'cancelled'`), `last_active_at`.
+  10. **Orders List Scalability & Data Truth**:
+      - Orders page enforces bounded pagination/limits (`limit=100` max per request) and server-side filtering (`status`, `search`).
+      - Inactive / empty list distinguished truthfully from API error states (with Retry button).
+      - Drawer refetches authoritative order data on open.
+      - Source badges reflect exact operational origin: `WhatsApp`, `QR Menu`, `Manual Order`, `Web Storefront`.
+      - WhatsApp status messages are fulfillment-aware (delivery, pickup, dine-in) and outbound messages are marked `'queued'` rather than falsely marked `'sent'` before transport confirmation.
+  11. **Deferred Menu Add-On Architecture Decision**:
+      - **Explicit Recording**: Legacy standalone add-on/order `add_on_ids` hardening is deferred. Menu audit will replace add-ons with existing menu-item relationships.
+      - Current QR and Manual order flows fix variants, deals, special instructions, and order identity, while legacy add-on selections are cleanly disabled/unavailable in UI without creating temporary legacy architectures.
+  12. **Historical Payment Receipt Migration & Production Deployment Requirement**:
+      - Migration command implemented in `php artisan receipts:migrate-private` (`PaymentReceiptStorageService::migrateHistoricalPublicReceipts()`).
+      - Verified idempotent, byte-size verified before database update, legacy public files removed only after verified private preservation. Tested against test fixtures only.
+      - **Production Deployment Checklist**: After deploying the private receipt code to production and before declaring historical receipt exposure closed in production, an authorized operator must run `php artisan receipts:migrate-private` and verify `migrated count` with `failed count = 0`.
+
+---
+
+### ADR-023: Menu Module Hardening & Real Menu-Item Add-On Architecture
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Comprehensive hardening of the Menu catalog, deals subsystem, storefront presentation, tenant boundaries, and transition from fake standalone `localStorage` custom add-ons to real Menu-Item-based add-on relationships:
+  1. **Add-On Architecture (Real Menu Items as Add-Ons)**:
+     - Standalone custom add-on persistence in `localStorage` (`orderpilot_custom_addons`) completely purged.
+     - Add-ons are existing, real menu items with real prices attached relationally.
+     - "Manage Add-ons" UI repurposed into an attach/search manager for real catalog items and inspection of attached relationships.
+  2. **Category Delete Safety**:
+     - Categories containing menu items reject deletion with HTTP 422 (`Cannot delete category that contains items.`), preventing cascade deletion of items.
+  3. **Multi-Tenant Integrity**:
+     - Category assignments to menu items verify `category.business_id === item.business_id`.
+     - Deal item assignments verify `bundled_item.business_id === deal.business_id`. Cross-tenant assignments reject with HTTP 422.
+  4. **AI Structured Fields Ground Truth**:
+     - Unknown / omitted AI structured fields (`dietary_type`, `spice_level`, `ingredients`, `serving_size`, `prep_time_minutes`) remain strictly `null`/empty. Synthetic defaults (`halal`, `mild`, `fresh ingredients`, `1 person`, `15 mins`) prohibited.
+     - AI structured completeness badge checks real non-empty structured field presence rather than mere object existence.
+  5. **CSV Import Truthfulness**:
+     - Zero data fabrication on CSV import. Unprovided fields remain `null`/empty. Fake auto-generated add-on associations removed.
+  6. **Deals Subsystem Hardening**:
+     - Sold-out / unavailable menu items rejected in deal creation and update (HTTP 422).
+     - Storefront excludes deals that contain sold-out/unavailable bundled items.
+     - Deal items format display names truthfully via `$di->menuItem->name` and variant instructions (fixing `$di->item_name` null bug).
+     - Deleting a menu item referenced by active deals is blocked (HTTP 422).
+     - Un-namespaced `localStorage` custom deal groups purged to eliminate cross-tenant data leakage.
+  7. **Availability Toggle Truthfulness**:
+     - Switch explicitly passes desired boolean state (`onCheckedChange={(checked) => toggleAvailability(id, checked)}`).
+     - Backend persists exact requested state without stale inversion.
+  8. **API Failure vs Empty Data**:
+     - Catalog queries rethrow on error rather than silently returning `[]`.
+     - UI distinguishes loading, genuine empty catalog, and error states with Retry action.
+  9. **Concurrent Edit / Stale Update Conflict Protection**:
+     - Menu item updates check `updated_at` / `last_updated_at` timestamps against server state and reject stale writes with HTTP 422 `STALE_UPDATE_CONFLICT`.
+  10. **Storefront Active/Availability Consistency**:
+      - Storefront menu strictly filters out inactive categories and unavailable items.
+  11. **Documents / Flyers Semantics**:
+      - Menu flyers and knowledge documents accurately describe their public web accessibility for WhatsApp AI parsing without misrepresenting public storage as private vaults.
+
+---
+
+### ADR-043: Menu Add-On Relational Architecture & Legacy Migration Reconciliation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Canonical Relational Contract**: Add-ons are strictly parent `MenuItem` $\rightarrow$ child `MenuItem` attachments governed by foreign key `addon_item_id` on `menu_item_add_ons` referencing `menu_items(id)` with cascade deletion and unique index `[item_id, addon_item_id]`.
+  2. **Canonical Pricing**: Add-on prices are dynamically resolved from the canonical attached `MenuItem->price`. Client price overrides and fake freeform add-ons are completely prohibited.
+  3. **Legacy Data Preservation & Non-Destructive Policy**: Historical legacy rows with `addon_item_id = NULL` are preserved in the database and must not be guessed or synthesized. They do not participate in storefront/cart/AI ordering.
+  4. **Owner Relinking UX**: In the Owner Menu UI, items with unmapped legacy add-on rows display an amber warning ("Some legacy add-ons need to be linked to real Menu Items") showing affected legacy names so the owner can establish truthful relational mappings using the catalog selector.
+  5. **CSV Import Idempotency**: Bulk menu CSV imports are made retry-safe across network blips via `menu_import_logs` keyed by unique `[business_id, idempotency_key]`.
+
+---
+
+### ADR-044: Customers Module Canonical Truth & Production Hardening
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Canonical Completed Orders Semantics**: Customer `total_orders` counts exclusively orders where `status === 'completed'` and `is_test === false`. Excludes `new`, `pending`, `confirmed`, `preparing`, `ready`, `cancelled`.
+  2. **Canonical Paid LTV Semantics**: Customer `total_spend` counts settled revenue where `is_test === false` and either `payment_status === 'paid'` OR (`payment_method === 'cod'` AND `status === 'completed'`). Excludes uncollected money (`pending`, `awaiting_receipt`, `verification_pending`, `rejected`, `unpaid`, `cancelled`).
+  3. **Notes $\rightarrow$ Delivery Address Corruption Repair**: Additive migration `2026_09_26_200000_repair_corrupted_customer_delivery_addresses.php` cleared `delivery_address` to `null` where `delivery_address === notes` and `notes` was non-empty. Exact count: 3 corrupted rows repaired, 6 legitimate addresses preserved.
+  4. **Test Customer & Order Provenance Isolation**: Added `is_test` (boolean, default false) to `customers` and `restaurant_orders` with indexed queries `[business_id, is_test]`. Deterministic backfill applied to proven test customers (`phone = 'TEST-001'` / `whatsapp_jid = 'test_customer@test.local'`) and their orders. Directory queries and metrics filter `is_test = false` by default.
+  5. **Newsletter / Non-Person Containment**: JIDs ending with `@newsletter` are excluded from operational directory listings and metric calculations. Root WhatsApp ingestion containment documented for upcoming Inbox hardening.
+  6. **Phone Canonicalization**: Shared `App\Support\PhoneNormalizer` reused across all Customer creation, update, storefront, and gateway matching paths. Pakistan formats converge to standard E.164 (`+923...`). Nullable phone supported without search crash. 0 normalized collisions in developer DB.
+  7. **Tenant Cache & Server Pagination**: React Query keys strictly business-scoped (`['customers', businessId, ...]`). Server-side pagination with clamped `per_page` (1..100) and backend total badge.
+  8. **N+1 Query Elimination & Lazy Drawer**: Customers index eager-loads conversations with zero looped order queries. Globally mounted drawer fetches customer detail & timeline lazily only when open.
+  9. **Unsupported Vertical Truthfulness**: Non-restaurant verticals (Clinic, Salon, Agency, Ecommerce, Other) display honest message ("Operational history is not available for this business type yet.") and do not call restaurant order endpoints to populate fake appointment history.
+
+
+
+
+
+

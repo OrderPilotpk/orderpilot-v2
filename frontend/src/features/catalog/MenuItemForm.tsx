@@ -17,7 +17,7 @@ import {
   AccordionContent,
 } from '../../components/ui/accordion';
 import { MenuItem } from '../../types';
-import { Sparkles, Plus, Trash2, Utensils } from 'lucide-react';
+import { Sparkles, Plus, Trash2, Utensils, AlertCircle } from 'lucide-react';
 
 interface MenuItemFormProps {
   initialItem?: MenuItem | null;
@@ -26,8 +26,10 @@ interface MenuItemFormProps {
 }
 
 export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps) {
-  const { categories, createItem, updateItem } = useCatalog();
+  const { categories, items: catalogItems, createItem, updateItem, isCreatingItem, isUpdatingItem } = useCatalog();
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Primary form fields
   const [name, setName] = useState('');
@@ -37,18 +39,21 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
   const [imageUrl, setImageUrl] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
 
-  // AI Details (Optional, collapsed by default)
+  // AI Details (Optional, collapsed by default, no fake defaults)
   const [aliases, setAliases] = useState('');
   const [ingredients, setIngredients] = useState('');
-  const [spiceLevel, setSpiceLevel] = useState<'none' | 'mild' | 'medium' | 'hot'>('mild');
-  const [dietaryType, setDietaryType] = useState<'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other'>('halal');
+  const [spiceLevel, setSpiceLevel] = useState<string>('');
+  const [dietaryType, setDietaryType] = useState<string>('');
   const [servingSize, setServingSize] = useState('');
-  const [prepTimeMinutes, setPrepTimeMinutes] = useState<number | ''>(15);
+  const [prepTimeMinutes, setPrepTimeMinutes] = useState<number | ''>('');
   const [variants, setVariants] = useState<{ id: string; name: string; price: number }[]>([]);
-  const [addOns, setAddOns] = useState<{ id: string; name: string; price: number }[]>([]);
+  const [addOns, setAddOns] = useState<{ id: string; addon_item_id?: string; name: string; price: number }[]>([]);
+  const [legacyAddOns, setLegacyAddOns] = useState<{ id: string; name: string; price: number }[]>([]);
+  const [selectedAttachItemId, setSelectedAttachItemId] = useState<string>('');
 
   useEffect(() => {
     const firstRealCategory = categories.find((c) => c.id !== 'cat_all')?.id || categories[0]?.id || '';
+    setFormError(null);
 
     if (initialItem) {
       setName(initialItem.name);
@@ -58,7 +63,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setImageUrl(initialItem.imageUrl ? initialItem.imageUrl : '');
       setIsAvailable(initialItem.isAvailable);
 
-      // Authoritative hydration of variants and add-ons from aiDetails or direct relational fields
+      // Authoritative hydration of variants and add-ons from relational fields
       const rawVariants = initialItem.aiDetails?.variants || (initialItem as any).variants || [];
       const rawAddOns = initialItem.aiDetails?.addOns || (initialItem as any).addOns || (initialItem as any).add_ons || [];
 
@@ -68,22 +73,39 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
         price: Number(v.price_override ?? v.price ?? 0),
       })));
 
-      setAddOns(rawAddOns.map((a: any) => ({
-        id: String(a.id || `add_${Date.now()}_${Math.random()}`),
-        name: a.name || '',
-        price: Number(a.price ?? 0),
-      })));
+      const validList: { id: string; addon_item_id?: string; name: string; price: number }[] = [];
+      const legacyList: { id: string; name: string; price: number }[] = [];
+
+      rawAddOns.forEach((a: any) => {
+        if (a.addon_item_id) {
+          validList.push({
+            id: String(a.id || `add_${Date.now()}_${Math.random()}`),
+            addon_item_id: a.addon_item_id,
+            name: a.name || a.addonItem?.name || '',
+            price: Number(a.addonItem?.price ?? a.price ?? 0),
+          });
+        } else {
+          legacyList.push({
+            id: String(a.id),
+            name: a.name || 'Unnamed Add-on',
+            price: Number(a.price ?? 0),
+          });
+        }
+      });
+
+      setAddOns(validList);
+      setLegacyAddOns(legacyList);
 
       const ai = initialItem.aiDetails || (initialItem as any);
       const rawAliases = ai?.aliases || (initialItem as any).aliases || [];
       const rawIngredients = ai?.ingredients || (initialItem as any).ingredients || [];
       setAliases(Array.isArray(rawAliases) ? rawAliases.join(', ') : (rawAliases || ''));
       setIngredients(Array.isArray(rawIngredients) ? rawIngredients.join(', ') : (rawIngredients || ''));
-      setSpiceLevel(ai?.spiceLevel || (initialItem as any).spice_level || 'mild');
-      setDietaryType((ai?.dietaryType || (initialItem as any).dietary_type || 'halal') as any);
+      setSpiceLevel(ai?.spiceLevel ?? (initialItem as any).spice_level ?? '');
+      setDietaryType((ai?.dietaryType ?? (initialItem as any).dietary_type ?? '') as any);
       setServingSize(ai?.servingSize !== undefined && ai?.servingSize !== null ? ai.servingSize : ((initialItem as any).serving_size || ''));
       const rawPrep = ai?.prepTimeMinutes ?? (initialItem as any).prep_time_minutes;
-      setPrepTimeMinutes(rawPrep !== undefined && rawPrep !== null && rawPrep !== '' ? Number(rawPrep) : 15);
+      setPrepTimeMinutes(rawPrep !== undefined && rawPrep !== null && rawPrep !== '' ? Number(rawPrep) : '');
     } else {
       setName('');
       setCategoryId(firstRealCategory);
@@ -93,10 +115,10 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setIsAvailable(true);
       setAliases('');
       setIngredients('');
-      setSpiceLevel('mild');
-      setDietaryType('halal');
+      setSpiceLevel('');
+      setDietaryType('');
       setServingSize('');
-      setPrepTimeMinutes(15);
+      setPrepTimeMinutes('');
       setVariants([]);
       setAddOns([]);
     }
@@ -110,8 +132,23 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     setVariants(variants.filter((_, i) => i !== index));
   };
 
-  const handleAddAddOn = () => {
-    setAddOns([...addOns, { id: `add_${Date.now()}`, name: '', price: 0 }]);
+  const handleAttachExistingItemAsAddOn = (menuItemId: string) => {
+    if (!menuItemId) return;
+    const itemToAttach = catalogItems.find((i) => i.id === menuItemId);
+    if (!itemToAttach) return;
+
+    if (!addOns.some((a) => a.addon_item_id === itemToAttach.id || a.name.toLowerCase() === itemToAttach.name.toLowerCase())) {
+      setAddOns([
+        ...addOns,
+        {
+          id: `add_${Date.now()}`,
+          addon_item_id: itemToAttach.id,
+          name: itemToAttach.name,
+          price: Number(itemToAttach.price) || 0,
+        },
+      ]);
+    }
+    setSelectedAttachItemId('');
   };
 
   const handleRemoveAddOn = (index: number) => {
@@ -120,36 +157,54 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isCreatingItem || isUpdatingItem) return;
+
     const selectedCategory = categories.find((c) => c.id === categoryId);
     const cleanImageUrl = imageUrl && imageUrl.trim() ? imageUrl.trim() : null;
 
-    const payload = {
+    const payload: any = {
       name: name.trim(),
       categoryId,
-      categoryName: selectedCategory?.name || 'Burgers',
+      categoryName: selectedCategory?.name || 'General',
       price: Number(price) || 0,
       description: description.trim(),
       imageUrl: cleanImageUrl,
       isAvailable,
+      updated_at: initialItem?.updated_at,
       aiDetails: {
         aliases: aliases ? aliases.split(',').map((s) => s.trim()).filter(Boolean) : [],
         ingredients: ingredients ? ingredients.split(',').map((s) => s.trim()).filter(Boolean) : [],
-        spiceLevel,
-        dietaryType,
-        servingSize,
-        prepTimeMinutes: Number(prepTimeMinutes) || 15,
+        spiceLevel: spiceLevel ? spiceLevel : undefined,
+        dietaryType: dietaryType ? dietaryType : undefined,
+        servingSize: servingSize.trim() ? servingSize.trim() : undefined,
+        prepTimeMinutes: prepTimeMinutes !== '' && prepTimeMinutes !== null ? Number(prepTimeMinutes) : undefined,
         variants: variants.filter((v) => v.name.trim().length > 0),
-        addOns: addOns.filter((a) => a.name.trim().length > 0),
+        addOns: addOns.map((a) => ({
+          id: a.id,
+          addon_item_id: a.addon_item_id || (a.id && !String(a.id).startsWith('add_') ? a.id : undefined),
+          name: a.name.trim(),
+          price: Number(a.price) || 0,
+          is_available: true,
+        })).filter((a) => a.name.length > 0),
       },
     };
 
-    if (initialItem) {
-      await updateItem({ id: initialItem.id, updates: payload });
-    } else {
-      await createItem(payload);
-    }
+    setIsSubmitting(true);
+    setFormError(null);
 
-    onClose();
+    try {
+      if (initialItem) {
+        await updateItem({ id: initialItem.id, updates: payload });
+      } else {
+        await createItem(payload);
+      }
+      onClose();
+    } catch (err: any) {
+      console.error('Failed to save menu item:', err);
+      setFormError(err?.message || 'Failed to save menu item. Please verify all fields and try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -333,9 +388,10 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                       </label>
                       <select
                         value={spiceLevel}
-                        onChange={(e) => setSpiceLevel(e.target.value as any)}
+                        onChange={(e) => setSpiceLevel(e.target.value)}
                         className="w-full text-xs h-10 rounded-xl border border-slate-200 bg-white px-3 outline-none"
                       >
+                        <option value="">Not Specified</option>
                         <option value="none">None</option>
                         <option value="mild">Mild</option>
                         <option value="medium">Medium</option>
@@ -349,9 +405,10 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                       </label>
                       <select
                         value={dietaryType}
-                        onChange={(e) => setDietaryType(e.target.value as any)}
+                        onChange={(e) => setDietaryType(e.target.value)}
                         className="w-full text-xs h-10 rounded-xl border border-slate-200 bg-white px-3 outline-none"
                       >
+                        <option value="">Not Specified</option>
                         <option value="halal">Halal</option>
                         <option value="vegetarian">Vegetarian</option>
                         <option value="non_vegetarian">Non-Vegetarian</option>
@@ -378,9 +435,10 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                       </label>
                       <Input
                         type="number"
+                        min="0"
                         value={prepTimeMinutes}
-                        onChange={(e) => setPrepTimeMinutes(Number(e.target.value))}
-                        placeholder="15"
+                        onChange={(e) => setPrepTimeMinutes(e.target.value ? Number(e.target.value) : '')}
+                        placeholder="e.g. 15"
                         className="h-10 text-xs rounded-xl border-slate-200 bg-white"
                       />
                     </div>
@@ -440,68 +498,102 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
                     ))}
                   </div>
 
-                  {/* Add-ons */}
-                  <div className="space-y-2 pt-3 border-t border-slate-200/60">
-                    <div className="flex items-center justify-between">
+                  {/* Add-ons (Real Menu Items Attachment Model) */}
+                  <div className="space-y-2.5 pt-3 border-t border-slate-200/60">
+                    <div>
                       <label className="text-xs font-semibold text-slate-800 block">
-                        Add-ons
+                        Allowed Add-on Items
                       </label>
-                      <button
-                        type="button"
-                        onClick={handleAddAddOn}
-                        className="text-xs text-[#16A34A] hover:underline font-semibold flex items-center gap-1"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add Add-on
-                      </button>
+                      <p className="text-[11px] text-slate-400">
+                        Attach real menu items from your catalog (e.g. Raita, Dip Sauce, Fries). Pricing comes directly from the referenced item.
+                      </p>
                     </div>
-                    {addOns.map((a, idx) => (
-                      <div key={a.id} className="flex items-center gap-2">
-                        <Input
-                          placeholder="e.g. Extra Cheese"
-                          value={a.name}
-                          onChange={(e) => {
-                            const copy = [...addOns];
-                            copy[idx].name = e.target.value;
-                            setAddOns(copy);
-                          }}
-                          className="text-xs h-9 rounded-xl border-slate-200 bg-white"
-                        />
-                        <div className="relative w-32 shrink-0 flex items-center">
-                          <span className="absolute left-2.5 text-[11px] font-bold text-slate-400 pointer-events-none">
-                            PKR
-                          </span>
-                          <Input
-                            type="number"
-                            placeholder="Price"
-                            value={a.price || ''}
-                            onChange={(e) => {
-                              const copy = [...addOns];
-                              copy[idx].price = Number(e.target.value);
-                              setAddOns(copy);
-                            }}
-                            className="text-xs h-9 pl-11 rounded-xl border-slate-200 bg-white"
-                          />
+
+                    {/* Legacy unlinked add-ons warning banner */}
+                    {legacyAddOns.length > 0 && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5 text-xs text-amber-900">
+                        <div className="flex items-center gap-1.5 font-medium text-amber-800">
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>Some legacy add-ons need to be linked to real Menu Items:</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAddOn(idx)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {legacyAddOns.map((la) => (
+                            <span
+                              key={la.id}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100/80 border border-amber-300/60 text-amber-900 text-[11px]"
+                            >
+                              {la.name} (PKR {la.price})
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-amber-700/90 pt-0.5">
+                          Please use the selector below to attach the corresponding menu items.
+                        </p>
                       </div>
-                    ))}
+                    )}
+
+                    {/* Quick Attach Dropdown for Real Menu Items */}
+                    <div className="flex items-center gap-2 pt-1">
+                      <select
+                        value={selectedAttachItemId}
+                        onChange={(e) => handleAttachExistingItemAsAddOn(e.target.value)}
+                        className="w-full text-xs h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 outline-none focus:border-[#16A34A]"
+                      >
+                        <option value="">+ Attach Existing Menu Item as Add-on...</option>
+                        {catalogItems
+                          .filter((i) => i.id !== initialItem?.id && !addOns.some((a) => a.addon_item_id === i.id))
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} — PKR {item.price} ({item.categoryName})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    {addOns.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-1">No add-ons attached to this menu item.</p>
+                    ) : (
+                      <div className="space-y-1.5 pt-1">
+                        {addOns.map((a, idx) => (
+                          <div
+                            key={a.id}
+                            className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900">{a.name}</span>
+                              <span className="text-[11px] text-emerald-700 font-mono font-semibold bg-emerald-50 px-2 py-0.5 rounded-md">
+                                PKR {a.price}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAddOn(idx)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                              title="Detach Add-on"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </AccordionContent>
               </AccordionItem>
             </Accordion>
           </div>
 
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+              {formError}
+            </div>
+          )}
+
           <div className="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
             <Button
               type="button"
               variant="outline"
+              disabled={isSubmitting || isCreatingItem || isUpdatingItem}
               onClick={onClose}
               className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
             >
@@ -509,9 +601,10 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
             </Button>
             <Button
               type="submit"
+              disabled={isSubmitting || isCreatingItem || isUpdatingItem}
               className="rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 px-4 text-xs shadow-xs"
             >
-              Save Item
+              {isSubmitting || isCreatingItem || isUpdatingItem ? 'Saving...' : 'Save Item'}
             </Button>
           </div>
         </form>

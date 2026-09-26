@@ -100,4 +100,83 @@ class TenantIsolationTest extends TestCase
         $response->assertStatus(400)
             ->assertJsonPath('error.code', 'TENANT_NOT_FOUND');
     }
+
+    public function test_tenant_isolation_protects_ai_settings_and_billing(): void
+    {
+        // Business A
+        $userA = User::factory()->create();
+        $businessA = Business::create([
+            'name' => 'AI Business Alpha',
+            'slug' => 'ai-business-alpha',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $businessA->id,
+            'user_id' => $userA->id,
+            'role' => 'owner',
+        ]);
+
+        // Business B
+        $userB = User::factory()->create();
+        $businessB = Business::create([
+            'name' => 'AI Business Beta',
+            'slug' => 'ai-business-beta',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $businessB->id,
+            'user_id' => $userB->id,
+            'role' => 'owner',
+        ]);
+
+        // Create statement for Business B
+        $statementB = \App\Models\BusinessAiBillingStatement::create([
+            'business_id' => $businessB->id,
+            'statement_number' => 'STMT-BETA-001',
+            'billing_type' => 'managed_postpaid',
+            'statement_type' => 'postpaid_statement',
+            'currency' => 'PKR',
+            'period_start' => now()->startOfMonth(),
+            'period_end' => now()->endOfMonth(),
+            'statement_status' => 'finalized',
+            'collection_status' => 'unpaid',
+            'provider_cost_pkr' => 2.8,
+            'managed_service_fee_pkr' => 0.28,
+            'billable_ai_total_pkr' => 3.08,
+            'settled_amount_minor' => 0,
+            'final_payable_amount_minor' => 308,
+            'outstanding_amount_minor' => 308,
+            'usage_summary' => ['calls_count' => 1],
+            'financial_snapshot' => ['provider_cost_pkr' => 2.8],
+            'diagnostics' => [],
+        ]);
+
+        $tokenA = $userA->createToken('test-a')->plainTextToken;
+
+        // User A cannot view Business B AI provider settings by forging X-Business-Id
+        $responseAiCross = $this->withHeader('Authorization', "Bearer {$tokenA}")
+            ->withHeader('X-Business-Id', $businessB->id)
+            ->getJson('/api/v1/ai/provider');
+
+        $responseAiCross->assertStatus(403)
+            ->assertJsonPath('error.code', 'FORBIDDEN_WORKSPACE');
+
+        // User A cannot access Business B statement even if authenticated with Business A context
+        $responseStmtLeak = $this->withHeader('Authorization', "Bearer {$tokenA}")
+            ->withHeader('X-Business-Id', $businessA->id)
+            ->getJson("/api/v1/ai/statements/{$statementB->id}");
+
+        $responseStmtLeak->assertStatus(404);
+
+        // User A cannot update Business B BYOK credentials
+        $responseCredCross = $this->withHeader('Authorization', "Bearer {$tokenA}")
+            ->withHeader('X-Business-Id', $businessB->id)
+            ->putJson('/api/v1/ai/credential', [
+                'provider' => 'gemini',
+                'secret' => 'AIzaSyFakeKeyCrossTenantTest999',
+            ]);
+
+        $responseCredCross->assertStatus(403)
+            ->assertJsonPath('error.code', 'FORBIDDEN_WORKSPACE');
+    }
 }

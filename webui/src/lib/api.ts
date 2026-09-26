@@ -14,12 +14,19 @@ export type StorefrontCatalog = {
     deliveryFee: number
     minOrder: number
     tableOrderingEnabled: boolean
+    paymentMethods?: Array<{
+      code: string
+      name: string
+      details?: string
+      requires_receipt?: boolean
+    }>
+    paymentInstructions?: string | null
     bankDetails: {
       bankName: string
       accountTitle: string
       accountNumber: string
       iban: string
-    }
+    } | null
   }
   categories: Array<{
     id: string
@@ -58,7 +65,8 @@ export type PlaceOrderPayload = {
   table_number: string
   token: string
   items: Array<{
-    menu_item_id: string
+    menu_item_id?: string | null
+    menu_deal_id?: string | null
     quantity: number
     variant_id?: string | null
     add_on_ids?: string[]
@@ -76,6 +84,7 @@ export type PlaceOrderResponse = {
   orderNumber: string
   status: string
   tableNumber: string
+  trackingToken?: string
   items: Array<{
     name: string
     quantity: number
@@ -124,8 +133,13 @@ export async function placeStorefrontOrder(
   return json.data
 }
 
-export async function fetchOrderStatus(orderId: string): Promise<OrderStatusResponse> {
-  const res = await fetch(`${API_BASE}/orders/${orderId}/status`)
+export async function fetchOrderStatus(orderId: string, trackingToken?: string): Promise<OrderStatusResponse> {
+  const headers: Record<string, string> = {}
+  if (trackingToken) {
+    headers["X-Order-Tracking-Token"] = trackingToken
+  }
+  const url = `${API_BASE}/orders/${orderId}/status${trackingToken ? `?token=${encodeURIComponent(trackingToken)}` : ""}`
+  const res = await fetch(url, { headers })
 
   if (!res.ok) {
     throw new Error(`Failed to fetch order status (${res.status})`)

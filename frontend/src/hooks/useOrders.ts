@@ -1,14 +1,29 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi } from '../api/orders.api';
 import { Order, OrderStatus } from '../types';
+import { useWorkspaceStore } from '../store/workspace.store';
 
-export function useOrders(options: { enabled?: boolean; pollingInterval?: number | false } = {}) {
+export function useOrders(options: {
+  enabled?: boolean;
+  pollingInterval?: number | false;
+  limit?: number;
+  status?: string;
+  search?: string;
+  page?: number;
+} = {}) {
   const queryClient = useQueryClient();
+  const { currentWorkspace } = useWorkspaceStore();
+  const businessId = currentWorkspace?.id;
 
   const ordersQuery = useQuery({
-    queryKey: ['orders'],
-    queryFn: ordersApi.getOrders,
-    enabled: options.enabled ?? true,
+    queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page],
+    queryFn: () => ordersApi.getOrders({
+      limit: options.limit,
+      status: options.status,
+      search: options.search,
+      page: options.page,
+    }),
+    enabled: (options.enabled ?? true) && !!businessId,
     refetchInterval: options.pollingInterval ?? false,
   });
 
@@ -16,12 +31,12 @@ export function useOrders(options: { enabled?: boolean; pollingInterval?: number
     mutationFn: ({ id, status }: { id: string; status: OrderStatus }) =>
       ordersApi.updateOrderStatus(id, status),
     onMutate: async ({ id, status }) => {
-      await queryClient.cancelQueries({ queryKey: ['orders'] });
-      const previousOrders = queryClient.getQueryData<Order[]>(['orders']);
+      await queryClient.cancelQueries({ queryKey: ['orders', businessId] });
+      const previousOrders = queryClient.getQueryData<Order[]>(['orders', businessId, options.limit]);
 
       if (previousOrders) {
         queryClient.setQueryData<Order[]>(
-          ['orders'],
+          ['orders', businessId, options.limit],
           previousOrders.map((o) => (o.id === id ? { ...o, status } : o))
         );
       }
@@ -29,11 +44,11 @@ export function useOrders(options: { enabled?: boolean; pollingInterval?: number
     },
     onError: (_err, _variables, context) => {
       if (context?.previousOrders) {
-        queryClient.setQueryData(['orders'], context.previousOrders);
+        queryClient.setQueryData(['orders', businessId, options.limit], context.previousOrders);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['orders', businessId] });
     },
   });
 
@@ -63,6 +78,7 @@ export function useOrders(options: { enabled?: boolean; pollingInterval?: number
     orders: ordersQuery.data ?? [],
     isLoading: ordersQuery.isLoading,
     error: ordersQuery.error,
+    refetch: ordersQuery.refetch,
     updateStatus: updateStatusMutation.mutate,
     updateStatusAsync: updateStatusMutation.mutateAsync,
     createOrder: createOrderMutation.mutateAsync,

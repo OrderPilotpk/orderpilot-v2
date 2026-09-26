@@ -239,4 +239,260 @@ class AnalyticsTest extends TestCase
             ->assertJsonPath('data.customers_today.change_pct', 0)
             ->assertJsonPath('data.pending_orders_count', 2);
     }
+
+    public function test_exact_one_day_previous_period_comparison_ignores_day_before_yesterday(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Exact Period Restaurant',
+            'slug' => 'exact-period-restaurant',
+            'type' => 'restaurant',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $customer = \App\Models\Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Customer MultiDay',
+            'phone' => '923009999999',
+        ]);
+
+        $tz = 'Asia/Karachi';
+        $todayTime = Carbon::now($tz)->startOfDay()->addHours(2)->setTimezone('UTC');
+        $yesterdayTime = Carbon::now($tz)->subDay()->startOfDay()->addHours(2)->setTimezone('UTC');
+        $dayBeforeYesterdayTime = Carbon::now($tz)->subDays(2)->startOfDay()->addHours(2)->setTimezone('UTC');
+
+        // Day before yesterday: 50 orders (100 PKR each = 5000 PKR)
+        for ($i = 0; $i < 50; $i++) {
+            $o = RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-DBY-{$i}",
+                'status' => 'completed',
+                'subtotal' => 100,
+                'delivery_fee' => 0,
+                'discount' => 0,
+                'total' => 100,
+                'placed_at' => $dayBeforeYesterdayTime,
+            ]);
+            $o->created_at = $dayBeforeYesterdayTime;
+            $o->save();
+        }
+
+        // Yesterday: 10 orders (100 PKR each = 1000 PKR)
+        for ($i = 0; $i < 10; $i++) {
+            $o = RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-YEST-{$i}",
+                'status' => 'completed',
+                'subtotal' => 100,
+                'delivery_fee' => 0,
+                'discount' => 0,
+                'total' => 100,
+                'placed_at' => $yesterdayTime,
+            ]);
+            $o->created_at = $yesterdayTime;
+            $o->save();
+        }
+
+        // Today: 20 orders (100 PKR each = 2000 PKR)
+        for ($i = 0; $i < 20; $i++) {
+            $o = RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-TODAY-{$i}",
+                'status' => 'confirmed',
+                'subtotal' => 100,
+                'delivery_fee' => 0,
+                'discount' => 0,
+                'total' => 100,
+                'placed_at' => $todayTime,
+            ]);
+            $o->created_at = $todayTime;
+            $o->save();
+        }
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview?preset=today');
+
+        // Today = 20 orders. Yesterday = 10 orders.
+        // Comparison: ((20 - 10) / 10) * 100 = +100%
+        // If it mistakenly included day-before-yesterday (10 + 50 = 60), change would be ((20 - 60)/60) = -66.7%
+        $response->assertStatus(200)
+            ->assertJsonPath('data.orders_today.count', 20)
+            ->assertJsonPath('data.orders_today.change_pct', 100)
+            ->assertJsonPath('data.orders_today.is_positive', true)
+            ->assertJsonPath('data.revenue_today.amount', 2000)
+            ->assertJsonPath('data.revenue_today.change_pct', 100)
+            ->assertJsonPath('data.revenue_today.is_positive', true);
+    }
+
+    public function test_no_data_metrics_return_null_instead_of_fake_defaults(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Empty Metrics Restaurant',
+            'slug' => 'empty-metrics-restaurant',
+            'type' => 'restaurant',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview');
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.ordersToday', 0)
+            ->assertJsonPath('data.revenueToday', 0)
+            ->assertJsonPath('data.avgFulfillmentMinutes', null)
+            ->assertJsonPath('data.aiHandledPercentage', null)
+            ->assertJsonPath('data.humanTakeoverPercentage', null)
+            ->assertJsonPath('data.topItems', [])
+            ->assertJsonPath('data.channelSplit', []);
+    }
+
+    public function test_canonical_pending_orders_includes_ready_status(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Pending Orders Restaurant',
+            'slug' => 'pending-orders-restaurant',
+            'type' => 'restaurant',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $customer = \App\Models\Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Customer Ready',
+            'phone' => '923008888888',
+        ]);
+
+        // Create 1 new, 1 preparing, 1 ready, 1 completed, 1 cancelled
+        foreach (['new', 'preparing', 'ready', 'completed', 'cancelled'] as $index => $status) {
+            RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-STATUS-{$index}",
+                'status' => $status,
+                'subtotal' => 500,
+                'delivery_fee' => 0,
+                'discount' => 0,
+                'total' => 500,
+                'placed_at' => now(),
+            ]);
+        }
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview');
+
+        // Active/pending operational statuses: new, preparing, ready (3 orders)
+        $response->assertStatus(200)
+            ->assertJsonPath('data.pending_orders_count', 3)
+            ->assertJsonPath('data.activeOrders', 3);
+    }
+
+    public function test_analytics_timeseries_and_channel_split_sql_aggregation_scaling(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Scale Analytics Cafe',
+            'slug' => 'scale-analytics-cafe',
+            'type' => 'restaurant',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $customer = \App\Models\Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Customer Scaled',
+            'phone' => '923005555555',
+        ]);
+
+        $tz = 'Asia/Karachi';
+        // Create 3 orders across different sources and times
+        $time1 = Carbon::now($tz)->startOfDay()->addHours(2)->setTimezone('UTC'); // Slot: 1:00 AM (0-3)
+        $time2 = Carbon::now($tz)->startOfDay()->addHours(10)->setTimezone('UTC'); // Slot: 9:00 AM (8-11)
+
+        $order1 = RestaurantOrder::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'order_number' => 'OP-WA-1',
+            'source' => 'whatsapp_ai',
+            'status' => 'confirmed',
+            'subtotal' => 1200,
+            'delivery_fee' => 0,
+            'discount' => 0,
+            'total' => 1200,
+            'placed_at' => $time1,
+        ]);
+        $order1->created_at = $time1;
+        $order1->save();
+
+        $order2 = RestaurantOrder::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'order_number' => 'OP-QR-1',
+            'source' => 'qr_menu',
+            'status' => 'confirmed',
+            'subtotal' => 800,
+            'delivery_fee' => 0,
+            'discount' => 0,
+            'total' => 800,
+            'placed_at' => $time2,
+        ]);
+        $order2->created_at = $time2;
+        $order2->save();
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview?preset=today');
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.ordersToday', 2)
+            ->assertJsonPath('data.revenueToday', 2000)
+            ->assertJsonPath('data.channelSplit.0.channel', 'WhatsApp AI')
+            ->assertJsonPath('data.channelSplit.0.percentage', 50)
+            ->assertJsonPath('data.channelSplit.1.channel', 'QR Menu')
+            ->assertJsonPath('data.channelSplit.1.percentage', 50)
+            ->assertJsonPath('data.ordersOverTime.0.time', '1:00 AM')
+            ->assertJsonPath('data.ordersOverTime.0.orders', 1)
+            ->assertJsonPath('data.ordersOverTime.0.revenue', 1200)
+            ->assertJsonPath('data.ordersOverTime.2.time', '9:00 AM')
+            ->assertJsonPath('data.ordersOverTime.2.orders', 1)
+            ->assertJsonPath('data.ordersOverTime.2.revenue', 800);
+    }
 }
+

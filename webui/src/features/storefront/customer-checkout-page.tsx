@@ -78,7 +78,7 @@ type CustomerCheckoutPageProps = {
   initialCustomerDetails?: Partial<CheckoutCustomerDetails>
   items?: CheckoutOrderItem[]
   coupon?: CheckoutCoupon | null
-  bankDetails?: CheckoutBankDetails
+  bankDetails?: CheckoutBankDetails | null
   deliveryFee?: number
   tax?: number
   currencyLabel?: string
@@ -86,6 +86,9 @@ type CustomerCheckoutPageProps = {
   isLocating?: boolean
   isApplyingCoupon?: boolean
   isSubmitting?: boolean
+  isWebOrderingDisabled?: boolean
+  isDineIn?: boolean
+  tableNumber?: string
   termsOfServiceHref?: string
   activeMobileTab?: CheckoutMobileTab
   onLocateMe?: () => string | void | Promise<string | void>
@@ -102,41 +105,9 @@ type CheckoutErrors = Partial<
   >
 >
 
-const PIZZA_IMAGE =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuDLgmGKE5KUIf4f6--W8XYAKwJr2lI5IIOylXjZplJ8edApzDozb_pwUUxsmNf7AHLzSNCGrA14GRJ5cjfxt1O6u2sBYf6WnKi7ssHmVF8BDDwqu6LhYbegI973cw2pRSp3Jg4Pm1nnTRBlNpqLXORQ6zIAVMUxYDlz3kh4pmBeWIe_Zj-fHfhmcVKKboHf8rz7Pn4EObdhOc2j-KV1AVNtOotaDFcxptn7rsaOci4csZ5BuyN-hz79BdVDyh9sstNihFzTzafI_ebU"
-const GARLIC_BREAD_IMAGE =
-  "https://lh3.googleusercontent.com/aida-public/AB6AXuAajGv-xiQki-U5i2k6WKxbHtrUBXvp79DRUQn1K4mczpMUIFrdHOGQIDjs10HVnePVPd2x8YH2pMUY6f_lCmrOpwYMvBJhjwfD0TRoAwcCJAtn9yGpn0a0_aBJoP-H8ZXwi-qzzPC5AGgpZhBLUjjnabJkTfitr0THPlH10OWyf0498Sn71yfpZHHWtZ5eNfB9Ix6BopikFl7fskjziSI7EYk_mdIHgK1qz-d8f0gYIY-JXemMTvEjnQ7F3vD5jZ-X03kZt7yt_QcV"
+const DEFAULT_ITEMS: CheckoutOrderItem[] = []
 
-const DEFAULT_ITEMS: CheckoutOrderItem[] = [
-  {
-    id: "large-pepperoni-feast",
-    name: "Large Pepperoni Feast",
-    details: "Large • Original Crust",
-    imageUrl: PIZZA_IMAGE,
-    quantity: 1,
-    unitPrice: 1850,
-  },
-  {
-    id: "garlic-bread-sticks",
-    name: "Garlic Bread Sticks",
-    imageUrl: GARLIC_BREAD_IMAGE,
-    quantity: 1,
-    unitPrice: 450,
-  },
-]
-
-const DEFAULT_COUPON: CheckoutCoupon = {
-  code: "PIZZA15",
-  description: "Coupon PIZZA15 applied: 15% discount",
-  discountAmount: 345,
-}
-
-const DEFAULT_BANK_DETAILS: CheckoutBankDetails = {
-  bankName: "Standard Chartered",
-  accountTitle: "Pizza Parlor PVT LTD",
-  accountNumber: "1234-5678-9012",
-  iban: "PK00 SCBL 0000 0012 3456 7890",
-}
+const DEFAULT_COUPON: CheckoutCoupon | null = null
 
 const ACCEPTED_RECEIPT_TYPES = [
   "image/jpeg",
@@ -164,7 +135,7 @@ export function CustomerCheckoutPage({
   initialCustomerDetails,
   items = DEFAULT_ITEMS,
   coupon = DEFAULT_COUPON,
-  bankDetails = DEFAULT_BANK_DETAILS,
+  bankDetails,
   deliveryFee = 150,
   tax = 0,
   currencyLabel = "Rs.",
@@ -172,6 +143,9 @@ export function CustomerCheckoutPage({
   isLocating = false,
   isApplyingCoupon = false,
   isSubmitting = false,
+  isWebOrderingDisabled = false,
+  isDineIn = false,
+  tableNumber,
   termsOfServiceHref = "/terms-of-service",
   activeMobileTab = "cart",
   onLocateMe,
@@ -185,7 +159,7 @@ export function CustomerCheckoutPage({
   const [customer, setCustomer] = useState<CheckoutCustomerDetails>({
     fullName: initialCustomerDetails?.fullName ?? "",
     phone: initialCustomerDetails?.phone ?? "",
-    deliveryAddress: initialCustomerDetails?.deliveryAddress ?? "",
+    deliveryAddress: isDineIn ? `Table ${tableNumber || ''}` : (initialCustomerDetails?.deliveryAddress ?? ""),
   })
   const [paymentMethod, setPaymentMethod] =
     useState<CheckoutPaymentMethod>(initialPaymentMethod)
@@ -281,14 +255,16 @@ export function CustomerCheckoutPage({
     event.preventDefault()
 
     const nextErrors: CheckoutErrors = {}
-    if (!customer.fullName.trim())
-      nextErrors.fullName = "Full name is required."
-    if (!customer.phone.trim()) nextErrors.phone = "Phone number is required."
-    if (!customer.deliveryAddress.trim()) {
-      nextErrors.deliveryAddress = "Delivery address is required."
-    }
-    if (paymentMethod === "bank_transfer" && !receipt) {
-      nextErrors.paymentReceipt = "Upload your transfer receipt."
+    if (!isDineIn) {
+      if (!customer.fullName.trim())
+        nextErrors.fullName = "Full name is required."
+      if (!customer.phone.trim()) nextErrors.phone = "Phone number is required."
+      if (!customer.deliveryAddress.trim()) {
+        nextErrors.deliveryAddress = "Delivery address is required."
+      }
+      if (paymentMethod === "bank_transfer" && !receipt) {
+        nextErrors.paymentReceipt = "Upload your transfer receipt."
+      }
     }
 
     setErrors(nextErrors)
@@ -298,17 +274,17 @@ export function CustomerCheckoutPage({
       customer: {
         fullName: customer.fullName.trim(),
         phone: customer.phone.trim(),
-        deliveryAddress: customer.deliveryAddress.trim(),
+        deliveryAddress: isDineIn ? `Table ${tableNumber || ''}` : customer.deliveryAddress.trim(),
       },
-      paymentMethod,
-      paymentReceipt: paymentMethod === "bank_transfer" ? receipt : null,
+      paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
+      paymentReceipt: (!isDineIn && paymentMethod === "bank_transfer") ? receipt : null,
       couponCode: coupon?.code ?? null,
       items,
       subtotal,
       discountAmount,
-      deliveryFee,
+      deliveryFee: isDineIn ? 0 : deliveryFee,
       tax,
-      total,
+      total: isDineIn ? subtotal : total,
     })
   }
 
@@ -321,8 +297,17 @@ export function CustomerCheckoutPage({
     >
       <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-[30px] sm:leading-[38px]">
-          Checkout
+          {isDineIn ? `Dine-In Checkout — Table ${tableNumber || ''}` : "Checkout"}
         </h1>
+
+        {isWebOrderingDisabled && !isDineIn && (
+          <div className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-900 shadow-sm">
+            <h2 className="text-base font-bold mb-1">Web Delivery & Pickup Unavailable</h2>
+            <p className="text-sm">
+              Online delivery and pickup ordering is currently disabled for this restaurant. Please place your order via WhatsApp or scan the table QR code for dine-in service.
+            </p>
+          </div>
+        )}
 
         <form
           className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12"
@@ -334,7 +319,7 @@ export function CustomerCheckoutPage({
               <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
                 <TruckIcon className="size-5 text-[#196E19]" />
                 <CardTitle className="text-xl font-semibold">
-                  Delivery Details
+                  {isDineIn ? `Table ${tableNumber || ''} Details` : "Delivery Details"}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 px-5 pb-6 sm:px-6">
@@ -344,7 +329,7 @@ export function CustomerCheckoutPage({
                       className="text-sm font-semibold text-[#40493c]"
                       htmlFor={`${formId}-full-name`}
                     >
-                      Full Name
+                      {isDineIn ? "Your Name (Optional)" : "Full Name"}
                     </label>
                     <Input
                       aria-describedby={
@@ -358,7 +343,7 @@ export function CustomerCheckoutPage({
                       onChange={(event) =>
                         updateCustomerField("fullName", event.target.value)
                       }
-                      placeholder="John Doe"
+                      placeholder={isDineIn ? "Guest" : "John Doe"}
                       value={customer.fullName}
                     />
                     <FieldError
@@ -372,7 +357,7 @@ export function CustomerCheckoutPage({
                       className="text-sm font-semibold text-[#40493c]"
                       htmlFor={`${formId}-phone`}
                     >
-                      Phone Number
+                      {isDineIn ? "Phone Number (Optional)" : "Phone Number"}
                     </label>
                     <Input
                       aria-describedby={
@@ -396,53 +381,60 @@ export function CustomerCheckoutPage({
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <label
-                      className="text-sm font-semibold text-[#40493c]"
-                      htmlFor={`${formId}-delivery-address`}
-                    >
-                      Delivery Address
-                    </label>
-                    {onLocateMe ? (
-                      <Button
-                        className="h-8 px-1"
-                        disabled={isLocating}
-                        onClick={() => void handleLocateMe()}
-                        type="button"
-                        variant="link"
+                {!isDineIn ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <label
+                        className="text-sm font-semibold text-[#40493c]"
+                        htmlFor={`${formId}-delivery-address`}
                       >
-                        {isLocating ? (
-                          <LoaderCircleIcon className="size-4 animate-spin" />
-                        ) : (
-                          <LocateFixedIcon className="size-4" />
-                        )}
-                        {isLocating ? "Locating..." : "Locate me"}
-                      </Button>
-                    ) : null}
+                        Delivery Address
+                      </label>
+                      {onLocateMe ? (
+                        <Button
+                          className="h-8 px-1"
+                          disabled={isLocating}
+                          onClick={() => void handleLocateMe()}
+                          type="button"
+                          variant="link"
+                        >
+                          {isLocating ? (
+                            <LoaderCircleIcon className="size-4 animate-spin" />
+                          ) : (
+                            <LocateFixedIcon className="size-4" />
+                          )}
+                          {isLocating ? "Locating..." : "Locate me"}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <textarea
+                      aria-describedby={
+                        errors.deliveryAddress
+                          ? `${formId}-delivery-address-error`
+                          : undefined
+                      }
+                      aria-invalid={Boolean(errors.deliveryAddress)}
+                      autoComplete="street-address"
+                      className="min-h-24 w-full resize-y rounded-[10px] border border-[#cbd8c7] bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-500 focus:border-[#196E19] focus:ring-[3px] focus:ring-[#196E19]/20 aria-invalid:border-red-500 aria-invalid:ring-[3px] aria-invalid:ring-red-500/15 md:text-sm"
+                      id={`${formId}-delivery-address`}
+                      onChange={(event) =>
+                        updateCustomerField("deliveryAddress", event.target.value)
+                      }
+                      placeholder="Street, Sector, Apartment/House No."
+                      rows={3}
+                      value={customer.deliveryAddress}
+                    />
+                    <FieldError
+                      id={`${formId}-delivery-address-error`}
+                      message={errors.deliveryAddress}
+                    />
                   </div>
-                  <textarea
-                    aria-describedby={
-                      errors.deliveryAddress
-                        ? `${formId}-delivery-address-error`
-                        : undefined
-                    }
-                    aria-invalid={Boolean(errors.deliveryAddress)}
-                    autoComplete="street-address"
-                    className="min-h-24 w-full resize-y rounded-[10px] border border-[#cbd8c7] bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-500 focus:border-[#196E19] focus:ring-[3px] focus:ring-[#196E19]/20 aria-invalid:border-red-500 aria-invalid:ring-[3px] aria-invalid:ring-red-500/15 md:text-sm"
-                    id={`${formId}-delivery-address`}
-                    onChange={(event) =>
-                      updateCustomerField("deliveryAddress", event.target.value)
-                    }
-                    placeholder="Street, Sector, Apartment/House No."
-                    rows={3}
-                    value={customer.deliveryAddress}
-                  />
-                  <FieldError
-                    id={`${formId}-delivery-address-error`}
-                    message={errors.deliveryAddress}
-                  />
-                </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-900 flex items-center gap-2">
+                    <CheckCircle2Icon className="size-4 text-[#16A34A] shrink-0" />
+                    <span>Dine-In service for <strong>Table {tableNumber || ''}</strong>. Your food will be served directly to your table.</span>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -455,19 +447,27 @@ export function CustomerCheckoutPage({
               </CardHeader>
               <CardContent className="space-y-3 px-5 pb-6 sm:px-6">
                 {(
-                  [
-                    {
-                      id: "cash_on_delivery",
-                      title: "Cash on Delivery",
-                      description: "Pay when your order arrives.",
-                    },
-                    {
-                      id: "bank_transfer",
-                      title: "Manual Bank Transfer",
-                      description:
-                        "Transfer to our account and upload the receipt.",
-                    },
-                  ] as const
+                  isDineIn
+                    ? [
+                        {
+                          id: "cash_on_delivery",
+                          title: "Cash / Pay at Table",
+                          description: "Pay with cash at your table or counter when your food arrives.",
+                        },
+                      ] as const
+                    : [
+                        {
+                          id: "cash_on_delivery",
+                          title: "Cash on Delivery",
+                          description: "Pay when your order arrives.",
+                        },
+                        {
+                          id: "bank_transfer",
+                          title: "Manual Bank Transfer",
+                          description:
+                            "Transfer to our account and upload the receipt.",
+                        },
+                      ] as const
                 ).map((method) => {
                   const selected = paymentMethod === method.id
 
@@ -509,74 +509,88 @@ export function CustomerCheckoutPage({
 
                 {paymentMethod === "bank_transfer" ? (
                   <div className="ml-0 space-y-5 rounded-xl border border-[#bfcab8] bg-[#ebf7eb] p-4 sm:ml-8 sm:p-5">
-                    <div className="space-y-2">
-                      <h3 className="text-sm font-semibold">Bank Details</h3>
-                      <dl className="space-y-2 text-sm">
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-[#40493c]">Bank Name:</dt>
-                          <dd className="text-right font-semibold">
-                            {bankDetails.bankName}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-[#40493c]">Account Title:</dt>
-                          <dd className="text-right font-semibold">
-                            {bankDetails.accountTitle}
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between gap-3">
-                          <dt className="text-[#40493c]">Account Number:</dt>
-                          <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                            <span className="break-all text-right">
-                              {bankDetails.accountNumber}
-                            </span>
-                            <Button
-                              aria-label="Copy account number"
-                              className="size-7 shrink-0 rounded-md"
-                              onClick={() =>
-                                copyBankValue(
-                                  "accountNumber",
-                                  bankDetails.accountNumber,
-                                )
-                              }
-                              size="icon-xs"
-                              type="button"
-                              variant="ghost"
-                            >
-                              {copiedField === "accountNumber" ? (
-                                <CheckIcon className="size-3.5" />
-                              ) : (
-                                <CopyIcon className="size-3.5" />
-                              )}
-                            </Button>
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between gap-3">
-                          <dt className="text-[#40493c]">IBAN:</dt>
-                          <dd className="flex min-w-0 items-center gap-1 font-semibold">
-                            <span className="break-all text-right">
-                              {bankDetails.iban}
-                            </span>
-                            <Button
-                              aria-label="Copy IBAN"
-                              className="size-7 shrink-0 rounded-md"
-                              onClick={() =>
-                                copyBankValue("iban", bankDetails.iban)
-                              }
-                              size="icon-xs"
-                              type="button"
-                              variant="ghost"
-                            >
-                              {copiedField === "iban" ? (
-                                <CheckIcon className="size-3.5" />
-                              ) : (
-                                <CopyIcon className="size-3.5" />
-                              )}
-                            </Button>
-                          </dd>
-                        </div>
-                      </dl>
-                    </div>
+                    {bankDetails ? (
+                      <div className="space-y-2">
+                        <h3 className="text-sm font-semibold">Bank Details</h3>
+                        <dl className="space-y-2 text-sm">
+                          {bankDetails.bankName && (
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-[#40493c]">Bank Name:</dt>
+                              <dd className="text-right font-semibold">
+                                {bankDetails.bankName}
+                              </dd>
+                            </div>
+                          )}
+                          {bankDetails.accountTitle && (
+                            <div className="flex justify-between gap-4">
+                              <dt className="text-[#40493c]">Account Title:</dt>
+                              <dd className="text-right font-semibold">
+                                {bankDetails.accountTitle}
+                              </dd>
+                            </div>
+                          )}
+                          {bankDetails.accountNumber && (
+                            <div className="flex items-center justify-between gap-3">
+                              <dt className="text-[#40493c]">Account Number:</dt>
+                              <dd className="flex min-w-0 items-center gap-1 font-semibold">
+                                <span className="break-all text-right">
+                                  {bankDetails.accountNumber}
+                                </span>
+                                <Button
+                                  aria-label="Copy account number"
+                                  className="size-7 shrink-0 rounded-md"
+                                  onClick={() =>
+                                    copyBankValue(
+                                      "accountNumber",
+                                      bankDetails.accountNumber,
+                                    )
+                                  }
+                                  size="icon-xs"
+                                  type="button"
+                                  variant="ghost"
+                                >
+                                  {copiedField === "accountNumber" ? (
+                                    <CheckIcon className="size-3.5" />
+                                  ) : (
+                                    <CopyIcon className="size-3.5" />
+                                  )}
+                                </Button>
+                              </dd>
+                            </div>
+                          )}
+                          {bankDetails.iban && (
+                            <div className="flex items-center justify-between gap-3">
+                              <dt className="text-[#40493c]">IBAN:</dt>
+                              <dd className="flex min-w-0 items-center gap-1 font-semibold">
+                                <span className="break-all text-right">
+                                  {bankDetails.iban}
+                                </span>
+                                <Button
+                                  aria-label="Copy IBAN"
+                                  className="size-7 shrink-0 rounded-md"
+                                  onClick={() =>
+                                    copyBankValue("iban", bankDetails.iban)
+                                  }
+                                  size="icon-xs"
+                                  type="button"
+                                  variant="ghost"
+                                >
+                                  {copiedField === "iban" ? (
+                                    <CheckIcon className="size-3.5" />
+                                  ) : (
+                                    <CopyIcon className="size-3.5" />
+                                  )}
+                                </Button>
+                              </dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-amber-800">
+                        Bank transfer details are not configured for this restaurant.
+                      </p>
+                    )}
 
                     <div className="border-t border-[#bfcab8] pt-4">
                       <h3 className="mb-2 text-sm font-semibold">
@@ -787,7 +801,7 @@ export function CustomerCheckoutPage({
 
                 <Button
                   className="h-14 w-full rounded-xl text-lg font-semibold shadow-md"
-                  disabled={!items.length || isSubmitting}
+                  disabled={!items.length || isSubmitting || isWebOrderingDisabled}
                   type="submit"
                 >
                   {isSubmitting ? (
@@ -795,7 +809,11 @@ export function CustomerCheckoutPage({
                   ) : (
                     <ShoppingCartIcon className="size-5" />
                   )}
-                  {isSubmitting ? "Placing Order..." : "Place Order"}
+                  {isSubmitting
+                    ? "Placing Order..."
+                    : isWebOrderingDisabled
+                    ? "Ordering Unavailable"
+                    : "Place Order"}
                 </Button>
                 <p className="mt-4 text-center text-xs leading-5 text-[#40493c]">
                   By placing this order, you agree to our{" "}

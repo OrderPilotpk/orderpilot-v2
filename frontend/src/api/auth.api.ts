@@ -1,5 +1,31 @@
 import { apiClient } from './http';
 import { User, BusinessVertical } from '../types';
+import { queryClient } from '../app/providers';
+import { useNotificationStore } from '../store/notification.store';
+import { useUIStore } from '../store/ui.store';
+
+export function purgeTenantState() {
+  try {
+    queryClient.clear();
+  } catch {
+    // ignore in environments without QueryClient initialized
+  }
+  try {
+    useNotificationStore.getState().resetStore();
+  } catch {
+    // ignore
+  }
+  try {
+    const ui = useUIStore.getState();
+    ui.closeOrderDetail();
+    ui.closeCustomerDetail();
+    ui.closeBookingDetail();
+    ui.closeAppointmentDetail();
+    ui.closeInquiryDetail();
+  } catch {
+    // ignore
+  }
+}
 
 interface LoginApiResponse {
   data: {
@@ -117,6 +143,8 @@ export const authApi = {
     const { token, user, business } = res.data;
     const isSuperAdmin = Boolean(user?.is_superadmin);
 
+    purgeTenantState();
+
     if (token) {
       localStorage.setItem('orderpilot_session_active', 'true');
     }
@@ -206,6 +234,7 @@ export const authApi = {
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
       localStorage.removeItem('orderpilot_impersonated_business_name');
+      purgeTenantState();
     }
   },
 

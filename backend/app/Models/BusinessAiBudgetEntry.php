@@ -25,6 +25,7 @@ class BusinessAiBudgetEntry extends Model
         'created_by_type',
         'created_by_id',
         'reference',
+        'idempotency_key',
     ];
 
     protected function casts(): array

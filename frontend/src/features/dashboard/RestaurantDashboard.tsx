@@ -2,7 +2,6 @@ import { useNavigate } from 'react-router-dom';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useAnalytics } from '../../hooks/useAnalytics';
-import { useCustomers } from '../../hooks/useCustomers';
 import { useInbox } from '../../hooks/useInbox';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
@@ -19,9 +18,20 @@ import {
   Bot,
   UserCheck,
   ChevronRight,
+  AlertCircle,
+  RefreshCw,
+  Lock,
 } from 'lucide-react';
 
-function MetricChangeBadge({ changePct }: { changePct: number }) {
+function MetricChangeBadge({ changePct }: { changePct?: number | null }) {
+  if (changePct === undefined || changePct === null) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
+      </div>
+    );
+  }
+
   if (changePct > 0) {
     return (
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -108,16 +118,28 @@ function RecentOrderStatusBadge({ status }: { status: string }) {
 export function RestaurantDashboard() {
   const navigate = useNavigate();
   const { currentUser } = useWorkspaceStore();
-  const { orders } = useOrders({ pollingInterval: 15000 });
-  const { data: analytics } = useAnalytics(undefined, { pollingInterval: 30000 });
-  // The dashboard does not own Inbox data; avoid fetching the full conversation
-  // dataset just to render a best-effort activity feed.
+  
+  // FIX 8: Fetch only limited (5) recent orders on dashboard polling
+  const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 5, pollingInterval: 15000 });
+  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics(undefined, { pollingInterval: 30000 });
+  
+  // The dashboard does not own Inbox data; avoid fetching the full conversation dataset
   const { conversations } = useInbox({ enabled: false });
   const { openOrderDetail } = useUIStore();
 
   const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
 
-  // Dynamic real-time metrics directly from API or current state
+  // Check for 403 Forbidden on analytics (e.g. staff role restricted)
+  const isAnalyticsForbidden = Boolean(
+    analyticsError &&
+    ((analyticsError as any)?.status === 403 ||
+     (analyticsError as any)?.response?.status === 403 ||
+     (analyticsError as any)?.message?.includes('403') ||
+     (analyticsError as any)?.message?.toLowerCase()?.includes('unauthorized') ||
+     (analyticsError as any)?.message?.toLowerCase()?.includes('forbidden'))
+  );
+
+  // Dynamic metrics directly from API or current state
   const ordersTodayCount = analytics?.orders_today?.count 
     ?? analytics?.ordersTodayData?.count 
     ?? analytics?.ordersToday 
@@ -145,15 +167,16 @@ export function RestaurantDashboard() {
     ?? analytics?.customersChangePct 
     ?? 0;
 
+  // FIX 13: Canonical pending/active operational orders include 'ready'
   const pendingOrdersCount = analytics?.pending_orders_count 
     ?? analytics?.pendingOrdersCount 
     ?? orders.filter(
-      (o) => o.status === 'pending' || o.status === 'new' || o.status === 'confirmed' || o.status === 'preparing'
+      (o) => ['pending', 'new', 'confirmed', 'preparing', 'ready'].includes(o.status.toLowerCase())
     ).length;
 
   const recentOrders = orders.slice(0, 5);
 
-  const liveAiFeed = conversations.slice(0, 5).map((c) => {
+  const recentAiFeed = conversations.slice(0, 5).map((c) => {
     const isStaffMode = c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused';
     const lastMsg = c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null;
     const isOperatorMsg = lastMsg?.sender === 'operator';
@@ -193,7 +216,34 @@ export function RestaurantDashboard() {
         </p>
       </div>
 
-      {/* 4 Core KPI Stat Cards in 2-in-a-Row Mobile Layout */}
+      {/* Permission Restriction Banner (Fix 7) */}
+      {isAnalyticsForbidden && (
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3 text-xs text-slate-600">
+          <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+          <span>Financial and customer analytics overview is restricted to Owner and Manager roles. Operational orders remain active below.</span>
+        </div>
+      )}
+
+      {/* General Analytics Error Banner (Fix 4 & 7) */}
+      {analyticsError && !isAnalyticsForbidden && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>Unable to load today's analytics metrics. Please check server connectivity.</span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => refetchAnalytics()}
+            className="h-7 px-2.5 text-[11px] border-rose-300 text-rose-700 hover:bg-rose-100"
+          >
+            <RefreshCw className="w-3 h-3 mr-1" />
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* 4 Core KPI Stat Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Orders Today */}
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all flex flex-col justify-between min-w-0">
@@ -205,10 +255,16 @@ export function RestaurantDashboard() {
               </div>
             </div>
             <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
-              {ordersTodayCount}
+              {analyticsLoading ? (
+                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
+              ) : analyticsError ? (
+                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
+              ) : (
+                ordersTodayCount
+              )}
             </div>
           </div>
-          <MetricChangeBadge changePct={ordersGrowth} />
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={ordersGrowth} />}
         </div>
 
         {/* Card 2: Revenue Today */}
@@ -223,11 +279,17 @@ export function RestaurantDashboard() {
             <div className="mt-2">
               <div className="text-[11px] font-bold text-slate-400">PKR</div>
               <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                {revenueTodayAmount.toLocaleString()}
+                {analyticsLoading ? (
+                  <div className="h-8 w-24 bg-slate-100 animate-pulse rounded mt-1" />
+                ) : analyticsError ? (
+                  <span className="text-slate-400 text-lg font-normal">Unavailable</span>
+                ) : (
+                  revenueTodayAmount.toLocaleString()
+                )}
               </div>
             </div>
           </div>
-          <MetricChangeBadge changePct={revenueGrowth} />
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={revenueGrowth} />}
         </div>
 
         {/* Card 3: Customers Today */}
@@ -240,10 +302,16 @@ export function RestaurantDashboard() {
               </div>
             </div>
             <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-2">
-              {customersTodayCount}
+              {analyticsLoading ? (
+                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
+              ) : analyticsError ? (
+                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
+              ) : (
+                customersTodayCount
+              )}
             </div>
           </div>
-          <MetricChangeBadge changePct={customersGrowth} />
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={customersGrowth} />}
         </div>
 
         {/* Card 4: Pending Orders */}
@@ -256,7 +324,11 @@ export function RestaurantDashboard() {
               </div>
             </div>
             <div className="text-2xl sm:text-3xl font-bold tracking-tight text-amber-600 mt-2">
-              {pendingOrdersCount}
+              {ordersLoading && analyticsLoading ? (
+                <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
+              ) : (
+                pendingOrdersCount
+              )}
             </div>
           </div>
           <div className="mt-2">
@@ -271,7 +343,7 @@ export function RestaurantDashboard() {
         </div>
       </div>
 
-      {/* Main Operational Split: Recent Orders & AI Live Activity */}
+      {/* Main Operational Split: Recent Orders & Recent WhatsApp Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Recent Orders Mini Table */}
         <div className="lg:col-span-7">
@@ -282,7 +354,7 @@ export function RestaurantDashboard() {
                   Recent Orders
                 </CardTitle>
                 <p className="text-sm text-slate-500 mt-0.5">
-                  Live incoming orders from all active sales channels
+                  Recent incoming orders from all active sales channels
                 </p>
               </div>
               <button
@@ -295,9 +367,22 @@ export function RestaurantDashboard() {
             </CardHeader>
 
             <CardContent className="p-6 pt-0 flex-1">
-              {recentOrders.length === 0 ? (
-                <div className="p-8 text-center text-xs sm:text-sm text-slate-400">
-                  No recent orders placed today.
+              {ordersLoading ? (
+                <div className="py-12 text-center text-xs text-slate-400 space-y-2">
+                  <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p>Loading recent orders...</p>
+                </div>
+              ) : ordersError ? (
+                <div className="py-10 text-center text-xs text-rose-600 space-y-2">
+                  <AlertCircle className="w-6 h-6 text-rose-500 mx-auto" />
+                  <p className="font-semibold">Unable to load recent orders</p>
+                  <p className="text-slate-400">Please check your network connection or try again.</p>
+                </div>
+              ) : recentOrders.length === 0 ? (
+                <div className="py-12 text-center text-xs sm:text-sm text-slate-400">
+                  <ShoppingBag className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                  <p className="font-semibold text-slate-600">No recent orders placed yet.</p>
+                  <p className="text-slate-400 text-xs mt-0.5">Orders received via WhatsApp or manual entry will appear here.</p>
                 </div>
               ) : (
                 <div className="overflow-x-auto w-full -mx-6 sm:mx-0 px-6 sm:px-0">
@@ -350,14 +435,14 @@ export function RestaurantDashboard() {
           </Card>
         </div>
 
-        {/* Right Column: Live AI & Staff Activity Stream */}
+        {/* Right Column: Recent WhatsApp Activity Stream (FIX 11) */}
         <div className="lg:col-span-5">
           <Card className="h-full flex flex-col bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
             <CardHeader className="p-6 pb-3 flex flex-row items-center justify-between">
               <div>
                 <CardTitle className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-[#16A34A]" />
-                  Live WhatsApp Activity
+                  Recent WhatsApp Activity
                 </CardTitle>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                   Autonomous AI responses and staff handoffs
@@ -374,12 +459,14 @@ export function RestaurantDashboard() {
 
             <CardContent className="p-6 pt-2 flex-1 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
-                {liveAiFeed.length === 0 ? (
-                  <div className="p-8 text-center text-xs sm:text-sm text-slate-400">
-                    No active WhatsApp conversations yet.
+                {recentAiFeed.length === 0 ? (
+                  <div className="py-12 text-center text-xs sm:text-sm text-slate-400">
+                    <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                    <p className="font-semibold text-slate-600">No active conversations yet.</p>
+                    <p className="text-slate-400 text-xs mt-0.5">Customer chats will display here once received.</p>
                   </div>
                 ) : (
-                  liveAiFeed.map((event) => {
+                  recentAiFeed.map((event) => {
                     const Icon = event.icon;
                     return (
                       <div
@@ -426,4 +513,3 @@ export function RestaurantDashboard() {
     </div>
   );
 }
-

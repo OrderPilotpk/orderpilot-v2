@@ -31,7 +31,7 @@ Route::prefix('v1')->group(function () {
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
 
     // Public Authentication
-    Route::prefix('auth')->group(function () {
+    Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
         Route::post('logout', [AuthController::class, 'logout']);
@@ -42,8 +42,8 @@ Route::prefix('v1')->group(function () {
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
         Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
-        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder']);
-        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus']);
+        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])->middleware('throttle:30,1');
+        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus'])->middleware('throttle:60,1');
     });
 
     // Authenticated Routes
@@ -177,6 +177,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('customers', [CustomerController::class, 'store']);
                 Route::get('customers/{id}', [CustomerController::class, 'show']);
                 Route::patch('customers/{id}', [CustomerController::class, 'update']);
+                Route::patch('customers/{id}/notes', [CustomerController::class, 'updateNotes']);
             });
 
             // Restaurant Menu (requires 'menu' capability)
@@ -204,6 +205,8 @@ Route::prefix('v1')->group(function () {
 
                     Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
                     Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);
+                    Route::post('menu/bulk-import', [RestaurantMenuController::class, 'bulkImport']);
+                    Route::post('menu/add-ons/detach', [RestaurantMenuController::class, 'detachAddOn']);
                     Route::post('menu/add-ons/delete-by-name', [RestaurantMenuController::class, 'deleteAddOnByName']);
                     Route::post('menu/categories', [RestaurantMenuController::class, 'storeCategory']);
                     Route::patch('menu/categories/{id}', [RestaurantMenuController::class, 'updateCategory']);
@@ -224,6 +227,7 @@ Route::prefix('v1')->group(function () {
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                     Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
@@ -234,6 +238,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
+                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                 Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);

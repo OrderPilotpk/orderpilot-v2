@@ -1,12 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { menuFlyersApi } from '../api/menuFlyers.api';
 import { MenuFlyer } from '../types';
+import { useWorkspaceStore } from '../store/workspace.store';
 
 export function useMenuFlyers() {
   const queryClient = useQueryClient();
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id || '');
 
   const flyersQuery = useQuery<MenuFlyer[], Error>({
-    queryKey: ['menu-flyers'],
+    queryKey: ['menu-flyers', businessId],
     queryFn: menuFlyersApi.getFlyers,
   });
 

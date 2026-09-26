@@ -40,6 +40,8 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 20. **Restaurant QR Token Lifecycle**: `App\Support\TableToken` plus `businesses.metadata.table_ordering.token_versions` (Versioned business/table-bound HMAC credentials with transactional single-table rotation, removal revocation, and no automatic expiry).
 21. **Restaurant Public Tracking Authorization**: `App\Support\OrderTrackingToken` plus `restaurant_orders.tracking_token_hash` (Random per-order credentials, hash-only persistence, generic failure responses, and minimized QR tracking DTOs independent of QR token rotation).
 22. **Restaurant AI Conversation Truth**: `ProcessConversationMessage`, `AgentRuntime`, `RestaurantCartService`, and typed catalog tools (Closed-store mutation gates, explicit delivery-address mutation, deterministic cart/variant interceptors, available-only catalog options, and authoritative mutation replies).
+23. **Dashboard & Analytics Operational Truth**: `AnalyticsController`, `RestaurantOrderStateMachine::activeStatuses()`, `purgeTenantState()`, and `HeaderDateFilter` (Tenant-isolated caches, exact equivalent duration previous-period windows, canonical active order status set including `'ready'`, gross booked revenue for active orders, limited 5-order polling queries, and truthful non-operational vertical previews).
+24. **Orders Production Hardening & Private Receipts**: `RestaurantOrderController`, `PaymentReceiptStorageService`, `CustomerMetricsService`, and `PhoneNormalizer` (Row locking with `lockForUpdate()`, payment gate on status advancement, private receipt stream with strict MIME, recoverable tracking on idempotent retry, tenant-scoped customer, Pakistan phone normalization, and deferred legacy add-ons to Menu audit).
 
 ---
 
@@ -241,4 +243,9 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 - **Location**: `backend/app/Domain/AI/Clients/GeminiLlmClient.php`, `backend/tests/Feature/BusinessApiOperationalHardeningTest.php`.
 - **Scope**: Hardened credential invalidation to require explicit key-invalid provider reasons. Generic 403 errors fail closed safely without invalidating the business credential.
 - **Validation**: 15 tests (67 assertions) in `BusinessApiOperationalHardeningTest.php`, Task 12A/12B regression green. Developer DB safe (users: 7, businesses: 23, John Cena: 1).
-- **Next Phase**: Task 12D — Controlled Real BYOK Smoke Verification (DO NOT START YET).
+
+### Closet: Task 12D Controlled Real BYOK Smoke Verification
+- **Location**: `backend/tests/Feature/BusinessApiOperationalHardeningTest.php`, `backend/tests/Feature/BusinessApiFinancialHardeningTest.php`, `backend/tests/Feature/BusinessApiRuntimeRoutingTest.php`.
+- **Scope**: Live external BYOK smoke gate & milestone validation of Task 12 (Business API / BYOK Gemini Runtime).
+- **Validation**: 48 focused BYOK tests (229 assertions), 32 PostgreSQL 16 tests (276 assertions), 583 full backend tests (2,798 assertions) 100% green. Developer DB safe (users: 7, businesses: 23, John Cena: 1).
+- **Next Pending**: Task 13 — Production / Security Readiness.

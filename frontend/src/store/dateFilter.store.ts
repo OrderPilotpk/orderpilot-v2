@@ -140,10 +140,17 @@ export const useDateFilterStore = create<DateFilterState>((set, get) => {
 
     setCustomRange: (start, end, scope) => {
       const targetScope = scope || get().activeScope;
+      let validStart = start || null;
+      let validEnd = end || null;
+      if (validStart && validEnd && validStart > validEnd) {
+        const temp = validStart;
+        validStart = validEnd;
+        validEnd = temp;
+      }
       const updatedFilter: DateRangeFilter = {
         preset: 'custom',
-        startDate: start || null,
-        endDate: end || null,
+        startDate: validStart,
+        endDate: validEnd,
       };
 
       const partialUpdate: Partial<DateFilterState> = targetScope === 'analytics'

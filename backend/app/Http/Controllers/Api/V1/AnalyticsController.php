@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\Conversation;
@@ -32,8 +33,20 @@ class AnalyticsController extends Controller
         $endDateInput = $request->query('end_date');
 
         if ($startDateInput && $endDateInput) {
-            $periodStart = Carbon::parse($startDateInput, $timezone)->startOfDay();
-            $periodEnd = Carbon::parse($endDateInput, $timezone)->endOfDay();
+            try {
+                $startParsed = Carbon::parse($startDateInput, $timezone)->startOfDay();
+                $endParsed = Carbon::parse($endDateInput, $timezone)->endOfDay();
+                if ($startParsed->lte($endParsed)) {
+                    $periodStart = $startParsed;
+                    $periodEnd = $endParsed;
+                } else {
+                    $periodStart = $endParsed->copy()->startOfDay();
+                    $periodEnd = $startParsed->copy()->endOfDay();
+                }
+            } catch (\Throwable) {
+                $periodStart = $nowTz->copy()->startOfDay();
+                $periodEnd = $nowTz->copy()->endOfDay();
+            }
         } elseif ($preset === 'yesterday') {
             $periodStart = $nowTz->copy()->subDay()->startOfDay();
             $periodEnd = $nowTz->copy()->subDay()->endOfDay();
@@ -55,9 +68,9 @@ class AnalyticsController extends Controller
             $periodEnd = $nowTz->copy()->endOfDay();
         }
 
-        $diffInDays = max(1, (int) round($periodEnd->diffInDays($periodStart)));
+        $durationInSeconds = $periodEnd->timestamp - $periodStart->timestamp + 1;
         $prevPeriodEnd = $periodStart->copy()->subSecond();
-        $prevPeriodStart = $prevPeriodEnd->copy()->subDays($diffInDays)->startOfDay();
+        $prevPeriodStart = $prevPeriodEnd->copy()->subSeconds($durationInSeconds - 1);
 
         $periodStartUtc = $periodStart->copy()->setTimezone('UTC');
         $periodEndUtc = $periodEnd->copy()->setTimezone('UTC');
@@ -105,7 +118,7 @@ class AnalyticsController extends Controller
             ->pluck('customer_id')
             ->filter();
         $currentConvCust = Conversation::where('business_id', $businessId)
-            ->whereBetween('updated_at', [$periodStartUtc, $periodEndUtc])
+            ->whereBetween('created_at', [$periodStartUtc, $periodEndUtc])
             ->pluck('customer_id')
             ->filter();
         $customersToday = $currentOrderCust->concat($currentConvCust)->unique()->count();
@@ -116,16 +129,16 @@ class AnalyticsController extends Controller
             ->pluck('customer_id')
             ->filter();
         $prevConvCust = Conversation::where('business_id', $businessId)
-            ->whereBetween('updated_at', [$prevPeriodStartUtc, $prevPeriodEndUtc])
+            ->whereBetween('created_at', [$prevPeriodStartUtc, $prevPeriodEndUtc])
             ->pluck('customer_id')
             ->filter();
         $customersYesterday = $prevOrderCust->concat($prevConvCust)->unique()->count();
 
         $customersChangePct = $calcChangePct($customersToday, $customersYesterday);
 
-        // 4. Pending & Active Orders Count
+        // 4. Pending & Active Orders Count (using canonical active lifecycle statuses)
         $pendingOrdersCount = RestaurantOrder::where('business_id', $businessId)
-            ->whereIn('status', ['pending', 'new', 'preparing', 'confirmed'])
+            ->whereIn('status', RestaurantOrderStateMachine::activeStatuses())
             ->count();
 
         $activeOrders = $pendingOrdersCount;
@@ -148,12 +161,15 @@ class AnalyticsController extends Controller
             });
             $avgFulfillmentMinutes = (int) round($totalMinutes / $completedOrders->count());
         } else {
-            $avgFulfillmentMinutes = 15;
+            $avgFulfillmentMinutes = null;
         }
 
-        // 6. Conversation AI / Human Takeover Autonomy
-        $totalConversations = Conversation::where('business_id', $businessId)->count();
+        // 6. Conversation AI / Human Takeover Autonomy (scoped to selected period)
+        $totalConversations = Conversation::where('business_id', $businessId)
+            ->whereBetween('created_at', [$periodStartUtc, $periodEndUtc])
+            ->count();
         $aiConversations = Conversation::where('business_id', $businessId)
+            ->whereBetween('created_at', [$periodStartUtc, $periodEndUtc])
             ->where('handling_mode', 'ai')
             ->count();
 
@@ -161,39 +177,45 @@ class AnalyticsController extends Controller
             $aiHandledPercentage = (int) round(($aiConversations / $totalConversations) * 100);
             $humanTakeoverPercentage = 100 - $aiHandledPercentage;
         } else {
-            $aiHandledPercentage = 100;
-            $humanTakeoverPercentage = 0;
+            $aiHandledPercentage = null;
+            $humanTakeoverPercentage = null;
         }
 
-        // 7. Channel Split
-        $whatsappOrders = RestaurantOrder::where('business_id', $businessId)
+        // 7. Channel Split (coherent single denominator via DB aggregation)
+        $channelAggregates = RestaurantOrder::where('business_id', $businessId)
             ->whereBetween('created_at', [$periodStartUtc, $periodEndUtc])
-            ->whereIn('source', ['whatsapp_ai', 'whatsapp'])
-            ->count();
-        $manualOrders = RestaurantOrder::where('business_id', $businessId)
-            ->whereBetween('created_at', [$periodStartUtc, $periodEndUtc])
-            ->where('source', 'manual')
-            ->count();
-        $totalOrdersCount = $whatsappOrders + $manualOrders;
+            ->where('status', '!=', 'cancelled')
+            ->selectRaw("
+                SUM(CASE WHEN source IN ('whatsapp_ai', 'whatsapp') THEN 1 ELSE 0 END) as wa_count,
+                SUM(CASE WHEN source = 'qr_menu' THEN 1 ELSE 0 END) as qr_count,
+                SUM(CASE WHEN source NOT IN ('whatsapp_ai', 'whatsapp', 'qr_menu') OR source IS NULL THEN 1 ELSE 0 END) as manual_count
+            ")
+            ->first();
+
+        $whatsappOrders = (int) ($channelAggregates->wa_count ?? 0);
+        $qrOrders = (int) ($channelAggregates->qr_count ?? 0);
+        $manualOrders = (int) ($channelAggregates->manual_count ?? 0);
+        $totalOrdersCount = $whatsappOrders + $qrOrders + $manualOrders;
 
         if ($totalOrdersCount > 0) {
             $waPct = (int) round(($whatsappOrders / $totalOrdersCount) * 100);
-            $manualPct = 100 - $waPct;
+            $qrPct = (int) round(($qrOrders / $totalOrdersCount) * 100);
+            $manualPct = 100 - $waPct - $qrPct;
+            $channelSplit = [
+                ['channel' => 'WhatsApp AI', 'percentage' => $waPct, 'color' => '#16A34A'],
+                ['channel' => 'QR Menu', 'percentage' => $qrPct, 'color' => '#8B5CF6'],
+                ['channel' => 'Manual Entry', 'percentage' => $manualPct, 'color' => '#2563EB'],
+            ];
         } else {
-            $waPct = $aiHandledPercentage;
-            $manualPct = 0;
+            $channelSplit = [];
         }
 
-        $channelSplit = [
-            ['channel' => 'WhatsApp AI', 'percentage' => $waPct, 'color' => '#16A34A'],
-            ['channel' => 'Staff Takeover', 'percentage' => $humanTakeoverPercentage, 'color' => '#F59E0B'],
-            ['channel' => 'Manual Entry', 'percentage' => $manualPct, 'color' => '#2563EB'],
-        ];
-
-        // 8. Orders Over Time
+        // 8. Orders Over Time (Database-side aggregation per bucket, O(1) PHP memory)
         $ordersOverTime = [];
+        $diffInDays = max(1, (int) round($periodEnd->diffInDays($periodStart)));
+
         if ($diffInDays <= 1) {
-            // Hourly breakdown for single day
+            // Hourly breakdown for single day (bounded to 6 fixed intervals)
             $timeSlots = [
                 '1:00 AM' => [0, 3],
                 '5:00 AM' => [4, 7],
@@ -204,22 +226,23 @@ class AnalyticsController extends Controller
             ];
 
             foreach ($timeSlots as $label => [$startHour, $endHour]) {
-                $slotStart = $periodStart->copy()->addHours($startHour)->setTimezone('UTC');
-                $slotEnd = $periodStart->copy()->addHours($endHour)->endOfHour()->setTimezone('UTC');
+                $slotStartUtc = $periodStart->copy()->addHours($startHour)->setTimezone('UTC');
+                $slotEndUtc = $periodStart->copy()->addHours($endHour)->endOfHour()->setTimezone('UTC');
 
-                $slotOrders = RestaurantOrder::where('business_id', $businessId)
-                    ->whereBetween('created_at', [$slotStart, $slotEnd])
+                $slotAggregate = RestaurantOrder::where('business_id', $businessId)
+                    ->whereBetween('created_at', [$slotStartUtc, $slotEndUtc])
                     ->where('status', '!=', 'cancelled')
-                    ->get();
+                    ->selectRaw('COUNT(*) as order_count, COALESCE(SUM(total), 0) as revenue_sum')
+                    ->first();
 
                 $ordersOverTime[] = [
                     'time' => $label,
-                    'orders' => $slotOrders->count(),
-                    'revenue' => (float) $slotOrders->sum('total'),
+                    'orders' => (int) ($slotAggregate->order_count ?? 0),
+                    'revenue' => (float) ($slotAggregate->revenue_sum ?? 0),
                 ];
             }
         } else {
-            // Multi-day timeline breakdown
+            // Multi-day timeline breakdown (bounded to at most 12 discrete buckets)
             $stepDays = max(1, (int) ceil($diffInDays / 12));
             $cursor = $periodStart->copy();
             while ($cursor <= $periodEnd) {
@@ -231,17 +254,18 @@ class AnalyticsController extends Controller
                 $cursorUtc = $cursor->copy()->setTimezone('UTC');
                 $slotEndUtc = $slotEnd->copy()->setTimezone('UTC');
 
-                $slotOrders = RestaurantOrder::where('business_id', $businessId)
+                $slotAggregate = RestaurantOrder::where('business_id', $businessId)
                     ->whereBetween('created_at', [$cursorUtc, $slotEndUtc])
                     ->where('status', '!=', 'cancelled')
-                    ->get();
+                    ->selectRaw('COUNT(*) as order_count, COALESCE(SUM(total), 0) as revenue_sum')
+                    ->first();
 
                 $label = $stepDays === 1 ? $cursor->format('M d') : ($cursor->format('M d') . ' - ' . $slotEnd->format('M d'));
 
                 $ordersOverTime[] = [
                     'time' => $label,
-                    'orders' => $slotOrders->count(),
-                    'revenue' => (float) $slotOrders->sum('total'),
+                    'orders' => (int) ($slotAggregate->order_count ?? 0),
+                    'revenue' => (float) ($slotAggregate->revenue_sum ?? 0),
                 ];
 
                 $cursor = $cursor->addDays($stepDays)->startOfDay();
@@ -267,16 +291,7 @@ class AnalyticsController extends Controller
                 'revenue' => (float) $item->revenue,
             ])->values()->all();
         } else {
-            $menuItems = MenuItem::where('business_id', $businessId)
-                ->where('is_available', true)
-                ->limit(5)
-                ->get();
-
-            $topItems = $menuItems->map(fn ($item) => [
-                'name' => $item->name,
-                'count' => 0,
-                'revenue' => 0.0,
-            ])->values()->all();
+            $topItems = [];
         }
 
         return ApiResponse::success([

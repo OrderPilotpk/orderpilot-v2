@@ -176,15 +176,36 @@ export function QuickOrderModal() {
       };
     });
 
+    const normalizePhone = (input: string): string => {
+      const digits = input.replace(/\D/g, '');
+      if (!digits) return '';
+      if (digits.startsWith('92') && digits.length === 12) return `+${digits}`;
+      if (digits.startsWith('03') && digits.length === 11) return `+92${digits.slice(1)}`;
+      if (digits.startsWith('3') && digits.length === 10) return `+92${digits}`;
+      return input.trim();
+    };
+
+    const resetForm = () => {
+      setCustomerName('');
+      setCustomerPhone('');
+      setArea('');
+      setAddress('');
+      setSelectedItems([]);
+      setNotes('');
+      setFulfillmentType('delivery');
+      setDeliveryQuote(null);
+      setIdempotencyKey('order_' + crypto.randomUUID());
+    };
+
     const currentCity = currentWorkspace.city;
     const computedAddress = address || (area ? (currentCity ? `${area}, ${currentCity}` : area) : '');
 
     try {
       await createOrder({
-        customerName: customerName || 'Walk-in / Phone Customer',
-        customerPhone: customerPhone ? (customerPhone.startsWith('+') ? customerPhone : `+92 ${customerPhone}`) : '',
-        area: fulfillmentType === 'delivery' ? area : '',
-        deliveryAddress: fulfillmentType === 'delivery' ? computedAddress : '',
+        customerName: customerName.trim() || 'Walk-in / Phone Customer',
+        customerPhone: normalizePhone(customerPhone),
+        area: fulfillmentType === 'delivery' ? area.trim() : '',
+        deliveryAddress: fulfillmentType === 'delivery' ? computedAddress.trim() : '',
         fulfillmentType,
         idempotencyKey,
         items: orderItems,
@@ -193,26 +214,33 @@ export function QuickOrderModal() {
         discount: 0,
         total: total ?? subtotal,
         paymentMethod: paymentMethod || 'cod',
-        notes,
+        notes: notes.trim() || undefined,
       });
 
-      // Regenerate fresh idempotency key only after successful creation
-      setIdempotencyKey('order_' + crypto.randomUUID());
+      resetForm();
       setQuickOrderModalOpen(false);
-
-      // Reset form state
-      setCustomerName('');
-      setCustomerPhone('');
-      setSelectedItems([]);
-      setNotes('');
       toast.success('Manual order placed successfully');
     } catch (err: any) {
       toast.error(err.message || 'Failed to create order');
     }
   };
 
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      setCustomerName('');
+      setCustomerPhone('');
+      setArea('');
+      setAddress('');
+      setSelectedItems([]);
+      setNotes('');
+      setDeliveryQuote(null);
+      setIdempotencyKey('order_' + crypto.randomUUID());
+    }
+    setQuickOrderModalOpen(open);
+  };
+
   return (
-    <Dialog open={isQuickOrderModalOpen} onOpenChange={setQuickOrderModalOpen}>
+    <Dialog open={isQuickOrderModalOpen} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto p-6 rounded-2xl">
         <DialogHeader>
           <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">

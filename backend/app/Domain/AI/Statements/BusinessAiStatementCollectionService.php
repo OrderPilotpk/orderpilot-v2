@@ -14,22 +14,68 @@ class BusinessAiStatementCollectionService
             throw new BillingStatementException('Collection amount must be positive.');
         }
 
-        return DB::transaction(function () use ($statementId, $amountMinor, $paymentMethod, $reference, $notes, $recordedByType, $recordedById) {
-            $statement = BusinessAiBillingStatement::query()->whereKey($statementId)->lockForUpdate()->firstOrFail();
-            $this->assertCollectible($statement);
-            if ($amountMinor > $statement->outstanding_amount_minor) {
-                throw new BillingStatementException('Collection cannot exceed the outstanding statement amount.');
-            }
-            BusinessAiStatementCollection::query()->create([
-                'billing_statement_id' => $statement->id, 'amount_minor' => $amountMinor,
-                'currency' => $statement->currency, 'payment_method' => $paymentMethod,
-                'reference' => $reference, 'notes' => $notes, 'collected_at' => now(),
-                'recorded_by_type' => $recordedByType, 'recorded_by_id' => $recordedById,
-                'status' => BusinessAiStatementCollection::STATUS_RECORDED,
-            ]);
+        $ref = $reference !== null ? trim($reference) : null;
+        if ($ref === null || $ref === '') {
+            throw new BillingStatementException('An idempotency reference is required for recording a collection.');
+        }
 
-            return $this->recompute($statement);
-        });
+        try {
+            return DB::transaction(function () use ($statementId, $amountMinor, $paymentMethod, $ref, $notes, $recordedByType, $recordedById) {
+                $statement = BusinessAiBillingStatement::query()->whereKey($statementId)->lockForUpdate()->firstOrFail();
+                $this->assertCollectible($statement);
+
+                $existing = BusinessAiStatementCollection::query()
+                    ->where('billing_statement_id', $statement->id)
+                    ->where('idempotency_key', $ref)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existing) {
+                    return $statement;
+                }
+
+                if ($amountMinor > $statement->outstanding_amount_minor) {
+                    throw new BillingStatementException('Collection cannot exceed the outstanding statement amount.');
+                }
+                BusinessAiStatementCollection::query()->create([
+                    'billing_statement_id' => $statement->id,
+                    'amount_minor' => $amountMinor,
+                    'currency' => $statement->currency,
+                    'payment_method' => $paymentMethod,
+                    'reference' => $ref,
+                    'idempotency_key' => $ref,
+                    'notes' => $notes,
+                    'collected_at' => now(),
+                    'recorded_by_type' => $recordedByType,
+                    'recorded_by_id' => $recordedById,
+                    'status' => BusinessAiStatementCollection::STATUS_RECORDED,
+                ]);
+
+                return $this->recompute($statement);
+            });
+        } catch (\Throwable $e) {
+            if ($this->isUniqueViolation($e)) {
+                return BusinessAiBillingStatement::query()->whereKey($statementId)->firstOrFail();
+            }
+            throw $e;
+        }
+    }
+
+    private function isUniqueViolation(\Throwable $e): bool
+    {
+        if ($e instanceof \Illuminate\Database\UniqueConstraintViolationException) {
+            return true;
+        }
+        if ($e instanceof \Illuminate\Database\QueryException) {
+            $code = (string) $e->getCode();
+            $msg = $e->getMessage();
+            return $code === '23505'
+                || $code === '23000'
+                || str_contains($msg, '23505')
+                || str_contains($msg, 'UNIQUE constraint failed')
+                || str_contains($msg, 'duplicate key value');
+        }
+        return false;
     }
 
     public function reverseCollection(string $collectionId, string $reason): BusinessAiBillingStatement

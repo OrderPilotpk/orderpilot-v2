@@ -327,20 +327,21 @@ class RestaurantRbacTest extends TestCase
             'placed_at' => now(),
         ]);
 
-        // Operator updates status
+        // Operator verifies manual payment first
+        $paymentResponse = $this->actingAsMember($this->operatorUser)
+            ->postJson("/api/v1/restaurant/orders/{$order->id}/verify-payment");
+        $paymentResponse->assertStatus(200);
+
+        // Operator updates status (allowed now that payment is verified)
         $statusResponse = $this->actingAsMember($this->operatorUser)
             ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", [
                 'status' => 'confirmed',
             ]);
         $statusResponse->assertStatus(200);
 
-        // Operator verifies manual payment
-        $paymentResponse = $this->actingAsMember($this->operatorUser)
-            ->postJson("/api/v1/restaurant/orders/{$order->id}/verify-payment");
-        $paymentResponse->assertStatus(200);
-
         $order->refresh();
         $this->assertEquals('paid', $order->payment_status);
+        $this->assertEquals('confirmed', $order->status);
     }
 
     public function test_operator_can_operate_inbox_and_reply(): void

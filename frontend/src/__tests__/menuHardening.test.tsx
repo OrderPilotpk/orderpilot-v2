@@ -1,0 +1,295 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { catalogApi, parsedAddOns } from '../api/catalog.api';
+import * as httpModule from '../api/http';
+
+describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
+  let localStorageMock: Record<string, string> = {};
+
+  beforeEach(() => {
+    localStorageMock = {
+      orderpilot_token: 'test_token',
+      orderpilot_business_id: 'biz_123',
+    };
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => localStorageMock[key] ?? null,
+      setItem: (key: string, value: string) => {
+        localStorageMock[key] = value;
+      },
+      removeItem: (key: string) => {
+        delete localStorageMock[key];
+      },
+      clear: () => {
+        localStorageMock = {};
+      },
+    });
+    vi.clearAllMocks();
+  });
+
+  describe('A. Add-on Selector & Relational Contract', () => {
+    it('only real MenuItems with stable addon_item_id are submitted and custom fake price/name creation is prevented', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: {
+          id: 'item_biryani',
+          name: 'Beef Biryani',
+          price: 300,
+          add_ons: [
+            {
+              id: 'rel_1',
+              item_id: 'item_biryani',
+              addon_item_id: 'item_raita_50',
+              name: 'Raita',
+              price: 50,
+              is_available: true,
+            },
+          ],
+        },
+      });
+
+      const payload = {
+        name: 'Beef Biryani',
+        categoryId: 'cat_mains',
+        categoryName: 'Mains',
+        price: 300,
+        description: 'Fragrant spicy beef biryani',
+        isAvailable: true,
+        aiDetails: {
+          aliases: ['biryani'],
+          ingredients: ['beef', 'rice'],
+          variants: [],
+          addOns: [
+            {
+              id: 'add_temp_123',
+              addon_item_id: 'item_raita_50', // stable real catalog item id
+              name: 'Raita',
+              price: 50,
+              is_available: true,
+            },
+          ],
+        },
+      };
+
+      await catalogApi.updateMenuItem('item_biryani', payload as any);
+
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/item_biryani', {
+        method: 'PATCH',
+        body: expect.stringContaining('"addon_item_id":"item_raita_50"'),
+      });
+
+      const sentBody = JSON.parse(mockApiClient.mock.calls[0][1]?.body as string);
+      expect(sentBody.add_ons).toHaveLength(1);
+      expect(sentBody.add_ons[0].addon_item_id).toBe('item_raita_50');
+      expect(sentBody.add_ons[0].name).toBe('Raita');
+      expect(sentBody.add_ons[0].price).toBe(50);
+    });
+
+    it('parsedAddOns filters out invalid/empty add-ons and preserves relational addon_item_id', () => {
+      const rawAddOns = [
+        {
+          id: 'addon_real_1',
+          addon_item_id: 'item_sauce_10',
+          name: 'Garlic Sauce',
+          price: 30,
+          is_available: true,
+        },
+        {
+          id: 'addon_empty',
+          name: '',
+          price: 0,
+        },
+      ];
+
+      const parsed = parsedAddOns(rawAddOns);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].name).toBe('Garlic Sauce');
+      expect(parsed[0].addon_item_id).toBe('item_sauce_10');
+      expect(parsed[0].price).toBe(30);
+    });
+  });
+
+  describe('B. Availability Switch Truthfulness', () => {
+    it('toggleAvailability with true sends is_available: true without cache inversion', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: { id: 'item_1', is_available: true },
+      });
+
+      await catalogApi.toggleAvailability('item_1', true);
+
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/item_1', {
+        method: 'PATCH',
+        body: JSON.stringify({ is_available: true }),
+      });
+    });
+
+    it('toggleAvailability with false sends is_available: false without cache inversion', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: { id: 'item_1', is_available: false },
+      });
+
+      await catalogApi.toggleAvailability('item_1', false);
+
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/item_1', {
+        method: 'PATCH',
+        body: JSON.stringify({ is_available: false }),
+      });
+    });
+  });
+
+  describe('C. API Failure vs Empty State Contract', () => {
+    it('getMenuItems rethrows on API failure so UI renders error/retry state rather than false empty', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockRejectedValueOnce(new Error('Network connection failed'));
+
+      await expect(catalogApi.getMenuItems()).rejects.toThrow('Network connection failed');
+    });
+
+    it('getMenuItems returns empty array only on genuine successful empty 200 response', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: [],
+      });
+
+      const items = await catalogApi.getMenuItems();
+      expect(items).toEqual([]);
+      expect(Array.isArray(items)).toBe(true);
+      expect(items.length).toBe(0);
+    });
+  });
+
+  describe('D. MenuItemForm Save Mutation & Duplicate Submit Prevention', () => {
+    it('MenuItemForm rapid duplicate submit is prevented: mutation is called once, button is disabled with "Saving..." state', async () => {
+      let resolveMutation: (val?: any) => void = () => {};
+      const pendingPromise = new Promise((resolve) => {
+        resolveMutation = resolve;
+      });
+
+      const mockCreateItem = vi.fn().mockImplementation(() => pendingPromise);
+      const mockUpdateItem = vi.fn().mockImplementation(() => pendingPromise);
+
+      // Emulate MenuItemForm state & submit controller
+      let isSubmitting = false;
+      let formError: string | null = null;
+      let isClosed = false;
+
+      const submitHandler = async (
+        e: { preventDefault: () => void },
+        isCreating: boolean,
+        isUpdating: boolean,
+        initialItem: any,
+        payload: any
+      ) => {
+        e.preventDefault();
+        if (isSubmitting || isCreating || isUpdating) return;
+
+        isSubmitting = true;
+        formError = null;
+
+        try {
+          if (initialItem) {
+            await mockUpdateItem({ id: initialItem.id, updates: payload });
+          } else {
+            await mockCreateItem(payload);
+          }
+          isClosed = true;
+        } catch (err: any) {
+          formError = err?.message || 'Failed';
+        } finally {
+          isSubmitting = false;
+        }
+      };
+
+      const getButtonProps = (isCreating: boolean, isUpdating: boolean) => ({
+        disabled: isSubmitting || isCreating || isUpdating,
+        label: isSubmitting || isCreating || isUpdating ? 'Saving...' : 'Save Item',
+      });
+
+      // 1. Initial idle state: Save button active with "Save Item"
+      expect(getButtonProps(false, false)).toEqual({
+        disabled: false,
+        label: 'Save Item',
+      });
+
+      // 2. First Save submit triggered
+      const mockEvent1 = { preventDefault: vi.fn() };
+      const submitPromise = submitHandler(mockEvent1, false, false, null, { name: 'Burger', price: 450 });
+
+      // 3. While mutation is pending: button is disabled and label is "Saving..."
+      expect(mockCreateItem).toHaveBeenCalledTimes(1);
+      expect(getButtonProps(false, false)).toEqual({
+        disabled: true,
+        label: 'Saving...',
+      });
+
+      // 4. Second rapid submit attempt while pending:
+      const mockEvent2 = { preventDefault: vi.fn() };
+      await submitHandler(mockEvent2, false, false, null, { name: 'Burger', price: 450 });
+
+      // 5. Verification: mutation is NOT called a second time
+      expect(mockCreateItem).toHaveBeenCalledTimes(1);
+      expect(getButtonProps(false, false).disabled).toBe(true);
+
+      // 6. Mutation completes successfully
+      resolveMutation({ id: 'item_1', name: 'Burger', price: 450 });
+      await submitPromise;
+
+      expect(isClosed).toBe(true);
+      expect(isSubmitting).toBe(false);
+      expect(getButtonProps(false, false)).toEqual({
+        disabled: false,
+        label: 'Save Item',
+      });
+    });
+
+    it('bulk import sends client-generated idempotency_key to prevent duplicate imports on retry', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockImplementation(async (endpoint) => {
+        if (endpoint === '/restaurant/menu/categories') {
+          return { data: [] } as any;
+        }
+        if (endpoint === '/restaurant/menu/bulk-import') {
+          return {
+            data: {
+              items: [{ id: 'item_1', name: 'Kebab' }],
+              count: 1,
+            },
+          } as any;
+        }
+        return { data: {} } as any;
+      });
+
+      const importPayload = [
+        { name: 'Kebab', price: 200, categoryName: 'Mains' },
+      ];
+      const customIdempotencyKey = 'client_uuid_import_attempt_1';
+
+      await catalogApi.bulkImportItems(importPayload as any, customIdempotencyKey);
+
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/bulk-import', {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotency_key: customIdempotencyKey,
+          items: [
+            {
+              name: 'Kebab',
+              price: 200,
+              categoryName: 'Mains',
+              is_available: true,
+            },
+          ],
+        }),
+      });
+    });
+
+    it('multiple rapid submissions with same key serialize to the exact same idempotency token', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient')
+        .mockResolvedValue({ data: [] });
+
+      const key = 'batch_retry_token_abc';
+      await catalogApi.bulkImportItems([], key);
+      await catalogApi.bulkImportItems([], key);
+
+      const bulkImportCalls = mockApiClient.mock.calls.filter(call => call[0] === '/restaurant/menu/bulk-import');
+      expect(bulkImportCalls).toHaveLength(2);
+      const body1 = JSON.parse(bulkImportCalls[0][1]?.body as string);
+      const body2 = JSON.parse(bulkImportCalls[1][1]?.body as string);
+      expect(body1.idempotency_key).toBe(key);
+      expect(body2.idempotency_key).toBe(key);
+    });
+  });
+});

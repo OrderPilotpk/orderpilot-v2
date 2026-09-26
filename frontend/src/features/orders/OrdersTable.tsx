@@ -21,7 +21,7 @@ interface OrdersTableProps {
 }
 
 export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTableProps) {
-  const { orders } = useOrders();
+  const { orders, isLoading, error } = useOrders();
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
 
@@ -58,7 +58,28 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
           </TableRow>
         </TableHeader>
         <TableBody>
-          {filteredOrders.length === 0 ? (
+          {isLoading ? (
+            <TableRow>
+              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
+                <div className="flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+                  <span>Loading orders...</span>
+                </div>
+              </TableCell>
+            </TableRow>
+          ) : error ? (
+            <TableRow>
+              <TableCell colSpan={8} className="h-32 text-center text-rose-500 text-sm">
+                Failed to load orders from server.
+              </TableCell>
+            </TableRow>
+          ) : orders.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
+                No orders recorded yet.
+              </TableCell>
+            </TableRow>
+          ) : filteredOrders.length === 0 ? (
             <TableRow>
               <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
                 No orders match your filter criteria.

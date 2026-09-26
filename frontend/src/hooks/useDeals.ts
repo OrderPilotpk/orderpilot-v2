@@ -1,12 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { dealsApi } from '../api/deals.api';
 import { MenuDeal } from '../types';
+import { useWorkspaceStore } from '../store/workspace.store';
 
 export function useDeals() {
   const queryClient = useQueryClient();
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id || '');
 
   const dealsQuery = useQuery<MenuDeal[]>({
-    queryKey: ['menu-deals'],
+    queryKey: ['menu-deals', businessId],
     queryFn: () => dealsApi.getDeals(),
     staleTime: 10000,
   });
