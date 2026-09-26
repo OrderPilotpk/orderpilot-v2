@@ -126,6 +126,40 @@ app.post('/internal/sessions/:sessionId/messages', async (req: Request, res: Res
   }
 });
 
+// Get Profile Picture
+app.get('/internal/sessions/:sessionId/profile-picture', async (req: Request, res: Response) => {
+  const { sessionId } = req.params;
+  const target = (req.query.target || req.query.jid || req.query.phone) as string;
+
+  if (!target) {
+    return res.status(400).json({ error: 'target parameter is required' });
+  }
+
+  try {
+    const result = await sessionManager.getProfilePicture(sessionId, target);
+    res.json({ data: result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to fetch profile picture' });
+  }
+});
+
+// Get Presence
+app.get('/internal/sessions/:sessionId/presence', async (req: Request, res: Response) => {
+  const { sessionId } = req.params;
+  const target = (req.query.target || req.query.jid || req.query.phone) as string;
+
+  if (!target) {
+    return res.status(400).json({ error: 'target parameter is required' });
+  }
+
+  try {
+    const result = await sessionManager.getPresence(sessionId, target);
+    res.json({ data: result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to fetch presence' });
+  }
+});
+
 // Start Server
 app.listen(port, async () => {
   logger.info(`OrderPilot WhatsApp Gateway listening on port ${port}`);

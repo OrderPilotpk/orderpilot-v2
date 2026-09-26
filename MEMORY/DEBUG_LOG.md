@@ -1,5 +1,24 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-27] Entry ID: INBOX-CONVERSATION-MANAGEMENT-001 | Component: @w-backend / @w-frontend / @w-baileys / @w-gateway
+- **Request**: Implementation of WhatsApp Inbox Conversation Management (Pin/Unpin, Archive/Unarchive, Mark Read/Unread, Block/Unblock, Clear Chat Boundary, Search Messages, Multi-Select Soft Delete) & Active Order Receipt Panel with Truthful Presence & WhatsApp Profile Pictures.
+- **Capabilities Delivered**:
+  1. *Schema & Soft Deletes*: Migration `2026_09_27_010000_add_conversation_management_and_message_soft_deletes.php` added `pinned_at`, `archived_at`, `blocked_at`, `blocked_by`, `manually_unread_at`, `cleared_at`, `cleared_by` to `conversations`, and `deleted_at` (`SoftDeletes`) + `deleted_by` to `messages`.
+  2. *Server-Side Filters & Ordering*: Server filters `[all, unread, pinned, archived, blocked]`. Pinned conversations sort first via `CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END ASC, last_message_at DESC`.
+  3. *Auto-Unarchive on Inbound*: Customer inbound messages automatically clear `archived_at => null`, moving archived conversations to the active inbox.
+  4. *Blocked Conversation Guards*: Queued AI jobs abort immediately if conversation is blocked; operator send requests fail closed with HTTP 422 `CONVERSATION_BLOCKED`.
+  5. *Clear Chat Boundary & Bulk Soft Delete*: Clear chat establishes a `cleared_at` timestamp boundary for OrderPilot without pretending to delete messages from the customer's remote device. Multi-message selection uses `SoftDeletes` with `deleted_by`.
+  6. *Active Order Receipt Extraction*: Right context panel fetches active restaurant orders (`new`, `pending`, `confirmed`, `preparing`, `ready`) with items, variants, add-ons, pricing breakdown, and direct "View Order Details" CTA. Excludes completed and cancelled orders.
+  7. *Truthful Presence & Profile Picture*: Gateway exposes `/profile-picture` and `/presence` (live WebSocket subscription map) with truthful neutral fallback on unsupported gateways.
+- **Validation**:
+  - Backend PHPUnit Feature Suite (`InboxConversationManagementTest`): 14 tests, 78 assertions PASS (100% GREEN).
+  - Backend Regression Suites (`WhatsAppInboxHardeningTest` & `RestaurantOrderLifecycleTest`): 28 tests, 101 assertions PASS (100% GREEN).
+  - Node WhatsApp Gateway Tests (`npm test` in gateway): 100% PASS.
+  - Frontend Vitest Suite: 27 test files, 193 tests PASS (100% GREEN).
+  - Frontend Production Build (`npm run build`): PASS (0 errors, 22.22s).
+  - Developer Database Baseline intact (`Users: 7, Businesses: 23, Total Customers: 40`).
+- **Status**: SUCCESS / READY FOR REVIEW.
+
 ### [2026-09-27] Entry ID: WHATSAPP-INBOX-HARDENING-001 | Component: @w-backend / @w-frontend / @w-baileys / @w-gateway
 - **Request**: Implementation of WhatsApp Gateway & Inbox Production Hardening (Passes A through L).
 - **Hardening Delivered**:

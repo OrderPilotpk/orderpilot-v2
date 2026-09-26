@@ -43,7 +43,12 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            // 1. Check AI mode
+            // 1. Check AI mode & Blocked state
+            if ($conversation->isBlocked() || $conversation->blocked_at !== null) {
+                Log::info("Skipping AI: Conversation {$conversation->id} is blocked.");
+                return;
+            }
+
             if ($conversation->handling_mode !== 'ai') {
                 Log::info("Skipping AI: Conversation {$conversation->id} is in '{$conversation->handling_mode}' mode.");
                 return;
@@ -752,10 +757,10 @@ class ProcessConversationMessage implements ShouldQueue
                 $replyText = !empty($flyerImages) ? "Yeh raha hamara menu! 📜" : "Ji bilkul! Aap ki khidmat mein hazir hain.";
             }
 
-            // Re-check handling_mode before persisting and dispatching AI reply (AI Race Safety)
+            // Re-check handling_mode and blocked state before persisting and dispatching AI reply (AI Race Safety)
             $freshConversation = Conversation::find($conversation->id);
-            if (!$freshConversation || $freshConversation->handling_mode !== 'ai') {
-                Log::info("ProcessConversationMessage: Outgoing AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' during processing.");
+            if (!$freshConversation || $freshConversation->isBlocked() || $freshConversation->handling_mode !== 'ai') {
+                Log::info("ProcessConversationMessage: Outgoing AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' or was blocked during processing.");
                 return;
             }
 

@@ -287,15 +287,66 @@ export interface ChatMessage {
 
 export type ConversationHandlingMode = 'ai' | 'ai_paused' | 'human';
 
+export type ConversationFilter = 'all' | 'unread' | 'pinned' | 'archived' | 'blocked';
+
+export interface ActiveOrderItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  variantName?: string | null;
+  addOns?: Array<{ name: string; price?: number }>;
+  lineTotal: number;
+  specialInstructions?: string | null;
+}
+
+export interface ActiveOrderReceipt {
+  id: string;
+  orderNumber: string;
+  status: string;
+  fulfillmentType: string;
+  deliveryAddress?: string | null;
+  area?: string | null;
+  subtotal: number;
+  deliveryFee: number;
+  discount: number;
+  total: number;
+  paymentMethod: string;
+  paymentStatus: string;
+  placedAt: string;
+  items: ActiveOrderItem[];
+  activeOrdersCount: number;
+}
+
+export interface ActiveOrderResponse {
+  has_active_order: boolean;
+  order: ActiveOrderReceipt | null;
+}
+
+export interface PresenceInfo {
+  presence: 'available' | 'unavailable' | 'composing' | 'recording' | 'unsupported';
+  last_known_presence?: string | null;
+  last_seen_at?: string | null;
+  is_online?: boolean | null;
+  source: 'baileys' | 'meta' | 'unknown';
+}
+
+export interface ProfilePictureInfo {
+  profile_picture_url?: string | null;
+  source: 'baileys' | 'meta' | 'none';
+}
+
 export interface Conversation {
   id: string;
-  customerId: string;
+  customerId?: string | null;
   customerName: string;
   customerPhone?: string | null;
   area?: string | null;
   unreadCount: number;
+  unread_count?: number;
   lastMessage: string;
   lastMessageTime: string;
+  lastMessageAt?: string;
   handlingMode?: ConversationHandlingMode;
   isAiHandled: boolean;
   isAiPaused?: boolean;
@@ -305,6 +356,26 @@ export interface Conversation {
   recentOrderNumber?: string;
   messages: ChatMessage[];
   isTest?: boolean;
+  isPinned?: boolean;
+  is_pinned?: boolean;
+  pinnedAt?: string | null;
+  pinned_at?: string | null;
+  isArchived?: boolean;
+  is_archived?: boolean;
+  archivedAt?: string | null;
+  archived_at?: string | null;
+  isBlocked?: boolean;
+  is_blocked?: boolean;
+  blockedAt?: string | null;
+  blocked_at?: string | null;
+  blockedBy?: string | null;
+  blocked_by?: string | null;
+  isManuallyUnread?: boolean;
+  is_manually_unread?: boolean;
+  manuallyUnreadAt?: string | null;
+  manually_unread_at?: string | null;
+  clearedAt?: string | null;
+  cleared_at?: string | null;
 }
 
 export interface BroadcastCampaign {

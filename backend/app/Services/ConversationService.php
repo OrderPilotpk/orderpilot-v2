@@ -17,22 +17,26 @@ use Illuminate\Support\Str;
 
 class ConversationService
 {
-    public function getConversations(): Collection
+    public function getConversations(string $filter = 'all'): Collection
     {
         $business = CurrentBusinessResolver::get();
 
-        return Conversation::with(['customer', 'messages'])
-            ->where('business_id', $business->id)
-            ->orderByDesc('last_message_at')
-            ->get();
+        $query = Conversation::with(['customer', 'messages'])
+            ->where('business_id', $business->id);
+
+        $this->applyConversationFilter($query, $filter);
+        $this->applyConversationOrdering($query, $filter);
+
+        return $query->get();
     }
 
-    public function getConversationSummaries(int $perPage = 20, int $page = 1, ?string $search = null): LengthAwarePaginator
+    public function getConversationSummaries(int $perPage = 20, int $page = 1, ?string $search = null, string $filter = 'all'): LengthAwarePaginator
     {
         $business = CurrentBusinessResolver::get();
         $query = Conversation::with(['customer'])
-            ->where('business_id', $business->id)
-            ->orderByDesc('last_message_at');
+            ->where('business_id', $business->id);
+
+        $this->applyConversationFilter($query, $filter);
 
         if (!empty($search)) {
             $trimmed = trim($search);
@@ -45,16 +49,80 @@ class ConversationService
             });
         }
 
+        $this->applyConversationOrdering($query, $filter);
+
         return $query->paginate($perPage, ['*'], 'page', $page);
+    }
+
+    private function applyConversationFilter($query, string $filter): void
+    {
+        switch (strtolower(trim($filter))) {
+            case 'unread':
+                $query->whereNull('archived_at')
+                      ->whereNull('blocked_at')
+                      ->where(function ($q) {
+                          $q->where('unread_count', '>', 0)
+                            ->orWhereNotNull('manually_unread_at');
+                      });
+                break;
+
+            case 'pinned':
+                $query->whereNull('archived_at')
+                      ->whereNull('blocked_at')
+                      ->whereNotNull('pinned_at');
+                break;
+
+            case 'archived':
+                $query->whereNotNull('archived_at')
+                      ->whereNull('blocked_at');
+                break;
+
+            case 'blocked':
+                $query->whereNotNull('blocked_at');
+                break;
+
+            case 'all':
+            default:
+                $query->whereNull('archived_at')
+                      ->whereNull('blocked_at');
+                break;
+        }
+    }
+
+    private function applyConversationOrdering($query, string $filter): void
+    {
+        $normalized = strtolower(trim($filter));
+
+        if ($normalized === 'archived') {
+            $query->orderByDesc('archived_at')->orderByDesc('last_message_at');
+        } elseif ($normalized === 'blocked') {
+            $query->orderByDesc('blocked_at')->orderByDesc('last_message_at');
+        } else {
+            // Pinned conversations first, then newest activity
+            $query->orderByRaw('CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END ASC')
+                  ->orderByDesc('last_message_at');
+        }
     }
 
     public function getConversation(string $id): Conversation
     {
         $business = CurrentBusinessResolver::get();
 
-        return Conversation::with(['customer', 'messages' => fn ($q) => $q->orderBy('created_at')])
+        $conversation = Conversation::with(['customer'])
             ->where('business_id', $business->id)
             ->findOrFail($id);
+
+        $messagesQuery = Message::where('conversation_id', $conversation->id)
+            ->where('business_id', $business->id)
+            ->orderBy('created_at', 'asc');
+
+        if ($conversation->cleared_at !== null) {
+            $messagesQuery->where('created_at', '>', $conversation->cleared_at);
+        }
+
+        $conversation->setRelation('messages', $messagesQuery->get());
+
+        return $conversation;
     }
 
     public function getConversationMessages(string $id, int $perPage = 50, int $page = 1): LengthAwarePaginator
@@ -62,10 +130,15 @@ class ConversationService
         $business = CurrentBusinessResolver::get();
         $conv = Conversation::where('business_id', $business->id)->findOrFail($id);
 
-        return Message::where('conversation_id', $conv->id)
+        $query = Message::where('conversation_id', $conv->id)
             ->where('business_id', $business->id)
-            ->orderBy('created_at', 'asc')
-            ->paginate($perPage, ['*'], 'page', $page);
+            ->orderBy('created_at', 'asc');
+
+        if ($conv->cleared_at !== null) {
+            $query->where('created_at', '>', $conv->cleared_at);
+        }
+
+        return $query->paginate($perPage, ['*'], 'page', $page);
     }
 
     public function createTestConversation(string $businessId): Conversation
@@ -314,12 +387,270 @@ class ConversationService
         return $message;
     }
 
-    public function markAsRead(Conversation $conversation): Conversation
+    public function pin(Conversation $conversation): Conversation
     {
-        $conversation->update(['unread_count' => 0]);
+        $conversation->update(['pinned_at' => now()]);
         event(new ConversationUpdated($conversation));
 
         return $conversation;
+    }
+
+    public function unpin(Conversation $conversation): Conversation
+    {
+        $conversation->update(['pinned_at' => null]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function archive(Conversation $conversation): Conversation
+    {
+        $conversation->update(['archived_at' => now()]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function unarchive(Conversation $conversation): Conversation
+    {
+        $conversation->update(['archived_at' => null]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function markAsRead(Conversation $conversation): Conversation
+    {
+        $conversation->update([
+            'unread_count' => 0,
+            'manually_unread_at' => null,
+        ]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function markAsUnread(Conversation $conversation): Conversation
+    {
+        $conversation->update(['manually_unread_at' => now()]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function block(Conversation $conversation, ?string $userId = null): Conversation
+    {
+        $conversation->update([
+            'blocked_at' => now(),
+            'blocked_by' => $userId,
+        ]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function unblock(Conversation $conversation): Conversation
+    {
+        $conversation->update([
+            'blocked_at' => null,
+            'blocked_by' => null,
+        ]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function clearChat(Conversation $conversation, ?string $userId = null): Conversation
+    {
+        $conversation->update([
+            'cleared_at' => now(),
+            'cleared_by' => $userId,
+            'unread_count' => 0,
+            'manually_unread_at' => null,
+            'last_message_preview' => 'Chat cleared',
+        ]);
+        event(new ConversationUpdated($conversation));
+
+        return $conversation;
+    }
+
+    public function searchMessages(Conversation $conversation, string $query, int $limit = 50): Collection
+    {
+        $trimmed = trim($query);
+        if ($trimmed === '') {
+            return new Collection();
+        }
+
+        $messagesQuery = Message::where('conversation_id', $conversation->id)
+            ->where('business_id', $conversation->business_id)
+            ->where('content', 'like', "%{$trimmed}%")
+            ->orderBy('created_at', 'asc');
+
+        if ($conversation->cleared_at !== null) {
+            $messagesQuery->where('created_at', '>', $conversation->cleared_at);
+        }
+
+        return $messagesQuery->limit($limit)->get();
+    }
+
+    public function getMessageContext(Conversation $conversation, string $messageId, int $before = 25, int $after = 25): array
+    {
+        $targetMessage = Message::where('conversation_id', $conversation->id)
+            ->where('business_id', $conversation->business_id)
+            ->findOrFail($messageId);
+
+        if ($targetMessage->trashed() || $targetMessage->deleted_at !== null) {
+            abort(404, 'Target message has been deleted.');
+        }
+
+        if ($conversation->cleared_at !== null && $targetMessage->created_at->lte($conversation->cleared_at)) {
+            abort(404, 'Target message is not accessible in current chat history.');
+        }
+
+        // Fetch bounded window before target message
+        $beforeQuery = Message::where('conversation_id', $conversation->id)
+            ->where('business_id', $conversation->business_id)
+            ->where(function ($q) use ($targetMessage) {
+                $q->where('created_at', '<', $targetMessage->created_at)
+                    ->orWhere(function ($q2) use ($targetMessage) {
+                        $q2->where('created_at', $targetMessage->created_at)
+                            ->where('id', '<', $targetMessage->id);
+                    });
+            })
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+
+        if ($conversation->cleared_at !== null) {
+            $beforeQuery->where('created_at', '>', $conversation->cleared_at);
+        }
+
+        $beforeMessages = $beforeQuery->limit($before)->get()->reverse()->values();
+
+        // Fetch bounded window after target message
+        $afterQuery = Message::where('conversation_id', $conversation->id)
+            ->where('business_id', $conversation->business_id)
+            ->where(function ($q) use ($targetMessage) {
+                $q->where('created_at', '>', $targetMessage->created_at)
+                    ->orWhere(function ($q2) use ($targetMessage) {
+                        $q2->where('created_at', $targetMessage->created_at)
+                            ->where('id', '>', $targetMessage->id);
+                    });
+            })
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc');
+
+        $afterMessages = $afterQuery->limit($after)->get();
+
+        $hasMoreBefore = $beforeMessages->count() >= $before;
+        $hasMoreAfter = $afterMessages->count() >= $after;
+
+        $allMessages = $beforeMessages->concat([$targetMessage])->concat($afterMessages);
+        $formatted = $allMessages->map(fn (Message $m) => $this->formatMessage($m))->all();
+
+        return [
+            'target_id' => $targetMessage->id,
+            'messages' => $formatted,
+            'has_more_before' => $hasMoreBefore,
+            'has_more_after' => $hasMoreAfter,
+        ];
+    }
+
+    public function bulkDeleteMessages(Conversation $conversation, array $messageIds, ?string $userId = null): int
+    {
+        $uniqueIds = array_values(array_unique(array_filter($messageIds)));
+        if (empty($uniqueIds)) {
+            return 0;
+        }
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($conversation, $uniqueIds, $userId) {
+            $messages = Message::where('conversation_id', $conversation->id)
+                ->where('business_id', $conversation->business_id)
+                ->whereIn('id', $uniqueIds)
+                ->get();
+
+            if ($messages->count() !== count($uniqueIds)) {
+                abort(422, 'One or more selected messages do not belong to this conversation.');
+            }
+
+            $deletedCount = 0;
+            foreach ($messages as $message) {
+                $message->update(['deleted_by' => $userId]);
+                $message->delete(); // Triggers soft delete
+                $deletedCount++;
+            }
+
+            return $deletedCount;
+        });
+    }
+
+    public function getActiveOrder(Conversation $conversation): ?array
+    {
+        $business = CurrentBusinessResolver::get();
+        $customerId = $conversation->customer_id;
+        $isTest = $conversation->isTest();
+
+        $activeStatuses = \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::activeStatuses();
+
+        $ordersQuery = \App\Models\RestaurantOrder::with(['items'])
+            ->where('business_id', $business->id)
+            ->whereIn('status', $activeStatuses);
+
+        if ($isTest) {
+            // In test mode, match conversation_id or customer_id
+            $ordersQuery->where(function ($q) use ($conversation, $customerId) {
+                $q->where('conversation_id', $conversation->id);
+                if ($customerId) {
+                    $q->orWhere('customer_id', $customerId);
+                }
+            });
+        } else {
+            // Real customer: strictly is_test = false, match by customer_id
+            if (!$customerId) {
+                return null;
+            }
+            $ordersQuery->where('customer_id', $customerId)
+                        ->where('is_test', false);
+        }
+
+        $activeOrders = $ordersQuery->orderByDesc('created_at')->get();
+
+        if ($activeOrders->isEmpty()) {
+            return null;
+        }
+
+        $primaryOrder = $activeOrders->first();
+        $totalActiveCount = $activeOrders->count();
+
+        $items = $primaryOrder->items->map(function (\App\Models\RestaurantOrderItem $item) {
+            return [
+                'id' => $item->id,
+                'name' => $item->item_name_snapshot,
+                'quantity' => $item->quantity,
+                'unitPrice' => (float) $item->unit_price,
+                'variantName' => $item->variant_name_snapshot,
+                'addOns' => $item->add_ons_snapshot ?? [],
+                'lineTotal' => (float) $item->line_total,
+                'specialInstructions' => $item->special_instructions,
+            ];
+        })->all();
+
+        return [
+            'id' => $primaryOrder->id,
+            'orderNumber' => $primaryOrder->order_number,
+            'status' => $primaryOrder->status,
+            'fulfillmentType' => $primaryOrder->fulfillment_type ?: 'delivery',
+            'deliveryAddress' => $primaryOrder->delivery_address,
+            'area' => $primaryOrder->area,
+            'subtotal' => (float) $primaryOrder->subtotal,
+            'deliveryFee' => (float) $primaryOrder->delivery_fee,
+            'discount' => (float) $primaryOrder->discount,
+            'total' => (float) $primaryOrder->total,
+            'paymentMethod' => $primaryOrder->payment_method ?: 'cod',
+            'paymentStatus' => $primaryOrder->payment_status ?: 'pending',
+            'placedAt' => $primaryOrder->placed_at?->toIso8601String() ?? $primaryOrder->created_at->toIso8601String(),
+            'items' => $items,
+            'activeOrdersCount' => $totalActiveCount,
+        ];
     }
 
     public function formatSummaryForFrontend(Conversation $conv): array
@@ -342,6 +673,15 @@ class ConversationService
             'isAiPaused' => $conv->handling_mode === 'ai_paused',
             'isTakeoverActive' => $conv->handling_mode === 'human',
             'aiStatus' => $conv->ai_status ?? 'normal',
+            'isPinned' => $conv->isPinned(),
+            'pinnedAt' => $conv->pinned_at?->toIso8601String(),
+            'isArchived' => $conv->isArchived(),
+            'archivedAt' => $conv->archived_at?->toIso8601String(),
+            'isBlocked' => $conv->isBlocked(),
+            'blockedAt' => $conv->blocked_at?->toIso8601String(),
+            'isManuallyUnread' => $conv->isManuallyUnread(),
+            'manuallyUnreadAt' => $conv->manually_unread_at?->toIso8601String(),
+            'clearedAt' => $conv->cleared_at?->toIso8601String(),
             'tags' => $isTest ? ['Test Mode'] : ['WhatsApp'],
             'isTest' => $isTest,
         ];
