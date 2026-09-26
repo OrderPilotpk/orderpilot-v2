@@ -610,6 +610,14 @@ class SuperAdminController extends Controller
         $business->trial_ends_at = now()->addDays($trialDays);
         $business->save();
 
+        // Mark associated owner users email as verified upon SuperAdmin approval
+        foreach ($business->users as $user) {
+            if (!$user->email_verified_at) {
+                $user->email_verified_at = now();
+                $user->save();
+            }
+        }
+
         // Create or update active subscription for the 3-day trial or plan
         Subscription::updateOrCreate(
             ['business_id' => $business->id],
