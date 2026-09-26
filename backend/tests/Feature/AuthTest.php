@@ -222,6 +222,52 @@ class AuthTest extends TestCase
         $logoutRes->assertStatus(200);
         $logoutRes->assertCookieExpired('orderpilot_token');
     }
+
+    public function test_password_change_in_profile_revokes_other_device_tokens(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'multi_device@example.com',
+            'password' => bcrypt('OldPass123!'),
+        ]);
+
+        $business = Business::create([
+            'name' => 'Multi Device Biz',
+            'slug' => 'multi-device-biz',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $token1 = $user->createToken('device_1', ['*'], now()->addDays(7))->plainTextToken;
+        $token2 = $user->createToken('device_2', ['*'], now()->addDays(7))->plainTextToken;
+
+        // Change password using device 1 token
+        $res = $this->withToken($token1)->patchJson('/api/v1/auth/me', [
+            'current_password' => 'OldPass123!',
+            'new_password' => 'NewPass123!',
+        ]);
+
+        $res->assertStatus(200);
+
+        // Reset auth guards to simulate a fresh incoming HTTP request from another device
+        app('auth')->forgetGuards();
+
+        // Device 1 remains authenticated
+        $this->withToken($token1)->getJson('/api/v1/auth/me')->assertStatus(200);
+
+        app('auth')->forgetGuards();
+
+        // Device 2 is revoked
+        $this->withToken($token2)->getJson('/api/v1/auth/me')->assertStatus(401);
+    }
 }
 
 

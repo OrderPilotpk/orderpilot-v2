@@ -266,6 +266,14 @@ class AuthController extends Controller
                 return ApiResponse::error('INVALID_PASSWORD', 'Current password does not match.', 422);
             }
             $user->password = \Illuminate\Support\Facades\Hash::make($validated['new_password']);
+
+            // Security: Revoke all other active sessions/tokens when password changes
+            $currentToken = $user->currentAccessToken();
+            if ($currentToken) {
+                $user->tokens()->where('id', '!=', $currentToken->id)->delete();
+            } else {
+                $user->tokens()->delete();
+            }
         }
 
         if (isset($validated['name'])) $user->name = $validated['name'];
