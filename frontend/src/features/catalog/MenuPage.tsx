@@ -247,9 +247,7 @@ export function MenuPage() {
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             Menu Catalog
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Manage your dishes, availability toggles, pricing, and WhatsApp AI ground-truth knowledge.
-          </p>
+
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full sm:w-auto mt-2 sm:mt-0">

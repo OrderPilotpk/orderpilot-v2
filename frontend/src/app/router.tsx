@@ -190,6 +190,9 @@ const verticalModules: Partial<Record<BusinessVertical, VerticalModuleDefinition
 
 // Dynamic Vertical Resolvers with Suspense fallback
 function DynamicDashboard() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
@@ -218,6 +221,9 @@ function DynamicDashboard() {
 }
 
 function DynamicOrders() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -240,6 +246,9 @@ function DynamicOrders() {
 }
 
 function DynamicServices() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -262,6 +271,9 @@ function DynamicServices() {
 }
 
 function DynamicAnalytics() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const { currentWorkspace, workspaceStatus } = useWorkspaceStore();
   if (workspaceStatus !== 'ready' || !currentWorkspace.vertical) {
     return <RouteLoadingFallback />;
@@ -293,6 +305,9 @@ export function CapabilityGuard({
   requiredCapability: Capability;
   children: React.ReactElement;
 }) {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
   const vertical = currentWorkspace.vertical;
   const config = getVerticalConfig(vertical);
@@ -306,6 +321,9 @@ export function CapabilityGuard({
 }
 
 function RootIndexRedirect() {
+  if (!authApi.isAuthenticated()) {
+    return <Navigate to="/login" replace />;
+  }
   const currentUser = useWorkspaceStore((s) => s.currentUser);
   const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
 
@@ -318,13 +336,12 @@ function RootIndexRedirect() {
 export function PublicOnlyGuard({ children }: { children: React.ReactElement }) {
   if (authApi.isAuthenticated()) {
     const currentUser = useWorkspaceStore.getState().currentUser;
-    if (currentUser?.is_superadmin) {
+    const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
+
+    if (currentUser?.is_superadmin && !isImpersonating) {
       return <Navigate to="/admin" replace />;
     }
-    const currentWorkspace = useWorkspaceStore.getState().currentWorkspace;
-    if (currentWorkspace?.whatsappConnected) {
-      return <Navigate to="/dashboard" replace />;
-    }
+    return <Navigate to="/dashboard" replace />;
   }
   return children;
 }
