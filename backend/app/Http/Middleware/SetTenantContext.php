@@ -33,11 +33,6 @@ class SetTenantContext
                 ?? $user->businesses()->first();
         }
 
-        // Fallback to primary active business in database if context is empty
-        if (!$business) {
-            $business = Business::where('is_active', true)->first() ?? Business::first();
-        }
-
         CurrentBusinessResolver::set($business);
         $request->attributes->set('business', $business);
 

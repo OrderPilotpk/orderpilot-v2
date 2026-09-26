@@ -77,4 +77,27 @@ class TenantIsolationTest extends TestCase
         $responseCross->assertStatus(403)
             ->assertJsonPath('error.code', 'FORBIDDEN_WORKSPACE');
     }
+
+    public function test_superadmin_without_business_header_returns_tenant_not_found(): void
+    {
+        $superAdmin = User::factory()->create(['is_superadmin' => true]);
+
+        // Unrelated business in DB
+        Business::create([
+            'name' => 'Arbitrary Business',
+            'slug' => 'arbitrary-biz',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+        ]);
+
+        $token = $superAdmin->createToken('superadmin')->plainTextToken;
+
+        // SuperAdmin calling tenant API without X-Business-Id header
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/customers');
+
+        $response->assertStatus(400)
+            ->assertJsonPath('error.code', 'TENANT_NOT_FOUND');
+    }
 }
