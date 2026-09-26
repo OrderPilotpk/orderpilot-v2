@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { Workspace, BusinessVertical, User } from '../types';
+import { purgeTenantState } from '../api/auth.api';
 
 export type WorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -84,6 +85,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
     localStorage.removeItem('orderpilot_business_id');
     localStorage.removeItem('orderpilot_impersonating_from_admin');
     localStorage.removeItem('orderpilot_impersonated_business_name');
+    purgeTenantState();
     set({
       currentWorkspace: defaultWorkspace,
       currentUser: defaultUser,

@@ -204,6 +204,20 @@ class RestaurantOrderLifecycleTest extends TestCase
         ], $overrides));
     }
 
+    public function test_order_list_respects_limit_parameter(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->createOrder('new', ['order_number' => "OP-LIMIT-{$i}"]);
+        }
+
+        $response = $this->actingAs($this->user)
+            ->withHeader('X-Business-Id', $this->business->id)
+            ->getJson('/api/v1/restaurant/orders?limit=5');
+
+        $response->assertStatus(200)
+            ->assertJsonCount(5, 'data');
+    }
+
     private function patchStatus(RestaurantOrder $order, string $status)
     {
         return $this->actingAs($this->user)
@@ -218,3 +232,4 @@ class RestaurantOrderLifecycleTest extends TestCase
             ->postJson("/api/v1/restaurant/orders/{$order->id}/{$action}", $payload);
     }
 }
+

@@ -40,6 +40,7 @@ This document provides a dense, token-efficient symbolic index of the OrderPilot
 20. **Restaurant QR Token Lifecycle**: `App\Support\TableToken` plus `businesses.metadata.table_ordering.token_versions` (Versioned business/table-bound HMAC credentials with transactional single-table rotation, removal revocation, and no automatic expiry).
 21. **Restaurant Public Tracking Authorization**: `App\Support\OrderTrackingToken` plus `restaurant_orders.tracking_token_hash` (Random per-order credentials, hash-only persistence, generic failure responses, and minimized QR tracking DTOs independent of QR token rotation).
 22. **Restaurant AI Conversation Truth**: `ProcessConversationMessage`, `AgentRuntime`, `RestaurantCartService`, and typed catalog tools (Closed-store mutation gates, explicit delivery-address mutation, deterministic cart/variant interceptors, available-only catalog options, and authoritative mutation replies).
+23. **Dashboard & Analytics Operational Truth**: `AnalyticsController`, `RestaurantOrderStateMachine::activeStatuses()`, `purgeTenantState()`, and `HeaderDateFilter` (Tenant-isolated caches, exact equivalent duration previous-period windows, canonical active order status set including `'ready'`, gross booked revenue for active orders, limited 5-order polling queries, and truthful non-operational vertical previews).
 
 ---
 

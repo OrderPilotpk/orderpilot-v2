@@ -1,8 +1,6 @@
 import { useNavigate } from 'react-router-dom';
-import { useAgency } from '../../hooks/useAgency';
-import { useUIStore } from '../../store/ui.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
+import { Card, CardTitle } from '../../components/ui/card';
 import { Button } from '../../components/ui/button';
 import {
   FileText,
@@ -10,43 +8,16 @@ import {
   CheckCircle2,
   Clock,
   Briefcase,
-  ArrowUpRight,
+  Settings,
   MessageSquare,
-  Bot,
   Sparkles,
-  Phone,
+  AlertCircle,
 } from 'lucide-react';
 import { KPIStatCard } from '../../components/shared/KPIStatCard';
 
 export function AgencyDashboard() {
   const navigate = useNavigate();
-  const { inquiries, services } = useAgency();
-  const { openInquiryDetail } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
-
-  const newInquiries = inquiries.filter((i) => i.status === 'new');
-  const qualifiedInquiries = inquiries.filter((i) => i.status === 'qualified');
-  const closedInquiries = inquiries.filter((i) => i.status === 'closed');
-  const uniqueCustomersCount = new Set(inquiries.map((i) => i.customerId)).size;
-
-  const recentInquiry = inquiries[0];
-
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'new':
-        return 'bg-blue-50 text-blue-700 border-blue-200/80';
-      case 'contacted':
-        return 'bg-amber-50 text-amber-700 border-amber-200/80';
-      case 'qualified':
-        return 'bg-emerald-50 text-[#16A34A] border-emerald-200/80';
-      case 'closed':
-        return 'bg-purple-50 text-purple-700 border-purple-200/80';
-      case 'lost':
-        return 'bg-rose-50 text-rose-700 border-rose-200/80';
-      default:
-        return 'bg-slate-50 text-slate-700 border-slate-200/80';
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -57,270 +28,122 @@ export function AgencyDashboard() {
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               {currentWorkspace.name}
             </h1>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
-              <Briefcase className="w-3.5 h-3.5" />
-              Agency Operations
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+              <Sparkles className="w-3.5 h-3.5 text-slate-500" />
+              Agency Preview
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Client inquiries, service requests & automated WhatsApp AI lead intake in {currentWorkspace.city}.
+            Agency workspace in {currentWorkspace.city || 'Pakistan'}.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <Button
             size="sm"
-            onClick={() => navigate('/inquiries')}
-            className="gap-2 font-semibold text-xs rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs px-4 h-10"
+            variant="outline"
+            onClick={() => navigate('/settings')}
+            className="gap-2 font-semibold text-xs rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 h-9"
           >
-            <FileText className="w-4 h-4" />
-            <span>Manage Inquiries</span>
+            <Settings className="w-4 h-4" />
+            <span>Workspace Settings</span>
           </Button>
         </div>
       </div>
 
-      {/* 1. KPIs */}
+      {/* Honest Non-Operational Notice */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/80 border border-amber-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-xl bg-amber-100 text-amber-800 shrink-0 mt-0.5 sm:mt-0">
+            <AlertCircle className="w-5 h-5 text-amber-700" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-amber-900">
+              Agency Backend Operations Not Active
+            </h3>
+            <p className="text-xs text-amber-700 mt-0.5 leading-relaxed">
+              Client proposal tracking, project pipeline, and lead scoring backend are currently in preview mode for this vertical. Production operations are active for Restaurant workspaces.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            size="sm"
+            onClick={() => navigate('/inbox')}
+            className="bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-xl h-8 gap-1.5"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>WhatsApp Inbox</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* 1. KPIs - Honest Zero Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KPIStatCard
           title="New Inquiries"
-          value={newInquiries.length}
-          change="+18% vs last week"
-          changeType="positive"
+          value={0}
           subtitle="Awaiting response"
           icon={FileText}
-          iconColor="text-blue-600"
+          iconColor="text-slate-400"
         />
 
         <KPIStatCard
           title="Customers"
-          value={uniqueCustomersCount}
-          change="+10% new accounts"
-          changeType="positive"
+          value={0}
           subtitle="Active clients"
           icon={Users}
-          iconColor="text-slate-800"
+          iconColor="text-slate-400"
         />
 
         <KPIStatCard
-          title="Qualified"
-          value={qualifiedInquiries.length}
-          change="Strong pipeline"
-          changeType="positive"
-          subtitle="Ready for proposal"
+          title="Qualified Deals"
+          value={0}
+          subtitle="Proposals open"
           icon={CheckCircle2}
-          iconColor="text-[#16A34A]"
+          iconColor="text-slate-400"
         />
 
         <KPIStatCard
-          title="Closed"
-          value={closedInquiries.length}
-          change="5 closed engagements"
-          changeType="positive"
-          subtitle="Won engagements"
-          icon={Sparkles}
-          iconColor="text-purple-600"
+          title="Avg Response Time"
+          value="N/A"
+          subtitle="Direct WhatsApp"
+          icon={Clock}
+          iconColor="text-slate-400"
         />
       </div>
 
-      {/* 2. Main Grid: Hero Inquiry Card & WhatsApp AI Live Activity */}
+      {/* 2. Honest Inquiries & Activity State */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Recent Inquiries & Most Requested Services */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Latest Inquiry Hero Card */}
-          {recentInquiry && (
-            <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full -mr-10 -mt-10 blur-xl pointer-events-none" />
-              <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#16A34A] opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#16A34A]"></span>
-                  </span>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    Latest Client Inquiry
-                  </span>
-                </div>
-                <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border capitalize ${getStatusBadge(recentInquiry.status)}`}>
-                  {recentInquiry.status}
-                </span>
+        <div className="lg:col-span-2">
+          <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-slate-400" />
+                <CardTitle className="text-base font-bold text-slate-900">Recent Lead Inquiries</CardTitle>
               </div>
-
-              <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">
-                    {recentInquiry.customerName}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    {recentInquiry.serviceName} • {recentInquiry.inquiryNumber}
-                  </p>
-                  <p className="text-xs text-slate-600 mt-2.5 max-w-lg line-clamp-2 leading-relaxed bg-slate-50/80 p-2.5 rounded-xl border border-slate-100">
-                    "{recentInquiry.messageSummary}"
-                  </p>
-                  <div className="flex items-center gap-3 mt-3.5 text-xs text-slate-500">
-                    <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                      <Clock className="w-3.5 h-3.5 text-[#16A34A]" />
-                      Received {recentInquiry.lastContactDate}
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-[#16A34A]" />
-                      {recentInquiry.customerPhone}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openInquiryDetail(recentInquiry.id)}
-                    className="gap-1.5 text-xs rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
-                  >
-                    <span>View Details</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {/* Recent Inquiries List */}
-          <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            <CardHeader className="py-4 px-6 flex flex-row items-center justify-between border-b border-slate-100">
-              <div>
-                <CardTitle className="text-base font-bold text-slate-900">
-                  Recent Inquiries
-                </CardTitle>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Latest client lead submissions via WhatsApp and direct contact
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate('/inquiries')}
-                className="text-xs font-semibold text-[#16A34A] hover:text-[#15803D] hover:bg-emerald-50 gap-1 rounded-xl"
-              >
-                View all
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Button>
-            </CardHeader>
-            <CardContent className="p-0 divide-y divide-slate-100">
-              {inquiries.slice(0, 4).map((inq) => (
-                <div
-                  key={inq.id}
-                  onClick={() => openInquiryDetail(inq.id)}
-                  className="px-6 py-4 flex items-center justify-between hover:bg-slate-50/70 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-[#16A34A] shrink-0 font-bold text-xs border border-emerald-100">
-                      {inq.customerName.charAt(0)}
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">{inq.customerName}</p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {inq.serviceName} • {inq.inquiryNumber}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-4">
-                    <div className="text-right hidden sm:block">
-                      <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border capitalize ${getStatusBadge(inq.status)}`}>
-                        {inq.status}
-                      </span>
-                      <p className="text-[10px] text-slate-400 mt-1">{inq.lastContactDate}</p>
-                    </div>
-                    <ArrowUpRight className="w-4 h-4 text-slate-400" />
-                  </div>
-                </div>
-              ))}
-            </CardContent>
+            </div>
+            <div className="py-12 text-center text-slate-400 text-xs">
+              <FileText className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="font-semibold text-slate-600">No Inquiries Recorded</p>
+              <p className="text-slate-400 text-[11px] mt-1">Client leads will appear here once the vertical backend is activated.</p>
+            </div>
           </Card>
         </div>
 
-        {/* Right 1 Col: Most Requested Services & WhatsApp AI Activity */}
-        <div className="space-y-6">
-          {/* Most Requested Services */}
-          <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            <CardHeader className="py-4 px-6 border-b border-slate-100 flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-base font-bold text-slate-900">
-                  Most Requested Services
-                </CardTitle>
-                <p className="text-xs text-slate-500 mt-0.5">Top agency offerings</p>
+        <div>
+          <Card className="p-6 rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-slate-400" />
+                <CardTitle className="text-base font-bold text-slate-900">Recent WhatsApp Activity</CardTitle>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate('/services')}
-                className="text-xs font-semibold text-[#16A34A] hover:text-[#15803D] hover:bg-emerald-50 rounded-xl"
-              >
-                Services
-              </Button>
-            </CardHeader>
-            <CardContent className="p-6 space-y-4">
-              {services.slice(0, 4).map((srv) => (
-                <div key={srv.id} className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-bold text-slate-900">{srv.name}</p>
-                    <p className="text-[11px] text-slate-500">{srv.turnaroundTime || 'Flexible timeline'}</p>
-                  </div>
-                  <span className="text-xs font-bold text-[#16A34A]">
-                    From PKR {srv.startingPrice.toLocaleString()}
-                  </span>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-
-          {/* WhatsApp AI Lead Capture Live Feed */}
-          <Card className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            <CardHeader className="py-4 px-6 border-b border-slate-100">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Bot className="w-4 h-4 text-[#16A34A]" />
-                  <CardTitle className="text-base font-bold text-slate-900">
-                    WhatsApp AI Intake
-                  </CardTitle>
-                </div>
-                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#16A34A] border border-emerald-200/60">
-                  Automated
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                AI answers service queries and creates structured inquiries automatically.
-              </p>
-            </CardHeader>
-            <CardContent className="p-6 space-y-4">
-              <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-100 space-y-2 text-xs">
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold text-slate-900">Sara Khan</span>
-                  <span>25 min ago</span>
-                </div>
-                <p className="text-slate-600 text-[11px] leading-relaxed">
-                  "Wants online clothing store setup with local payment gateway integration"
-                </p>
-                <div className="pt-2 border-t border-slate-200/60 flex items-center justify-between">
-                  <span className="text-[10px] font-semibold text-[#16A34A]">
-                    ✓ Structured Inquiry Captured (#INQ-202)
-                  </span>
-                  <span className="text-[10px] bg-white px-2 py-0.5 rounded-md border border-slate-200/60 font-medium text-slate-500">
-                    Ecommerce Dev
-                  </span>
-                </div>
-              </div>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => navigate('/inbox')}
-                className="w-full text-xs font-semibold text-slate-700 hover:bg-slate-50 gap-2 border-slate-200 rounded-xl h-10"
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-[#16A34A]" />
-                <span>Open WhatsApp Inbox</span>
-              </Button>
-            </CardContent>
+            </div>
+            <div className="py-12 text-center text-slate-400 text-xs">
+              <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="font-semibold text-slate-600">No Recent Activity</p>
+              <p className="text-slate-400 text-[11px] mt-1">Inbound client messages will display here in real-time.</p>
+            </div>
           </Card>
         </div>
       </div>

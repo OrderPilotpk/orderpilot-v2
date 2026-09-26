@@ -22,6 +22,16 @@ class RestaurantOrderStateMachine
         return self::TRANSITIONS;
     }
 
+    public static function activeStatuses(): array
+    {
+        return ['pending', 'new', 'confirmed', 'preparing', 'ready'];
+    }
+
+    public static function isActive(string $status): bool
+    {
+        return in_array($status, self::activeStatuses(), true);
+    }
+
     public static function isTerminal(string $status): bool
     {
         return in_array($status, ['completed', 'cancelled'], true);

@@ -27,6 +27,7 @@ class RestaurantOrderController extends Controller
     {
         $status = $request->query('status');
         $search = $request->query('search');
+        $limit = $request->query('limit');
 
         $query = RestaurantOrder::with(['customer', 'items']);
 
@@ -43,6 +44,10 @@ class RestaurantOrderController extends Controller
                          ->orWhere('phone', 'like', "%{$search}%");
                   });
             });
+        }
+
+        if ($limit) {
+            $query->limit(min(100, max(1, (int) $limit)));
         }
 
         $orders = $query->latest()->get();

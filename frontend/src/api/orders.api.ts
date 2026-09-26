@@ -7,8 +7,12 @@ interface ApiResponse<T> {
 }
 
 export const ordersApi = {
-  getOrders: async (): Promise<Order[]> => {
-    const res = await apiClient<ApiResponse<Order[]>>('/restaurant/orders');
+  getOrders: async (params?: { limit?: number; status?: string }): Promise<Order[]> => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.status) query.set('status', params.status);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiClient<ApiResponse<Order[]>>(`/restaurant/orders${queryString}`);
     return Array.isArray(res.data) ? res.data : [];
   },
 

@@ -870,3 +870,20 @@
   3. **Financial Isolation (Non-Billable BYOK)**: Provider cost resolved (`$0.000003000000 USD`) with zero managed fees (`managed_service_fee_pkr = 0`, `billable_ai_total_pkr = 0`, `spend_reservation_id = null`).
   4. **Milestone Validation & Readiness**: Task 12 is signed off as PASS. Task 13 (Production & Security Readiness) is unblocked.
 
+---
+
+### ADR-061: Dashboard Hardening & Production Operational Truth Remediation
+- **Status**: ACTIVE
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Implementation of all 14 confirmed dashboard audit findings across frontend and backend boundaries.
+- **Canonical Domain Decisions**:
+  1. **Revenue Today Definition**: Canonical OrderPilot domain defines "Revenue Today" as gross booked order value for active/realized non-cancelled orders (`status != 'cancelled'`), consistent with Pakistan COD and verified online F&B ordering semantics.
+  2. **Canonical Pending Operational Orders**: Canonical active operational order status set is strictly `['pending', 'new', 'confirmed', 'preparing', 'ready']`. Status `'ready'` is explicitly active waiting for rider handover/customer pickup. Centralized in `RestaurantOrderStateMachine::activeStatuses()`.
+  3. **Dashboard Date Filter Behavior**: Dashboard overview cards are fixed to "Today". `HeaderDateFilter` is hidden on `/` and `/dashboard` routes to avoid misleading discrepancies, and custom ranges strictly enforce `start <= end`.
+  4. **Tenant Isolation & Zero Leakage**: Logout and account switching synchronously execute `purgeTenantState()`, purging React Query caches (`queryClient.clear()`), resetting notification stores (`localStorage.removeItem(tenantKey)`), and closing UI detail drawers.
+  5. **Unsupported Verticals Truth**: Clinic, Salon, Ecommerce, Agency, Other operational backends are in preview mode. Dashboards render clean, honest preview states with 0 fake KPIs, 0 fake customers, 0 fake charts, 0 fake WhatsApp messages, and 0 fake pulses.
+  6. **No-Data Truth**: `avgFulfillmentMinutes` is `null` when 0 completed orders exist. `aiHandledPercentage` is `null` when 0 conversations exist.
+  7. **Exact Duration Previous-Period Math**: Previous period duration is calculated using exact equivalent duration in seconds (`subSeconds($duration - 1)`), guaranteeing a 1-day period compares strictly against the 1-day previous period.
+
+

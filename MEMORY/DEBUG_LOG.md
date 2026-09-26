@@ -1,6 +1,27 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
-### [2026-09-26] Entry ID: BACKEND-TASK-013B.4 | Component: @w-frontend / @w-superadmin / @w-idempotency-ux
+### [2026-09-26] Entry ID: DASHBOARD-HARDENING-001 | Component: @w-frontend / @w-backend / @w-dashboard
+- **Request**: Implementation of all 14 confirmed Dashboard Hardening audit fixes.
+- **Fixes Applied**:
+  1. *Fix 1 (Logout/Account Switch Isolation)*: `purgeTenantState()` called synchronously on logout, clearAuth, and login. Clears React Query cache, notification store, and closes all UI detail drawers. Tenant-scoped query keys (`['orders', businessId, limit]`, `['analytics-overview', businessId, ...]`).
+  2. *Fix 2 & 3 (Fake Vertical Data Removal & Honest Preview)*: Removed all fake demo charts, fake growth percentages (+15%), fake 16 customers, fallback revenue (14800, 34500), and fake live AI feeds from Clinic, Salon, Ecommerce, Agency, Other dashboards. Replaced with honest, clean non-operational preview banners and truthful zero metrics.
+  3. *Fix 4 (Analytics API Failure Handling)*: Removed frontend fallback catch in `analytics.api.ts` that coerced 500 errors into fake 0s and 100% AI. Errors now propagate truthfully.
+  4. *Fix 5 (Dashboard Date Filter Truth)*: Hidden `HeaderDateFilter` on `/` and `/dashboard` (where overview cards are fixed to Today). Enforced `start <= end` normalization for custom ranges in frontend store and UI handler.
+  5. *Fix 6 (Previous Period Math)*: Fixed period subtraction in `AnalyticsController.php` using exact duration in seconds (`subSeconds($durationInSeconds - 1)`), eliminating 2-day comparison bugs for single-day periods.
+  6. *Fix 7 (Loading/Error/Empty/Permission States)*: Distinct skeleton loaders, error states with retry, role permission guard banner for 403 analytics responses, and genuine empty states in `RestaurantDashboard.tsx`.
+  7. *Fix 8 (Recent Orders Query/Polling Limit)*: Added `limit` query param to `RestaurantOrderController` and `useOrders({ limit: 5 })`. Polling fetches only 5 recent orders instead of full business history. Consistent empty text: "No recent orders placed yet."
+  8. *Fix 9 (Notification Privacy & O(1) Performance)*: Tenant-scoped localStorage keys (`orderpilot_notifications_store_${businessId}`), O(1) `Map` lookup index in `syncNotificationsFromOrders`, max 50 items bounded, cleared on logout and account reset.
+  9. *Fix 10 (Revenue Metric Definition)*: Canonical domain defines Revenue Today as gross booked order value for active non-cancelled orders (`status != 'cancelled'`), consistent with Pakistan COD and verified online F&B ordering semantics.
+  10. *Fix 11 (WhatsApp Activity Truthfulness)*: Renamed "Live WhatsApp Activity" to "Recent WhatsApp Activity" and removed fake live pulses.
+  11. *Fix 12 (Analytics Correctness & Query Optimization)*: Replaced N+1 hourly loops with single period order fetch and memory time slots; `avgFulfillmentMinutes = null` when 0 completed orders; `aiHandledPercentage = null` when 0 conversations; single-denominator channel split.
+  12. *Fix 13 (Canonical Pending Order Definition)*: `RestaurantOrderStateMachine::activeStatuses()` defines canonical operational statuses `['pending', 'new', 'confirmed', 'preparing', 'ready']`. `'ready'` is included as active waiting for rider/handover.
+  13. *Fix 14 (Dashboard Regression Test Suite)*: 6 dedicated frontend regression tests in `dashboardHardening.test.ts` and 3 dedicated backend regression tests in `AnalyticsTest.php` and `RestaurantOrderLifecycleTest.php`.
+- **Validation**:
+  - Frontend Vitest Suite: 23 test files, 146 tests PASS (100%).
+  - Backend PHPUnit Suite: 593 tests, 2863 assertions PASS (100%).
+  - Frontend Production Build: `npm run build` PASS.
+  - Developer SQLite DB verified intact (`Users: 7, Businesses: 23, John Cena: 1`).
+- **Status**: PASS — ALL 14 FIXES IMPLEMENTED.
 - **Request**: Task 13B.4 Final Financial Idempotency UX Hardening — Removal of Random Fallbacks & Explicit Reference Enforcement.
 - **Edge Case Addressed**:
   - Auto-generated random fallback keys (`TOPUP-...`, `COLL-...`) protected in-memory component retries but could generate different keys if the browser reloaded or crashed before acknowledgment, causing duplicate transactions on retry.
