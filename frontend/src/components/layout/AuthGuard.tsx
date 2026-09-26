@@ -109,12 +109,12 @@ export function AuthGuard({ children }: AuthGuardProps) {
     verifySession();
   }, [setUser, setWorkspace, setWorkspaceStatus, clearAuth]);
 
-  if (isChecking || workspaceStatus === 'loading' || workspaceStatus === 'idle') {
-    return <RouteLoadingFallback />;
-  }
-
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+
+  if (isChecking || workspaceStatus === 'loading') {
+    return <RouteLoadingFallback />;
   }
 
   if (workspaceStatus === 'error') {

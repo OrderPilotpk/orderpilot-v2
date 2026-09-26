@@ -47,6 +47,16 @@ class AuthService
                 'is_active' => false,
                 'approval_status' => 'pending',
                 'requested_plan' => $requestedPlan,
+                'metadata' => [
+                    'address' => $data['address'] ?? null,
+                    'city' => $data['city'] ?? null,
+                    'area' => $data['area'] ?? null,
+                    'cuisine' => $data['cuisine'] ?? null,
+                    'prep_time_minutes' => $data['prep_time'] ?? 20,
+                    'delivery_enabled' => $data['delivery'] ?? true,
+                    'takeaway_enabled' => $data['takeaway'] ?? true,
+                    'dine_in_enabled' => $data['dine_in'] ?? true,
+                ],
             ]);
 
             // Assign user as owner
