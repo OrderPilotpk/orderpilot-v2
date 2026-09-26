@@ -106,6 +106,14 @@ export function AuthGuard({ children }: AuthGuardProps) {
     } else {
       setIsChecking(false);
     }
+
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'orderpilot_session_active' && !e.newValue) {
+        clearAuth();
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
   }, [setUser, setWorkspace, setWorkspaceStatus, clearAuth]);
 
   if (!isAuthed) {
