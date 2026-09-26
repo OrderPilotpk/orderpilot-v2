@@ -709,9 +709,25 @@ class SuperAdminController extends Controller
         $business = Business::withTrashed()->findOrFail($id);
         $name = $business->name;
 
-        // 1. Revoke member user tokens
-        foreach ($business->users as $u) {
+        // 1. Revoke tokens and delete user accounts associated exclusively with this business
+        $usersToEvaluate = $business->users;
+        foreach ($usersToEvaluate as $u) {
             $u->tokens()->delete();
+
+            if (!$u->isSuperAdmin()) {
+                $otherBusinessesCount = $u->businesses()
+                    ->where('businesses.id', '!=', $business->id)
+                    ->count();
+
+                if ($otherBusinessesCount === 0) {
+                    \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+                        ->where('email', $u->email)
+                        ->delete();
+
+                    $u->businesses()->detach();
+                    $u->delete();
+                }
+            }
         }
 
         // 2. Delete physical voice note audio files from disk
@@ -739,11 +755,87 @@ class SuperAdminController extends Controller
             }
         }
 
-        $business->forceDelete(); // Hard delete from database (cascades to all database tables)
+        // 5. Delete menu item images if uploaded to storage
+        $menuItems = \App\Models\MenuItem::where('business_id', $business->id)->get();
+        foreach ($menuItems as $item) {
+            if ($item->image_url && str_contains($item->image_url, 'storage/')) {
+                $relativePath = \Illuminate\Support\Str::after($item->image_url, 'storage/');
+                if (\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
+                    \Illuminate\Support\Facades\Storage::disk('public')->delete($relativePath);
+                }
+            }
+        }
+
+        // 6. Delete knowledge source files from disk if present
+        if (\Illuminate\Support\Facades\Schema::hasTable('knowledge_sources')) {
+            $ksList = \Illuminate\Support\Facades\DB::table('knowledge_sources')
+                ->where('business_id', $business->id)
+                ->get();
+            foreach ($ksList as $ks) {
+                if (!empty($ks->file_path) && \Illuminate\Support\Facades\Storage::disk('public')->exists($ks->file_path)) {
+                    \Illuminate\Support\Facades\Storage::disk('public')->delete($ks->file_path);
+                }
+            }
+        }
+
+        // 7. Delete Baileys / WhatsApp session directory on disk if present
+        $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
+        if (is_dir($baileysSessionDir)) {
+            \Illuminate\Support\Facades\File::deleteDirectory($baileysSessionDir);
+        }
+
+        // 8. Explicitly delete records from all related database tables
+        $tablesToClean = [
+            'restaurant_order_sequences',
+            'restaurant_order_items',
+            'restaurant_orders',
+            'cart_items',
+            'carts',
+            'menu_deal_items',
+            'menu_deals',
+            'menu_flyers',
+            'menu_item_add_ons',
+            'menu_item_variants',
+            'menu_items',
+            'menu_categories',
+            'ai_provider_calls',
+            'business_ai_budget_entries',
+            'business_ai_billing_events',
+            'business_ai_spend_reservations',
+            'business_ai_billing_statements',
+            'business_ai_statement_sequences',
+            'business_ai_statement_collections',
+            'business_ai_settings',
+            'business_ai_credentials',
+            'business_ai_billing_settings',
+            'ai_tool_calls',
+            'ai_runs',
+            'knowledge_chunks',
+            'knowledge_faqs',
+            'knowledge_sources',
+            'messages',
+            'conversations',
+            'customers',
+            'whatsapp_gateway_events',
+            'whatsapp_session_secrets',
+            'whatsapp_connections',
+            'business_hours',
+            'subscriptions',
+            'business_members',
+        ];
+
+        foreach ($tablesToClean as $table) {
+            if (\Illuminate\Support\Facades\Schema::hasTable($table)) {
+                \Illuminate\Support\Facades\DB::table($table)->where('business_id', $business->id)->delete();
+            }
+        }
+
+        // 9. Force delete business record
+        $business->forceDelete();
 
         return ApiResponse::success([
             'id' => $id,
-            'message' => "Business '{$name}' and all associated database records, WhatsApp voice notes, and media files have been permanently purged.",
+            'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
         ]);
     }
 

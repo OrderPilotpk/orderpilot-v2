@@ -373,6 +373,68 @@ class SuperAdminTest extends TestCase
         $notFoundRes->assertStatus(404)
             ->assertJsonPath('error.code', 'BUSINESS_NOT_FOUND');
     }
+
+    public function test_superadmin_purging_business_permanently_removes_all_data_records_and_users(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $owner = User::factory()->create([
+            'email' => 'unique_owner_to_purge@orderpilot.pk',
+            'is_superadmin' => false,
+        ]);
+
+        $business = Business::create([
+            'name' => 'Purge Test Diner',
+            'slug' => 'purge-test-diner',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'John Customer',
+            'phone' => '+923001112233',
+        ]);
+
+        $conv = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'customer_phone' => '+923001112233',
+            'handling_mode' => 'ai',
+            'status' => 'open',
+        ]);
+
+        \App\Models\Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Hello order please',
+            'message_type' => 'text',
+        ]);
+
+        // Purge business
+        $response = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+
+        $response->assertStatus(200);
+
+        // Verify business row permanently gone
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+        $this->assertDatabaseMissing('customers', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('conversations', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('messages', ['business_id' => $business->id]);
+        $this->assertDatabaseMissing('business_members', ['business_id' => $business->id]);
+
+        // Verify exclusive owner user account was purged completely
+        $this->assertDatabaseMissing('users', ['id' => $owner->id]);
+    }
 }
 
 
