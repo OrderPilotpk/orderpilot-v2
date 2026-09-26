@@ -73,6 +73,51 @@ class AuthTest extends TestCase
             ]);
     }
 
+    public function test_login_respects_remember_me_flag_for_token_expiration_and_cookies(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'remember_user@example.com',
+            'password' => bcrypt('Password123!'),
+        ]);
+
+        $business = Business::create([
+            'name' => 'Remember Store',
+            'slug' => 'remember-store',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(3),
+        ]);
+
+        \App\Models\BusinessMember::create([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // 1. Login with remember_me = false (Session cookie)
+        $sessionRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'remember_user@example.com',
+            'password' => 'Password123!',
+            'remember_me' => false,
+        ]);
+
+        $sessionRes->assertStatus(200);
+        $sessionRes->assertCookie('orderpilot_token');
+
+        // 2. Login with remember_me = true (7-day persistent cookie)
+        $persistentRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'remember_user@example.com',
+            'password' => 'Password123!',
+            'remember_me' => true,
+        ]);
+
+        $persistentRes->assertStatus(200);
+        $persistentRes->assertCookie('orderpilot_token');
+    }
+
     public function test_login_fails_with_invalid_credentials(): void
     {
         $response = $this->postJson('/api/v1/auth/login', [

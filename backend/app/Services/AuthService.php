@@ -89,7 +89,7 @@ class AuthService
         });
     }
 
-    public function login(string $email, string $password): ?array
+    public function login(string $email, string $password, bool $rememberMe = true): ?array
     {
         $user = User::where('email', $email)->first();
 
@@ -97,15 +97,18 @@ class AuthService
             return null;
         }
 
+        $tokenExpiry = $rememberMe ? now()->addDays(7) : now()->addHours(24);
+
         // Superadmins can always authenticate into the platform
         if ($user->isSuperAdmin()) {
             $business = $user->businesses()->first();
-            $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
+            $token = $user->createToken('auth-token', ['*'], $tokenExpiry)->plainTextToken;
 
             return [
                 'user' => $user,
                 'business' => $business,
                 'token' => $token,
+                'remember_me' => $rememberMe,
             ];
         }
 
@@ -119,12 +122,13 @@ class AuthService
 
         // 2. If a valid active business exists, login succeeds immediately
         if ($activeBusiness) {
-            $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
+            $token = $user->createToken('auth-token', ['*'], $tokenExpiry)->plainTextToken;
 
             return [
                 'user' => $user,
                 'business' => $activeBusiness,
                 'token' => $token,
+                'remember_me' => $rememberMe,
             ];
         }
 

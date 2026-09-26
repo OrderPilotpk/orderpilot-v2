@@ -37,7 +37,7 @@ export function LoginPage() {
 
     setApiError(null);
     try {
-      const result = await authApi.login(data.email.trim(), data.password);
+      const result = await authApi.login(data.email.trim(), data.password, Boolean(data.rememberMe));
       setUser(result.user);
       if (result.business) {
         setWorkspace({

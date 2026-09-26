@@ -108,10 +108,10 @@ export const authApi = {
     };
   },
 
-  login: async (email: string, password: string) => {
+  login: async (email: string, password: string, rememberMe = true) => {
     const res = await apiClient<LoginApiResponse>('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, remember_me: rememberMe }),
     });
 
     const { token, user, business } = res.data;

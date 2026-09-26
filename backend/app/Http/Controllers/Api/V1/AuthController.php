@@ -110,10 +110,13 @@ class AuthController extends Controller
         $validated = $request->validate([
             'email' => 'required|email',
             'password' => 'required|string',
+            'remember_me' => 'nullable|boolean',
         ]);
 
+        $rememberMe = filter_var($validated['remember_me'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
         try {
-            $result = $this->authService->login($validated['email'], $validated['password']);
+            $result = $this->authService->login($validated['email'], $validated['password'], $rememberMe);
         } catch (\App\Exceptions\BusinessSuspendedException $e) {
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
@@ -158,10 +161,11 @@ class AuthController extends Controller
         ]);
 
         if (!empty($result['token'])) {
+            $cookieMinutes = $rememberMe ? 60 * 24 * 7 : 0;
             $response->cookie(
                 'orderpilot_token',
                 $result['token'],
-                60 * 24 * 7,
+                $cookieMinutes,
                 '/',
                 null,
                 config('app.env') === 'production',
