@@ -252,4 +252,38 @@ class BusinessSuspensionTest extends TestCase
         $this->assertStringContainsString('Payment Issue', $msg);
         $this->assertStringContainsString('Invoice #9928 unpaid for over 30 days', $msg);
     }
+
+    public function test_suspended_business_login_uses_dynamic_support_email(): void
+    {
+        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            ['value' => json_encode(['general' => ['supportEmail' => 'helpdesk@custom-domain.com']])]
+        );
+
+        $user = User::factory()->create([
+            'email' => 'dynamic_support@orderpilot.pk',
+            'password' => Hash::make('Password123!'),
+            'is_superadmin' => false,
+        ]);
+
+        $business = $this->createBusiness([
+            'name' => 'Dynamic Email Store',
+            'is_active' => false,
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $response = $this->postJson('/api/v1/auth/login', [
+            'email' => 'dynamic_support@orderpilot.pk',
+            'password' => 'Password123!',
+        ]);
+
+        $response->assertStatus(403);
+        $this->assertStringContainsString('helpdesk@custom-domain.com', $response->json('error.message'));
+    }
 }

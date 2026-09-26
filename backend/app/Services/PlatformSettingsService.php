@@ -40,6 +40,21 @@ class PlatformSettingsService
     }
 
     /**
+     * Get configured support email for platform notifications and error messages.
+     * Defaults to 'support@orderpilot.ai'.
+     */
+    public function getSupportEmail(): string
+    {
+        $settings = $this->getSettings();
+        $email = $settings['general']['supportEmail'] ?? null;
+        if (is_string($email) && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return $email;
+        }
+
+        return 'support@orderpilot.ai';
+    }
+
+    /**
      * Return the configurable global managed AI service fee percentage.
      * This is configuration only; no billing calculation is performed here.
      */

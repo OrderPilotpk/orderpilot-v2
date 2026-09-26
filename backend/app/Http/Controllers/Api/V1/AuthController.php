@@ -197,6 +197,8 @@ class AuthController extends Controller
                 $reason = $metadata['suspension_reason'] ?? null;
                 $notes = $metadata['suspension_notes'] ?? null;
 
+                $supportEmail = app(\App\Services\PlatformSettingsService::class)->getSupportEmail();
+
                 $msg = "Your business " . ($suspendedBusiness ? "'{$suspendedBusiness->name}' " : "") . "has been suspended by administration.";
                 if (!empty($reason)) {
                     $msg .= " Reason: {$reason}.";
@@ -204,7 +206,7 @@ class AuthController extends Controller
                 if (!empty($notes)) {
                     $msg .= " Note: {$notes}.";
                 }
-                $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+                $msg .= " Please contact support at {$supportEmail} for assistance.";
 
                 return ApiResponse::error(
                     'BUSINESS_SUSPENDED',

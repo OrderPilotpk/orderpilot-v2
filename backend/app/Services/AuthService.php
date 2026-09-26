@@ -149,10 +149,12 @@ class AuthService
             );
         }
 
+        $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
+
         $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
         if ($expiredBiz) {
             throw new TrialExpiredException(
-                "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan and activate your subscription."
+                "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."
             );
         }
 
@@ -173,7 +175,7 @@ class AuthService
             if (!empty($notes)) {
                 $msg .= " Note: {$notes}.";
             }
-            $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+            $msg .= " Please contact support at {$supportEmail} for assistance.";
 
             throw new BusinessSuspendedException($msg);
         }

@@ -61,6 +61,8 @@ class EnsureBusinessMember
             $reason = $metadata['suspension_reason'] ?? null;
             $notes = $metadata['suspension_notes'] ?? null;
 
+            $supportEmail = app(\App\Services\PlatformSettingsService::class)->getSupportEmail();
+
             $msg = "Your business '{$business->name}' has been suspended by administration.";
             if (!empty($reason)) {
                 $msg .= " Reason: {$reason}.";
@@ -68,7 +70,7 @@ class EnsureBusinessMember
             if (!empty($notes)) {
                 $msg .= " Note: {$notes}.";
             }
-            $msg .= " Please contact support at support@orderpilot.pk for assistance.";
+            $msg .= " Please contact support at {$supportEmail} for assistance.";
 
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
@@ -78,9 +80,11 @@ class EnsureBusinessMember
         }
 
         if ($business->isTrialExpired() && !$user->isSuperAdmin()) {
+            $supportEmail = app(\App\Services\PlatformSettingsService::class)->getSupportEmail();
+
             return ApiResponse::error(
                 'TRIAL_EXPIRED',
-                "Your 3-day trial period for '{$business->name}' has expired. Please contact SuperAdmin at admin@orderpilot.pk to purchase a plan.",
+                "Your 3-day trial period for '{$business->name}' has expired. Please contact support at {$supportEmail} to purchase a plan.",
                 403
             );
         }
