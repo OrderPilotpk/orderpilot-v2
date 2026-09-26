@@ -466,8 +466,14 @@ class GatewayEventProcessor
         ];
         if (!$isOutbound) {
             $convUpdate['unread_count'] = $conversation->unread_count + 1;
+            $convUpdate['manually_unread_at'] = null; // Real unread count supersedes manual unread flag
+            // Auto-unarchive if a new customer inbound message arrives
+            if ($conversation->archived_at !== null) {
+                $convUpdate['archived_at'] = null;
+            }
         } else {
             $convUpdate['unread_count'] = 0;
+            $convUpdate['manually_unread_at'] = null;
         }
         $conversation->update($convUpdate);
 
@@ -475,8 +481,8 @@ class GatewayEventProcessor
         event(new MessageCreated($message));
         event(new ConversationUpdated($conversation));
 
-        // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages)
-        if (!$isOutbound && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
+        // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
+        if (!$isOutbound && !$conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
             \App\Jobs\ProcessConversationMessage::dispatch($conversation->id, $message->id);
         }
     }

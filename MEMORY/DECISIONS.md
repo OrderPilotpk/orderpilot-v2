@@ -1028,3 +1028,17 @@
   9. **Direct Person JID Allowlist**: Gateway and Laravel ingestion drop non-person JIDs (`@newsletter`, `@g.us`, `status@broadcast`) at the network boundary, preventing fake broadcast customer record creation.
   10. **Session ID Traversal & Meta Multi-Tenant Asset Protection**: Session IDs validated against regex `^[a-zA-Z0-9_-]{1,64}$` to block path traversal. Meta `waba_id` and `phone_number_id` validated across all tenants (`withoutGlobalScopes()`) with HTTP 422 `META_ASSET_ALREADY_LINKED` error on collision.
 
+---
+
+### ADR-046: Inbox Conversation Management, Message Soft Deletes & Active Order Panel
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-27
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Schema Extensions**: Added `pinned_at`, `archived_at`, `blocked_at`, `blocked_by`, `manually_unread_at`, `cleared_at`, `cleared_by` to `conversations`. Added `deleted_at` (`SoftDeletes`) and `deleted_by` to `messages`.
+  2. **Server-Side Filters & Ordering**: Server-side filter tabs (`all`, `unread`, `pinned`, `archived`, `blocked`). Pinned conversations sort first via `CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END ASC, last_message_at DESC`.
+  3. **Auto-Unarchive on Inbound**: Inbound messages from archived conversations automatically clear `archived_at => null`, bringing the conversation back to the active inbox.
+  4. **Blocked Conversation Guarantees**: Fails closed. Queued AI jobs abort immediately on blocked conversations; operator send requests are rejected with 422 `CONVERSATION_BLOCKED`.
+  5. **Clear Chat Boundary & Soft Delete**: Clear chat establishes a `cleared_at` timestamp boundary for OrderPilot without pretending to delete messages from the customer's remote WhatsApp device. Multi-message selection uses `SoftDeletes` with `deleted_by`.
+  6. **Active Order Receipt Extraction**: Right customer context panel fetches active restaurant orders (`new`, `pending`, `confirmed`, `preparing`, `ready`) with items, variants, add-ons, pricing breakdown, and direct "View Order Details" CTA. Excludes completed and cancelled orders.
+  7. **Truthful Presence & Profile Picture**: Gateway exposes `/profile-picture` (cached) and `/presence` (live WebSocket subscription map) with truthful neutral fallback on unsupported gateways.

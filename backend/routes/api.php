@@ -163,6 +163,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('conversations/test', [ConversationController::class, 'createTestConversation'])->middleware(['business.role:owner,manager', 'throttle:10,1']);
                 Route::get('conversations/{id}', [ConversationController::class, 'show']);
                 Route::get('conversations/{id}/messages', [ConversationController::class, 'messages']);
+                Route::get('conversations/{id}/messages/search', [ConversationController::class, 'searchMessages']);
+                Route::get('conversations/{id}/search-messages', [ConversationController::class, 'searchMessages']);
+                Route::get('conversations/{id}/messages/{messageId}/context', [ConversationController::class, 'messageContext']);
                 Route::get('conversations/{id}/messages/{messageId}/media', [ConversationController::class, 'showMedia']);
                 Route::post('conversations/{id}/messages', [ConversationController::class, 'sendMessage'])->middleware('throttle:60,1');
                 Route::post('conversations/{id}/takeover', [ConversationController::class, 'takeover'])->middleware('throttle:30,1');
@@ -170,6 +173,22 @@ Route::prefix('v1')->group(function () {
                 Route::post('conversations/{id}/pause-ai', [ConversationController::class, 'pauseAi'])->middleware('throttle:30,1');
                 Route::post('conversations/{id}/resume-ai', [ConversationController::class, 'resumeAi'])->middleware('throttle:30,1');
                 Route::post('conversations/{id}/read', [ConversationController::class, 'markAsRead']);
+                Route::post('conversations/{id}/unread', [ConversationController::class, 'markAsUnread']);
+                Route::post('conversations/{id}/pin', [ConversationController::class, 'pin']);
+                Route::post('conversations/{id}/unpin', [ConversationController::class, 'unpin']);
+                Route::post('conversations/{id}/archive', [ConversationController::class, 'archive']);
+                Route::post('conversations/{id}/unarchive', [ConversationController::class, 'unarchive']);
+                Route::get('conversations/{id}/active-order', [ConversationController::class, 'activeOrder']);
+                Route::get('conversations/{id}/presence', [ConversationController::class, 'presence']);
+                Route::get('conversations/{id}/profile-picture', [ConversationController::class, 'profilePicture']);
+
+                // Destructive / High-Privilege Inbox Management (Owner & Manager only)
+                Route::middleware('business.role:owner,manager')->group(function () {
+                    Route::post('conversations/{id}/block', [ConversationController::class, 'block'])->middleware('throttle:20,1');
+                    Route::post('conversations/{id}/unblock', [ConversationController::class, 'unblock'])->middleware('throttle:20,1');
+                    Route::post('conversations/{id}/clear', [ConversationController::class, 'clearChat'])->middleware('throttle:10,1');
+                    Route::post('conversations/{id}/messages/bulk-delete', [ConversationController::class, 'bulkDeleteMessages'])->middleware('throttle:20,1');
+                });
             });
 
             // Customers (requires 'customers' capability)

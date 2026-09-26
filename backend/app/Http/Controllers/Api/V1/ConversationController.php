@@ -24,15 +24,16 @@ class ConversationController extends Controller
         $perPage = min(50, max(1, (int) $request->input('per_page', 20)));
         $page = max(1, (int) $request->input('page', 1));
         $search = $request->input('search');
+        $filter = $request->input('filter', 'all');
 
         // If explicitly requested without pagination parameters, return collection of summaries
         if (!$request->has('page') && !$request->has('per_page') && !$request->has('search')) {
-            $conversations = $this->conversationService->getConversations();
+            $conversations = $this->conversationService->getConversations($filter);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
             return ApiResponse::success($formatted);
         }
 
-        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search);
+        $paginator = $this->conversationService->getConversationSummaries($perPage, $page, $search, $filter);
         $items = collect($paginator->items())->map(fn (Conversation $c) => $this->conversationService->formatSummaryForFrontend($c))->all();
 
         return ApiResponse::success($items, [
@@ -84,6 +85,15 @@ class ConversationController extends Controller
     {
         $business = CurrentBusinessResolver::get();
         $conversation = $this->conversationService->getConversation($id);
+
+        // Server-side enforcement: Conversation must not be blocked
+        if ($conversation->isBlocked()) {
+            return ApiResponse::error(
+                'CONVERSATION_BLOCKED',
+                'This customer communication is blocked. Unblock the customer to resume communication.',
+                422
+            );
+        }
 
         // Security rule (OP-RST-006): Customer simulation is strictly restricted to test/sandbox conversations.
         if (! $conversation->isTest()) {
@@ -277,6 +287,222 @@ class ConversationController extends Controller
         $conversation = $this->conversationService->getConversation($id);
         $this->conversationService->markAsRead($conversation);
 
-        return ApiResponse::success(['success' => true]);
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function markAsUnread(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->markAsUnread($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function pin(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->pin($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function unpin(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->unpin($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function archive(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->archive($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function unarchive(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->unarchive($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function block(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->block($conversation, $request->user()?->id);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function unblock(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->unblock($conversation);
+
+        return ApiResponse::success($this->conversationService->formatSummaryForFrontend($conversation->fresh()));
+    }
+
+    public function clearChat(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $this->conversationService->clearChat($conversation, $request->user()?->id);
+
+        return ApiResponse::success($this->conversationService->formatForFrontend($conversation->fresh()));
+    }
+
+    public function searchMessages(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $query = (string) $request->input('q', $request->input('search', ''));
+
+        $messages = $this->conversationService->searchMessages($conversation, $query);
+        $formatted = $messages->map(fn (Message $m) => $this->conversationService->formatMessage($m))->values()->all();
+
+        return ApiResponse::success($formatted);
+    }
+
+    public function messageContext(Request $request, string $id, string $messageId): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $before = max(5, min(50, (int) $request->query('before', 25)));
+        $after = max(5, min(50, (int) $request->query('after', 25)));
+
+        $context = $this->conversationService->getMessageContext($conversation, $messageId, $before, $after);
+
+        return ApiResponse::success($context);
+    }
+
+    public function bulkDeleteMessages(Request $request, string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+
+        $validated = $request->validate([
+            'message_ids' => 'required|array|min:1',
+            'message_ids.*' => 'required|string',
+        ]);
+
+        $deletedCount = $this->conversationService->bulkDeleteMessages($conversation, $validated['message_ids'], $request->user()?->id);
+
+        return ApiResponse::success([
+            'success' => true,
+            'deleted_count' => $deletedCount,
+        ]);
+    }
+
+    public function activeOrder(string $id): JsonResponse
+    {
+        $conversation = $this->conversationService->getConversation($id);
+        $activeOrder = $this->conversationService->getActiveOrder($conversation);
+
+        return ApiResponse::success($activeOrder);
+    }
+
+    public function presence(string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $conversation = $this->conversationService->getConversation($id);
+
+        if ($conversation->isTest()) {
+            return ApiResponse::success([
+                'presence' => 'available',
+                'last_seen' => null,
+                'status_text' => 'Online',
+                'supported' => true,
+            ]);
+        }
+
+        $connection = WhatsAppConnection::where('business_id', $business->id)->first();
+
+        // Meta Cloud does not expose direct consumer presence
+        if (!$connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
+            return ApiResponse::success([
+                'presence' => 'unsupported',
+                'last_seen' => null,
+                'status_text' => null,
+                'supported' => false,
+            ]);
+        }
+
+        $target = $conversation->canonical_reply_jid
+            ?: $conversation->remote_jid
+            ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+
+        if (!$target) {
+            return ApiResponse::success([
+                'presence' => 'unavailable',
+                'last_seen' => null,
+                'status_text' => null,
+                'supported' => true,
+            ]);
+        }
+
+        $gateway = app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class);
+        $result = $gateway->getPresence($connection, (string) $target);
+        $presenceState = $result['presence'] ?? 'unavailable';
+        $lastSeen = $result['lastSeen'] ?? null;
+
+        $statusText = match ($presenceState) {
+            'available' => 'Online',
+            'composing' => 'Typing...',
+            'recording' => 'Recording audio...',
+            default => $lastSeen ? ('Last seen ' . \Carbon\Carbon::createFromTimestampMs($lastSeen)->diffForHumans()) : null,
+        };
+
+        return ApiResponse::success([
+            'presence' => $presenceState,
+            'last_seen' => $lastSeen,
+            'status_text' => $statusText,
+            'supported' => true,
+        ]);
+    }
+
+    public function profilePicture(string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $conversation = $this->conversationService->getConversation($id);
+
+        if ($conversation->isTest()) {
+            return ApiResponse::success([
+                'url' => null,
+                'fallback' => 'TC',
+            ]);
+        }
+
+        $connection = WhatsAppConnection::where('business_id', $business->id)->first();
+
+        if (!$connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
+            return ApiResponse::success([
+                'url' => null,
+                'fallback' => strtoupper(substr($conversation->customer?->name ?? 'C', 0, 2)),
+            ]);
+        }
+
+        $target = $conversation->canonical_reply_jid
+            ?: $conversation->remote_jid
+            ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+
+        if (!$target) {
+            return ApiResponse::success([
+                'url' => null,
+                'fallback' => strtoupper(substr($conversation->customer?->name ?? 'C', 0, 2)),
+            ]);
+        }
+
+        $cacheKey = "whatsapp_avatar:{$business->id}:" . md5((string) $target);
+        $url = \Illuminate\Support\Facades\Cache::remember($cacheKey, 3600, function () use ($connection, $target) {
+            $gateway = app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class);
+            return $gateway->getProfilePicture($connection, (string) $target);
+        });
+
+        return ApiResponse::success([
+            'url' => $url,
+            'fallback' => strtoupper(substr($conversation->customer?->name ?? 'C', 0, 2)),
+        ]);
     }
 }

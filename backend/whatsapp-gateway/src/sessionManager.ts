@@ -47,6 +47,7 @@ export class SessionManager {
   private dispatcher: WebhookDispatcher;
   private statusTracker = new MessageStatusTracker();
   private sessionQueues = new Map<string, Promise<void>>();
+  private presences = new Map<string, { presence: string; lastSeen?: number | null; updatedAt?: number }>();
 
   constructor(sessionsDir: string, dispatcher: WebhookDispatcher) {
     this.sessionsDir = path.resolve(sessionsDir);
@@ -391,6 +392,30 @@ export class SessionManager {
       }
     });
 
+    // Presence Updates Listener
+    socket.ev.on('presence.update', async (update) => {
+      try {
+        if (update?.id && update?.presences) {
+          const remoteJid = update.id;
+          for (const [participant, presenceData] of Object.entries(update.presences)) {
+            const key = `${sessionId}:${participant || remoteJid}`;
+            const normalizedPresence = (presenceData as any)?.lastKnownPresence || 'unavailable';
+            const rawLastSeen = (presenceData as any)?.lastSeen;
+            const lastSeen = rawLastSeen
+              ? (typeof rawLastSeen === 'number' && rawLastSeen < 10000000000 ? rawLastSeen * 1000 : Number(rawLastSeen))
+              : null;
+            this.presences.set(key, {
+              presence: normalizedPresence,
+              lastSeen,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+      } catch (err: any) {
+        logger.debug({ sessionId, err: err?.message }, 'Failed to process presence update');
+      }
+    });
+
     return this.getSessionInfo(sessionId)!;
   }
 
@@ -562,6 +587,52 @@ export class SessionManager {
 
   getStatusTracker(): MessageStatusTracker {
     return this.statusTracker;
+  }
+
+  async getProfilePicture(sessionId: string, target: string): Promise<{ url: string | null }> {
+    validateSessionId(sessionId, this.sessionsDir);
+    const s = this.sessions.get(sessionId);
+    if (!s || s.status !== 'connected') {
+      return { url: null };
+    }
+
+    const jid = normalizeOutboundTarget(target);
+    try {
+      const url = await s.socket.profilePictureUrl(jid, 'image');
+      return { url: url || null };
+    } catch (err: any) {
+      logger.debug({ sessionId, jid, err: err?.message }, 'Profile picture not available or private');
+      return { url: null };
+    }
+  }
+
+  async getPresence(sessionId: string, target: string): Promise<{ presence: string; lastSeen: number | null }> {
+    validateSessionId(sessionId, this.sessionsDir);
+    const s = this.sessions.get(sessionId);
+    if (!s || s.status !== 'connected') {
+      return { presence: 'unavailable', lastSeen: null };
+    }
+
+    const jid = normalizeOutboundTarget(target);
+    try {
+      await s.socket.presenceSubscribe(jid);
+    } catch {}
+
+    const key = `${sessionId}:${jid}`;
+    const cached = this.presences.get(key);
+    if (cached) {
+      const PRESENCE_STALE_TTL_MS = 60 * 1000; // 60 seconds TTL
+      const isStale = Date.now() - (cached.updatedAt || 0) > PRESENCE_STALE_TTL_MS;
+      if (!isStale && (cached.presence === 'available' || cached.presence === 'composing' || cached.presence === 'recording')) {
+        return {
+          presence: cached.presence,
+          lastSeen: cached.lastSeen || null,
+        };
+      }
+      return { presence: 'unavailable', lastSeen: cached.lastSeen || null };
+    }
+
+    return { presence: 'unavailable', lastSeen: null };
   }
 }
 

@@ -143,4 +143,46 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
 
         return $connection->status ?? 'disconnected';
     }
+
+    public function getProfilePicture(WhatsAppConnection $connection, string $target): ?string
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(4)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->get("{$this->baseUrl}/internal/sessions/{$sessionId}/profile-picture", [
+                    'target' => $target,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data.url');
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Failed to get profile picture from gateway', ['error' => $e->getMessage()]);
+        }
+
+        return null;
+    }
+
+    public function getPresence(WhatsAppConnection $connection, string $target): array
+    {
+        $sessionId = $connection->session_id ?? $connection->business_id;
+
+        try {
+            $response = Http::timeout(4)
+                ->withHeaders(['X-Gateway-Secret' => $this->secret])
+                ->get("{$this->baseUrl}/internal/sessions/{$sessionId}/presence", [
+                    'target' => $target,
+                ]);
+
+            if ($response->successful()) {
+                return $response->json('data') ?? ['presence' => 'unavailable', 'lastSeen' => null];
+            }
+        } catch (\Throwable $e) {
+            Log::debug('Failed to get presence from gateway', ['error' => $e->getMessage()]);
+        }
+
+        return ['presence' => 'unavailable', 'lastSeen' => null];
+    }
 }
