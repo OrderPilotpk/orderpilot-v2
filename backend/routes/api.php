@@ -76,6 +76,7 @@ Route::prefix('v1')->group(function () {
             Route::get('activity', [SuperAdminController::class, 'activityLogs']);
             Route::post('businesses/{id}/features', [SuperAdminController::class, 'updateFeatureOverride']);
             Route::get('users', [SuperAdminController::class, 'users']);
+            Route::post('users/send-password-reset', [SuperAdminController::class, 'sendUserPasswordReset']);
             Route::get('plans', [SuperAdminController::class, 'plans']);
             Route::patch('plans/{id}', [SuperAdminController::class, 'updatePlan']);
             Route::post('businesses/{id}/assign-plan', [SuperAdminController::class, 'assignPlan']);

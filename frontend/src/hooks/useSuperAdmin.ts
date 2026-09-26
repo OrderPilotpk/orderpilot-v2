@@ -159,10 +159,15 @@ export function useSuperAdminMutations() {
   const approveBusinessMutation = useMutation({
     mutationFn: (params: { id: string; plan_id?: string; trial_days?: number }) =>
       superAdminApi.approveBusiness(params.id, params),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin-businesses'] });
+      queryClient.invalidateQueries({ queryKey: ['superadmin-business-detail', variables.id] });
     },
+  });
+
+  const sendPasswordResetMutation = useMutation({
+    mutationFn: (email: string) => superAdminApi.sendPasswordReset(email),
   });
 
   const rejectBusinessMutation = useMutation({
@@ -220,6 +225,8 @@ export function useSuperAdminMutations() {
     isTogglingStatus: toggleStatusMutation.isPending,
     approveBusiness: approveBusinessMutation.mutateAsync,
     isApprovingBusiness: approveBusinessMutation.isPending,
+    sendPasswordReset: sendPasswordResetMutation.mutateAsync,
+    isSendingPasswordReset: sendPasswordResetMutation.isPending,
     rejectBusiness: rejectBusinessMutation.mutateAsync,
     isRejectingBusiness: rejectBusinessMutation.isPending,
     archiveBusiness: archiveBusinessMutation.mutateAsync,

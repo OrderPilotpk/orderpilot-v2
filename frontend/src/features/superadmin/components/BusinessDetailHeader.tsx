@@ -9,6 +9,7 @@ interface BusinessDetailHeaderProps {
   business: Business;
   onSuspendClick: () => void;
   onChangePlanClick: () => void;
+  onApproveClick?: () => void;
   onArchiveClick?: () => void;
   onPurgeClick?: () => void;
 }
@@ -17,6 +18,7 @@ export function BusinessDetailHeader({
   business,
   onSuspendClick,
   onChangePlanClick,
+  onApproveClick,
   onArchiveClick,
   onPurgeClick,
 }: BusinessDetailHeaderProps) {
@@ -28,6 +30,14 @@ export function BusinessDetailHeader({
     localStorage.setItem('orderpilot_impersonated_business_name', business.name);
     
     window.location.href = '/dashboard';
+  };
+
+  const handleMainActionButtonClick = () => {
+    if (business.status === 'pending' && onApproveClick) {
+      onApproveClick();
+    } else {
+      onSuspendClick();
+    }
   };
 
   return (
@@ -70,7 +80,7 @@ export function BusinessDetailHeader({
           </button>
 
           <button
-            onClick={onSuspendClick}
+            onClick={handleMainActionButtonClick}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl shadow-xs transition-colors ${
               business.status === 'active' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
             }`}
@@ -110,7 +120,7 @@ export function BusinessDetailHeader({
             <span>Self-registered account is <strong>pending SuperAdmin approval</strong> for a 3-Day Free Trial on the Business Plan.</span>
           </div>
           <button
-            onClick={onSuspendClick}
+            onClick={onApproveClick || handleMainActionButtonClick}
             className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors shrink-0"
           >
             Approve & Start 3-Day Trial

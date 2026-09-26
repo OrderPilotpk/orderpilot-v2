@@ -1698,7 +1698,24 @@ class SuperAdminController extends Controller
             'message' => 'Platform settings saved successfully to database.',
             'settings' => $validated,
         ]);
+    }
 
+    /**
+     * SuperAdmin action: Dispatch password reset instructions to a target user email
+     */
+    public function sendUserPasswordReset(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email',
+        ]);
+
+        $authService = app(\App\Services\AuthService::class);
+        $result = $authService->forgotPassword($validated['email']);
+
+        return ApiResponse::success([
+            'message' => "Password reset instructions sent successfully to {$validated['email']}.",
+            'details' => $result['message'],
+        ]);
     }
 }
 

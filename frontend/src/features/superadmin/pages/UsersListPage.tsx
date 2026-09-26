@@ -7,7 +7,7 @@ import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { User, UserRole, UserStatus } from '../mock/mockAdminData';
-import { useSuperAdminUsers } from '../../../hooks/useSuperAdmin';
+import { useSuperAdminUsers, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
 export function UsersListPage() {
   const navigate = useNavigate();
@@ -18,8 +18,9 @@ export function UsersListPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
 
-  // Real API Query
+  // Real API Query & Mutations
   const { data: apiResponse, isLoading } = useSuperAdminUsers({ search: searchQuery || undefined });
+  const { sendPasswordReset } = useSuperAdminMutations();
 
   const usersList: User[] = useMemo(() => {
     if (apiResponse?.users && Array.isArray(apiResponse.users)) {
@@ -63,8 +64,13 @@ export function UsersListPage() {
     }
   };
 
-  const handleSendReset = (email: string) => {
-    alert(`Password reset link dispatched to ${email}`);
+  const handleSendReset = async (email: string) => {
+    try {
+      await sendPasswordReset(email);
+      alert(`Password reset instructions sent successfully to ${email}`);
+    } catch (err: any) {
+      alert(err?.message || `Failed to send password reset to ${email}`);
+    }
   };
 
   const columns = [

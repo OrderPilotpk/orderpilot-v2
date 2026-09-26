@@ -60,6 +60,8 @@ export function Business360DetailPage() {
   const { data: apiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
   const {
     toggleStatus,
+    approveBusiness,
+    sendPasswordReset,
     toggleAi,
     impersonate,
     updateFeatureOverride,
@@ -511,6 +513,16 @@ export function Business360DetailPage() {
       <BusinessDetailHeader
         business={business}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
+        onApproveClick={async () => {
+          if (business?.id) {
+            try {
+              await approveBusiness({ id: business.id, trial_days: 3 });
+              alert(`Business '${business.name}' approved! 3-day free trial activated.`);
+            } catch (err: any) {
+              alert(err?.message || 'Failed to approve business');
+            }
+          }
+        }}
         onChangePlanClick={() => setIsPlanModalOpen(true)}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
@@ -1299,6 +1311,14 @@ export function Business360DetailPage() {
         user={selectedUserDetail}
         isOpen={!!selectedUserDetail}
         onClose={() => setSelectedUserDetail(null)}
+        onSendReset={async (email) => {
+          try {
+            await sendPasswordReset(email);
+            alert(`Password reset instructions sent successfully to ${email}`);
+          } catch (err: any) {
+            alert(err?.message || `Failed to send password reset to ${email}`);
+          }
+        }}
       />
 
       <WhatsAppErrorDetailsModal

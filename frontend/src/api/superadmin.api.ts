@@ -371,5 +371,16 @@ export const superAdminApi = {
     );
     return res.data;
   },
+
+  sendPasswordReset: async (email: string) => {
+    const res = await apiClient<ApiResponse<{ message: string; details?: string }>>(
+      '/superadmin/users/send-password-reset',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    );
+    return res.data;
+  },
 };
 

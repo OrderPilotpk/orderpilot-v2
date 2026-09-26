@@ -207,7 +207,8 @@ class AuthService
         }
 
         // Token expiry after 60 minutes
-        if (now()->diffInMinutes($record->created_at) > 60) {
+        $createdAt = \Illuminate\Support\Carbon::parse($record->created_at);
+        if ($createdAt->diffInMinutes(now()) > 60) {
             DB::table('password_reset_tokens')->where('email', $email)->delete();
             return false;
         }
