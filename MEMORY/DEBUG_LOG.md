@@ -1,5 +1,28 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-27] Entry ID: WHATSAPP-INBOX-HARDENING-001 | Component: @w-backend / @w-frontend / @w-baileys / @w-gateway
+- **Request**: Implementation of WhatsApp Gateway & Inbox Production Hardening (Passes A through L).
+- **Hardening Delivered**:
+  1. *Pass A (Pairing & Session Security)*: Excluded `qr_code` and internal `session_id` from generic `GET /whatsapp/connection`. Dedicated `GET /whatsapp/connection/qr` restricted to workspace owner (`business.role:owner`). Disconnect/reconnect verified.
+  2. *Pass B (Tenant Isolation & React Query Keys)*: Tenant-scoped query keys `['whatsapp-connection', businessId]`, `['whatsapp-qr', businessId]`, and `['conversations', businessId, page, search]`.
+  3. *Pass C (State Machine & Invariant Enforcement)*: Monotonic status transitions `queued -> sent -> delivered -> read` (and `failed`). Outbound messages created with actual `status: queued`. Backward transitions dropped.
+  4. *Pass D (Durable Gateway Outbox)*: File-backed `WebhookDispatcher` outbox in `sessions/.outbox/{eventId}.json` with atomic writes, bounded retries with exponential backoff, and startup recovery.
+  5. *Pass E (Message Reconciliation)*: `message.sent` event reconciles provisional `out_*` IDs to real WhatsApp IDs (`BAE5...` or `wamid...`) via `client_message_id`.
+  6. *Pass F (Receipt & Status Processing)*: Terminal delivery/read updates mapped monotonically with deduplication.
+  7. *Pass G (AI & Human Takeover Enforcement)*: Staff sends on real chats require human takeover or auto-takeover to human mode; customer simulation strictly restricted to test conversations (`OP-RST-006`).
+  8. *Pass H (Feature Revocation Data-Plane Guard)*: Outbound messages fail closed with 403 `FEATURE_DISABLED` if WhatsApp transport disabled; inbound messages ignored safely.
+  9. *Pass I (Private Media Streaming & Storage)*: Inbound media stored in `storage/app/private/whatsapp_media/{business_id}/`; streamed via authenticated endpoint `GET /api/v1/conversations/{id}/messages/{msgId}/media` with `X-Content-Type-Options: nosniff`.
+  10. *Pass J (Ingestion Boundary & JID Validation)*: Non-person JIDs (`@newsletter`, `@g.us`, `status@broadcast`) dropped at network boundary. Session ID regex `^[a-zA-Z0-9_-]{1,64}$` blocks path traversal.
+  11. *Pass K (Meta Cloud API Multi-Tenant Asset Protection)*: Cross-tenant duplicate check for `waba_id` and `phone_number_id` (`withoutGlobalScopes()`) returns HTTP 422 `META_ASSET_ALREADY_LINKED`.
+  12. *Pass L (Frontend Thread UI & Truthfulness)*: Safe null handling for phone/area search, hidden attachment on real chats, removed quoted replies / dead buttons, and secure file card downloads for documents/PDFs.
+- **Validation**:
+  - Full Backend PHPUnit Suite: 684 tests, 3273 assertions PASS (100% GREEN).
+  - Node WhatsApp Gateway Hardening Suite: 10 tests, 10 assertions PASS (100% GREEN).
+  - Frontend Vitest Suite: 26 files, 177 tests PASS (100% GREEN).
+  - Frontend Production Build: `npm run build` PASS (0 errors, 17.14s).
+  - Developer SQLite DB verified intact (`Users: 8, Businesses: 24, John Cena: 1`).
+- **Status**: SUCCESS / ALL 12 PASSES VERIFIED.
+
 ### [2026-09-26] Entry ID: ORDERS-HARDENING-001 | Component: @w-backend / @w-frontend / @w-storefront / @w-orders
 - **Request**: Implementation of all 23 confirmed Orders Module audit fixes.
 - **Fixes Applied**:

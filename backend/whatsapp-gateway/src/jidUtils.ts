@@ -1,3 +1,5 @@
+import path from 'path';
+
 export interface ResolvedJidInfo {
   remoteJid: string;
   remoteJidAlt: string | null;
@@ -8,6 +10,29 @@ export interface ResolvedJidInfo {
   alternatePnJid: string | null;
   canonicalReplyJid: string;
   realPhone: string | null;
+}
+
+export function isDirectPersonJid(remoteJid: string | null | undefined): boolean {
+  if (!remoteJid) return false;
+  const jid = remoteJid.toLowerCase().trim();
+  // Strict allowlist: only direct phone JIDs (@s.whatsapp.net) and direct LIDs (@lid)
+  return /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(jid) || /^\d+(?::\d+)?@lid$/.test(jid);
+}
+
+export function validateSessionId(sessionId: string | null | undefined, sessionsDir: string): string {
+  if (!sessionId || typeof sessionId !== 'string') {
+    throw new Error('Invalid sessionId');
+  }
+  const cleanId = sessionId.trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(cleanId)) {
+    throw new Error('Malformed sessionId: must be 1-64 alphanumeric characters, dashes, or underscores');
+  }
+  const resolvedBase = path.resolve(sessionsDir);
+  const resolvedPath = path.resolve(sessionsDir, cleanId);
+  if (!resolvedPath.startsWith(resolvedBase + path.sep)) {
+    throw new Error('Session directory traversal blocked');
+  }
+  return cleanId;
 }
 
 export function resolveIncomingJidInfo(key: {

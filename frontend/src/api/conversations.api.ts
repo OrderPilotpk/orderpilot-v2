@@ -7,14 +7,28 @@ interface ApiResponse<T> {
 }
 
 export const conversationsApi = {
-  getConversations: async (): Promise<Conversation[]> => {
-    const res = await apiClient<ApiResponse<Conversation[]>>('/conversations');
+  getConversations: async (params?: { page?: number; per_page?: number; search?: string }): Promise<Conversation[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.per_page) query.append('per_page', String(params.per_page));
+    if (params?.search) query.append('search', params.search);
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<Conversation[]>>(`/conversations${qs ? `?${qs}` : ''}`);
     return Array.isArray(res.data) ? res.data : [];
   },
 
   getConversationById: async (id: string): Promise<Conversation | undefined> => {
     const res = await apiClient<ApiResponse<Conversation>>(`/conversations/${id}`);
     return res.data;
+  },
+
+  getConversationMessages: async (id: string, params?: { page?: number; per_page?: number }): Promise<ChatMessage[]> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.append('page', String(params.page));
+    if (params?.per_page) query.append('per_page', String(params.per_page));
+    const qs = query.toString();
+    const res = await apiClient<ApiResponse<ChatMessage[]>>(`/conversations/${id}/messages${qs ? `?${qs}` : ''}`);
+    return Array.isArray(res.data) ? res.data : [];
   },
 
   createTestConversation: async (): Promise<Conversation> => {

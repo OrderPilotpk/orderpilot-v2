@@ -291,8 +291,8 @@ export interface Conversation {
   id: string;
   customerId: string;
   customerName: string;
-  customerPhone: string;
-  area: string;
+  customerPhone?: string | null;
+  area?: string | null;
   unreadCount: number;
   lastMessage: string;
   lastMessageTime: string;

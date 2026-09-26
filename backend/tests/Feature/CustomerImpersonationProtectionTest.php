@@ -203,6 +203,7 @@ class CustomerImpersonationProtectionTest extends TestCase
     public function test_normal_operator_reply_to_real_conversation_succeeds(): void
     {
         Queue::fake();
+        $this->realConversation->update(['handling_mode' => 'human']);
 
         $response = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
@@ -215,7 +216,7 @@ class CustomerImpersonationProtectionTest extends TestCase
             ->assertJsonPath('data.sender', 'operator')
             ->assertJsonPath('data.senderName', 'Staff Operator')
             ->assertJsonPath('data.content', 'Aapka order 30 mins mein ready ho jayega.')
-            ->assertJsonPath('data.status', 'sent');
+            ->assertJsonPath('data.status', 'queued');
 
         $this->assertDatabaseHas('messages', [
             'conversation_id' => $this->realConversation->id,
@@ -304,6 +305,7 @@ class CustomerImpersonationProtectionTest extends TestCase
     public function test_substring_or_false_fields_do_not_activate_simulation(): void
     {
         Queue::fake();
+        $this->realConversation->update(['handling_mode' => 'human']);
 
         // Substring inside content should send normal operator message
         $response = $this->withHeader('Authorization', "Bearer {$this->token}")

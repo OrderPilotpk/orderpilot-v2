@@ -15,6 +15,7 @@ class WhatsAppGatewayEvent extends Model
 
     protected $fillable = [
         'business_id',
+        'event_id',
         'event_type',
         'gateway_message_id',
         'payload',

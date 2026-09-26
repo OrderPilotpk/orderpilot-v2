@@ -1,38 +1,54 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { whatsappApi, WhatsAppConnectionData } from '../api/whatsapp.api';
 import { whatsappPollingInterval } from '../lib/queryPolicy';
+import { useWorkspaceStore } from '../store/workspace.store';
 
 export function useWhatsAppConnection() {
   const queryClient = useQueryClient();
+  const { currentWorkspace } = useWorkspaceStore();
+  const businessId = currentWorkspace?.id || 'default';
 
   const connectionQuery = useQuery({
-    queryKey: ['whatsapp-connection'],
+    queryKey: ['whatsapp-connection', businessId],
     queryFn: whatsappApi.getConnection,
     refetchInterval: (query) => {
       return whatsappPollingInterval(query.state.data?.status, query.state.status);
     },
   });
 
+  const status = connectionQuery.data?.status;
+
+  // Dedicated QR query - only triggered when connection is in qr_ready state
+  const qrQuery = useQuery({
+    queryKey: ['whatsapp-qr', businessId],
+    queryFn: whatsappApi.getQr,
+    enabled: status === 'qr_ready' || status === 'connecting',
+    refetchInterval: status === 'qr_ready' || status === 'connecting' ? 3000 : false,
+    staleTime: 2000,
+  });
+
   const connectMutation = useMutation({
     mutationFn: whatsappApi.connect,
     onSuccess: (data: WhatsAppConnectionData) => {
-      queryClient.setQueryData(['whatsapp-connection'], data);
-      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+      queryClient.setQueryData(['whatsapp-connection', businessId], data);
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-qr', businessId] });
     },
   });
 
   const reconnectMutation = useMutation({
     mutationFn: whatsappApi.reconnect,
     onSuccess: (data: WhatsAppConnectionData) => {
-      queryClient.setQueryData(['whatsapp-connection'], data);
-      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+      queryClient.setQueryData(['whatsapp-connection', businessId], data);
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-qr', businessId] });
     },
   });
 
   const disconnectMutation = useMutation({
     mutationFn: whatsappApi.disconnect,
     onSuccess: () => {
-      queryClient.setQueryData(['whatsapp-connection'], {
+      queryClient.setQueryData(['whatsapp-connection', businessId], {
         status: 'disconnected',
         transport: 'baileys',
         coex_enabled: false,
@@ -51,15 +67,18 @@ export function useWhatsAppConnection() {
           meta_cloud_api: true,
         },
       });
-      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection'] });
+      queryClient.removeQueries({ queryKey: ['whatsapp-qr', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['whatsapp-connection', businessId] });
     },
   });
 
-  const connection = connectionQuery.data || {
-    status: 'disconnected',
-    phone: null,
-    qrCode: null,
-  };
+  const connection = {
+    ...(connectionQuery.data || {
+      status: 'disconnected',
+      phone: null,
+    }),
+    qrCode: qrQuery.data?.qrCode || connectionQuery.data?.qrCode || null,
+  } as WhatsAppConnectionData;
 
   const errorMessage =
     (connectMutation.error as Error)?.message ||

@@ -17,6 +17,9 @@ class SendWhatsAppMessage implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+    public array $backoff = [2, 5, 10];
+
     public function __construct(
         public string $businessId,
         public string $toPhone,
@@ -47,10 +50,20 @@ class SendWhatsAppMessage implements ShouldQueue
                 ->first();
         }
 
+        $business = Business::find($this->businessId);
+        $transportFeature = ($connection && $connection->isMetaCloud()) ? 'meta_cloud_api' : 'baileys_gateway';
+        if ($business && !$business->hasFeature($transportFeature)) {
+            Log::warning("Cannot send WhatsApp message: Business {$this->businessId} does not have {$transportFeature} feature enabled");
+            if ($messageModel && !in_array($messageModel->status, ['delivered', 'read'])) {
+                $messageModel->update(['status' => 'failed']);
+            }
+            return;
+        }
+
         $isConnected = $connection && ($connection->status === 'connected' || ($connection->isMetaCloud() && !empty($connection->meta_phone_number_id)));
         if (!$isConnected) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
-            if ($messageModel) {
+            if ($messageModel && !in_array($messageModel->status, ['delivered', 'read'])) {
                 $messageModel->update(['status' => 'failed']);
             }
             return;
@@ -62,12 +75,15 @@ class SendWhatsAppMessage implements ShouldQueue
         if ($messageModel) {
             if (!empty($result['success'])) {
                 $canonicalMessageId = $result['message_id'] ?? $result['messageId'] ?? $messageModel->whatsapp_message_id;
-                $messageModel->update([
-                    'status' => 'sent',
-                    'whatsapp_message_id' => $canonicalMessageId,
-                ]);
+                $updates = ['whatsapp_message_id' => $canonicalMessageId];
+                if ($messageModel->status === 'queued') {
+                    $updates['status'] = 'sent';
+                }
+                $messageModel->update($updates);
             } else {
-                $messageModel->update(['status' => 'failed']);
+                if (!in_array($messageModel->status, ['delivered', 'read'])) {
+                    $messageModel->update(['status' => 'failed']);
+                }
             }
         }
     }

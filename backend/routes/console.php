@@ -31,3 +31,10 @@ Schedule::command('ai:generate-billing-statements')
     ->withoutOverlapping(60)
     ->onOneServer()
     ->name('ai-billing-draft-statement-generation');
+
+Schedule::command('whatsapp:prune-gateway-events')
+    ->dailyAt('02:00')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(30)
+    ->onOneServer()
+    ->name('whatsapp-gateway-event-pruning');

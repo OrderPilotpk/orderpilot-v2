@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { useInbox } from '../../hooks/useInbox';
+import { useInbox, useConversationMessages } from '../../hooks/useInbox';
 import { useCustomers } from '../../hooks/useCustomers';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
@@ -26,13 +26,14 @@ import {
   Plus,
   Paperclip,
   X,
-  Reply,
   Copy,
   Info,
   Pause,
   Play,
-  MoreVertical,
   Mic,
+  FileText,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -175,8 +176,14 @@ export function WhatsAppInbox() {
   const activeConv = conversations.find((c) => c.id === activeConvId) || (hasTargetParam ? null : conversations[0] || null);
   const activeCustomer = customers.find((c) => c.id === activeConv?.customerId);
 
+  // Fetch dedicated message thread
+  const threadMessagesQuery = useConversationMessages(activeConv?.id || null, { polling: true });
+  const rawMessages = threadMessagesQuery.data && threadMessagesQuery.data.length > 0
+    ? threadMessagesQuery.data
+    : (activeConv?.messages || []);
+
   // Guarantee chronological ascending order (oldest at top, newest at bottom)
-  const sortedMessages: ChatMessage[] = [...(activeConv?.messages || [])].sort((a, b) => {
+  const sortedMessages: ChatMessage[] = [...rawMessages].sort((a, b) => {
     if (a.createdAt && b.createdAt) {
       return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
     }
@@ -370,11 +377,10 @@ export function WhatsAppInbox() {
   const filteredConversations = conversations.filter((c) => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
-    return (
-      c.customerName.toLowerCase().includes(q) ||
-      c.customerPhone.includes(q) ||
-      c.area.toLowerCase().includes(q)
-    );
+    const nameMatch = (c.customerName || '').toLowerCase().includes(q);
+    const phoneMatch = c.customerPhone ? c.customerPhone.toLowerCase().includes(q) : false;
+    const areaMatch = c.area ? c.area.toLowerCase().includes(q) : false;
+    return nameMatch || phoneMatch || areaMatch;
   });
 
   return (
@@ -664,16 +670,6 @@ export function WhatsAppInbox() {
                 >
                   <Info className="w-4 h-4" />
                 </Button>
-
-                {/* More options button */}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-8 w-8 p-0 rounded-lg text-brand-slate hover:bg-brand-bg"
-                  title="More options"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </Button>
               </div>
             </div>
 
@@ -821,25 +817,13 @@ export function WhatsAppInbox() {
                           : 'bg-white text-brand-slate rounded-tl-none border border-brand-border/60'
                       )}
                     >
-                      {/* Floating Action Menu (Reply & Copy) on Bubble Hover/Focus */}
+                      {/* Floating Action Menu (Copy) on Bubble Hover/Focus */}
                       <div
                         className={cn(
                           'absolute -top-3 z-10 opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100 transition-opacity bg-white border border-brand-border shadow-md rounded-lg px-1 py-0.5 flex items-center gap-0.5',
                           isOutbound ? 'right-2' : 'left-2'
                         )}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleReplyMessage(msg)}
-                          className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-brand-navy transition-colors flex items-center gap-1 text-[10px] font-medium"
-                          title="Reply to message"
-                        >
-                          <Reply className="w-3 h-3 text-slate-500" />
-                          <span className="hidden sm:inline">Reply</span>
-                        </button>
-
-                        <div className="w-[1px] h-3 bg-slate-200" />
-
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg)}
@@ -883,6 +867,33 @@ export function WhatsAppInbox() {
                             <span className="text-[11px] text-brand-muted block italic">
                               🎤 Voice message received
                             </span>
+                          )}
+                        </div>
+                      ) : msg.messageType === 'document' || /\.(pdf|doc|docx|xls|xlsx|csv|txt)($|\?)/i.test(msg.mediaUrl || '') ? (
+                        <div className="my-1.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 max-w-xs space-y-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                              <FileText className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {msg.content || 'Attached Document'}
+                              </p>
+                              <span className="text-[10px] text-slate-500 uppercase tracking-wider">
+                                Document / PDF
+                              </span>
+                            </div>
+                          </div>
+                          {msg.mediaUrl && (
+                            <a
+                              href={msg.mediaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors w-full justify-center"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>View / Download File</span>
+                            </a>
                           )}
                         </div>
                       ) : hasMedia ? (
@@ -943,37 +954,8 @@ export function WhatsAppInbox() {
                 </div>
               )}
 
-              {/* Quoted Reply Preview */}
-              {replyingTo && (
-                <div className="px-4 py-2 bg-slate-50 border-b border-brand-border flex items-center justify-between animate-in fade-in slide-in-from-bottom-2 duration-150">
-                  <div className="flex items-start gap-2.5 min-w-0 border-l-2 border-brand-primary pl-2.5">
-                    <Reply className="w-3.5 h-3.5 text-brand-primary shrink-0 mt-0.5" />
-                    <div className="text-xs min-w-0">
-                      <span className="font-semibold text-brand-navy block truncate">
-                        Replying to{' '}
-                        {replyingTo.senderName ||
-                          (replyingTo.sender === 'customer'
-                            ? activeConv.customerName
-                            : 'OrderPilot')}
-                      </span>
-                      <p className="text-[11px] text-brand-muted truncate max-w-md">
-                        {replyingTo.content || (replyingTo.mediaUrl ? 'Photo attachment' : '')}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setReplyingTo(null)}
-                    className="p-1 text-brand-muted hover:text-brand-navy rounded-full hover:bg-brand-border/50 transition-colors"
-                    title="Cancel reply"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {/* Image Attachment Preview */}
-              {imagePreviewUrl && (
+              {/* Image Attachment Preview (Test Simulation Mode) */}
+              {imagePreviewUrl && activeConv.isTest && (
                 <div className="px-3 py-2 bg-brand-bg/80 border-b border-brand-border flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <img
@@ -985,8 +967,8 @@ export function WhatsAppInbox() {
                       <span className="font-semibold text-brand-navy block truncate max-w-xs">
                         {selectedImage?.name}
                       </span>
-                      <span className="text-[10px] text-brand-muted">
-                        Payment receipt / media attachment
+                      <span className="text-[10px] text-amber-700 font-medium">
+                        Test Mode Simulated Attachment
                       </span>
                     </div>
                   </div>
@@ -1001,25 +983,28 @@ export function WhatsAppInbox() {
               )}
 
               <form onSubmit={handleSend} className="p-3 flex items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  disabled={!isHumanMode && !activeConv.isTest}
-                  className="hidden"
-                  onChange={handleImageChange}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={!isHumanMode && !activeConv.isTest}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-10 w-10 p-0 rounded-xl text-brand-muted hover:text-brand-navy hover:bg-brand-bg shrink-0 disabled:opacity-40"
-                  title="Upload receipt / image"
-                >
-                  <Paperclip className="w-4 h-4" />
-                </Button>
+                {activeConv.isTest && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      disabled={!isHumanMode && !activeConv.isTest}
+                      className="hidden"
+                      onChange={handleImageChange}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="h-10 w-10 p-0 rounded-xl text-amber-700 hover:bg-amber-50 shrink-0"
+                      title="Test Mode: Simulate payment receipt / image upload"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </Button>
+                  </>
+                )}
 
                 <input
                   ref={textInputRef}
@@ -1032,13 +1017,6 @@ export function WhatsAppInbox() {
                       ? isAiPausedMode
                         ? 'AI is paused. Take over to reply manually'
                         : 'Replies are disabled while AI is handling this conversation'
-                      : replyingTo
-                      ? `Type your reply to ${
-                          replyingTo.senderName ||
-                          (replyingTo.sender === 'customer'
-                            ? activeConv.customerName
-                            : 'OrderPilot')
-                        }...`
                       : isHumanMode
                       ? 'Type your message...'
                       : 'Simulate customer message (e.g. Mujhe 2 burgers chahiye)...'

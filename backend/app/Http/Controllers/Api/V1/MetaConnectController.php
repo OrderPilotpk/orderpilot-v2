@@ -6,6 +6,7 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Events\WhatsAppConnectionUpdated;
 use App\Http\Controllers\Controller;
 use App\Models\WhatsAppConnection;
+use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -21,24 +22,25 @@ class MetaConnectController extends Controller
         $validated = $request->validate([
             'code' => 'nullable|string',
             'access_token' => 'nullable|string',
+            'accessToken' => 'nullable|string',
             'waba_id' => 'required|string',
             'phone_number_id' => 'nullable|string',
         ]);
 
         $business = CurrentBusinessResolver::get();
         if (!$business) {
-            return response()->json(['error' => 'No active business context'], 400);
+            return ApiResponse::error('TENANT_NOT_FOUND', 'No active business context', 400);
         }
 
         if (!$business->hasFeature('meta_cloud_api')) {
-            return response()->json(['error' => 'WhatsApp Cloud API (Meta) is not enabled for this workspace. Please contact administrator.'], 403);
+            return ApiResponse::error('FEATURE_DISABLED', 'WhatsApp Cloud API (Meta) is not enabled for this workspace. Please contact administrator.', 403);
         }
 
         $appId = config('services.meta.app_id', env('META_APP_ID', '1290604882561765'));
         $appSecret = config('services.meta.app_secret', env('META_APP_SECRET'));
         $graphApiVersion = env('META_GRAPH_API_VERSION', 'v21.0');
 
-        $accessToken = $validated['access_token'] ?? null;
+        $accessToken = $validated['access_token'] ?? $validated['accessToken'] ?? null;
 
         // 1. Exchange auth code for long-lived access token if code provided
         if (empty($accessToken) && !empty($validated['code'])) {
@@ -76,15 +78,26 @@ class MetaConnectController extends Controller
             }
         }
 
-        // Fallback to configured system user token if no direct token provided
+        // Reject arbitrary tenant connects without valid tenant-owned token or OAuth code
         if (empty($accessToken)) {
-            $accessToken = env('META_SYSTEM_USER_TOKEN');
+            return ApiResponse::error(
+                'INVALID_META_CREDENTIALS',
+                'Valid Meta access token or OAuth authorization code is required to connect Meta Cloud API.',
+                422
+            );
         }
 
-        if (empty($accessToken)) {
-            return response()->json([
-                'error' => 'Meta access token is required. Please provide a valid access token or complete the OAuth connection.',
-            ], 422);
+        // Cross-Tenant Asset Ownership Protection
+        $existingWaba = WhatsAppConnection::withoutGlobalScopes()
+            ->where('meta_waba_id', $validated['waba_id'])
+            ->where('business_id', '!=', $business->id)
+            ->first();
+        if ($existingWaba) {
+            return ApiResponse::error(
+                'META_ASSET_ALREADY_LINKED',
+                'This Meta WABA ID is already connected to another business workspace.',
+                422
+            );
         }
 
         // 2. Resolve and Validate Phone Number details from Meta Graph API
@@ -119,9 +132,24 @@ class MetaConnectController extends Controller
         }
 
         if (empty($phoneNumberId)) {
-            return response()->json([
-                'error' => 'Could not resolve phone number ID for WABA. Please ensure phone number is registered on Meta.',
-            ], 422);
+            return ApiResponse::error(
+                'PHONE_NUMBER_RESOLUTION_FAILED',
+                'Could not resolve phone number ID for WABA. Please ensure phone number is registered on Meta.',
+                422
+            );
+        }
+
+        // Cross-Tenant Phone Number ID Ownership Protection
+        $existingPhone = WhatsAppConnection::withoutGlobalScopes()
+            ->where('meta_phone_number_id', $phoneNumberId)
+            ->where('business_id', '!=', $business->id)
+            ->first();
+        if ($existingPhone) {
+            return ApiResponse::error(
+                'META_ASSET_ALREADY_LINKED',
+                'This Meta Phone Number ID is already connected to another business workspace.',
+                422
+            );
         }
 
         // Validate phone number if display phone number not fetched yet
@@ -141,15 +169,19 @@ class MetaConnectController extends Controller
                         'error' => $phoneRes->json(),
                     ]);
 
-                    return response()->json([
-                        'error' => "Meta connection validation failed: {$errorMessage}",
-                    ], 422);
+                    return ApiResponse::error(
+                        'META_VALIDATION_FAILED',
+                        "Meta connection validation failed: {$errorMessage}",
+                        422
+                    );
                 }
             } catch (\Throwable $e) {
                 Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
-                return response()->json([
-                    'error' => 'Could not connect to Meta Graph API: ' . $e->getMessage(),
-                ], 422);
+                return ApiResponse::error(
+                    'META_API_ERROR',
+                    'Could not connect to Meta Graph API: ' . $e->getMessage(),
+                    422
+                );
             }
         }
 
