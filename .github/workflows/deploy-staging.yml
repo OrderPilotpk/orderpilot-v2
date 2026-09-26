@@ -293,6 +293,19 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      - name: Verify ECR Repository Access
+        env:
+          AWS_REGION: ${{ vars.STAGING_AWS_REGION }}
+          AWS_ACCOUNT_ID: ${{ vars.STAGING_AWS_ACCOUNT_ID }}
+          ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
+        run: |
+          echo "Verifying ECR Repository Access for '$ECR_REPOSITORY' in region '$AWS_REGION'..."
+          aws ecr describe-repositories \
+            --registry-id "$AWS_ACCOUNT_ID" \
+            --repository-names "$ECR_REPOSITORY" \
+            --region "$AWS_REGION"
+          echo "✅ ECR repository verified and accessible."
+
       - name: Build, Tag, and Push Docker Image to ECR
         id: build-image
         env:
