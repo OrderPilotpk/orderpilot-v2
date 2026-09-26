@@ -15,18 +15,20 @@ import { useWorkspaceStore } from '../../store/workspace.store';
 const PASSWORD_CRITERIA = [
   { id: 'length',    label: 'At least 8 characters',        test: (p: string) => p.length >= 8 },
   { id: 'uppercase', label: 'One uppercase letter (A-Z)',    test: (p: string) => /[A-Z]/.test(p) },
+  { id: 'lowercase', label: 'One lowercase letter (a-z)',    test: (p: string) => /[a-z]/.test(p) },
   { id: 'number',    label: 'One number (0-9)',              test: (p: string) => /[0-9]/.test(p) },
   { id: 'special',   label: 'One special character (!@#…)',  test: (p: string) => /[^A-Za-z0-9]/.test(p) },
 ];
 
-type StrengthLevel = 0 | 1 | 2 | 3 | 4;
+type StrengthLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 const STRENGTH_META: Record<StrengthLevel, { label: string; color: string; barColor: string }> = {
   0: { label: '',          color: 'text-brand-muted',   barColor: 'bg-brand-border' },
   1: { label: 'Weak',      color: 'text-red-500',       barColor: 'bg-red-500'      },
-  2: { label: 'Fair',      color: 'text-amber-500',     barColor: 'bg-amber-400'    },
-  3: { label: 'Good',      color: 'text-emerald-500',   barColor: 'bg-emerald-400'  },
-  4: { label: 'Strong 🔒', color: 'text-emerald-600',   barColor: 'bg-emerald-500'  },
+  2: { label: 'Weak',      color: 'text-red-500',       barColor: 'bg-red-500'      },
+  3: { label: 'Fair',      color: 'text-amber-500',     barColor: 'bg-amber-400'    },
+  4: { label: 'Good',      color: 'text-emerald-500',   barColor: 'bg-emerald-400'  },
+  5: { label: 'Strong 🔒', color: 'text-emerald-600',   barColor: 'bg-emerald-500'  },
 };
 
 const DAYS_LIST = [

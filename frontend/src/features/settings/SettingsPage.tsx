@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { workspaceApi } from '../../api/workspace.api';
+import { validatePassword } from '../../lib/validations';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
@@ -434,9 +435,16 @@ export function SettingsPage() {
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccountError(null);
-    if (newPassword && newPassword !== confirmPassword) {
-      setAccountError('New passwords do not match');
-      return;
+    if (newPassword) {
+      if (newPassword !== confirmPassword) {
+        setAccountError('New passwords do not match');
+        return;
+      }
+      const passError = validatePassword(newPassword);
+      if (passError) {
+        setAccountError(passError);
+        return;
+      }
     }
 
     try {

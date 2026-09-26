@@ -5,6 +5,7 @@ import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
 import { ArrowLeft, CheckCircle2, AlertCircle, Loader2, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
+import { validatePassword } from '../../lib/validations';
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
@@ -39,8 +40,9 @@ export function ForgotPasswordPage() {
       setErrorMsg('Please enter the 6-digit reset code.');
       return;
     }
-    if (newPassword.length < 8) {
-      setErrorMsg('Password must be at least 8 characters long.');
+    const passError = validatePassword(newPassword);
+    if (passError) {
+      setErrorMsg(passError);
       return;
     }
 
