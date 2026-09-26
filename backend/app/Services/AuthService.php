@@ -100,7 +100,7 @@ class AuthService
         // Superadmins can always authenticate into the platform
         if ($user->isSuperAdmin()) {
             $business = $user->businesses()->first();
-            $token = $user->createToken('auth-token')->plainTextToken;
+            $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
 
             return [
                 'user' => $user,
@@ -168,7 +168,7 @@ class AuthService
             );
         }
 
-        $token = $user->createToken('auth-token')->plainTextToken;
+        $token = $user->createToken('auth-token', ['*'], now()->addDays(7))->plainTextToken;
 
         return [
             'user' => $user,
