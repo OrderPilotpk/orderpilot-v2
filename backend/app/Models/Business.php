@@ -167,15 +167,15 @@ class Business extends Model
         // 4. Subscription plan entitlement - missing plan or unknown plan MUST fail closed
         $plan = $this->plan ?? ($this->metadata['plan'] ?? null);
         if ($plan === null) {
-            if (in_array($featureKey, ['ai_bot', 'analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
+            if (in_array($featureKey, ['analytics', 'voice_ordering', 'broadcast', 'menu_flyer_processing'], true)) {
                 return false;
             }
 
-            return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement'], true);
+            return in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'whatsapp_gateway', 'catalog_sync', 'order_placement', 'ai_bot'], true);
         }
 
         return match ($plan) {
-            'Starter' => in_array($featureKey, ['baileys_gateway', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
+            'Starter' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'whatsapp_gateway'], true),
             'Pro' => in_array($featureKey, ['baileys_gateway', 'meta_cloud_api', 'ai_bot', 'catalog_sync', 'order_placement', 'analytics', 'menu_flyer_processing', 'knowledge_faqs', 'whatsapp_gateway'], true),
             'Business' => true,
             default => false,
