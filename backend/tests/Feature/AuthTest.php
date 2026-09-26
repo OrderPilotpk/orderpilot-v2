@@ -182,6 +182,30 @@ class AuthTest extends TestCase
         ])->assertStatus(200);
     }
 
+    public function test_reset_password_locks_out_after_five_failed_attempts(): void
+    {
+        $user = User::factory()->create(['email' => 'brute_force_target@example.com']);
+
+        $this->postJson('/api/v1/auth/forgot-password', ['email' => 'brute_force_target@example.com']);
+
+        // Fail 5 times with invalid OTPs
+        for ($i = 1; $i <= 5; $i++) {
+            $this->postJson('/api/v1/auth/reset-password', [
+                'email' => 'brute_force_target@example.com',
+                'token' => '99999' . $i,
+                'password' => 'NewPassword123!',
+            ])->assertStatus(422);
+        }
+
+        // 6th attempt is locked out with 429 TOO_MANY_REQUESTS
+        $this->postJson('/api/v1/auth/reset-password', [
+            'email' => 'brute_force_target@example.com',
+            'token' => '123456',
+            'password' => 'NewPassword123!',
+        ])->assertStatus(429)
+          ->assertJsonPath('error.code', 'TOO_MANY_REQUESTS');
+    }
+
     public function test_httponly_cookie_authenticates_requests_and_is_cleared_on_logout(): void
     {
         $user = User::factory()->create([

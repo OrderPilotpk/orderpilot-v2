@@ -215,16 +215,28 @@ class AuthService
 
     public function resetPassword(string $email, string $token, string $newPassword): bool
     {
+        $rateLimitKey = 'reset-password-attempts:' . strtolower($email);
+
+        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($rateLimitKey, 5)) {
+            $seconds = \Illuminate\Support\Facades\RateLimiter::availableIn($rateLimitKey);
+            throw new \Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException(
+                $seconds,
+                "Too many failed password reset attempts for this email. Please try again in {$seconds} seconds."
+            );
+        }
+
         $record = DB::table('password_reset_tokens')->where('email', $email)->first();
 
         if (!$record) {
+            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900); // 15 min lock
             return false;
         }
 
-        // Token expiry after 60 minutes
+        // Token expiry after 15 minutes (hardened from 60 mins)
         $createdAt = \Illuminate\Support\Carbon::parse($record->created_at);
-        if ($createdAt->diffInMinutes(now()) > 60) {
+        if ($createdAt->diffInMinutes(now()) > 15) {
             DB::table('password_reset_tokens')->where('email', $email)->delete();
+            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900);
             return false;
         }
 
@@ -232,8 +244,11 @@ class AuthService
         $isValidToken = Hash::check($token, $record->token);
 
         if (!$isValidToken) {
+            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900);
             return false;
         }
+
+        \Illuminate\Support\Facades\RateLimiter::clear($rateLimitKey);
 
         $user = User::where('email', $email)->first();
         if (!$user) {

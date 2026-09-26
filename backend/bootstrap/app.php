@@ -86,6 +86,16 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'TOO_MANY_REQUESTS',
+                    $e->getMessage(),
+                    429
+                );
+            }
+        });
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(
