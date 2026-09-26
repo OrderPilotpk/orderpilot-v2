@@ -73,14 +73,27 @@ export async function apiClient<T>(
 
     const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
-    if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && errObj?.code === 'BUSINESS_SUSPENDED'))) {
+    const TERMINAL_AUTH_CODES = [
+      'BUSINESS_SUSPENDED',
+      'TRIAL_EXPIRED',
+      'REGISTRATION_PENDING',
+      'REGISTRATION_REJECTED',
+      'FORBIDDEN_WORKSPACE',
+    ];
+
+    const errCode = errObj?.code || errorData?.code || errorData?.error?.code;
+    const isTerminalAuthError =
+      response.status === 401 ||
+      (response.status === 403 && TERMINAL_AUTH_CODES.includes(errCode));
+
+    if (!isImpersonating && !isAuthEndpoint && isTerminalAuthError) {
       localStorage.removeItem('orderpilot_session_active');
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
       localStorage.removeItem('orderpilot_impersonated_business_name');
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/admin')) {
-        window.location.href = `/login?error=${encodeURIComponent(message || 'Your account is suspended.')}`;
+        window.location.href = `/login?error=${encodeURIComponent(message || 'Your session or business access is invalid.')}`;
       }
     }
 

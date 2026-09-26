@@ -89,7 +89,21 @@ export function AuthGuard({ children }: AuthGuardProps) {
       setWorkspace(ws);
       setWorkspaceStatus('ready');
     } catch (err: any) {
-      if (err?.status === 401 || err?.statusCode === 401 || !authApi.isAuthenticated()) {
+      const errCode = err?.code || err?.errorCode;
+      const TERMINAL_AUTH_CODES = [
+        'BUSINESS_SUSPENDED',
+        'TRIAL_EXPIRED',
+        'REGISTRATION_PENDING',
+        'REGISTRATION_REJECTED',
+        'FORBIDDEN_WORKSPACE',
+      ];
+      const isTerminalAuthError =
+        err?.status === 401 ||
+        err?.statusCode === 401 ||
+        !authApi.isAuthenticated() ||
+        ((err?.status === 403 || err?.statusCode === 403) && TERMINAL_AUTH_CODES.includes(errCode));
+
+      if (isTerminalAuthError) {
         localStorage.removeItem('orderpilot_token');
         localStorage.removeItem('orderpilot_business_id');
         localStorage.removeItem('orderpilot_impersonating_from_admin');

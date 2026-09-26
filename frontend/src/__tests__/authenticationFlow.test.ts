@@ -114,6 +114,28 @@ describe('Real Authentication Flow', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('apiClient clears session and storage on terminal 403 error codes like TRIAL_EXPIRED', async () => {
+    localStorage.setItem('orderpilot_session_active', 'true');
+    localStorage.setItem('orderpilot_business_id', 'biz_123');
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({
+        error: {
+          code: 'TRIAL_EXPIRED',
+          message: 'Your 3-day trial period has expired.',
+        },
+      }),
+    } as any);
+
+    await expect(apiClient('/test-endpoint')).rejects.toThrow('Your 3-day trial period has expired.');
+
+    expect(localStorage.getItem('orderpilot_session_active')).toBeNull();
+    expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
+  });
+
   it('logout removes token and business id from localStorage', async () => {
     localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'biz_to_remove');
