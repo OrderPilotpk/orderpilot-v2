@@ -210,7 +210,7 @@ class AuthService
 
         // Send reset code via production email
         try {
-            Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name));
+            Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name, $email));
         } catch (\Throwable $e) {
             Log::error("Failed to send password reset email to {$email}: " . $e->getMessage());
         }

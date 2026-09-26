@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
@@ -9,11 +9,15 @@ import { validatePassword } from '../../lib/validations';
 
 export function ForgotPasswordPage() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [resetCode, setResetCode] = useState('');
+  const [searchParams] = useSearchParams();
+  const urlEmail = searchParams.get('email') || '';
+  const urlCode = searchParams.get('code') || searchParams.get('token') || '';
+
+  const [email, setEmail] = useState(urlEmail);
+  const [resetCode, setResetCode] = useState(urlCode);
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [step, setStep] = useState<1 | 2 | 3>(1); // 1: Email Request, 2: Code & New Password, 3: Success
+  const [step, setStep] = useState<1 | 2 | 3>(urlEmail && urlCode ? 2 : 1); // Auto-jump to Step 2 if link contains email & code
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 

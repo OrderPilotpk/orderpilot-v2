@@ -78,7 +78,11 @@ class MetaConnectController extends Controller
             }
         }
 
-        // Reject arbitrary tenant connects without valid tenant-owned token or OAuth code
+        // Fallback to system user token if no direct token provided
+        if (empty($accessToken)) {
+            $accessToken = config('services.meta.system_user_token') ?: env('META_SYSTEM_USER_TOKEN');
+        }
+
         if (empty($accessToken)) {
             return ApiResponse::error(
                 'INVALID_META_CREDENTIALS',
