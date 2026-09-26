@@ -165,6 +165,61 @@ jobs:
             end)
             ' "$TEMP_TASK_DEF" > "$TEMP_TASK_DEF.tmp" && mv "$TEMP_TASK_DEF.tmp" "$TEMP_TASK_DEF"
 
+          TEMP_WORKER_TASK_DEF="$TEMP_DIR/backend-worker-task-definition.json"
+          echo "Copying infra/aws/ecs/backend-worker-task-definition.json to $TEMP_WORKER_TASK_DEF..."
+          cp infra/aws/ecs/backend-worker-task-definition.json "$TEMP_WORKER_TASK_DEF"
+
+          echo "Transforming temporary worker task definition using jq..."
+          jq \
+            --arg family "orderpilot-backend-worker" \
+            --arg execRole "$EXECUTION_ROLE_ARN" \
+            --arg taskRole "$TASK_ROLE_ARN" \
+            --arg logGroup "$LOG_GROUP" \
+            --arg region "$AWS_REGION" \
+            --arg accountId "$AWS_ACCOUNT_ID" \
+            --arg ecrRepo "$ECR_REPOSITORY" \
+            --arg secretArn "$CLEAN_SECRET_ARN" \
+            '
+            def set_env($k; $v):
+              if (any(.[]?; .name == $k)) then
+                map(if .name == $k then .value = $v else . end)
+              else
+                . + [{"name": $k, "value": $v}]
+              end;
+
+            .family = $family |
+            .executionRoleArn = $execRole |
+            .taskRoleArn = $taskRole |
+            .containerDefinitions[0].logConfiguration.options["awslogs-group"] = $logGroup |
+            .containerDefinitions[0].logConfiguration.options["awslogs-region"] = $region |
+            .containerDefinitions[0].image = ($accountId + ".dkr.ecr." + $region + ".amazonaws.com/" + $ecrRepo + ":IMAGE_TAG") |
+            
+            .containerDefinitions[0].environment = (
+              (.containerDefinitions[0].environment // []) |
+              set_env("APP_ENV"; "staging") |
+              set_env("APP_DEBUG"; "false") |
+              set_env("RUN_MIGRATIONS"; "false") |
+              set_env("APP_URL"; "https://staging-api.orderpilot.pk")
+            ) |
+
+            .containerDefinitions[0].secrets = (
+              .containerDefinitions[0].secrets | map(
+                .name as $n |
+                .valueFrom as $v |
+                ($v | split(":")[-3]) as $key |
+                {name: $n, valueFrom: ($secretArn + ":" + $key + "::")}
+              )
+            ) |
+
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else
+              .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}]
+            end) |
+
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else
+              .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
+            end)
+            ' "$TEMP_WORKER_TASK_DEF" > "$TEMP_WORKER_TASK_DEF.tmp" && mv "$TEMP_WORKER_TASK_DEF.tmp" "$TEMP_WORKER_TASK_DEF"
+
       - name: Hard Safety Preflight Assertions
         env:
           BACKEND_SECRET_ARN: ${{ vars.STAGING_BACKEND_SECRET_ARN }}
@@ -403,6 +458,37 @@ jobs:
             --cluster "$ECS_CLUSTER" \
             --services "$ECS_API_SERVICE"
           echo "✅ ECS service successfully updated and stable."
+
+      - name: Render Amazon ECS Task Definition for Staging Worker
+        id: render-worker-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/backend-worker-task-definition.json
+          container-name: orderpilot-worker
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Staging Worker Service to ECS Fargate
+        env:
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_WORKER_SERVICE: orderpilot-worker-staging-service
+        run: |
+          echo "Registering rendered worker task definition..."
+          REGISTERED_WORKER_TASK_DEF=$(aws ecs register-task-definition --cli-input-json "file://${{ steps.render-worker-task-def.outputs.task-definition }}")
+          WORKER_TASK_DEF_ARN=$(echo "$REGISTERED_WORKER_TASK_DEF" | jq -r '.taskDefinition.taskDefinitionArn')
+          echo "Registered Worker Task Definition ARN: $WORKER_TASK_DEF_ARN"
+
+          echo "Updating ECS service '$ECS_WORKER_SERVICE' in cluster '$ECS_CLUSTER' to '$WORKER_TASK_DEF_ARN'..."
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_WORKER_SERVICE" \
+            --task-definition "$WORKER_TASK_DEF_ARN" \
+            --force-new-deployment
+
+          echo "Waiting for Staging Worker ECS service stability..."
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_WORKER_SERVICE"
+          echo "✅ Staging Worker ECS service successfully updated and stable."
 
       - name: Staging API Health Smoke Test
         run: |
