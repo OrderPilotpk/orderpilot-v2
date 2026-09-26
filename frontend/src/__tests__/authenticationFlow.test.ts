@@ -79,6 +79,28 @@ describe('Real Authentication Flow', () => {
     await expect(Promise.all([first, second])).resolves.toHaveLength(2);
   });
 
+  it('authApi.me resolves user role from stored active business ID', async () => {
+    localStorage.setItem('orderpilot_business_id', 'biz_2');
+
+    const response = {
+      data: {
+        user: { id: 'u1', name: 'User', email: 'user@example.com' },
+        businesses: [
+          { id: 'biz_1', name: 'Biz 1', type: 'restaurant', role: 'owner', currency: 'PKR' },
+          { id: 'biz_2', name: 'Biz 2', type: 'restaurant', role: 'staff', currency: 'PKR' },
+        ],
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => response,
+    } as any);
+
+    const me = await authApi.me();
+    expect(me.user.role).toBe('staff');
+  });
+
   it('does not retry a failed login POST', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,

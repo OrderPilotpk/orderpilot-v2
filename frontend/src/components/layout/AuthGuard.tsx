@@ -64,6 +64,9 @@ export function AuthGuard({ children }: AuthGuardProps) {
 
         if (activeBiz) {
           localStorage.setItem('orderpilot_business_id', activeBiz.id);
+          if (activeBiz.role) {
+            setUser({ role: activeBiz.role as any });
+          }
           setWorkspace({
             id: activeBiz.id,
             name: activeBiz.name,

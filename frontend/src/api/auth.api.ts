@@ -169,13 +169,19 @@ export const authApi = {
     const request = (async () => {
       const res = await apiClient<MeApiResponse>('/auth/me');
       const { user, businesses } = res.data;
+
+      const storedBizId = localStorage.getItem('orderpilot_business_id');
+      const activeBiz = businesses && businesses.length > 0
+        ? (businesses.find((b) => b.id === storedBizId) || businesses[0])
+        : null;
+
       return {
         user: {
           id: user.id,
           name: user.name,
           email: user.email,
           phone: user.phone,
-          role: (businesses[0]?.role || 'owner') as any,
+          role: (activeBiz?.role || 'owner') as any,
           avatarUrl: user.avatar_url || '',
           is_superadmin: Boolean(user.is_superadmin),
         },
