@@ -1,5 +1,24 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-26] Entry ID: BACKEND-TASK-013A | Component: @w-backend / @w-security / @w-audit / @w-gate
+- **Request**: Task 13A Production & Security Readiness — Critical Gate Audit + Fixes.
+- **Audit Findings across 10 Critical Gates**:
+  1. *Authentication & RBAC*: Super Admin routes strictly gated via `EnsureSuperAdmin`; workspace routes gated via `SetTenantContext`, `EnsureBusinessMember`, and `EnsureBusinessRole`. IDOR mitigated by model/query-level `business_id` scoping in all AI billing, statement, credential, and collection operations.
+  2. *Tenant Isolation*: Cross-tenant boundary verified for AI settings, credentials, provider calls, statements, and budgets. Added comprehensive cross-tenant assertions in `TenantIsolationTest.php`.
+  3. *Secret & Credential Security*: Business Gemini API keys encrypted at rest via `encrypted` cast, `hidden` on serialization, masked in all API responses (`key_last_four`), and transmitted exclusively via `x-goog-api-key` header (never in URL or log metadata).
+  4. *Logging & Error Redaction*: `SensitiveDataRedactor` redacts URLs, Google API keys (`AIza...`), tokens, and database passwords from logs, diagnostics, and HTTP exception payloads.
+  5. *Production Environment Safety*: Verified `backend/.env.example` templates; `APP_ENV=production` & `APP_DEBUG=false` ready; CORS configured with explicit non-wildcard credentials policy.
+  6. *Destructive Command Safety*: Verified runtime/entrypoints (`docker/entrypoint.sh`) execute only `migrate --force` and `ai:sync-pricing-catalog` when `RUN_MIGRATIONS=true`. Zero `migrate:fresh` or `db:wipe` operations in deploy pipelines.
+  7. *AI / BYOK Invariants*: `GeminiLlmClient` and `AiSpendAuthorizationService` fail closed; `business_api` never falls back to platform key; generic 403 does not invalidate business credential.
+  8. *Financial Mutation Security*: Budget allocations validate positive amounts; managed fee percent constrained to `0 <= percent <= 100` with 3 decimals; collection, waiver, and void transitions restricted to Super Admin.
+  9. *Rate Limiting*: Hardened `backend/routes/api.php` with explicit `throttle:10,1` on `v1/auth/*` routes and `throttle:30,1` on public storefront order placement (`v1/storefront/{slug}/orders`).
+  10. *Tracked Repository Secrets*: Verified git tracking does not contain `.env` files, private keys, AWS access keys (`AKIA...`), or live Gemini API keys.
+- **Validation**:
+  - `TenantIsolationTest.php` & `AuthTest.php`: 7 tests, 49 assertions: 100% PASS.
+  - Security & AI billing suite (`TenantIsolationTest`, `AiBillingApiTest`, `SensitiveDataRedactorTest`, `SuperAdminTest`, `BusinessApiRuntimeRoutingTest`, `BusinessApiFinancialHardeningTest`): 56 tests, 303 assertions: 100% PASS.
+  - Developer SQLite database verified untouched: `Users: 7, Businesses: 23, John Cena: 1`.
+- **Task 13A Status**: PASS. Remaining infra-only items documented for Task 13B.
+
 ### [2026-09-26] Entry ID: BACKEND-TASK-012D | Component: @w-backend / @w-ai / @w-byok / @w-smoke
 - **Request**: Task 12D Fast Controlled Real BYOK Smoke Verification.
 - **Credential Evaluation & Gate**:

@@ -31,7 +31,7 @@ Route::prefix('v1')->group(function () {
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
 
     // Public Authentication
-    Route::prefix('auth')->group(function () {
+    Route::prefix('auth')->middleware('throttle:10,1')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
@@ -41,7 +41,7 @@ Route::prefix('v1')->group(function () {
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
         Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
-        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder']);
+        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])->middleware('throttle:30,1');
         Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus']);
     });
 
