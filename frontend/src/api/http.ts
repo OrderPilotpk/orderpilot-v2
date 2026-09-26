@@ -23,7 +23,6 @@ export async function apiClient<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = localStorage.getItem('orderpilot_token');
   const businessId = localStorage.getItem('orderpilot_business_id');
 
   const isFormData = options.body instanceof FormData;
@@ -33,10 +32,6 @@ export async function apiClient<T>(
     'Accept': 'application/json',
     ...(options.headers as Record<string, string> || {}),
   };
-
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
 
   if (businessId) {
     headers['X-Business-Id'] = businessId;
@@ -79,6 +74,7 @@ export async function apiClient<T>(
     const isImpersonating = typeof window !== 'undefined' && localStorage.getItem('orderpilot_impersonating_from_admin') === 'true';
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/signup');
     if (!isImpersonating && !isAuthEndpoint && (response.status === 401 || (response.status === 403 && errObj?.code === 'BUSINESS_SUSPENDED'))) {
+      localStorage.removeItem('orderpilot_session_active');
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');

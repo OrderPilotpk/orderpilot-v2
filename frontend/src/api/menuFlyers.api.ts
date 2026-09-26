@@ -31,7 +31,6 @@ export const menuFlyersApi = {
   },
 
   uploadFlyer: async (file: File): Promise<MenuFlyer> => {
-    const token = localStorage.getItem('orderpilot_token');
     const businessId = localStorage.getItem('orderpilot_business_id');
 
     const formData = new FormData();
@@ -41,9 +40,6 @@ export const menuFlyersApi = {
       'Accept': 'application/json',
     };
 
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
     if (businessId) {
       headers['X-Business-Id'] = businessId;
     }
@@ -55,6 +51,7 @@ export const menuFlyersApi = {
 
     const response = await fetch(url, {
       method: 'POST',
+      credentials: 'include',
       headers,
       body: formData,
     });

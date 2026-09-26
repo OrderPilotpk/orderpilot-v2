@@ -53,7 +53,8 @@ describe('Real Authentication Flow', () => {
     expect(result.user.name).toBe('Tariq Mehmood');
     expect(result.business?.id).toBe('biz_456');
 
-    expect(localStorage.getItem('orderpilot_token')).toBe('sanctum_mock_token_abc');
+    expect(localStorage.getItem('orderpilot_token')).toBeNull();
+    expect(localStorage.getItem('orderpilot_session_active')).toBe('true');
     expect(localStorage.getItem('orderpilot_business_id')).toBe('biz_456');
     expect(authApi.isAuthenticated()).toBe(true);
   });
@@ -92,7 +93,7 @@ describe('Real Authentication Flow', () => {
   });
 
   it('logout removes token and business id from localStorage', async () => {
-    localStorage.setItem('orderpilot_token', 'token_to_remove');
+    localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'biz_to_remove');
 
     global.fetch = vi.fn().mockResolvedValue({
@@ -102,19 +103,22 @@ describe('Real Authentication Flow', () => {
 
     await authApi.logout();
 
+    expect(localStorage.getItem('orderpilot_session_active')).toBeNull();
     expect(localStorage.getItem('orderpilot_token')).toBeNull();
     expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
     expect(authApi.isAuthenticated()).toBe(false);
   });
 
-  it('apiClient includes Authorization and X-Business-Id headers when authenticated', async () => {
-    localStorage.setItem('orderpilot_token', 'test_bearer_token');
+  it('apiClient includes credentials and X-Business-Id header when authenticated', async () => {
+    localStorage.setItem('orderpilot_session_active', 'true');
     localStorage.setItem('orderpilot_business_id', 'biz_test_789');
 
     let capturedHeaders: Record<string, string> = {};
+    let capturedCredentials = '';
 
     global.fetch = vi.fn().mockImplementation((_url: string, options: any) => {
       capturedHeaders = options.headers;
+      capturedCredentials = options.credentials;
       return Promise.resolve({
         ok: true,
         json: async () => ({ data: { success: true } }),
@@ -123,7 +127,8 @@ describe('Real Authentication Flow', () => {
 
     await apiClient('/test-endpoint');
 
-    expect(capturedHeaders['Authorization']).toBe('Bearer test_bearer_token');
+    expect(capturedCredentials).toBe('include');
+    expect(capturedHeaders['Authorization']).toBeUndefined();
     expect(capturedHeaders['X-Business-Id']).toBe('biz_test_789');
     expect(capturedHeaders['Accept']).toBe('application/json');
   });

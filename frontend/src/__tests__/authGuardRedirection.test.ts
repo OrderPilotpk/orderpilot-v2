@@ -28,12 +28,12 @@ describe('AuthGuard & Redirection Flow', () => {
   });
 
   it('authApi.isAuthenticated returns true when token is set', () => {
-    localStorage.setItem('orderpilot_token', 'valid_test_token');
+    localStorage.setItem('orderpilot_session_active', 'true');
     expect(authApi.isAuthenticated()).toBe(true);
   });
 
   it('clearAuth removes token and resets workspace status to idle', () => {
-    localStorage.setItem('orderpilot_token', 'valid_test_token');
+    localStorage.setItem('orderpilot_session_active', 'true');
     useWorkspaceStore.getState().setWorkspaceStatus('ready');
     
     expect(authApi.isAuthenticated()).toBe(true);

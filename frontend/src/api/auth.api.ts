@@ -85,8 +85,9 @@ export const authApi = {
     const { token, user, business, approval_pending, message } = res.data;
 
     if (token) {
-      localStorage.setItem('orderpilot_token', token);
+      localStorage.setItem('orderpilot_session_active', 'true');
     }
+    localStorage.removeItem('orderpilot_token');
     if (business?.id) {
       localStorage.setItem('orderpilot_business_id', business.id);
     }
@@ -117,8 +118,9 @@ export const authApi = {
     const isSuperAdmin = Boolean(user?.is_superadmin);
 
     if (token) {
-      localStorage.setItem('orderpilot_token', token);
+      localStorage.setItem('orderpilot_session_active', 'true');
     }
+    localStorage.removeItem('orderpilot_token');
     if (isSuperAdmin || !business?.id) {
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
@@ -193,6 +195,7 @@ export const authApi = {
     } catch {
       // Ignore network/server errors during logout
     } finally {
+      localStorage.removeItem('orderpilot_session_active');
       localStorage.removeItem('orderpilot_token');
       localStorage.removeItem('orderpilot_business_id');
       localStorage.removeItem('orderpilot_impersonating_from_admin');
@@ -208,8 +211,8 @@ export const authApi = {
     return res.data;
   },
 
-  getToken: () => localStorage.getItem('orderpilot_token'),
+  getToken: () => null,
   getBusinessId: () => localStorage.getItem('orderpilot_business_id'),
-  isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_token')),
+  isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_session_active')),
 };
 
