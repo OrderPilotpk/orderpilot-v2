@@ -194,6 +194,8 @@ class RestaurantOrderService
                 ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
                 : (float) $cart->total;
 
+            $isTestOrder = !empty($cart->conversation?->isTest()) || !empty($cart->customer?->is_test);
+
             try {
                 // Create Restaurant Order
                 $order = RestaurantOrder::create([
@@ -212,6 +214,7 @@ class RestaurantOrderService
                     'payment_method' => $paymentMethod,
                     'payment_status' => $paymentStatus,
                     'source' => 'whatsapp_ai',
+                    'is_test' => $isTestOrder,
                     'idempotency_key' => $idempotencyKey,
                     'notes' => $params['notes'] ?? null,
                     'placed_at' => now(),
@@ -490,6 +493,8 @@ class RestaurantOrderService
                 $notes = trim(($notes ? $notes . "\n" : "") . $discountAuditNote);
             }
 
+            $isTestOrder = !empty($customer?->is_test);
+
             try {
                 $order = RestaurantOrder::create([
                     'business_id' => $businessId,
@@ -507,6 +512,7 @@ class RestaurantOrderService
                     'payment_method' => $paymentMethod,
                     'payment_status' => $receiptRequired ? 'awaiting_receipt' : 'pending',
                     'source' => 'dashboard',
+                    'is_test' => $isTestOrder,
                     'notes' => $notes,
                     'placed_at' => now(),
                 ]);

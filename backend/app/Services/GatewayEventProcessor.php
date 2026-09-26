@@ -193,13 +193,16 @@ class GatewayEventProcessor
             return;
         }
 
-        // Clean real phone number when available
+        // Clean and normalize real phone number when available
         $cleanPhone = $targetPhone ? preg_replace('/[^\d+]/', '', $targetPhone) : null;
         if (!$cleanPhone && $alternatePnJid) {
             $digits = preg_replace('/\D/', '', explode('@', $alternatePnJid)[0]);
             if ($digits) {
                 $cleanPhone = "+{$digits}";
             }
+        }
+        if ($cleanPhone) {
+            $cleanPhone = \App\Support\PhoneNormalizer::normalize($cleanPhone) ?? $cleanPhone;
         }
 
         // 2. Resolve or Create Customer

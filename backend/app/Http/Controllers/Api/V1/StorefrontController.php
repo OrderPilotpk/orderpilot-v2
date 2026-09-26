@@ -689,10 +689,12 @@ class StorefrontController extends Controller
         ?string $phone,
         string $tableNumber
     ): string {
+        $normalizedPhone = $phone ? (\App\Support\PhoneNormalizer::normalize($phone) ?? $phone) : null;
+
         // If phone provided, try to find existing customer
-        if ($phone) {
+        if ($normalizedPhone) {
             $customer = Customer::where('business_id', $businessId)
-                ->where('phone', $phone)
+                ->where('phone', $normalizedPhone)
                 ->first();
 
             if ($customer) {
@@ -706,7 +708,7 @@ class StorefrontController extends Controller
 
         // Create guest customer
         $guestName = $name ?: "Table {$tableNumber} Guest";
-        $guestPhone = $phone ?: 'table-' . $tableNumber . '-' . substr(str_replace('-', '', (string) Str::uuid()), 0, 16);
+        $guestPhone = $normalizedPhone ?: 'table-' . $tableNumber . '-' . substr(str_replace('-', '', (string) Str::uuid()), 0, 16);
 
         $customer = Customer::create([
             'business_id' => $businessId,

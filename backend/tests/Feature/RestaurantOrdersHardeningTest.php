@@ -584,7 +584,7 @@ class RestaurantOrdersHardeningTest extends TestCase
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'order_number' => 'ORD-1008',
-            'status' => 'ready',
+            'status' => 'completed',
             'subtotal' => 1500,
             'total' => 1500,
             'placed_at' => now(),

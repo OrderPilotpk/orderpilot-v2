@@ -39,8 +39,13 @@ class ConversationService
                 'name' => 'Test Customer',
                 'whatsapp_jid' => 'test_customer@test.local',
                 'notes' => 'Inbox Test Environment',
+                'is_test' => true,
             ]
         );
+
+        if (!$testCustomer->is_test) {
+            $testCustomer->update(['is_test' => true]);
+        }
 
         $conversation = Conversation::create([
             'business_id' => $businessId,

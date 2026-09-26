@@ -83,6 +83,10 @@ function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
 
 export function WhatsAppInbox() {
   const [searchParams] = useSearchParams();
+  const targetCustomerId = searchParams.get('customer');
+  const targetConvId = searchParams.get('conversation');
+  const targetPhone = searchParams.get('phone');
+
   const {
     conversations,
     sendMessage,
@@ -118,9 +122,7 @@ export function WhatsAppInbox() {
   const prevLastMessageKeyRef = useRef<string>('');
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
 
-  const targetCustomerId = searchParams.get('customer');
-  const targetConvId = searchParams.get('conversation');
-  const targetPhone = searchParams.get('phone');
+  const hasTargetParam = Boolean(targetCustomerId || targetConvId || targetPhone);
 
   useEffect(() => {
     if (conversations.length > 0) {
@@ -155,13 +157,22 @@ export function WhatsAppInbox() {
         }
       }
 
-      if (!activeConvId || !conversations.some((c) => c.id === activeConvId)) {
-        setActiveConvId(conversations[0].id);
+      // If target filter was requested but not found, fail safe: do NOT fall back to unrelated conversation
+      if (hasTargetParam) {
+        setActiveConvId('');
+        setShowMobileChat(false);
+        return;
       }
+
+      if (!activeConvId || !conversations.some((c) => c.id === activeConvId)) {
+        setActiveConvId(conversations[0]?.id || '');
+      }
+    } else {
+      setActiveConvId('');
     }
   }, [conversations, targetCustomerId, targetConvId, targetPhone]);
 
-  const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
+  const activeConv = conversations.find((c) => c.id === activeConvId) || (hasTargetParam ? null : conversations[0] || null);
   const activeCustomer = customers.find((c) => c.id === activeConv?.customerId);
 
   // Guarantee chronological ascending order (oldest at top, newest at bottom)
@@ -1046,6 +1057,24 @@ export function WhatsAppInbox() {
               </form>
             </div>
           </>
+        ) : hasTargetParam ? (
+          <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
+            <AlertCircle className="w-10 h-10 text-slate-300 mx-auto" />
+            <div className="max-w-sm">
+              <p className="font-semibold text-slate-700 text-sm">No Conversation Found</p>
+              <p className="text-xs text-slate-500 mt-1">
+                No active WhatsApp conversation exists for the requested contact in this workspace.
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                setActiveConvId(conversations[0]?.id || '');
+              }}
+              className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition-colors"
+            >
+              View Recent Conversations
+            </button>
+          </div>
         ) : (
           <div className="h-full flex items-center justify-center text-brand-muted text-sm">
             Select a conversation to begin chatting
@@ -1105,7 +1134,7 @@ export function WhatsAppInbox() {
           {/* Vertical Customer Context via Adapter */}
           {customerAdapter.renderInboxContext({
             customer: activeCustomer,
-            conversation: activeConv,
+            conversation: activeConv || undefined,
             openOrderDetail,
             openBookingDetail,
             openAppointmentDetail,

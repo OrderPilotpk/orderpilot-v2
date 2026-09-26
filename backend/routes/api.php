@@ -176,6 +176,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('customers', [CustomerController::class, 'store']);
                 Route::get('customers/{id}', [CustomerController::class, 'show']);
                 Route::patch('customers/{id}', [CustomerController::class, 'update']);
+                Route::patch('customers/{id}/notes', [CustomerController::class, 'updateNotes']);
             });
 
             // Restaurant Menu (requires 'menu' capability)

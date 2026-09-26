@@ -229,19 +229,38 @@ export interface MenuFlyer {
   createdAt: string;
 }
 
+export interface CustomerRecentOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  total: number;
+  placedAt?: string;
+  items: Array<{
+    id: string;
+    name: string;
+    quantity: number;
+    lineTotal: number;
+  }>;
+}
+
 export interface Customer {
   id: string;
   name: string;
-  phone: string;
-  email?: string;
-  area: string;
-  address: string;
+  phone?: string | null;
+  email?: string | null;
+  area?: string | null;
+  address?: string | null;
+  delivery_area?: string | null;
+  delivery_address?: string | null;
   totalOrders: number;
   totalSpent: number;
   lastOrderDate: string;
   isVip: boolean;
-  notes?: string;
+  notes?: string | null;
   tags: string[];
+  hasConversation?: boolean;
+  conversationId?: string | null;
+  recentOrders?: CustomerRecentOrder[];
 }
 
 export type MessageStatus = 'received' | 'queued' | 'sent' | 'delivered' | 'read' | 'failed';

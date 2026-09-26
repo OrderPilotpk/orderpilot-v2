@@ -336,10 +336,10 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $cart = Cart::where('conversation_id', $this->convA1->id)->first();
         $this->assertEquals('converted', $cart->status);
 
-        // Verify Customer order stats incremented
+        // Verify Customer order stats for new/unsettled order remain 0 until completed
         $customer = $this->customerA1->fresh();
-        $this->assertEquals(1, $customer->total_orders);
-        $this->assertEquals(770.00, (float) $customer->total_spend);
+        $this->assertEquals(0, $customer->total_orders);
+        $this->assertEquals(0.00, (float) $customer->total_spend);
     }
 
     public function test_create_order_idempotency_prevents_duplicate_orders(): void

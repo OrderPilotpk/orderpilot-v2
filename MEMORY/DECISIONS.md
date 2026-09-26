@@ -993,6 +993,24 @@
   4. **Owner Relinking UX**: In the Owner Menu UI, items with unmapped legacy add-on rows display an amber warning ("Some legacy add-ons need to be linked to real Menu Items") showing affected legacy names so the owner can establish truthful relational mappings using the catalog selector.
   5. **CSV Import Idempotency**: Bulk menu CSV imports are made retry-safe across network blips via `menu_import_logs` keyed by unique `[business_id, idempotency_key]`.
 
+---
+
+### ADR-044: Customers Module Canonical Truth & Production Hardening
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Canonical Completed Orders Semantics**: Customer `total_orders` counts exclusively orders where `status === 'completed'` and `is_test === false`. Excludes `new`, `pending`, `confirmed`, `preparing`, `ready`, `cancelled`.
+  2. **Canonical Paid LTV Semantics**: Customer `total_spend` counts settled revenue where `is_test === false` and either `payment_status === 'paid'` OR (`payment_method === 'cod'` AND `status === 'completed'`). Excludes uncollected money (`pending`, `awaiting_receipt`, `verification_pending`, `rejected`, `unpaid`, `cancelled`).
+  3. **Notes $\rightarrow$ Delivery Address Corruption Repair**: Additive migration `2026_09_26_200000_repair_corrupted_customer_delivery_addresses.php` cleared `delivery_address` to `null` where `delivery_address === notes` and `notes` was non-empty. Exact count: 3 corrupted rows repaired, 6 legitimate addresses preserved.
+  4. **Test Customer & Order Provenance Isolation**: Added `is_test` (boolean, default false) to `customers` and `restaurant_orders` with indexed queries `[business_id, is_test]`. Deterministic backfill applied to proven test customers (`phone = 'TEST-001'` / `whatsapp_jid = 'test_customer@test.local'`) and their orders. Directory queries and metrics filter `is_test = false` by default.
+  5. **Newsletter / Non-Person Containment**: JIDs ending with `@newsletter` are excluded from operational directory listings and metric calculations. Root WhatsApp ingestion containment documented for upcoming Inbox hardening.
+  6. **Phone Canonicalization**: Shared `App\Support\PhoneNormalizer` reused across all Customer creation, update, storefront, and gateway matching paths. Pakistan formats converge to standard E.164 (`+923...`). Nullable phone supported without search crash. 0 normalized collisions in developer DB.
+  7. **Tenant Cache & Server Pagination**: React Query keys strictly business-scoped (`['customers', businessId, ...]`). Server-side pagination with clamped `per_page` (1..100) and backend total badge.
+  8. **N+1 Query Elimination & Lazy Drawer**: Customers index eager-loads conversations with zero looped order queries. Globally mounted drawer fetches customer detail & timeline lazily only when open.
+  9. **Unsupported Vertical Truthfulness**: Non-restaurant verticals (Clinic, Salon, Agency, Ecommerce, Other) display honest message ("Operational history is not available for this business type yet.") and do not call restaurant order endpoints to populate fake appointment history.
+
+
 
 
 
