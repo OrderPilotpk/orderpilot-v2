@@ -298,7 +298,10 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()?->delete();
+        $user = auth('sanctum')->user() ?? $request->user();
+        if ($user) {
+            $user->currentAccessToken()?->delete();
+        }
 
         $cookie = cookie()->forget('orderpilot_token');
 

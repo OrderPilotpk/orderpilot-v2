@@ -34,6 +34,7 @@ Route::prefix('v1')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::post('signup', [AuthController::class, 'signup']);
         Route::post('login', [AuthController::class, 'login']);
+        Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
     });
@@ -51,7 +52,6 @@ Route::prefix('v1')->group(function () {
         // User profile & logout
         Route::get('auth/me', [AuthController::class, 'me']);
         Route::patch('auth/me', [AuthController::class, 'updateProfile']);
-        Route::post('auth/logout', [AuthController::class, 'logout']);
 
         // Super Admin Platform Routes (requires superadmin flag)
         Route::middleware(EnsureSuperAdmin::class)->prefix('superadmin')->group(function () {

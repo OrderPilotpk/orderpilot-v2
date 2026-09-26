@@ -119,6 +119,15 @@ class AuthTest extends TestCase
             ->postJson('/api/v1/auth/logout');
 
         $logoutResponse->assertStatus(200);
+        $logoutResponse->assertCookieExpired('orderpilot_token');
+    }
+
+    public function test_logout_unauthenticated_request_clears_cookie_without_crashing(): void
+    {
+        $response = $this->postJson('/api/v1/auth/logout');
+
+        $response->assertStatus(200);
+        $response->assertCookieExpired('orderpilot_token');
     }
 
     public function test_user_can_request_forgot_password_and_reset_password(): void
