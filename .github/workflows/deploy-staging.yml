@@ -386,12 +386,23 @@ jobs:
           echo "✅ One-off database migration and AI pricing catalog sync completed successfully."
 
       - name: Deploy Staging API Service to ECS Fargate
-        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
-        with:
-          task-definition: ${{ steps.run-migration-task.outputs.task-def-arn }}
-          service: ${{ vars.STAGING_ECS_API_SERVICE }}
-          cluster: ${{ vars.STAGING_ECS_CLUSTER }}
-          wait-for-service-stability: true
+        env:
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          TASK_DEF_ARN: ${{ steps.run-migration-task.outputs.task-def-arn }}
+        run: |
+          echo "Updating ECS service '$ECS_API_SERVICE' in cluster '$ECS_CLUSTER' to '$TASK_DEF_ARN'..."
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_API_SERVICE" \
+            --task-definition "$TASK_DEF_ARN" \
+            --force-new-deployment
+
+          echo "Waiting for ECS service stability..."
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_API_SERVICE"
+          echo "✅ ECS service successfully updated and stable."
 
       - name: Staging API Health Smoke Test
         run: |
