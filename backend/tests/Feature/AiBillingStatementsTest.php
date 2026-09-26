@@ -162,7 +162,7 @@ class AiBillingStatementsTest extends TestCase
         $this->assertSame(BusinessAiBillingStatement::COLLECTION_PARTIALLY_PAID, $partial->collection_status);
         $collectionId = $partial->collections()->first()->id;
         try {
-            $service->recordCollection($statement->id, 7001);
+            $service->recordCollection($statement->id, 7001, 'bank_transfer', 'REF-OVERPAY');
             $this->fail('Expected overpayment rejection.');
         } catch (BillingStatementException $exception) {
             $this->assertStringContainsString('exceed', $exception->getMessage());
@@ -227,7 +227,7 @@ class AiBillingStatementsTest extends TestCase
     {
         $statement = $this->finalizedPostpaid('100.000000000000');
         $collections = app(BusinessAiStatementCollectionService::class);
-        $collections->recordCollection($statement->id, 1000, 'cash');
+        $collections->recordCollection($statement->id, 1000, 'cash', 'REF-VOID-TEST');
 
         $this->expectException(BillingStatementException::class);
         $collections->voidStatement($statement->id, 'Cannot void collected statement');

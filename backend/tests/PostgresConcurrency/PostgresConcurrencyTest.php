@@ -504,6 +504,65 @@ class PostgresConcurrencyTest extends TestCase
         ], $overrides));
     }
 
+    public function test_concurrent_prepaid_allocation_with_same_reference_is_idempotent_on_postgres(): void
+    {
+        $business = $this->readyBusiness('prepaid', null, 0);
+        $ref = 'TXN-RACE-BUDGET-'.(string) Str::uuid();
+
+        // Launch 2 parallel worker processes trying to allocate Rs 5,000 simultaneously with the EXACT same reference
+        $results = $this->workers([
+            'action' => 'budget',
+            'business_id' => $business->id,
+            'amount' => 5000,
+            'entry_type' => 'top_up',
+            'reference' => $ref,
+        ], 2);
+
+        // Both workers must succeed (no uncaught 500 or unique constraint crash)
+        $this->assertCount(2, $results);
+        $this->assertTrue($results[0]['ok'], 'Worker 1 failed: '.($results[0]['error'] ?? ''));
+        $this->assertTrue($results[1]['ok'], 'Worker 2 failed: '.($results[1]['error'] ?? ''));
+
+        // Exactly one budget entry must exist in PostgreSQL
+        $entries = BusinessAiBudgetEntry::query()->where('business_id', $business->id)->where('reference', $ref)->get();
+        $this->assertCount(1, $entries);
+        $this->assertSame(500000, $entries->first()->amount_minor);
+
+        // Allocated budget in account snapshot must be Rs 5,000, NOT Rs 10,000
+        $snapshot = app(BusinessAiBillingAccountService::class)->snapshot($business->id);
+        $this->assertSame('5000.000000000000', $snapshot['allocated_budget']);
+    }
+
+    public function test_concurrent_statement_collection_with_same_reference_is_idempotent_on_postgres(): void
+    {
+        $statement = $this->statement(10000); // 100.00 PKR
+        $ref = 'TXN-RACE-COLLECT-'.(string) Str::uuid();
+
+        // Launch 2 parallel worker processes trying to collect Rs 50.00 simultaneously with the EXACT same reference
+        $results = $this->workers([
+            'action' => 'collect',
+            'statement_id' => $statement->id,
+            'amount' => 5000,
+            'payment_method' => 'bank_transfer',
+            'reference' => $ref,
+        ], 2);
+
+        // Both workers must succeed (no uncaught 500 or unique constraint crash)
+        $this->assertCount(2, $results);
+        $this->assertTrue($results[0]['ok'], 'Worker 1 failed: '.($results[0]['error'] ?? ''));
+        $this->assertTrue($results[1]['ok'], 'Worker 2 failed: '.($results[1]['error'] ?? ''));
+
+        // Exactly one collection record must exist in PostgreSQL
+        $collections = BusinessAiStatementCollection::query()->where('billing_statement_id', $statement->id)->where('reference', $ref)->get();
+        $this->assertCount(1, $collections);
+
+        // Statement settled and outstanding amounts must reflect exactly ONE collection of 5000
+        $statement->refresh();
+        $this->assertSame(5000, $statement->settled_amount_minor);
+        $this->assertSame(5000, $statement->outstanding_amount_minor);
+        $this->assertSame(BusinessAiBillingStatement::COLLECTION_PARTIALLY_PAID, $statement->collection_status);
+    }
+
     private function statement(int $amount): BusinessAiBillingStatement
     {
         $business = $this->readyBusiness('postpaid', 1000000);

@@ -144,7 +144,61 @@ class AiBillingApiService
             throw new AiBillingApiException('invalid_budget_entry_type', 'The budget entry type is invalid.', 422);
         }
 
-        return BusinessAiBudgetEntry::query()->create(['business_id' => $business->id, 'entry_type' => $entryType, 'amount_minor' => $minor, 'currency' => 'PKR', 'notes' => $notes, 'reference' => $reference, 'created_by_type' => $createdByType, 'created_by_id' => $createdById]);
+        $ref = $reference !== null ? trim($reference) : null;
+        if ($ref === null || $ref === '') {
+            throw new AiBillingApiException('reference_required', 'An idempotency reference is required for budget allocation.', 422);
+        }
+
+        try {
+            return DB::transaction(function () use ($business, $entryType, $minor, $notes, $ref, $createdByType, $createdById) {
+                $existing = BusinessAiBudgetEntry::query()
+                    ->where('business_id', $business->id)
+                    ->where('idempotency_key', $ref)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existing) {
+                    return $existing;
+                }
+
+                return BusinessAiBudgetEntry::query()->create([
+                    'business_id' => $business->id,
+                    'entry_type' => $entryType,
+                    'amount_minor' => $minor,
+                    'currency' => 'PKR',
+                    'notes' => $notes,
+                    'reference' => $ref,
+                    'idempotency_key' => $ref,
+                    'created_by_type' => $createdByType,
+                    'created_by_id' => $createdById,
+                ]);
+            });
+        } catch (\Throwable $e) {
+            if ($this->isUniqueViolation($e)) {
+                return BusinessAiBudgetEntry::query()
+                    ->where('business_id', $business->id)
+                    ->where('idempotency_key', $ref)
+                    ->firstOrFail();
+            }
+            throw $e;
+        }
+    }
+
+    private function isUniqueViolation(\Throwable $e): bool
+    {
+        if ($e instanceof \Illuminate\Database\UniqueConstraintViolationException) {
+            return true;
+        }
+        if ($e instanceof \Illuminate\Database\QueryException) {
+            $code = (string) $e->getCode();
+            $msg = $e->getMessage();
+            return $code === '23505'
+                || $code === '23000'
+                || str_contains($msg, '23505')
+                || str_contains($msg, 'UNIQUE constraint failed')
+                || str_contains($msg, 'duplicate key value');
+        }
+        return false;
     }
 
     public function updateGlobalFee(string|int|float $percent): string
