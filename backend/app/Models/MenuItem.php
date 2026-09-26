@@ -56,4 +56,9 @@ class MenuItem extends Model
     {
         return $this->hasMany(MenuItemAddOn::class, 'item_id');
     }
+
+    public function attachedAsAddOn(): HasMany
+    {
+        return $this->hasMany(MenuItemAddOn::class, 'addon_item_id');
+    }
 }

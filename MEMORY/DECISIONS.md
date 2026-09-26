@@ -940,5 +940,60 @@
       - Verified idempotent, byte-size verified before database update, legacy public files removed only after verified private preservation. Tested against test fixtures only.
       - **Production Deployment Checklist**: After deploying the private receipt code to production and before declaring historical receipt exposure closed in production, an authorized operator must run `php artisan receipts:migrate-private` and verify `migrated count` with `failed count = 0`.
 
+---
+
+### ADR-023: Menu Module Hardening & Real Menu-Item Add-On Architecture
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**: Comprehensive hardening of the Menu catalog, deals subsystem, storefront presentation, tenant boundaries, and transition from fake standalone `localStorage` custom add-ons to real Menu-Item-based add-on relationships:
+  1. **Add-On Architecture (Real Menu Items as Add-Ons)**:
+     - Standalone custom add-on persistence in `localStorage` (`orderpilot_custom_addons`) completely purged.
+     - Add-ons are existing, real menu items with real prices attached relationally.
+     - "Manage Add-ons" UI repurposed into an attach/search manager for real catalog items and inspection of attached relationships.
+  2. **Category Delete Safety**:
+     - Categories containing menu items reject deletion with HTTP 422 (`Cannot delete category that contains items.`), preventing cascade deletion of items.
+  3. **Multi-Tenant Integrity**:
+     - Category assignments to menu items verify `category.business_id === item.business_id`.
+     - Deal item assignments verify `bundled_item.business_id === deal.business_id`. Cross-tenant assignments reject with HTTP 422.
+  4. **AI Structured Fields Ground Truth**:
+     - Unknown / omitted AI structured fields (`dietary_type`, `spice_level`, `ingredients`, `serving_size`, `prep_time_minutes`) remain strictly `null`/empty. Synthetic defaults (`halal`, `mild`, `fresh ingredients`, `1 person`, `15 mins`) prohibited.
+     - AI structured completeness badge checks real non-empty structured field presence rather than mere object existence.
+  5. **CSV Import Truthfulness**:
+     - Zero data fabrication on CSV import. Unprovided fields remain `null`/empty. Fake auto-generated add-on associations removed.
+  6. **Deals Subsystem Hardening**:
+     - Sold-out / unavailable menu items rejected in deal creation and update (HTTP 422).
+     - Storefront excludes deals that contain sold-out/unavailable bundled items.
+     - Deal items format display names truthfully via `$di->menuItem->name` and variant instructions (fixing `$di->item_name` null bug).
+     - Deleting a menu item referenced by active deals is blocked (HTTP 422).
+     - Un-namespaced `localStorage` custom deal groups purged to eliminate cross-tenant data leakage.
+  7. **Availability Toggle Truthfulness**:
+     - Switch explicitly passes desired boolean state (`onCheckedChange={(checked) => toggleAvailability(id, checked)}`).
+     - Backend persists exact requested state without stale inversion.
+  8. **API Failure vs Empty Data**:
+     - Catalog queries rethrow on error rather than silently returning `[]`.
+     - UI distinguishes loading, genuine empty catalog, and error states with Retry action.
+  9. **Concurrent Edit / Stale Update Conflict Protection**:
+     - Menu item updates check `updated_at` / `last_updated_at` timestamps against server state and reject stale writes with HTTP 422 `STALE_UPDATE_CONFLICT`.
+  10. **Storefront Active/Availability Consistency**:
+      - Storefront menu strictly filters out inactive categories and unavailable items.
+  11. **Documents / Flyers Semantics**:
+      - Menu flyers and knowledge documents accurately describe their public web accessibility for WhatsApp AI parsing without misrepresenting public storage as private vaults.
+
+---
+
+### ADR-043: Menu Add-On Relational Architecture & Legacy Migration Reconciliation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-26
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Canonical Relational Contract**: Add-ons are strictly parent `MenuItem` $\rightarrow$ child `MenuItem` attachments governed by foreign key `addon_item_id` on `menu_item_add_ons` referencing `menu_items(id)` with cascade deletion and unique index `[item_id, addon_item_id]`.
+  2. **Canonical Pricing**: Add-on prices are dynamically resolved from the canonical attached `MenuItem->price`. Client price overrides and fake freeform add-ons are completely prohibited.
+  3. **Legacy Data Preservation & Non-Destructive Policy**: Historical legacy rows with `addon_item_id = NULL` are preserved in the database and must not be guessed or synthesized. They do not participate in storefront/cart/AI ordering.
+  4. **Owner Relinking UX**: In the Owner Menu UI, items with unmapped legacy add-on rows display an amber warning ("Some legacy add-ons need to be linked to real Menu Items") showing affected legacy names so the owner can establish truthful relational mappings using the catalog selector.
+  5. **CSV Import Idempotency**: Bulk menu CSV imports are made retry-safe across network blips via `menu_import_logs` keyed by unique `[business_id, idempotency_key]`.
+
+
+
 
 

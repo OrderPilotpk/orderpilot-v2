@@ -182,10 +182,10 @@ export interface MenuItemAddOn {
 export interface MenuItemAIDetails {
   aliases: string[];
   ingredients: string[];
-  spiceLevel: 'none' | 'mild' | 'medium' | 'hot';
-  dietaryType: 'halal' | 'vegetarian' | 'non_vegetarian' | 'vegan' | 'other';
-  servingSize: string;
-  prepTimeMinutes: number;
+  spiceLevel?: string | null;
+  dietaryType?: string | null;
+  servingSize?: string | null;
+  prepTimeMinutes?: number | null;
   variants: { id?: string; name: string; price: number; price_override?: number }[];
   addOns: MenuItemAddOn[];
 }
@@ -199,6 +199,7 @@ export interface MenuItem {
   description: string;
   imageUrl?: string | null;
   isAvailable: boolean;
+  updated_at?: string;
   aiDetails?: MenuItemAIDetails;
   aliases?: string[];
   ingredients?: string[];

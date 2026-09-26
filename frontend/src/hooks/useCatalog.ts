@@ -1,22 +1,25 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { catalogApi } from '../api/catalog.api';
 import { MenuItem } from '../types';
+import { useWorkspaceStore } from '../store/workspace.store';
 
 export function useCatalog() {
   const queryClient = useQueryClient();
+  const businessId = useWorkspaceStore((s) => s.currentWorkspace?.id || '');
 
   const menuQuery = useQuery({
-    queryKey: ['menu-items'],
+    queryKey: ['menu-items', businessId],
     queryFn: catalogApi.getMenuItems,
   });
 
   const categoriesQuery = useQuery({
-    queryKey: ['menu-categories'],
+    queryKey: ['menu-categories', businessId],
     queryFn: catalogApi.getCategories,
   });
 
   const toggleAvailabilityMutation = useMutation({
-    mutationFn: (id: string) => catalogApi.toggleAvailability(id),
+    mutationFn: ({ id, isAvailable }: { id: string; isAvailable?: boolean }) =>
+      catalogApi.toggleAvailability(id, isAvailable),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['menu-items'] });
     },
@@ -98,7 +101,14 @@ export function useCatalog() {
     items: menuQuery.data ?? [],
     categories: categoriesQuery.data ?? [],
     isLoading: menuQuery.isLoading || categoriesQuery.isLoading,
-    toggleAvailability: toggleAvailabilityMutation.mutate,
+    isError: menuQuery.isError || categoriesQuery.isError,
+    error: menuQuery.error || categoriesQuery.error,
+    refetch: () => {
+      menuQuery.refetch();
+      categoriesQuery.refetch();
+    },
+    toggleAvailability: (id: string, isAvailable?: boolean) =>
+      toggleAvailabilityMutation.mutate({ id, isAvailable }),
     createCategory: createCategoryMutation.mutateAsync,
     updateCategory: updateCategoryMutation.mutateAsync,
     deleteCategory: deleteCategoryMutation.mutateAsync,
@@ -110,6 +120,8 @@ export function useCatalog() {
     deleteItemAsync: deleteItemMutation.mutateAsync,
     bulkDeleteItems: bulkDeleteItemsMutation.mutateAsync,
     bulkImport: bulkImportMutation.mutateAsync,
+    isCreatingItem: createItemMutation.isPending,
+    isUpdatingItem: updateItemMutation.isPending,
     isDeletingItem: deleteItemMutation.isPending,
     isDeletingCategory: deleteCategoryMutation.isPending,
     isBulkDeletingItems: bulkDeleteItemsMutation.isPending,

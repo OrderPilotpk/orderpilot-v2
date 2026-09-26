@@ -72,10 +72,10 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
       onCommit: async () => {
         try {
           await deleteCategoryAsync(id);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed to delete category:', err);
           setHiddenCatIds((prev) => prev.filter((i) => i !== id));
-          toast.error(`Failed to delete category "${catName}". Restored.`);
+          toast.error(err?.response?.data?.message || err?.message || `Failed to delete category "${catName}". Restored.`);
         }
       },
     });
@@ -103,10 +103,10 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
       onCommit: async () => {
         try {
           await bulkDeleteCategories(targetIds);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed bulk category delete:', err);
           setHiddenCatIds((prev) => prev.filter((id) => !targetIds.includes(id)));
-          toast.error('Failed to delete selected categories. Restored.');
+          toast.error(err?.response?.data?.message || err?.message || 'Failed to delete selected categories. Restored.');
         }
       },
     });

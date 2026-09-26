@@ -41,6 +41,9 @@ export function MenuPage() {
     items,
     categories,
     isLoading,
+    isError,
+    error,
+    refetch,
     toggleAvailability,
     deleteItemAsync,
     bulkDeleteItems,
@@ -120,9 +123,9 @@ export function MenuPage() {
       onCommit: async () => {
         try {
           await deleteItemAsync(item.id);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed to delete menu item:', err);
-          showToast(`Failed to delete "${item.name}". Please try again.`, 'error');
+          showToast(err?.response?.data?.message || err?.message || `Failed to delete "${item.name}". Please try again.`, 'error');
           setHiddenItemIds((prev) => {
             const next = new Set(prev);
             next.delete(item.id);
@@ -163,9 +166,9 @@ export function MenuPage() {
       onCommit: async () => {
         try {
           await bulkDeleteItems(idsToDelete);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Failed bulk delete:', err);
-          showToast('Failed to delete selected items.', 'error');
+          showToast(err?.response?.data?.message || err?.message || 'Failed to delete selected items.', 'error');
           setHiddenItemIds((prev) => {
             const next = new Set(prev);
             idsToDelete.forEach((id) => next.delete(id));
@@ -329,6 +332,23 @@ export function MenuPage() {
         <MenuFlyerUploader onClose={() => setShowFlyerSection(false)} />
       )}
 
+      {/* Error State Banner if API fails */}
+      {isError && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-4 text-rose-800">
+          <div className="text-xs font-semibold">
+            Failed to load menu catalog data. {error instanceof Error ? error.message : 'Please check your connection.'}
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => refetch()}
+            className="bg-white border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold"
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Pure CSS Slider Container for Menu & Deals Views */}
       <div className="overflow-hidden w-full relative">
         <div
@@ -451,6 +471,14 @@ export function MenuPage() {
                     filteredItems.map((item) => {
                       const isSelected = selectedItemIds.includes(item.id);
                       const isDeletingThis = deletingItemId === item.id;
+                      const hasAiStructuredData = Boolean(
+                        item.aiDetails &&
+                          (item.aiDetails.dietaryType ||
+                            item.aiDetails.spiceLevel ||
+                            item.aiDetails.prepTimeMinutes ||
+                            item.aiDetails.servingSize ||
+                            (item.aiDetails.ingredients && item.aiDetails.ingredients.length > 0))
+                      );
 
                       return (
                         <TableRow
@@ -490,7 +518,7 @@ export function MenuPage() {
                               <h4 className="font-semibold text-slate-900 text-sm">
                                 {item.name}
                               </h4>
-                              {item.aiDetails && (
+                              {hasAiStructuredData && (
                                 <span
                                   className="inline-flex items-center p-0.5 text-[#16A34A]"
                                   title="AI Ground Truth Structured"
@@ -531,7 +559,7 @@ export function MenuPage() {
                             <div className="flex items-center gap-2">
                               <Switch
                                 checked={item.isAvailable}
-                                onChange={() => toggleAvailability(item.id)}
+                                onCheckedChange={(checked) => toggleAvailability(item.id, checked)}
                               />
                               <span className="text-xs text-slate-500 font-medium">
                                 {item.isAvailable ? 'Available' : 'Sold Out'}

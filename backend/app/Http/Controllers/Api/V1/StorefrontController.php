@@ -92,12 +92,16 @@ class StorefrontController extends Controller
 
         // 2. Categories with active item counts
         $categories = MenuCategory::where('business_id', $business->id)
+            ->where('is_active', true)
             ->orderBy('sort_order')
             ->get();
 
-        // 3. Products with variants and addons
+        $activeCategoryIds = $categories->pluck('id')->all();
+
+        // 3. Products with variants and addons (belonging to active categories)
         $items = MenuItem::where('business_id', $business->id)
             ->where('is_available', true)
+            ->whereIn('category_id', $activeCategoryIds)
             ->with(['variants', 'addOns'])
             ->orderBy('sort_order')
             ->get();
@@ -144,11 +148,20 @@ class StorefrontController extends Controller
             ];
         })->values();
 
-        // 4. Deals
+        // 4. Deals (Only deals where is_available is true AND all bundled items are available)
         $deals = MenuDeal::where('business_id', $business->id)
             ->where('is_available', true)
-            ->with('items')
+            ->with('items.menuItem')
             ->get()
+            ->filter(function ($deal) {
+                // If any item in the deal is sold out / deleted / unavailable, exclude deal from storefront
+                foreach ($deal->items as $di) {
+                    if (!$di->menuItem || !$di->menuItem->is_available) {
+                        return false;
+                    }
+                }
+                return true;
+            })
             ->map(function ($deal) {
                 return [
                     'id' => (string) $deal->id,
@@ -159,9 +172,15 @@ class StorefrontController extends Controller
                     'badge' => $deal->group_name ?: 'Special Deal',
                     'imageUrl' => $deal->image_url ?? null,
                     'products' => $deal->items->map(function ($di) {
+                        $baseName = (string) ($di->menuItem?->name ?? 'Menu Item');
+                        $variantName = $di->special_instructions ? trim($di->special_instructions) : null;
+                        $displayName = $variantName && !str_contains($baseName, "({$variantName})")
+                            ? "{$baseName} ({$variantName})"
+                            : $baseName;
+
                         return [
                             'id' => (string) $di->id,
-                            'name' => $di->item_name,
+                            'name' => $displayName,
                             'quantity' => (int) ($di->quantity ?? 1),
                         ];
                     })->values(),

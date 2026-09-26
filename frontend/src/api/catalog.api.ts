@@ -9,6 +9,28 @@ interface ApiResponse<T> {
 let menuItemsStore: MenuItem[] = [];
 let categoriesStore: MenuCategory[] = [];
 
+export function parsedAddOns(rawAddOns: any[]): Array<{
+  id: string;
+  addon_item_id?: string;
+  name: string;
+  price: number;
+  is_available: boolean;
+  variations?: any[];
+}> {
+  if (!Array.isArray(rawAddOns)) return [];
+  return rawAddOns
+    .filter((a) => a && (a.name || a.addon_item_id))
+    .map((a: any) => ({
+      id: String(a.id || `add_${Math.random()}`),
+      addon_item_id: a.addon_item_id ? String(a.addon_item_id) : undefined,
+      name: a.name || '',
+      price: Number(a.price ?? 0),
+      is_available: a.is_available !== undefined ? Boolean(a.is_available) : true,
+      variations: Array.isArray(a.variations) ? a.variations : Array.isArray(a.options) ? a.options : undefined,
+    }))
+    .filter((a) => a.name.trim().length > 0 || Boolean(a.addon_item_id));
+}
+
 function formatMenuItem(i: any): MenuItem {
   const rawVariants = i.variants || i.aiDetails?.variants || [];
   const rawAddOns = i.add_ons || i.addOns || i.aiDetails?.addOns || [];
@@ -19,12 +41,7 @@ function formatMenuItem(i: any): MenuItem {
     price: Number(v.price_override ?? v.price ?? i.price ?? 0),
   }));
 
-  const parsedAddOns = rawAddOns.map((a: any) => ({
-    id: String(a.id || `add_${Math.random()}`),
-    name: a.name || '',
-    price: Number(a.price ?? 0),
-    variations: Array.isArray(a.variations) ? a.variations : Array.isArray(a.options) ? a.options : undefined,
-  }));
+  const parsedAddOnsList = parsedAddOns(rawAddOns);
 
   // Server image_url is authoritative: null or empty string means no image
   const resolvedImageUrl = i.image_url !== undefined
@@ -40,6 +57,7 @@ function formatMenuItem(i: any): MenuItem {
     description: i.description || '',
     imageUrl: resolvedImageUrl,
     isAvailable: Boolean(i.is_available ?? i.isAvailable ?? true),
+    updated_at: i.updated_at || undefined,
     aliases: i.aliases || i.aiDetails?.aliases || [],
     ingredients: i.ingredients || i.aiDetails?.ingredients || [],
     spice_level: i.spice_level !== undefined ? i.spice_level : (i.aiDetails?.spiceLevel || null),
@@ -49,12 +67,12 @@ function formatMenuItem(i: any): MenuItem {
     aiDetails: {
       aliases: i.aliases || i.aiDetails?.aliases || [],
       ingredients: i.ingredients || i.aiDetails?.ingredients || [],
-      spiceLevel: i.spice_level || i.aiDetails?.spiceLevel || 'mild',
-      dietaryType: i.dietary_type || i.aiDetails?.dietaryType || 'halal',
+      spiceLevel: i.spice_level || i.aiDetails?.spiceLevel || null,
+      dietaryType: i.dietary_type || i.aiDetails?.dietaryType || null,
       servingSize: i.serving_size !== undefined && i.serving_size !== null ? i.serving_size : (i.aiDetails?.servingSize || ''),
-      prepTimeMinutes: i.prep_time_minutes !== undefined && i.prep_time_minutes !== null && i.prep_time_minutes !== '' ? Number(i.prep_time_minutes) : (i.aiDetails?.prepTimeMinutes ?? 15),
+      prepTimeMinutes: i.prep_time_minutes !== undefined && i.prep_time_minutes !== null && i.prep_time_minutes !== '' ? Number(i.prep_time_minutes) : (i.aiDetails?.prepTimeMinutes ?? null),
       variants: parsedVariants,
-      addOns: parsedAddOns,
+      addOns: parsedAddOnsList,
     },
   };
 }
@@ -70,34 +88,26 @@ function formatCategory(c: any): MenuCategory {
 
 export const catalogApi = {
   getMenuItems: async (): Promise<MenuItem[]> => {
-    try {
-      const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/items');
-      if (Array.isArray(res.data)) {
-        menuItemsStore = res.data.map(formatMenuItem);
-        return menuItemsStore;
-      }
-      return [];
-    } catch {
-      return [];
+    const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/items');
+    if (Array.isArray(res.data)) {
+      menuItemsStore = res.data.map(formatMenuItem);
+      return menuItemsStore;
     }
+    return [];
   },
 
   getCategories: async (): Promise<MenuCategory[]> => {
-    try {
-      const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/categories');
-      if (Array.isArray(res.data)) {
-        const formatted = res.data.map(formatCategory);
-        if (formatted.length === 0) {
-          categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
-          return categoriesStore;
-        }
-        categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: formatted.reduce((acc, curr) => acc + curr.itemCount, 0), sortOrder: 0 }, ...formatted];
+    const res = await apiClient<ApiResponse<any[]>>('/restaurant/menu/categories');
+    if (Array.isArray(res.data)) {
+      const formatted = res.data.map(formatCategory);
+      if (formatted.length === 0) {
+        categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
         return categoriesStore;
       }
-      return [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
-    } catch {
-      return [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
+      categoriesStore = [{ id: 'cat_all', name: 'All Items', itemCount: formatted.reduce((acc, curr) => acc + curr.itemCount, 0), sortOrder: 0 }, ...formatted];
+      return categoriesStore;
     }
+    return [{ id: 'cat_all', name: 'All Items', itemCount: 0, sortOrder: 0 }];
   },
 
   createCategory: async (category: { name: string; description?: string }): Promise<MenuCategory> => {
@@ -191,7 +201,8 @@ export const catalogApi = {
           price_override: v.price,
           sort_order: idx,
         })),
-        add_ons: (item.aiDetails?.addOns || []).map((a) => ({
+        add_ons: (item.aiDetails?.addOns || []).map((a: any) => ({
+          addon_item_id: a.addon_item_id || a.addonItemId || (a.id && !String(a.id).startsWith('add_') ? a.id : undefined),
           name: a.name,
           price: a.price,
           is_available: true,
@@ -236,6 +247,8 @@ export const catalogApi = {
       payload.prep_time_minutes = updates.prep_time_minutes !== null ? Number(updates.prep_time_minutes) : null;
     }
 
+    if (updates.updated_at !== undefined) payload.updated_at = updates.updated_at;
+
     // Authoritative synchronization of variants
     if (updates.aiDetails?.variants !== undefined) {
       payload.variants = updates.aiDetails.variants.map((v, idx) => ({
@@ -248,8 +261,9 @@ export const catalogApi = {
 
     // Authoritative synchronization of add-ons
     if (updates.aiDetails?.addOns !== undefined) {
-      payload.add_ons = updates.aiDetails.addOns.map((a) => ({
-        id: a.id && !a.id.startsWith('add_') ? a.id : undefined,
+      payload.add_ons = updates.aiDetails.addOns.map((a: any) => ({
+        id: a.id && !String(a.id).startsWith('add_') ? a.id : undefined,
+        addon_item_id: a.addon_item_id || a.addonItemId || (a.id && !String(a.id).startsWith('add_') ? a.id : undefined),
         name: a.name,
         price: a.price,
         is_available: true,
@@ -266,9 +280,9 @@ export const catalogApi = {
     return updated;
   },
 
-  toggleAvailability: async (id: string): Promise<MenuItem> => {
+  toggleAvailability: async (id: string, desiredState?: boolean): Promise<MenuItem> => {
     const current = menuItemsStore.find((i) => i.id === id);
-    const newStatus = current ? !current.isAvailable : true;
+    const newStatus = desiredState !== undefined ? desiredState : (current ? !current.isAvailable : true);
     const res = await apiClient<ApiResponse<any>>(`/restaurant/menu/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ is_available: newStatus }),
@@ -295,7 +309,7 @@ export const catalogApi = {
     menuItemsStore = menuItemsStore.filter((i) => !ids.includes(i.id));
   },
 
-  bulkImportItems: async (items: Omit<MenuItem, 'id'>[]): Promise<MenuItem[]> => {
+  bulkImportItems: async (items: Omit<MenuItem, 'id'>[], customIdempotencyKey?: string): Promise<MenuItem[]> => {
     // 1. Fetch current categories from database
     await catalogApi.getCategories();
 
@@ -330,24 +344,49 @@ export const catalogApi = {
       }
     }
 
-    // 4. Import all items with resolved category ID
-    const createdList: MenuItem[] = [];
-    for (const item of items) {
+    // 4. Import all items atomically in one transactional request
+    const preparedItems = items.map((item) => {
       const catName = (item.categoryName || 'General').trim();
       const resolvedCatId = categoryMap.get(catName.toLowerCase()) || item.categoryId || '';
-
-      const created = await catalogApi.createMenuItem({
-        ...item,
+      return {
+        name: item.name,
+        description: item.description,
+        price: item.price,
+        category_id: resolvedCatId || undefined,
         categoryName: catName,
-        categoryId: resolvedCatId,
-      });
-      createdList.push(created);
-    }
+        is_available: item.isAvailable ?? true,
+        variants: (item as any).variants || item.aiDetails?.variants,
+        add_ons: item.aiDetails?.addOns,
+        aliases: item.aiDetails?.aliases,
+        ingredients: item.aiDetails?.ingredients,
+        spice_level: item.aiDetails?.spiceLevel,
+        dietary_type: item.aiDetails?.dietaryType,
+        serving_size: item.aiDetails?.servingSize,
+        prep_time_minutes: item.aiDetails?.prepTimeMinutes,
+      };
+    });
 
-    // 5. Final sync of categories store
+    const idempotencyKey = customIdempotencyKey || `import_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const res = await apiClient<{ data: { items: any[] } }>('/restaurant/menu/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({
+        idempotency_key: idempotencyKey,
+        items: preparedItems,
+      }),
+    });
+
+    const rawCreated = res?.data?.items || [];
+    const formatted: MenuItem[] = rawCreated.map((it: any) => formatMenuItem(it));
+    menuItemsStore = [...menuItemsStore, ...formatted];
     await catalogApi.getCategories();
+    return formatted;
+  },
 
-    return createdList;
+  detachAddOn: async (addonId: string, parentItemId?: string): Promise<void> => {
+    await apiClient('/restaurant/menu/add-ons/detach', {
+      method: 'POST',
+      body: JSON.stringify({ addon_id: addonId, parent_item_id: parentItemId }),
+    });
   },
 
   deleteAddOnByName: async (name: string): Promise<void> => {

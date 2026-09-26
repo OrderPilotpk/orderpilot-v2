@@ -64,67 +64,6 @@ export function isAddonCategory(cat: string): boolean {
 export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[] {
   const sizeSuffixRegex = /\s*[-–—:]\s*(small|medium|large|jumbo|half|full|regular|single|double|family|1\s*person|2\s*persons|\d+\s*pcs|\d+\s*inch)\s*$/i;
 
-  const addOnGroupMap = new Map<string, {
-    baseName: string;
-    prices: number[];
-    variations: Array<{ id: string; name: string; price: number }>;
-  }>();
-
-  const mainRows: ParsedCSVRow[] = [];
-
-  for (const r of rows) {
-    if (isAddonCategory(r.category)) {
-      let cleanName = r.name.trim();
-      let variantName = r.servingSize ? r.servingSize.trim() : '';
-
-      const match = cleanName.match(sizeSuffixRegex);
-      if (match) {
-        const extractedSize = match[1].trim();
-        cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
-        if (!variantName || variantName === '1 Person' || /^\d+\s*pcs$/i.test(variantName)) {
-          variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
-        }
-      }
-
-      const key = cleanName.toLowerCase();
-      let addonGroup = addOnGroupMap.get(key);
-      if (!addonGroup) {
-        addonGroup = {
-          baseName: cleanName,
-          prices: [],
-          variations: [],
-        };
-        addOnGroupMap.set(key, addonGroup);
-      }
-
-      if (r.price) addonGroup.prices.push(r.price);
-
-      if (variantName && variantName.toLowerCase() !== cleanName.toLowerCase()) {
-        if (!addonGroup.variations.some((v) => v.name.toLowerCase() === variantName.toLowerCase())) {
-          addonGroup.variations.push({
-            id: `var_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-            name: variantName,
-            price: r.price || 0,
-          });
-        }
-      }
-    } else {
-      mainRows.push(r);
-    }
-  }
-
-  const collectedAddOns: GroupedAddOn[] = Array.from(addOnGroupMap.values()).map((g) => {
-    const basePrice = g.prices.length > 0 ? Math.min(...g.prices) : 0;
-    return {
-      name: g.baseName,
-      price: basePrice,
-      variations: g.variations.length > 0 ? g.variations : undefined,
-    };
-  });
-
-  const rowsToGroup = mainRows.length > 0 ? mainRows : rows;
-  const isFallbackOnlyAddons = mainRows.length === 0;
-
   const groupedMap = new Map<string, {
     baseName: string;
     category: string;
@@ -138,7 +77,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     variants: Array<{ name: string; price: number }>;
   }>();
 
-  for (const r of rowsToGroup) {
+  for (const r of rows) {
     let cleanName = r.name.trim();
     let variantName = r.servingSize ? r.servingSize.trim() : '';
 
@@ -146,7 +85,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     if (match) {
       const extractedSize = match[1].trim();
       cleanName = cleanName.replace(sizeSuffixRegex, '').trim();
-      if (!variantName || variantName === '1 Person') {
+      if (!variantName) {
         variantName = extractedSize.charAt(0).toUpperCase() + extractedSize.slice(1);
       }
     }
@@ -160,12 +99,12 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
         baseName: cleanName,
         category: (r.category || 'General').trim(),
         description: r.description ? r.description.trim() : '',
-        aliases: new Set(r.aliases ? r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : [cleanName]),
+        aliases: new Set(r.aliases ? r.aliases.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : []),
         ingredients: new Set(r.ingredients ? r.ingredients.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : []),
-        spiceLevel: r.spiceLevel || 'mild',
-        dietaryType: r.dietaryType || 'halal',
+        spiceLevel: r.spiceLevel || '',
+        dietaryType: r.dietaryType || '',
         servingSizes: new Set(),
-        prepTimeMinutes: r.prepTimeMinutes || 15,
+        prepTimeMinutes: r.prepTimeMinutes || 0,
         variants: [],
       };
       groupedMap.set(groupKey, group);
@@ -191,12 +130,10 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
     }
   }
 
-  const addOnsForItems = isFallbackOnlyAddons ? [] : collectedAddOns;
-
   return Array.from(groupedMap.values()).map((g) => {
     const hasVariants = g.variants.length > 1;
     const basePrice = g.variants.length > 0 ? Math.min(...g.variants.map((v) => v.price)) : 0;
-    const servingSizeStr = Array.from(g.servingSizes).join(', ') || '1 Person';
+    const servingSizeStr = Array.from(g.servingSizes).join(', ') || '';
 
     return {
       name: g.baseName,
@@ -216,7 +153,7 @@ export function groupCSVRowsToMenuItems(rows: ParsedCSVRow[]): GroupedMenuItem[]
             sort_order: idx,
           }))
         : [],
-      addOns: addOnsForItems,
+      addOns: [],
     };
   });
 }
@@ -294,11 +231,11 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
           const description = findVal('description', 'desc', 'detail');
           const aliases = findVal('alias', 'aliases', 'keyword');
           const ingredients = findVal('ingredient', 'ingredients');
-          const spiceLevel = findVal('spice') || 'mild';
-          const dietaryType = findVal('dietary', 'diet') || 'halal';
-          const servingSize = findVal('serving', 'size', 'portion') || '1 Person';
+          const spiceLevel = findVal('spice');
+          const dietaryType = findVal('dietary', 'diet');
+          const servingSize = findVal('serving', 'size', 'portion');
           const prepTimeRaw = findVal('prep', 'time');
-          const prepTimeMinutes = parseInt(prepTimeRaw) || 15;
+          const prepTimeMinutes = prepTimeRaw ? (parseInt(prepTimeRaw) || 0) : 0;
 
           rows.push({
             name,
@@ -349,10 +286,10 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               description,
               aliases,
               ingredients: '',
-              spiceLevel: 'mild',
-              dietaryType: 'halal',
-              servingSize: '1 Person',
-              prepTimeMinutes: 15,
+              spiceLevel: '',
+              dietaryType: '',
+              servingSize: '',
+              prepTimeMinutes: 0,
             });
           }
         }
@@ -424,12 +361,12 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
             sort_order: i,
           })),
           aiDetails: {
-            aliases: r.aliases.length > 0 ? r.aliases : [r.name],
-            ingredients: r.ingredients.length > 0 ? r.ingredients : ['Fresh Ingredients'],
-            spiceLevel: (['none', 'mild', 'medium', 'hot'].includes(r.spiceLevel) ? r.spiceLevel : 'mild') as any,
-            dietaryType: (['halal', 'vegetarian', 'non_vegetarian', 'vegan', 'other'].includes(r.dietaryType) ? r.dietaryType : 'halal') as any,
-            servingSize: r.servingSize || '1 Person',
-            prepTimeMinutes: r.prepTimeMinutes || 15,
+            aliases: r.aliases.length > 0 ? r.aliases : [],
+            ingredients: r.ingredients.length > 0 ? r.ingredients : [],
+            spiceLevel: r.spiceLevel || null,
+            dietaryType: r.dietaryType || null,
+            servingSize: r.servingSize || null,
+            prepTimeMinutes: r.prepTimeMinutes > 0 ? r.prepTimeMinutes : null,
             variants: r.variants.map((v, i) => ({
               id: `v_${i + 1}`,
               name: v.name,
@@ -437,12 +374,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
               price_override: v.price_override,
               sort_order: i,
             })),
-            addOns: (r.addOns || []).map((a, i) => ({
-              id: `add_${i + 1}`,
-              name: a.name,
-              price: a.price,
-              variations: a.variations && a.variations.length > 0 ? a.variations : undefined,
-            })),
+            addOns: [],
           },
         }))
       );

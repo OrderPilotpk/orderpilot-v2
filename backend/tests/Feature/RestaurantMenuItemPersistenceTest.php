@@ -129,12 +129,20 @@ class RestaurantMenuItemPersistenceTest extends TestCase
 
         $itemId = $createRes->json('data.id');
 
-        // 2. Add one real add-on: "Extra Cheese" (80)
+        // 2. Add one real relational add-on: "Extra Cheese" (80)
+        $cheeseItem = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->category->id,
+            'name' => 'Extra Cheese',
+            'price' => 80.00,
+            'is_available' => true,
+        ]);
+
         $addRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
             ->patchJson("/api/v1/restaurant/menu/{$itemId}", [
                 'add_ons' => [
-                    ['name' => 'Extra Cheese', 'price' => 80.00],
+                    ['addon_item_id' => $cheeseItem->id, 'name' => 'Extra Cheese', 'price' => 80.00],
                 ],
             ]);
 

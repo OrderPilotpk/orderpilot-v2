@@ -368,11 +368,17 @@ class RestaurantCartService
             $variants = $menuItem->variants ?? collect();
             if ($variants->count() > 1) {
                 // Check if deal item already has a fixed variant specified by the owner
-                if (!empty($dealItem->special_instructions)) {
-                    $fixedVariant = $variants->first(fn($v) =>
-                        mb_strtolower($v->name) === mb_strtolower($dealItem->special_instructions)
-                        || (string)$v->id === (string)$dealItem->special_instructions
-                    );
+                if (!empty($dealItem->variant_id) || !empty($dealItem->special_instructions)) {
+                    $fixedVariant = null;
+                    if (!empty($dealItem->variant_id)) {
+                        $fixedVariant = $variants->firstWhere('id', (string)$dealItem->variant_id);
+                    }
+                    if (!$fixedVariant && !empty($dealItem->special_instructions)) {
+                        $fixedVariant = $variants->first(fn($v) =>
+                            mb_strtolower($v->name) === mb_strtolower($dealItem->special_instructions)
+                            || (string)$v->id === (string)$dealItem->special_instructions
+                        );
+                    }
                     if ($fixedVariant) {
                         $resolvedSelections[] = [
                             'menu_item_id' => (string) $menuItem->id,
@@ -450,10 +456,6 @@ class RestaurantCartService
 
         $unitPrice = (float) $deal->price;
         $lineTotal = round($unitPrice * $quantity, 2);
-
-        $includedSummary = !empty($includedItems)
-            ? implode(', ', array_map(fn ($i) => "{$i['quantity']}x {$i['name']}", $includedItems))
-            : null;
 
         // Check if identical deal is already in cart, increment quantity if so
         $existing = CartItem::where('cart_id', $cart->id)
