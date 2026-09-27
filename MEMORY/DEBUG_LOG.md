@@ -1,5 +1,26 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-27] Entry ID: ANALYTICS-HARDENING-001 | Component: @w-backend / @w-frontend / @w-analytics / @w-orders
+- **Request**: Implementation of OrderPilot Restaurant Analytics Production Hardening (financial truthfulness, earning event attribution, period consistency, test data isolation, tenant/cache safety, zero-baseline mathematics, pure DB aggregation, and bounded query performance).
+- **Hardening Delivered**:
+  1. *Scope Definitions in RestaurantOrder*: Added `scopeNonTest`, `scopeOperational` (non-test, non-cancelled), and `scopeRevenueEligible` (non-test, non-cancelled, settled/paid or completed COD) enforcing uniform financial accounting across backend.
+  2. *Unsupported Vertical Hard Gate*: `AnalyticsController` gates on `business.type === 'restaurant'`, returning HTTP 422 `VERTICAL_ANALYTICS_UNSUPPORTED` for non-restaurant workspaces. Frontend vertical analytics components display clean unavailable state without fake KPI cards or charts and make no analytics API requests.
+  3. *Strict Period Interval Math & Earning Event Attribution*: Half-open intervals `[current_start, current_end)` with exact duration matching for previous window `[prev_start, prev_end)`. Revenue strictly attributes by earning event timestamp (`payment_verified_at` ONLY for non-COD without date fabrication fallback, `completed_at` for COD). Orders count evaluates placement timestamp (`created_at`). Reconciled 100% with Customer LTV (`CustomerMetricsService`) and RestaurantDashboard (`useAnalytics`).
+  4. *Zero-Baseline Growth Contract*: Returned `change_pct = null`, `state = 'new_activity'` when previous = 0 and current > 0.
+  5. *Distinct Customer Activity*: Active customer metrics compute unique customers with non-test placed orders or inbound customer messages within the window, excluding operator/AI-only turns and metadata touches.
+  6. *Period-Aware Autonomy & Common Denominator*: AI automation rate computed deterministically over active period conversations with explicit AI provenance (`sender_type` in `['ai', 'bot', 'assistant']` outbound). Mixed (AI + human) is classified as human takeover; inbound-only without responses is excluded from the handled denominator ($handled = human + ai$). Returns `null` when 0 handled conversations.
+  7. *Channel Split & Zero-Other Fabrication*: Maps `whatsapp`, `qr_menu`, `web`, `manual`, and `other` (unknown operational sources) on a single common denominator without fabricating residual percentage into Other.
+  8. *Fulfillment Duration Scoping*: Kitchen duration computed on orders completed within the period (`completed_at` in interval) rejecting negative diffs and null timestamps. Returns `null` when 0 completions.
+  9. *Pure Database-Side SQL Bucket Aggregation*: Time series executes a single SQL query using conditional `COUNT(CASE ...)` and `SUM(CASE ...)` across bounded discrete buckets ($\le 12$ buckets). Returns exactly 1 aggregate row from the database, eliminating order row hydration from memory. Total query count remains strictly bounded (< 25 queries).
+- **Validation**:
+  - Backend Feature Test Suite (`AnalyticsHardeningTest` & `AnalyticsTest`): 48 tests, 210 assertions PASS (100% GREEN, SQLite in-memory driver; PostgreSQL runtime verification: NOT EXECUTED for this task; SQL constructs statically reviewed for PG compatibility).
+  - Backend Regression Suite (`CustomersHardeningTest`, `RestaurantOrdersHardeningTest`): 39 tests, 176 assertions PASS (100% GREEN).
+  - Frontend Vitest Suite (`analyticsHardening.test.ts`): 10 tests PASS (100% GREEN).
+  - Frontend Production Build (`npm run build`): PASS (0 errors).
+  - Developer Database Baseline intact (`users = 7`, `businesses = 23`, `John Cena User = 1`, `customers = 40`, legacy paid non-COD with null verified_at = 1).
+- **Status**: SUCCESS / READY FOR DEVELOP MERGE.
+
+
 ### [2026-09-27] Entry ID: INBOX-CONVERSATION-MANAGEMENT-001 | Component: @w-backend / @w-frontend / @w-baileys / @w-gateway
 - **Request**: Implementation of WhatsApp Inbox Conversation Management (Pin/Unpin, Archive/Unarchive, Mark Read/Unread, Block/Unblock, Clear Chat Boundary, Search Messages, Multi-Select Soft Delete) & Active Order Receipt Panel with Truthful Presence & WhatsApp Profile Pictures.
 - **Capabilities Delivered**:

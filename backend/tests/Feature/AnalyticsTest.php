@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
+use App\Models\Message;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
@@ -55,12 +56,14 @@ class AnalyticsTest extends TestCase
             'phone' => '923001234567',
         ]);
 
-        // Create real restaurant order today
+        // Create real restaurant order today (settled paid order)
         $order = RestaurantOrder::create([
             'business_id' => $business->id,
             'customer_id' => $customer->id,
             'order_number' => 'OP-1001',
             'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_verified_at' => now(),
             'subtotal' => 1100,
             'delivery_fee' => 100,
             'discount' => 0,
@@ -78,14 +81,32 @@ class AnalyticsTest extends TestCase
             'line_total' => 1100,
         ]);
 
-        // Create conversation
-        Conversation::create([
+        // Create conversation and message
+        $conv = Conversation::create([
             'business_id' => $business->id,
             'customer_id' => $customer->id,
             'remote_jid' => '923001234567@s.whatsapp.net',
             'channel' => 'whatsapp',
             'status' => 'active',
             'handling_mode' => 'ai',
+        ]);
+
+        Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conv->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => 'Hello',
+            'created_at' => now()->subMinute(),
+        ]);
+
+        Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conv->id,
+            'sender_type' => 'bot',
+            'direction' => 'outbound',
+            'content' => 'Hello! How can I help you today?',
+            'created_at' => now(),
         ]);
 
         $token = $user->createToken('test')->plainTextToken;
@@ -99,7 +120,8 @@ class AnalyticsTest extends TestCase
             ->assertJsonPath('data.ordersToday', 1)
             ->assertJsonPath('data.activeOrders', 1)
             ->assertJsonPath('data.orders_today.count', 1)
-            ->assertJsonPath('data.orders_today.change_pct', 100)
+            ->assertJsonPath('data.orders_today.change_pct', null)
+            ->assertJsonPath('data.orders_today.state', 'new_activity')
             ->assertJsonPath('data.orders_today.is_positive', true)
             ->assertJsonPath('data.revenue_today.amount', 1200)
             ->assertJsonPath('data.customers_today.count', 1)
@@ -169,12 +191,14 @@ class AnalyticsTest extends TestCase
         $yesterdayTime = Carbon::now($tz)->subDay()->startOfDay()->addHours(12)->setTimezone('UTC');
         $todayTime = Carbon::now($tz)->startOfDay()->addHours(2)->setTimezone('UTC');
 
-        // Order yesterday: 1000 PKR
+        // Order yesterday: 1000 PKR, paid
         $orderYesterday = RestaurantOrder::create([
             'business_id' => $business->id,
             'customer_id' => $customer1->id,
             'order_number' => 'OP-YEST-1',
             'status' => 'completed',
+            'payment_status' => 'paid',
+            'payment_verified_at' => $yesterdayTime,
             'subtotal' => 1000,
             'delivery_fee' => 0,
             'discount' => 0,
@@ -185,12 +209,14 @@ class AnalyticsTest extends TestCase
         $orderYesterday->updated_at = $yesterdayTime;
         $orderYesterday->save();
 
-        // Order today 1: 1500 PKR, status new
+        // Order today 1: 1500 PKR, status new, paid
         $orderToday1 = RestaurantOrder::create([
             'business_id' => $business->id,
             'customer_id' => $customer2->id,
             'order_number' => 'OP-TODAY-1',
             'status' => 'new',
+            'payment_status' => 'paid',
+            'payment_verified_at' => $todayTime,
             'subtotal' => 1500,
             'delivery_fee' => 0,
             'discount' => 0,
@@ -201,12 +227,14 @@ class AnalyticsTest extends TestCase
         $orderToday1->updated_at = $todayTime;
         $orderToday1->save();
 
-        // Order today 2: 500 PKR, status preparing
+        // Order today 2: 500 PKR, status preparing, paid
         $orderToday2 = RestaurantOrder::create([
             'business_id' => $business->id,
             'customer_id' => $customer2->id,
             'order_number' => 'OP-TODAY-2',
             'status' => 'preparing',
+            'payment_status' => 'paid',
+            'payment_verified_at' => $todayTime,
             'subtotal' => 500,
             'delivery_fee' => 0,
             'discount' => 0,
@@ -267,13 +295,15 @@ class AnalyticsTest extends TestCase
         $yesterdayTime = Carbon::now($tz)->subDay()->startOfDay()->addHours(2)->setTimezone('UTC');
         $dayBeforeYesterdayTime = Carbon::now($tz)->subDays(2)->startOfDay()->addHours(2)->setTimezone('UTC');
 
-        // Day before yesterday: 50 orders (100 PKR each = 5000 PKR)
+        // Day before yesterday: 50 orders (100 PKR each = 5000 PKR, paid)
         for ($i = 0; $i < 50; $i++) {
             $o = RestaurantOrder::create([
                 'business_id' => $business->id,
                 'customer_id' => $customer->id,
                 'order_number' => "OP-DBY-{$i}",
                 'status' => 'completed',
+                'payment_status' => 'paid',
+                'payment_verified_at' => $dayBeforeYesterdayTime,
                 'subtotal' => 100,
                 'delivery_fee' => 0,
                 'discount' => 0,
@@ -284,13 +314,15 @@ class AnalyticsTest extends TestCase
             $o->save();
         }
 
-        // Yesterday: 10 orders (100 PKR each = 1000 PKR)
+        // Yesterday: 10 orders (100 PKR each = 1000 PKR, paid)
         for ($i = 0; $i < 10; $i++) {
             $o = RestaurantOrder::create([
                 'business_id' => $business->id,
                 'customer_id' => $customer->id,
                 'order_number' => "OP-YEST-{$i}",
                 'status' => 'completed',
+                'payment_status' => 'paid',
+                'payment_verified_at' => $yesterdayTime,
                 'subtotal' => 100,
                 'delivery_fee' => 0,
                 'discount' => 0,
@@ -301,13 +333,15 @@ class AnalyticsTest extends TestCase
             $o->save();
         }
 
-        // Today: 20 orders (100 PKR each = 2000 PKR)
+        // Today: 20 orders (100 PKR each = 2000 PKR, paid)
         for ($i = 0; $i < 20; $i++) {
             $o = RestaurantOrder::create([
                 'business_id' => $business->id,
                 'customer_id' => $customer->id,
                 'order_number' => "OP-TODAY-{$i}",
                 'status' => 'confirmed',
+                'payment_status' => 'paid',
+                'payment_verified_at' => $todayTime,
                 'subtotal' => 100,
                 'delivery_fee' => 0,
                 'discount' => 0,
@@ -326,7 +360,6 @@ class AnalyticsTest extends TestCase
 
         // Today = 20 orders. Yesterday = 10 orders.
         // Comparison: ((20 - 10) / 10) * 100 = +100%
-        // If it mistakenly included day-before-yesterday (10 + 50 = 60), change would be ((20 - 60)/60) = -66.7%
         $response->assertStatus(200)
             ->assertJsonPath('data.orders_today.count', 20)
             ->assertJsonPath('data.orders_today.change_pct', 100)
@@ -440,9 +473,9 @@ class AnalyticsTest extends TestCase
         ]);
 
         $tz = 'Asia/Karachi';
-        // Create 3 orders across different sources and times
-        $time1 = Carbon::now($tz)->startOfDay()->addHours(2)->setTimezone('UTC'); // Slot: 1:00 AM (0-3)
-        $time2 = Carbon::now($tz)->startOfDay()->addHours(10)->setTimezone('UTC'); // Slot: 9:00 AM (8-11)
+        // Create 2 orders across different sources and times
+        $time1 = Carbon::now($tz)->startOfDay()->addHours(2)->setTimezone('UTC'); // Slot: 00:00 - 04:00 (hours 0-4)
+        $time2 = Carbon::now($tz)->startOfDay()->addHours(10)->setTimezone('UTC'); // Slot: 08:00 - 12:00 (hours 8-12)
 
         $order1 = RestaurantOrder::create([
             'business_id' => $business->id,
@@ -450,6 +483,8 @@ class AnalyticsTest extends TestCase
             'order_number' => 'OP-WA-1',
             'source' => 'whatsapp_ai',
             'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_verified_at' => $time1,
             'subtotal' => 1200,
             'delivery_fee' => 0,
             'discount' => 0,
@@ -465,6 +500,8 @@ class AnalyticsTest extends TestCase
             'order_number' => 'OP-QR-1',
             'source' => 'qr_menu',
             'status' => 'confirmed',
+            'payment_status' => 'paid',
+            'payment_verified_at' => $time2,
             'subtotal' => 800,
             'delivery_fee' => 0,
             'discount' => 0,
@@ -483,16 +520,15 @@ class AnalyticsTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('data.ordersToday', 2)
             ->assertJsonPath('data.revenueToday', 2000)
-            ->assertJsonPath('data.channelSplit.0.channel', 'WhatsApp AI')
+            ->assertJsonPath('data.channelSplit.0.channel', 'WhatsApp')
             ->assertJsonPath('data.channelSplit.0.percentage', 50)
             ->assertJsonPath('data.channelSplit.1.channel', 'QR Menu')
             ->assertJsonPath('data.channelSplit.1.percentage', 50)
-            ->assertJsonPath('data.ordersOverTime.0.time', '1:00 AM')
+            ->assertJsonPath('data.ordersOverTime.0.time', '00:00 - 04:00')
             ->assertJsonPath('data.ordersOverTime.0.orders', 1)
             ->assertJsonPath('data.ordersOverTime.0.revenue', 1200)
-            ->assertJsonPath('data.ordersOverTime.2.time', '9:00 AM')
+            ->assertJsonPath('data.ordersOverTime.2.time', '08:00 - 12:00')
             ->assertJsonPath('data.ordersOverTime.2.orders', 1)
             ->assertJsonPath('data.ordersOverTime.2.revenue', 800);
     }
 }
-

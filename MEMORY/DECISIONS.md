@@ -1042,3 +1042,20 @@
   5. **Clear Chat Boundary & Soft Delete**: Clear chat establishes a `cleared_at` timestamp boundary for OrderPilot without pretending to delete messages from the customer's remote WhatsApp device. Multi-message selection uses `SoftDeletes` with `deleted_by`.
   6. **Active Order Receipt Extraction**: Right customer context panel fetches active restaurant orders (`new`, `pending`, `confirmed`, `preparing`, `ready`) with items, variants, add-ons, pricing breakdown, and direct "View Order Details" CTA. Excludes completed and cancelled orders.
   7. **Truthful Presence & Profile Picture**: Gateway exposes `/profile-picture` (cached) and `/presence` (live WebSocket subscription map) with truthful neutral fallback on unsupported gateways.
+
+---
+
+### ADR-047: Restaurant Analytics Production Hardening & Truthful Metrics
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-27
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Unsupported Vertical Hard Stop**: `AnalyticsController::overview` gates on `business.type === 'restaurant'`. Non-restaurant verticals return HTTP 422 `VERTICAL_ANALYTICS_UNSUPPORTED` rather than generating mock zero datasets. Frontend vertical analytics components display clean unavailable state without fake KPI cards or charts and make no analytics API requests.
+  2. **Strict Period Interval Semantics**: Queries evaluate half-open intervals `[current_start, current_end)` with timezone-aware boundaries (`business.timezone` or `Asia/Karachi`). Comparison intervals `[prev_start, prev_end)` match exact equal duration.
+  3. **Settled Financial Revenue Rule & Earning Event Attribution**: Settled revenue uses explicit earning event timestamps: `payment_verified_at` ONLY for non-COD (no fallback to placed_at/created_at/completed_at) and `completed_at` for COD in interval `[current_start, current_end)`. Legacy paid records with `payment_verified_at = NULL` have unproven settlement dates and are excluded from date-attributed revenue analytics without date fabrication. Eligibility strictly requires `is_test === false`, `status !== 'cancelled'`, and (`payment_status === 'paid'` OR (`payment_method === 'cod'` AND `status === 'completed'`)). Orders count remains orders placed in the selected window. Settled orders count, AOV denominator, and Top Items follow the exact same earning event timestamps. Customer LTV remains lifetime revenue-eligible sum. Reconciled 100% with RestaurantDashboard.
+  4. **Zero-Baseline Growth Contract**: When previous baseline is 0 and current value is > 0, `change_pct = null` with `state = 'new_activity'` (frontend displays "New activity" instead of fake "+100%").
+  5. **Distinct Customer Activity**: Period active customers counts unique non-test customers with non-test placed orders OR inbound customer messages, excluding operator/AI-only turns and metadata touches.
+  6. **Period-Aware Autonomy & Common Denominator**: AI automation rate calculated deterministically over conversations active with messages in the selected period. Mixed (AI + human) is classified as human takeover; inbound-only without responses is excluded from the handled denominator ($handled = human + ai$). Returns `null` when 0 handled conversations.
+  7. **Single Denominator Channel Split & Other Catch-All**: Order sources mapped to `whatsapp`, `qr_menu`, `web`, `manual`, and `other` for unknown legitimate operational sources on a single common denominator totaling 100%.
+  8. **Fulfillment Duration Scoping**: Kitchen duration computed on orders completed within the period (`completed_at` in interval) rejecting negative diffs and null timestamps. Returns `null` when 0 completions.
+  9. **Pure Database-Side SQL Bucket Aggregation**: Time series executes a single SQL query using conditional `COUNT(CASE ...)` and `SUM(CASE ...)` across bounded discrete buckets ($\le 12$ buckets). Returns exactly 1 aggregate row from the database, eliminating order row hydration from memory. Total query count remains strictly bounded (< 20 queries).

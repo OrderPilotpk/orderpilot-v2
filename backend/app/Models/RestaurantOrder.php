@@ -76,4 +76,38 @@ class RestaurantOrder extends Model
     {
         return $this->hasMany(RestaurantOrderItem::class);
     }
+
+    /**
+     * Scope query to exclude test/sandbox orders.
+     */
+    public function scopeNonTest($query)
+    {
+        return $query->where('is_test', false);
+    }
+
+    /**
+     * Scope query to legitimate non-test operational placed orders (excludes cancelled).
+     */
+    public function scopeOperational($query)
+    {
+        return $query->where('is_test', false)
+            ->where('status', '!=', 'cancelled');
+    }
+
+    /**
+     * Scope query to settled/earned revenue eligible orders.
+     * Rule: non-test, non-cancelled, and either paid OR completed COD.
+     */
+    public function scopeRevenueEligible($query)
+    {
+        return $query->where('is_test', false)
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->where('payment_status', 'paid')
+                    ->orWhere(function ($sub) {
+                        $sub->whereRaw('LOWER(payment_method) = ?', ['cod'])
+                            ->where('status', 'completed');
+                    });
+            });
+    }
 }
