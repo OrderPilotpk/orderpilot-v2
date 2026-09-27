@@ -6,7 +6,6 @@ use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\CreateOrderTool;
-use App\Domain\Knowledge\Services\DocumentTextExtractor;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
@@ -188,7 +187,7 @@ class ClaimVsCodeVerificationTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $biz->id,
             'name' => 'Menu Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => 'gen-A',
         ]);
@@ -200,8 +199,8 @@ class ClaimVsCodeVerificationTest extends TestCase
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-A',
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $vectorService->getEmbeddingProvider($biz->id),
+            'embedding_model' => $vectorService->getEmbeddingModel($biz->id),
             'content' => 'Generation A: Pizza is freshly baked in brick oven.',
             'chunk_index' => 0,
             'embedding' => $embA,
@@ -219,16 +218,16 @@ class ClaimVsCodeVerificationTest extends TestCase
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-B-failed',
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $vectorService->getEmbeddingProvider($biz->id),
+            'embedding_model' => $vectorService->getEmbeddingModel($biz->id),
             'content' => 'Generation B: Corrupted partial text.',
             'chunk_index' => 0,
             'embedding' => $embB,
         ]);
 
         // Partial B chunk must NEVER be returned because source current_generation_id is still gen-A
-        $resultsB = $vectorService->search($biz->id, 'Corrupted');
-        $this->assertEmpty($resultsB);
+        $resultsB = $vectorService->search($biz->id, 'Corrupted partial text');
+        $this->assertNotContains('Generation B: Corrupted partial text.', array_column($resultsB, 'content'));
 
         // 3. Native re-index succeeds with Generation C
         $source->update([
@@ -253,42 +252,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     }
 
     /**
-     * 5. Test Real PDF Text Extraction and Clean Empty/Scanned Rejection.
-     */
-    public function test_pdf_extraction_extracts_sentences_and_rejects_empty_scanned_pdf(): void
-    {
-        $extractor = new DocumentTextExtractor();
-
-        // 1. Text file extraction
-        $tempTextFile = tempnam(sys_get_temp_dir(), 'txt_');
-        file_put_contents($tempTextFile, "OrderPilot provides automated WhatsApp ordering with real-time sync.");
-        $resultText = $extractor->extractText($tempTextFile, 'txt');
-        $this->assertNull($resultText['error']);
-        $this->assertStringContainsString('OrderPilot provides automated', $resultText['text']);
-        unlink($tempTextFile);
-
-        // 2. Uncompressed valid PDF stream
-        $tempPdf = tempnam(sys_get_temp_dir(), 'pdf_');
-        $pdfContent = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n4 0 obj << /Length 55 >> stream\nBT\n/F1 12 Tf\n100 700 Td\n(OrderPilot Fresh Grilled Burgers and Steaks Menu) Tj\nET\nendstream\nendobj\nxref\n0 5\ntrailer << /Root 1 0 R >>\n%%EOF";
-        file_put_contents($tempPdf, $pdfContent);
-
-        $resultPdf = $extractor->extractText($tempPdf, 'pdf');
-        $this->assertNull($resultPdf['error']);
-        $this->assertStringContainsString('OrderPilot Fresh Grilled Burgers', $resultPdf['text']);
-        unlink($tempPdf);
-
-        // 3. Scanned empty PDF without text streams
-        $tempEmptyPdf = tempnam(sys_get_temp_dir(), 'empty_');
-        $emptyPdf = "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\nxref\n0 4\ntrailer << /Root 1 0 R >>\n%%EOF";
-        file_put_contents($tempEmptyPdf, $emptyPdf);
-
-        $resultEmpty = $extractor->extractText($tempEmptyPdf, 'pdf');
-        $this->assertContains($resultEmpty['error'], ['EMPTY_OR_SCANNED_PDF', 'PDF_PARSING_FAILED']);
-        unlink($tempEmptyPdf);
-    }
-
-    /**
-     * 6. Test Feature Gating End-to-End.
+     * 5. Test Feature Gating End-to-End.
      */
     public function test_feature_gating_disables_order_placement_tool_and_rejects_execution(): void
     {

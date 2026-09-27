@@ -7,9 +7,9 @@ use RuntimeException;
 
 class SafeExternalUrlValidator
 {
-    private const MAX_REDIRECTS = 3;
-    private const MAX_RESPONSE_BYTES = 5242880; // 5 MB
-    private const TIMEOUT_SECONDS = 10;
+    public const MAX_REDIRECTS = 3;
+    public const MAX_RESPONSE_BYTES = 5242880; // 5 MB
+    public const TIMEOUT_SECONDS = 10;
 
     /**
      * Validate a URL against SSRF vulnerabilities and return resolved connection details for DNS pinning.
@@ -237,6 +237,9 @@ class SafeExternalUrlValidator
             ? "{$host}:{$port}:[{$pinnedIp}]"
             : "{$host}:{$port}:{$pinnedIp}";
 
+        $downloadAborted = false;
+        $maxBytes = self::MAX_RESPONSE_BYTES;
+
         $ch = curl_init();
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,
@@ -249,6 +252,14 @@ class SafeExternalUrlValidator
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_RESOLVE => [$resolveEntry],
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => function ($ch, $downloadTotal, $downloadNow) use (&$downloadAborted, $maxBytes) {
+                if ($downloadNow > $maxBytes) {
+                    $downloadAborted = true;
+                    return 1; // Aborts curl transfer immediately
+                }
+                return 0;
+            },
         ]);
 
         $response = curl_exec($ch);
@@ -257,6 +268,10 @@ class SafeExternalUrlValidator
         $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
         $error = curl_error($ch);
         curl_close($ch);
+
+        if ($downloadAborted) {
+            throw new RuntimeException("RESPONSE_TOO_LARGE: Response size exceeded limit of 5MB.");
+        }
 
         if ($response === false) {
             throw new RuntimeException("CURL_ERROR: " . $error);

@@ -98,7 +98,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->restaurantA->id,
             'name' => 'Delivery Policies',
-            'type' => 'document',
+            'type' => 'manual',
             'config' => [
                 'content' => 'Delivery is available in Qasimabad and Latifabad. Typical delivery time is 30 to 45 minutes.',
             ],
@@ -124,7 +124,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->restaurantA->id,
             'name' => 'Branch Timings Document',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Our Autobahn branch opens at 1:00 PM and closes at 1:00 AM daily.',
@@ -156,7 +156,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->restaurantA->id,
             'name' => 'Delivery Coverage',
-            'type' => 'document',
+            'type' => 'manual',
             'config' => [
                 'content' => 'Delivery is available in Qasimabad and Latifabad. Typical delivery time is 30 to 45 minutes.',
             ],
@@ -181,7 +181,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $sourceA = KnowledgeSource::create([
             'business_id' => $this->restaurantA->id,
             'name' => 'Delivery Coverage',
-            'type' => 'document',
+            'type' => 'manual',
             'config' => [
                 'content' => 'Delivery is available in Qasimabad and Latifabad.',
             ],

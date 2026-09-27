@@ -27,8 +27,6 @@ import {
   Phone,
   Mail,
   Info,
-  FileText,
-  Upload,
 } from 'lucide-react';
 
 import { useWorkspaceStore } from '../../store/workspace.store';
@@ -46,8 +44,6 @@ export function KnowledgePage() {
     sources,
     syncWebsite,
     isSyncingWebsite,
-    uploadDocument,
-    isUploadingDocument,
     resyncSource,
     deleteSource,
   } = useKnowledge();
@@ -94,7 +90,6 @@ export function KnowledgePage() {
   const [newIsActive, setNewIsActive] = useState(true);
 
   const websiteSource = sources.find((s) => s.type === 'website');
-  const documentSources = sources.filter((s) => s.type === 'document');
 
   // Website sync state
   const defaultUrl = `https://${currentWorkspace.slug || 'business'}.pk`;
@@ -105,12 +100,6 @@ export function KnowledgePage() {
       setWebsiteUrl(websiteSource.config.url);
     }
   }, [websiteSource?.config?.url]);
-
-  // Document upload modal state
-  const [docModalOpen, setDocModalOpen] = useState(false);
-  const [docTitle, setDocTitle] = useState('');
-  const [docContent, setDocContent] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   // Additional instructions state
   const [instructions, setInstructions] = useState(
@@ -289,25 +278,6 @@ export function KnowledgePage() {
       await syncWebsite({ url: websiteUrl.trim() });
     } catch (e) {
       console.error('Failed to sync website', e);
-    }
-  };
-
-  const handleUploadDocument = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!docTitle.trim() && !selectedFile) return;
-
-    try {
-      await uploadDocument({
-        title: docTitle.trim() || (selectedFile ? selectedFile.name : 'Untitled Document'),
-        content: docContent.trim() || undefined,
-        file: selectedFile || undefined,
-      });
-      setDocTitle('');
-      setDocContent('');
-      setSelectedFile(null);
-      setDocModalOpen(false);
-    } catch (err) {
-      console.error('Failed to upload document', err);
     }
   };
 
@@ -627,78 +597,6 @@ export function KnowledgePage() {
             </strong>
           </span>
         </div>
-      </Card>
-
-      {/* 5. Document / PDF Knowledge */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-              <FileText className="w-4.5 h-4.5 stroke-[2]" />
-            </div>
-            <CardTitle className="text-base font-bold text-slate-900">Document & PDF Knowledge ({documentSources.length})</CardTitle>
-          </div>
-          <Button size="sm" onClick={() => setDocModalOpen(true)} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Document</span>
-          </Button>
-        </div>
-
-        <p className="text-sm text-slate-500">
-          Upload PDF policies, manuals, or custom textual information. Content is chunked and vectorized for Gemini Search_Knowledge retrieval.
-        </p>
-
-        {documentSources.length === 0 ? (
-          <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">
-            No documents uploaded yet. Click &quot;Upload Document&quot; to add PDFs or text knowledge.
-          </div>
-        ) : (
-          <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
-            {documentSources.map((doc) => (
-              <div key={doc.id} className="p-4 hover:bg-slate-50/60 transition-colors flex items-start justify-between gap-4">
-                <div className="space-y-1 max-w-2xl">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#16A34A] shrink-0" />
-                    <h4 className="font-bold text-sm text-slate-900">
-                      {doc.name}
-                    </h4>
-                    {doc.config?.file_name && (
-                      <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                        {doc.config.file_name}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {doc.config?.content ? doc.config.content.substring(0, 140) + '...' : 'Document content'}
-                  </p>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400 pt-1">
-                    <span>{doc.chunks_count ?? 0} chunks indexed</span>
-                    <span>•</span>
-                    <span>Uploaded {doc.created_at ? new Date(doc.created_at).toLocaleDateString() : 'Recently'}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {renderStatusBadge(doc.status)}
-                  <button
-                    onClick={() => resyncSource(doc.id)}
-                    className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
-                    title="Resync Document"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => deleteSource(doc.id)}
-                    className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
-                    title="Delete Document"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </Card>
 
       {/* 5. FAQs */}
@@ -1125,67 +1023,6 @@ export function KnowledgePage() {
         </DialogContent>
       </Dialog>
 
-      {/* Upload Document Modal */}
-      <Dialog open={docModalOpen} onOpenChange={setDocModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Upload Knowledge Document</DialogTitle>
-          </DialogHeader>
-
-          <form onSubmit={handleUploadDocument} className="space-y-4">
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Document Title
-              </label>
-              <Input
-                value={docTitle}
-                onChange={(e) => setDocTitle(e.target.value)}
-                placeholder="e.g. Return Policy / Catering Guidelines"
-                required
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Select File (PDF, TXT, MD, CSV)
-              </label>
-              <Input
-                type="file"
-                accept=".pdf,.txt,.md,.csv,.doc,.docx"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  setSelectedFile(file);
-                  if (file && !docTitle) {
-                    setDocTitle(file.name.replace(/\.[^/.]+$/, ''));
-                  }
-                }}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold uppercase text-brand-slate">
-                Or Paste Content Directly
-              </label>
-              <textarea
-                rows={4}
-                value={docContent}
-                onChange={(e) => setDocContent(e.target.value)}
-                placeholder="Paste business guidelines, catering terms, or policy text here..."
-                className="w-full text-xs p-2.5 rounded-lg border border-brand-border outline-none focus:border-brand-primary"
-              />
-            </div>
-
-            <div className="pt-2 flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setDocModalOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isUploadingDocument} className="font-bold">
-                {isUploadingDocument ? 'Uploading...' : 'Save & Index'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

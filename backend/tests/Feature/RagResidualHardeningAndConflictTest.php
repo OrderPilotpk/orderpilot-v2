@@ -170,7 +170,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Catering Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genN,
             'config' => [
@@ -218,30 +218,6 @@ class RagResidualHardeningAndConflictTest extends TestCase
     }
 
     /**
-     * Section 11: Scanned PDF Error Semantics
-     */
-    public function test_scanned_pdf_error_semantics(): void
-    {
-        Storage::fake('local');
-
-        // Create dummy scanned/empty PDF without extractable text
-        $emptyPdf = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF";
-        $file = UploadedFile::fake()->createWithContent('scanned_menu.pdf', $emptyPdf);
-
-        $extractor = new \App\Domain\Knowledge\Services\DocumentTextExtractor();
-        $res = $extractor->extractText($file->getRealPath(), 'pdf');
-
-        $this->assertEquals('EMPTY_OR_SCANNED_PDF', $res['error']);
-
-        // Controller response mapping
-        $errorCode = $res['error'] === 'EMPTY_OR_SCANNED_PDF' ? 'SCANNED_PDF_UNSUPPORTED' : $res['error'];
-        $errorMessage = 'No extractable text was found. Scanned/image-only PDFs are not currently supported.';
-
-        $this->assertEquals('SCANNED_PDF_UNSUPPORTED', $errorCode);
-        $this->assertEquals('No extractable text was found. Scanned/image-only PDFs are not currently supported.', $errorMessage);
-    }
-
-    /**
      * Section 12: Repair Command Safety
      */
     public function test_repair_command_dry_run_zero_mutations(): void
@@ -268,7 +244,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $activeJobSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Active In-Progress Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => (string) Str::uuid(),
             'pending_generation_id' => (string) Str::uuid(),
@@ -379,7 +355,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $ragSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Old Promo Flyer',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Old promotion: Zinger Burger costs PKR 500 for a limited time.',
@@ -594,7 +570,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $ragSource = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Delivery Flyer',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Exciting news: Delivery is free everywhere in the city with no minimum order!',

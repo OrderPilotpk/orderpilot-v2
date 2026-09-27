@@ -2,26 +2,33 @@
 
 namespace App\Domain\Knowledge\Services;
 
+use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Models\KnowledgeChunk;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class VectorSearchService
 {
     public const VECTOR_DIMENSION = 768;
+    public const MAX_QUERY_CHARS = 4000;
 
-    public function getEmbeddingProvider(): string
+    public function __construct(
+        private ?GeminiEmbeddingClient $embeddingClient = null
+    ) {
+        $this->embeddingClient = $embeddingClient ?? app(GeminiEmbeddingClient::class);
+    }
+
+    public function getEmbeddingProvider(?string $businessId = null): string
     {
-        $geminiKey = Config::get('services.gemini.api_key') ?: env('GEMINI_API_KEY');
+        $geminiKey = Config::get('ai.gemini.api_key');
         return !empty($geminiKey) ? 'gemini' : 'local_semantic';
     }
 
-    public function getEmbeddingModel(): string
+    public function getEmbeddingModel(?string $businessId = null): string
     {
-        $geminiKey = Config::get('services.gemini.api_key') ?: env('GEMINI_API_KEY');
-        return !empty($geminiKey) ? 'text-embedding-004' : 'semantic_ngram_768';
+        $geminiKey = Config::get('ai.gemini.api_key');
+        return !empty($geminiKey) ? GeminiEmbeddingClient::DEFAULT_MODEL : 'semantic_ngram_768';
     }
 
     /**
@@ -29,66 +36,24 @@ class VectorSearchService
      *
      * @return array{vector: array<float>, provider: string, model: string, dimension: int}
      */
-    public function generateEmbeddingResult(string $text): array
+    public function generateEmbeddingResult(string $text, ?string $businessId = null): array
     {
-        $geminiKey = Config::get('services.gemini.api_key') ?: env('GEMINI_API_KEY');
-
-        if (!empty($geminiKey)) {
-            try {
-                $response = Http::timeout(10)
-                    ->withHeaders([
-                        'Content-Type' => 'application/json',
-                        'Accept' => 'application/json',
-                        'x-goog-api-key' => $geminiKey,
-                    ])
-                    ->post(
-                    'https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent',
-                    [
-                        'model' => 'models/text-embedding-004',
-                        'content' => [
-                            'parts' => [['text' => $text]],
-                        ],
-                    ]
-                );
-
-                if ($response->successful()) {
-                    $values = $response->json('embedding.values');
-                    if (is_array($values) && count($values) === self::VECTOR_DIMENSION) {
-                        return [
-                            'vector' => $values,
-                            'provider' => 'gemini',
-                            'model' => 'text-embedding-004',
-                            'dimension' => self::VECTOR_DIMENSION,
-                        ];
-                    }
-                }
-            } catch (\Throwable $e) {
-                $redacted = SensitiveDataRedactor::redact($e->getMessage());
-                Log::warning('Gemini embedding API call failed, falling back to local vector generator: ' . $redacted);
-            }
-        }
-
-        $localVector = $this->generateLocalSemanticVector($text);
-        return [
-            'vector' => $localVector,
-            'provider' => 'local_semantic',
-            'model' => 'semantic_ngram_768',
-            'dimension' => self::VECTOR_DIMENSION,
-        ];
+        $boundedText = mb_substr(trim($text), 0, self::MAX_QUERY_CHARS, 'UTF-8');
+        return $this->embeddingClient->embedResult($boundedText, $businessId, GeminiEmbeddingClient::TASK_RETRIEVAL_QUERY);
     }
 
     /**
      * Generate 768-dimensional vector embedding for given text.
      */
-    public function generateEmbedding(string $text): array
+    public function generateEmbedding(string $text, ?string $businessId = null): array
     {
-        return $this->generateEmbeddingResult($text)['vector'];
+        return $this->generateEmbeddingResult($text, $businessId)['vector'];
     }
 
     /**
      * Perform business-scoped vector similarity search.
-     * Guaranteed to NEVER mutate stored database records during read queries (Item 16).
-     * Guaranteed to keep Generation A searchable while Generation B is processing (Item 17).
+     * Guaranteed to NEVER mutate stored database records during read queries.
+     * Guaranteed to keep Generation A searchable while Generation B is processing.
      */
     public function search(
         string $businessId,
@@ -97,15 +62,29 @@ class VectorSearchService
         ?array $queryEmbedding = null,
         float $minSimilarity = 0.10
     ): array {
-        $embeddingResult = $queryEmbedding ? null : $this->generateEmbeddingResult($query);
-        $vector = $queryEmbedding ?: ($embeddingResult['vector'] ?? []);
-        $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider();
+        $boundedQuery = mb_substr(trim($query), 0, self::MAX_QUERY_CHARS, 'UTF-8');
+        if (empty($boundedQuery)) {
+            return [];
+        }
 
-        // Fetch candidate chunks strictly belonging to current active generation of ready sources for this tenant
+        try {
+            $embeddingResult = $queryEmbedding ? null : $this->generateEmbeddingResult($boundedQuery, $businessId);
+        } catch (\Throwable $e) {
+            $redacted = SensitiveDataRedactor::redact($e->getMessage());
+            Log::warning('VectorSearchService query embedding failed, failing closed: ' . $redacted);
+            return [];
+        }
+
+        $vector = $queryEmbedding ?: ($embeddingResult['vector'] ?? []);
+        $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider($businessId);
+        $currentModel = $embeddingResult['model'] ?? $this->getEmbeddingModel($businessId);
+
+        // Fetch candidate chunks strictly belonging to current active generation of supported ready sources for this tenant
         $chunks = KnowledgeChunk::query()
             ->join('knowledge_sources', 'knowledge_chunks.source_id', '=', 'knowledge_sources.id')
             ->where('knowledge_chunks.business_id', $businessId)
             ->where('knowledge_sources.business_id', $businessId)
+            ->where('knowledge_sources.type', '!=', 'document')
             ->whereNotNull('knowledge_sources.current_generation_id')
             ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
             ->whereIn('knowledge_sources.status', ['ready', 'indexing', 'processing'])
@@ -116,10 +95,11 @@ class VectorSearchService
         $scoredChunks = [];
 
         foreach ($chunks as $chunk) {
-            // Strict defense-in-depth: chunk MUST belong to business, source must be ready/indexing, and generation must match current_generation_id
+            // Strict defense-in-depth: chunk MUST belong to business, source must be supported & ready/indexing, and generation must match current_generation_id
             if (
                 !$chunk->source
                 || (string) $chunk->source->business_id !== (string) $businessId
+                || $chunk->source->type === 'document'
                 || !in_array($chunk->source->status, ['ready', 'indexing', 'processing'], true)
                 || empty($chunk->source->current_generation_id)
                 || (string) $chunk->generation_id !== (string) $chunk->source->current_generation_id
@@ -128,23 +108,20 @@ class VectorSearchService
             }
 
             $chunkEmbedding = $chunk->embedding;
-            if (empty($chunkEmbedding) || !is_array($chunkEmbedding)) {
+            if (empty($chunkEmbedding) || !is_array($chunkEmbedding) || count($chunkEmbedding) !== self::VECTOR_DIMENSION) {
                 continue;
             }
 
-            // Incompatible embedding space protection: calculate vector similarity ONLY when provider and model match identically (P0-9)
-            $score = 0.0;
+            // Incompatible embedding space protection: calculate vector similarity ONLY when provider and model match identically.
+            // Old generations embedded with different models/providers fail closed and are excluded from search.
             $chunkProvider = $chunk->embedding_provider ?: 'local_semantic';
             $chunkModel = $chunk->embedding_model ?: 'semantic_ngram_768';
-            $currentModel = $embeddingResult['model'] ?? $this->getEmbeddingModel();
 
-            if ($chunkProvider === $currentProvider && $chunkModel === $currentModel) {
-                $score = $this->cosineSimilarity($vector, $chunkEmbedding);
-            } else {
-                // Disparate embedding space: NEVER compare vectors across different spaces.
-                // Fall back to lexical keyword similarity.
-                $score = $this->calculateLexicalSimilarity($query, $chunk->content);
+            if ($chunkProvider !== $currentProvider || $chunkModel !== $currentModel) {
+                continue;
             }
+
+            $score = $this->cosineSimilarity($vector, $chunkEmbedding);
 
             if ($score >= $minSimilarity) {
                 $scoredChunks[] = [
@@ -170,13 +147,13 @@ class VectorSearchService
      */
     private function calculateLexicalSimilarity(string $query, string $content): float
     {
-        $qTokens = array_filter(preg_split('/\s+/', mb_strtolower(trim($query))));
+        $qTokens = array_filter(preg_split('/\s+/u', mb_strtolower(trim($query), 'UTF-8')));
         if (empty($qTokens)) return 0.0;
 
-        $lowerContent = mb_strtolower($content);
+        $lowerContent = mb_strtolower($content, 'UTF-8');
         $matches = 0;
         foreach ($qTokens as $token) {
-            if (strlen($token) > 2 && str_contains($lowerContent, $token)) {
+            if (mb_strlen($token, 'UTF-8') > 2 && str_contains($lowerContent, $token)) {
                 $matches++;
             }
         }
@@ -210,55 +187,5 @@ class VectorSearchService
         }
 
         return $dot / (sqrt($normA) * sqrt($normB));
-    }
-
-    /**
-     * 768-dimensional semantic embedding vector generator.
-     * Uses n-gram hashing and tf-idf-like projections to ensure semantically
-     * overlapping phrases yield high cosine similarity while distinct topics yield low.
-     */
-    private function generateLocalSemanticVector(string $text): array
-    {
-        $dim = self::VECTOR_DIMENSION;
-        $vector = array_fill(0, $dim, 0.0);
-
-        $clean = mb_strtolower(trim($text));
-        $words = preg_split('/[\s,\.\?!;:\(\)\-_]+/', $clean, -1, PREG_SPLIT_NO_EMPTY);
-
-        if (empty($words)) {
-            return $vector;
-        }
-
-        $stopWords = ['is', 'in', 'and', 'the', 'to', 'for', 'of', 'hai', 'ho', 'ko', 'ka', 'ki', 'se', 'mein', 'side'];
-
-        // 1. Unigrams with Stop-Word weighting
-        foreach ($words as $w) {
-            $weight = in_array($w, $stopWords, true) ? 0.2 : (strlen($w) > 4 ? 2.5 : 1.0);
-            $idx = abs(crc32($w)) % $dim;
-            $vector[$idx] += $weight;
-        }
-
-        // 2. Bigrams
-        $wordCount = count($words);
-        for ($i = 0; $i < $wordCount - 1; $i++) {
-            $bi = $words[$i] . '_' . $words[$i + 1];
-            $idx = abs(crc32($bi)) % $dim;
-            $vector[$idx] += 2.0;
-        }
-
-        // 3. L2 Unit Normalization (sum of squares = 1.0)
-        $norm = 0.0;
-        for ($i = 0; $i < $dim; $i++) {
-            $norm += $vector[$i] * $vector[$i];
-        }
-
-        if ($norm > 0) {
-            $sqrtNorm = sqrt($norm);
-            for ($i = 0; $i < $dim; $i++) {
-                $vector[$i] = round($vector[$i] / $sqrtNorm, 6);
-            }
-        }
-
-        return $vector;
     }
 }

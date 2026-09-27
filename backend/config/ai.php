@@ -33,4 +33,15 @@ return [
     |
     */
     'conversation_idle_hours' => (int) env('AI_CONVERSATION_IDLE_HOURS', 24),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Explicit Test Semantic Fallback (Testing Only)
+    |--------------------------------------------------------------------------
+    |
+    | When running under PHPUnit, allows explicit test-only deterministic vectors.
+    | Always disabled by default in production.
+    |
+    */
+    'test_semantic_fallback' => (bool) env('AI_TEST_SEMANTIC_FALLBACK', false),
 ];

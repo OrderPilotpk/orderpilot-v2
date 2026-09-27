@@ -10,6 +10,7 @@ use App\Models\KnowledgeSource;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class KnowledgeController extends Controller
 {
@@ -37,9 +38,17 @@ class KnowledgeController extends Controller
         $businessId = $this->getBusinessId();
 
         $validated = $request->validate([
-            'source_id' => 'nullable|uuid|exists:knowledge_sources,id',
-            'question' => 'required|string',
-            'answer' => 'required|string',
+            'source_id' => [
+                'nullable',
+                'uuid',
+                Rule::exists('knowledge_sources', 'id')->where(function ($query) use ($businessId) {
+                    if ($businessId) {
+                        $query->where('business_id', $businessId);
+                    }
+                }),
+            ],
+            'question' => 'required|string|max:500',
+            'answer' => 'required|string|max:2000',
             'category' => 'nullable|string|max:100',
             'is_active' => 'nullable|boolean',
         ]);
@@ -61,13 +70,22 @@ class KnowledgeController extends Controller
         // Enforce business tenancy
         $faq = KnowledgeFaq::withoutGlobalScopes()->findOrFail($id);
 
-        if ($businessId && $faq->business_id !== $businessId) {
+        if ($businessId && (string) $faq->business_id !== (string) $businessId) {
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this FAQ.', 403);
         }
 
         $validated = $request->validate([
-            'question' => 'sometimes|required|string',
-            'answer' => 'sometimes|required|string',
+            'source_id' => [
+                'nullable',
+                'uuid',
+                Rule::exists('knowledge_sources', 'id')->where(function ($query) use ($businessId) {
+                    if ($businessId) {
+                        $query->where('business_id', $businessId);
+                    }
+                }),
+            ],
+            'question' => 'sometimes|required|string|max:500',
+            'answer' => 'sometimes|required|string|max:2000',
             'category' => 'nullable|string|max:100',
             'is_active' => 'nullable|boolean',
         ]);
@@ -82,7 +100,7 @@ class KnowledgeController extends Controller
         $businessId = $this->getBusinessId();
         $faq = KnowledgeFaq::withoutGlobalScopes()->findOrFail($id);
 
-        if ($businessId && $faq->business_id !== $businessId) {
+        if ($businessId && (string) $faq->business_id !== (string) $businessId) {
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this FAQ.', 403);
         }
 
@@ -97,7 +115,7 @@ class KnowledgeController extends Controller
     public function sources(): JsonResponse
     {
         $businessId = $this->getBusinessId();
-        $query = KnowledgeSource::query()->withCount('chunks');
+        $query = KnowledgeSource::query()->where('type', '!=', 'document');
         if ($businessId) {
             $query->where('business_id', $businessId);
         }
@@ -117,9 +135,9 @@ class KnowledgeController extends Controller
         }
 
         $validated = $request->validate([
-            'url' => 'required|url',
+            'url' => 'required|url|max:2048',
             'name' => 'nullable|string|max:255',
-            'content' => 'nullable|string',
+            'content' => 'nullable|string|max:100000',
         ]);
 
         $url = rtrim($validated['url'], '/');
@@ -157,73 +175,7 @@ class KnowledgeController extends Controller
 
         IndexKnowledgeSource::dispatch($source->id);
 
-        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Website ingestion started.']);
-    }
-
-    /**
-     * Upload or create document KnowledgeSource and trigger ingestion.
-     */
-    public function storeDocument(Request $request): JsonResponse
-    {
-        $businessId = $this->getBusinessId();
-        if (!$businessId) {
-            return ApiResponse::error('FORBIDDEN', 'Business context required.', 403);
-        }
-
-        $validated = $request->validate([
-            'title' => 'required|string|max:255',
-            'content' => 'nullable|string',
-            'file' => 'nullable|file|max:10240|mimes:pdf,txt,md,json,csv',
-        ]);
-
-        $content = $validated['content'] ?? '';
-        $fileName = null;
-        $fileSize = null;
-
-        if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            $fileName = $file->getClientOriginalName();
-            $fileSize = $file->getSize();
-
-            $extractor = new \App\Domain\Knowledge\Services\DocumentTextExtractor();
-            $extraction = $extractor->extractText($file->getRealPath(), $file->getClientOriginalExtension());
-
-            if ($extraction['error']) {
-                $errorCode = $extraction['error'] === 'EMPTY_OR_SCANNED_PDF' ? 'SCANNED_PDF_UNSUPPORTED' : $extraction['error'];
-                $errorMessage = $extraction['error'] === 'EMPTY_OR_SCANNED_PDF'
-                    ? 'No extractable text was found. Scanned/image-only PDFs are not currently supported.'
-                    : 'Failed to extract text from the uploaded document.';
-
-                return ApiResponse::error(
-                    $errorCode,
-                    $errorMessage,
-                    422
-                );
-            }
-
-            $content = $extraction['text'];
-        }
-
-        if (empty(trim((string) $content))) {
-            return ApiResponse::error('EMPTY_CONTENT', 'Document content cannot be empty.', 422);
-        }
-
-        $source = KnowledgeSource::create([
-            'business_id' => $businessId,
-            'name' => $validated['title'],
-            'type' => 'document',
-            'status' => 'pending',
-            'config' => [
-                'content' => $content,
-                'file_name' => $fileName,
-                'file_size' => $fileSize,
-                'uploaded_at' => now()->toIso8601String(),
-            ],
-        ]);
-
-        IndexKnowledgeSource::dispatch($source->id);
-
-        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Document submitted for indexing.'], 201);
+        return ApiResponse::success($source->fresh(), ['message' => 'Website ingestion started.']);
     }
 
     /**
@@ -235,7 +187,7 @@ class KnowledgeController extends Controller
 
         $source = KnowledgeSource::withoutGlobalScopes()->findOrFail($id);
 
-        if ($businessId && $source->business_id !== $businessId) {
+        if ($businessId && (string) $source->business_id !== (string) $businessId) {
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
         }
 
@@ -248,7 +200,7 @@ class KnowledgeController extends Controller
 
         IndexKnowledgeSource::dispatch($source->id);
 
-        return ApiResponse::success($source->fresh()->loadCount('chunks'), ['message' => 'Re-indexing dispatched.']);
+        return ApiResponse::success($source->fresh(), ['message' => 'Re-indexing dispatched.']);
     }
 
     /**
@@ -260,7 +212,7 @@ class KnowledgeController extends Controller
 
         $source = KnowledgeSource::withoutGlobalScopes()->findOrFail($id);
 
-        if ($businessId && $source->business_id !== $businessId) {
+        if ($businessId && (string) $source->business_id !== (string) $businessId) {
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
         }
 
@@ -273,4 +225,3 @@ class KnowledgeController extends Controller
         return ApiResponse::success(['message' => 'Knowledge source deleted successfully.']);
     }
 }
-

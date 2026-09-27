@@ -1,5 +1,39 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-28] Entry ID: KNOWLEDGE-RAG-HARDENING-PHASE-1 | Component: @w-backend / @w-frontend / @w-rag / @w-ai / @w-knowledge
+- **Request**: Complete OrderPilot Knowledge / RAG Hardening Phase 1 (Provider Model, Scoped Reservation, Incomplete Metering Integrity, PostgreSQL Concurrency, Multi-Script Processing, Tenant Isolation).
+- **Hardening Delivered**:
+  1. *Authoritative Embedding Model*: Standardized on `gemini-embedding-001` (768 dimensions, $0.15/1M tokens, 2,048 tokens/text cap, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`). Local semantic fallback eliminated from production runtime; test-only fallback strictly gated behind `app()->runningUnitTests()` and explicit test configuration.
+  2. *Scoped Pre-Spend Reservation*: Preauthorization calculates conservative per-attempt maximum ($N \times 2,048$ tokens @ catalog price $\times$ FX $\times$ fee $\times 1.10$ buffer) instead of whole-wallet locking, preventing false concurrency budget denial.
+  3. *Incomplete Metering Integrity*: Missing provider `usageMetadata.promptTokenCount` is recorded truthfully as `metering_state = 'incomplete'`, `failure_stage = 'missing_usage'`, `cost_status = 'unresolved'`, `financial_status = 'pending'`. Spend reservation remains protected/active (never settled or released as 0). Managed indexing throws `INCOMPLETE_PROVIDER_METERING` to prevent activating unmetered generation.
+  4. *PostgreSQL Knowledge Concurrency*: Isolated PostgreSQL test suite `tests/PostgresConcurrency/PostgresKnowledgeConcurrencyTest.php` verified: `lockForUpdate` serializes same-source activation; CAS verifies pending generation; stale workers cannot overwrite newer generations; repair is idempotent; distinct sources run concurrently.
+  5. *Bounded Query Input*: `VectorSearchService::MAX_QUERY_CHARS = 4000` bounds arbitrary query text safely.
+  6. *Safe Stale Generation Cleanup & Tenant Boundaries*: Source chunks strictly query active generation `current_generation_id`; FAQs enforce tenant ownership; document knowledge completely removed.
+- **Validation**:
+  - Backend Full PHPUnit Suite: 788 tests, 3681 assertions: 100% PASS.
+  - PostgreSQL Knowledge Concurrency (`PostgresKnowledgeConcurrencyTest`): 5 tests, 36 assertions: 100% PASS.
+  - Frontend Vitest Suite: 29 test files, 206 tests: 100% PASS.
+  - Frontend Production Build (`npm run build`): PASS (0 errors, 35.45s).
+  - Developer Database Baseline intact (`users=7, businesses=23, john_cena=1, customers=40, total_sources=3, document_sources=0, total_chunks=3, total_faqs=4`).
+- **Defect Note**: Pre-existing `PostgresOrderConcurrencyTest` failure identified in `RestaurantOrderStateMachine::assertPaymentVerificationAllowed` (not checking rejected/verified status when payment rejection worker races ahead); excluded from Knowledge commit and tracked for separate Orders maintenance.
+- **Status**: SUCCESS / READY FOR MERGE REVIEW.
+
+### [2026-09-27] Entry ID: DOCUMENT-KNOWLEDGE-REMOVAL-001 | Component: @w-backend / @w-frontend / @w-rag / @w-knowledge
+- **Request**: Complete and permanent removal of "Document & PDF Knowledge" from product scope in accordance with locked product decision.
+- **Scope & Code Removed**:
+  1. *Frontend*: Removed Document & PDF Knowledge card/section from `KnowledgePage.tsx`, Upload Document button, upload document modal dialog, file picker, file upload state/handlers, and `uploadDocument` mutation from `useKnowledge.ts` & `knowledge.api.ts`. Simplified `KnowledgeSourceItem` type (`'website' | 'manual'`) and deleted unused `KnowledgeFile` type.
+  2. *Backend Routes & Controller*: Removed `POST /api/v1/knowledge/sources/document` route from `routes/api.php` and deleted `KnowledgeController::storeDocument()`. Scoped parameterized knowledge routes with `->whereUuid('id')`.
+  3. *Extractors & Parsers*: Deleted `DocumentTextExtractor.php`, `DocumentTextExtractorTest.php`, and testing PDF fixtures in `backend/tests/Fixtures/PDF/`.
+  4. *Fail-Closed Invariant Protection*: `NativeKnowledgeIndexer::index()` fails closed immediately with `UNSUPPORTED_SOURCE_TYPE` if `type === 'document'`. `VectorSearchService::search()` strictly excludes `type === 'document'` in both candidate SQL queries and defense-in-depth loop evaluation.
+  5. *Shared RAG Preservation*: Website crawling (`SafeExternalUrlValidator`), Manual Knowledge, FAQs, AI Instructions, generation compare-and-swap, vector search, and structured-truth precedence remain 100% functional.
+  6. *Database State*: Developer database contains zero (`0`) legacy `type=document` knowledge sources.
+- **Validation**:
+  - Full Backend PHPUnit Suite: 741 tests, 3,508 assertions PASS (100% GREEN).
+  - Frontend Vitest Suite: 28 files, 204 tests PASS (100% GREEN).
+  - Frontend Production Build (`npm run build`): PASS (0 errors, 45.09s).
+  - Developer Database Baseline verified intact (`users = 7, businesses = 23, John Cena = 1, total_sources = 3`).
+- **Status**: SUCCESS / ALL DOCUMENT KNOWLEDGE REMOVED / FAIL-CLOSED VERIFIED.
+
 ### [2026-09-27] Entry ID: ANALYTICS-HARDENING-001 | Component: @w-backend / @w-frontend / @w-analytics / @w-orders
 - **Request**: Implementation of OrderPilot Restaurant Analytics Production Hardening (financial truthfulness, earning event attribution, period consistency, test data isolation, tenant/cache safety, zero-baseline mathematics, pure DB aggregation, and bounded query performance).
 - **Hardening Delivered**:

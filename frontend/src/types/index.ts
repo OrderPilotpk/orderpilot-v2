@@ -400,28 +400,15 @@ export interface FAQItem {
   aiUsageCount: number;
 }
 
-export interface KnowledgeFile {
-  id: string;
-  filename: string;
-  fileSize: number;
-  fileType: string;
-  uploadedAt: string;
-  status: 'ready' | 'processing' | 'failed';
-  tokenCount: number;
-}
-
 export interface KnowledgeSourceItem {
   id: string;
   name: string;
-  type: 'website' | 'document';
+  type: 'website' | 'manual';
   status: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
   config?: {
     url?: string;
     content?: string;
-    file_name?: string;
-    file_size?: number;
     last_synced_at?: string;
-    uploaded_at?: string;
     error?: string;
   };
   chunks_count?: number;
