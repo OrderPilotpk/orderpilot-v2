@@ -83,6 +83,9 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
       {
         "Effect": "Allow",
         "Action": [
+          "ecs:RegisterTaskDefinition",
+          "ecs:DeregisterTaskDefinition",
+          "ecs:DescribeTaskDefinition",
           "ecs:RunTask",
           "ecs:DescribeTasks",
           "ecs:StopTask",
