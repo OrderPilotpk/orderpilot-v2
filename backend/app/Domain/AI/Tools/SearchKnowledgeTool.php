@@ -3,12 +3,13 @@
 namespace App\Domain\AI\Tools;
 
 use App\Domain\Knowledge\Services\VectorSearchService;
-use App\Models\KnowledgeFaq;
+use App\Domain\Knowledge\Services\FaqSearchService;
 
 class SearchKnowledgeTool implements AiToolInterface
 {
     public function __construct(
-        private readonly VectorSearchService $vectorService
+        private readonly VectorSearchService $vectorService,
+        private readonly FaqSearchService $faqSearchService,
     ) {}
 
     public function getName(): string
@@ -47,37 +48,17 @@ class SearchKnowledgeTool implements AiToolInterface
             return ['count' => 0, 'results' => []];
         }
 
-        $results = [];
-
-        // 1. Vector Search (Active current generation only)
-        $vectorResults = $this->vectorService->search($businessId, $query, 4);
-        foreach ($vectorResults as $vr) {
-            $results[] = [
-                'title' => $vr['title'] ?? 'Knowledge Document',
-                'content' => $vr['content'] ?? '',
-                'score' => $vr['score'] ?? 0.0,
-                'source' => 'vector_rag',
-            ];
-        }
-
-        // 2. FAQs matching
-        $faqs = KnowledgeFaq::where('business_id', $businessId)
-            ->where('is_active', true)
-            ->where(function ($q) use ($query) {
-                $q->where('question', 'like', "%{$query}%")
-                  ->orWhere('answer', 'like', "%{$query}%");
-            })
-            ->limit(3)
-            ->get();
-
-        foreach ($faqs as $faq) {
-            $results[] = [
-                'title' => $faq->question,
-                'content' => "Q: {$faq->question}\nA: {$faq->answer}",
-                'score' => 1.0,
-                'source' => 'faq',
-            ];
-        }
+        $vectorResults = $this->vectorService->search(
+            $businessId,
+            $query,
+            (int) config('knowledge.retrieval.vector_final_limit'),
+        );
+        $faqResults = $this->faqSearchService->search(
+            $businessId,
+            $query,
+            (int) config('knowledge.retrieval.faq_candidate_limit'),
+        );
+        $results = $this->mergeEvidence($vectorResults, $faqResults);
 
         // 3. Structured Operational Truth Reconciliation (RAG is informational, structured backend truth ALWAYS wins - Section 2)
         $business = \App\Models\Business::find($businessId);
@@ -144,10 +125,16 @@ class SearchKnowledgeTool implements AiToolInterface
 
         $formattedResults = array_map(function ($r) {
             return [
+                'id' => $r['id'] ?? null,
+                'source_id' => $r['source_id'] ?? null,
                 'title' => $r['title'],
                 'content' => $r['content'],
                 'score' => $r['score'],
+                'lane_score' => $r['lane_score'] ?? $r['score'],
+                'fusion_score' => $r['fusion_score'] ?? null,
+                'origin' => $r['origin'],
                 'source' => $r['source'],
+                'provenance' => $r['provenance'] ?? [$r['origin']],
                 'is_untrusted_reference_data' => true,
             ];
         }, array_slice($results, 0, 5));
@@ -160,5 +147,66 @@ class SearchKnowledgeTool implements AiToolInterface
             'precedence_directive' => 'CANONICAL TRUTH PRECEDENCE: Live structured backend configuration (menu prices, stock, enabled payment methods, operating hours, delivery fees) ALWAYS overrides any contradicting statements in knowledge documents.',
             'structured_warnings' => array_unique($structuredPrecedenceRules),
         ];
+    }
+
+    private function mergeEvidence(array $vectorResults, array $faqResults): array
+    {
+        $rrfK = (int) config('knowledge.retrieval.rrf_k');
+        $finalLimit = (int) config('knowledge.retrieval.final_context_limit');
+        $fused = [];
+
+        foreach ([['results' => $vectorResults, 'source' => 'vector_rag'], ['results' => $faqResults, 'source' => 'faq']] as $lane) {
+            foreach (array_values($lane['results']) as $rank => $result) {
+                $origin = $result['origin'] ?? ($lane['source'] === 'faq' ? 'faq' : 'knowledge_chunk');
+                $contentKey = $this->evidenceKey((string) ($result['content'] ?? ''));
+                if ($contentKey === '') {
+                    continue;
+                }
+
+                $fused[$contentKey] ??= [
+                    'id' => (string) ($result['id'] ?? $contentKey),
+                    'source_id' => $result['source_id'] ?? null,
+                    'title' => $result['title'] ?? 'Knowledge Document',
+                    'content' => $result['content'] ?? '',
+                    'score' => $result['score'] ?? 0.0,
+                    'lane_score' => $result['lane_score'] ?? ($result['score'] ?? 0.0),
+                    'origin' => $origin,
+                    'source' => $lane['source'],
+                    'provenance' => [],
+                    'fusion_score' => 0.0,
+                ];
+
+                $fused[$contentKey]['fusion_score'] += 1 / ($rrfK + $rank + 1);
+                $fused[$contentKey]['provenance'] = array_values(array_unique(array_merge(
+                    $fused[$contentKey]['provenance'],
+                    [$origin],
+                )));
+            }
+        }
+
+        $results = array_values($fused);
+        foreach ($results as &$result) {
+            if (count($result['provenance']) > 1) {
+                $result['source'] = 'hybrid';
+            }
+        }
+        unset($result);
+
+        usort($results, static function (array $left, array $right): int {
+            $fusionOrder = $right['fusion_score'] <=> $left['fusion_score'];
+            if ($fusionOrder !== 0) {
+                return $fusionOrder;
+            }
+
+            return (($left['origin'] . '/' . $left['id']) <=> ($right['origin'] . '/' . $right['id']));
+        });
+
+        return array_slice($results, 0, $finalLimit);
+    }
+
+    private function evidenceKey(string $content): string
+    {
+        $normalized = preg_replace('/\s+/u', ' ', trim($content)) ?? trim($content);
+        return mb_strtolower($normalized, 'UTF-8');
     }
 }

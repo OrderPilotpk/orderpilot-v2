@@ -194,6 +194,7 @@ DECLARE
     valid_vector vector(768);
     valid_count integer;
     invalid_count integer;
+    nonnumeric_accepted boolean := false;
     incompatible_count integer;
 BEGIN
     SELECT ('[' || string_agg(value, ',' ORDER BY ordinal) || ']')::vector
@@ -212,6 +213,17 @@ BEGIN
         RAISE EXCEPTION 'JSON dimension validation failed';
     END IF;
 
+    BEGIN
+        PERFORM ('[' || string_agg(value, ',' ORDER BY ordinal) || ']')::vector
+        FROM jsonb_array_elements_text((SELECT payload FROM phase2b_json_probe WHERE id = 'invalid-nonnumeric')) WITH ORDINALITY AS json_values(value, ordinal);
+        nonnumeric_accepted := true;
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
+    IF nonnumeric_accepted THEN
+        RAISE EXCEPTION 'nonnumeric JSON fixture was accepted as a vector';
+    END IF;
+
     SELECT count(*) INTO incompatible_count
     FROM phase2b_json_probe
     WHERE id = 'incompatible-provenance'
@@ -220,7 +232,7 @@ BEGIN
         RAISE EXCEPTION 'incompatible provenance was promoted';
     END IF;
 
-    RAISE NOTICE 'valid JSON converted locally; invalid dimensions/provenance remain excluded';
+    RAISE NOTICE 'valid JSON converted locally; invalid dimensions/nonnumeric values/provenance remain excluded';
 END
 $$;
 

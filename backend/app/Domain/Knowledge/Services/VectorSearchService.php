@@ -6,7 +6,9 @@ use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Models\KnowledgeChunk;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class VectorSearchService
 {
@@ -62,8 +64,9 @@ class VectorSearchService
         string $query,
         int $limit = 5,
         ?array $queryEmbedding = null,
-        float $minSimilarity = 0.10
+        ?float $minSimilarity = null
     ): array {
+        $minSimilarity ??= (float) config('knowledge.retrieval.vector_min_similarity');
         $boundedQuery = mb_substr(trim($query), 0, self::MAX_QUERY_CHARS, 'UTF-8');
         if (empty($boundedQuery)) {
             return [];
@@ -81,15 +84,38 @@ class VectorSearchService
         $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider($businessId);
         $currentModel = $embeddingResult['model'] ?? $this->getEmbeddingModel($businessId);
 
-        // Fetch candidate chunks strictly belonging to current active generation of supported ready sources for this tenant
+        if (! $this->isValidVector($vector)) {
+            return [];
+        }
+
+        $finalLimit = min($limit, (int) config('knowledge.retrieval.vector_final_limit'));
+        $candidateLimit = (int) config('knowledge.retrieval.vector_candidate_limit');
+
+        if ($this->usesPostgresVectorSearch() && $currentProvider === 'gemini' && $currentModel === GeminiEmbeddingClient::DEFAULT_MODEL) {
+            return $this->searchPostgres(
+                $businessId,
+                $vector,
+                $currentProvider,
+                $currentModel,
+                $candidateLimit,
+                $finalLimit,
+                $minSimilarity,
+            );
+        }
+
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            return [];
+        }
+
+        // SQLite is a deterministic unit-test fallback only. Production PostgreSQL
+        // uses the bounded database-side path above.
         $chunks = KnowledgeChunk::query()
             ->join('knowledge_sources', 'knowledge_chunks.source_id', '=', 'knowledge_sources.id')
             ->where('knowledge_chunks.business_id', $businessId)
             ->where('knowledge_sources.business_id', $businessId)
-            ->where('knowledge_sources.type', '!=', 'document')
+            ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
             ->whereNotNull('knowledge_sources.current_generation_id')
             ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
-            ->whereIn('knowledge_sources.status', ['ready', 'indexing', 'processing'])
             ->select('knowledge_chunks.*')
             ->with('source')
             ->get();
@@ -101,8 +127,7 @@ class VectorSearchService
             if (
                 !$chunk->source
                 || (string) $chunk->source->business_id !== (string) $businessId
-                || $chunk->source->type === 'document'
-                || !in_array($chunk->source->status, ['ready', 'indexing', 'processing'], true)
+                || !in_array($chunk->source->type, ['website', 'manual', 'faq'], true)
                 || empty($chunk->source->current_generation_id)
                 || (string) $chunk->generation_id !== (string) $chunk->source->current_generation_id
             ) {
@@ -129,19 +154,122 @@ class VectorSearchService
                 $scoredChunks[] = [
                     'id' => $chunk->id,
                     'source_id' => $chunk->source_id,
-                    'source_type' => 'vector_chunk',
+                    'source_type' => 'knowledge_chunk',
+                    'origin' => 'knowledge_chunk',
                     'title' => $chunk->metadata['title'] ?? 'Knowledge Base Document',
                     'content' => $chunk->content,
                     'score' => round($score, 4),
+                    'lane_score' => round($score, 4),
+                    'similarity_score' => round($score, 4),
                     'chunk_index' => $chunk->chunk_index,
                 ];
             }
         }
 
-        // Sort by similarity score descending
-        usort($scoredChunks, fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($scoredChunks, static function (array $left, array $right): int {
+            $scoreOrder = $right['score'] <=> $left['score'];
+            return $scoreOrder !== 0 ? $scoreOrder : ((string) $left['id'] <=> (string) $right['id']);
+        });
 
-        return array_slice($scoredChunks, 0, $limit);
+        return array_slice($scoredChunks, 0, $finalLimit);
+    }
+
+    private function usesPostgresVectorSearch(): bool
+    {
+        return DB::connection()->getDriverName() === 'pgsql'
+            && Schema::hasColumn('knowledge_chunks', 'embedding_vector');
+    }
+
+    private function searchPostgres(
+        string $businessId,
+        array $vector,
+        string $provider,
+        string $model,
+        int $candidateLimit,
+        int $finalLimit,
+        float $minSimilarity,
+    ): array {
+        $literal = self::toPgVectorLiteral($vector);
+        $distanceSql = 'knowledge_chunks.embedding_vector <=> CAST(? AS vector)';
+
+        $rows = DB::transaction(function () use ($businessId, $provider, $model, $candidateLimit, $literal, $distanceSql) {
+            DB::statement("SET LOCAL hnsw.iterative_scan = 'relaxed_order'");
+
+            return KnowledgeChunk::query()
+                ->join('knowledge_sources', 'knowledge_chunks.source_id', '=', 'knowledge_sources.id')
+                ->where('knowledge_chunks.business_id', $businessId)
+                ->where('knowledge_sources.business_id', $businessId)
+                    ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
+                ->whereNotNull('knowledge_sources.current_generation_id')
+                ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
+                ->where('knowledge_chunks.embedding_provider', $provider)
+                ->where('knowledge_chunks.embedding_model', $model)
+                ->whereNotNull('knowledge_chunks.embedding_vector')
+                ->select([
+                    'knowledge_chunks.id',
+                    'knowledge_chunks.source_id',
+                    'knowledge_chunks.content',
+                    'knowledge_chunks.chunk_index',
+                    'knowledge_chunks.metadata',
+                ])
+                ->selectRaw("1 - ({$distanceSql}) AS similarity_score", [$literal])
+                ->orderByRaw("{$distanceSql} ASC", [$literal])
+                ->limit($candidateLimit)
+                ->get();
+        });
+
+        $results = [];
+        foreach ($rows as $chunk) {
+            $score = (float) $chunk->similarity_score;
+            if ($score < $minSimilarity) {
+                continue;
+            }
+
+            $results[] = [
+                'id' => (string) $chunk->id,
+                'source_id' => (string) $chunk->source_id,
+                'source_type' => 'knowledge_chunk',
+                'origin' => 'knowledge_chunk',
+                'title' => $chunk->metadata['title'] ?? 'Knowledge Base Document',
+                'content' => $chunk->content,
+                'score' => round($score, 6),
+                'lane_score' => round($score, 6),
+                'similarity_score' => round($score, 6),
+                'chunk_index' => $chunk->chunk_index,
+            ];
+        }
+
+        return array_slice($results, 0, $finalLimit);
+    }
+
+    private function isValidVector(array $vector): bool
+    {
+        if (count($vector) !== self::VECTOR_DIMENSION) {
+            return false;
+        }
+
+        foreach ($vector as $value) {
+            if (! is_numeric($value) || ! is_finite((float) $value)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static function toPgVectorLiteral(array $vector): string
+    {
+        if (count($vector) !== self::VECTOR_DIMENSION) {
+            throw new \InvalidArgumentException('Embedding vector must contain exactly ' . self::VECTOR_DIMENSION . ' values.');
+        }
+
+        foreach ($vector as $value) {
+            if (! is_numeric($value) || ! is_finite((float) $value)) {
+                throw new \InvalidArgumentException('Embedding vector contains a non-numeric or non-finite value.');
+            }
+        }
+
+        return '[' . implode(',', array_map(static fn ($value): string => sprintf('%.17g', (float) $value), $vector)) . ']';
     }
 
     /**

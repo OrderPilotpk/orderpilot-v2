@@ -22,6 +22,7 @@ class KnowledgeChunk extends Model
         'chunk_index',
         'metadata',
         'embedding',
+        'embedding_vector',
     ];
 
     protected function casts(): array
