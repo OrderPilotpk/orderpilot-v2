@@ -96,8 +96,18 @@ class PostgresVectorRetrievalTest extends TestCase
         $this->assertCount(4, $results);
         $this->assertStringContainsString('near', $results[0]['content']);
         $this->assertTrue(collect($results)->every(fn (array $result): bool => str_contains($result['content'], 'near')));
-        $vectorQuery = collect($queries)->first(fn ($query): bool => collect($query->bindings)->contains(12));
-        $this->assertNotNull($vectorQuery, 'Vector retrieval must apply the bounded candidate LIMIT of 12.');
+        $candidateLimit = (int) config('knowledge.retrieval.vector_candidate_limit');
+        $finalLimit = (int) config('knowledge.retrieval.vector_final_limit');
+        $vectorQuery = collect($queries)->first(function ($query) use ($candidateLimit): bool {
+            $sql = preg_replace('/\s+/u', ' ', strtolower((string) $query->sql)) ?? strtolower((string) $query->sql);
+
+            return str_contains($sql, 'knowledge_chunks')
+                && str_contains($sql, 'embedding_vector')
+                && str_contains($sql, '<=>')
+                && preg_match('/\blimit\s+' . preg_quote((string) $candidateLimit, '/') . '\b/i', $sql) === 1;
+        });
+        $this->assertNotNull($vectorQuery, 'Vector retrieval must apply the configured bounded candidate LIMIT in SQL.');
+        $this->assertLessThanOrEqual($finalLimit, count($results));
     }
 
     public function test_postgres_retrieval_accepts_gemini_rows_without_a_global_managed_key(): void
