@@ -44,6 +44,27 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
       {
         "Effect": "Allow",
         "Action": [
+          "ecr:GetAuthorizationToken"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ecr:DescribeRepositories",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:BatchGetImage",
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:PutImage",
+          "ecr:InitiateLayerUpload",
+          "ecr:UploadLayerPart",
+          "ecr:CompleteLayerUpload"
+        ],
+        "Resource": "arn:aws:ecr:ap-south-1:074494041605:repository/orderpilot-backend"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
           "logs:GetLogEvents",
           "logs:CreateLogGroup",
           "logs:CreateLogStream",
