@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { Input } from '../../components/ui/input';
 import {
   Dialog,
@@ -46,18 +47,23 @@ export function KnowledgePage() {
     isSyncingWebsite,
     resyncSource,
     deleteSource,
+    faqsError,
+    sourcesError,
+    isLoadingFaqs,
+    isLoadingSources,
   } = useKnowledge();
-  const { currentWorkspace, setWorkspace } = useWorkspaceStore();
+  const { currentWorkspace, currentUser, setWorkspace } = useWorkspaceStore();
+  const canMutate = currentUser.role === 'owner' || currentUser.role === 'manager';
+  const isRestaurant = currentWorkspace.vertical === 'restaurant';
 
   // Load live workspace from backend
   useEffect(() => {
+    setInstructions('');
     workspaceApi.getWorkspace().then((ws) => {
       setWorkspace(ws);
-      if (ws.aiInstructions) {
-        setInstructions(ws.aiInstructions);
-      }
-    }).catch(() => {});
-  }, [setWorkspace]);
+      setInstructions(ws.aiInstructions ?? '');
+    }).catch(() => setInstructions(''));
+  }, [currentWorkspace.id, setWorkspace]);
 
   // Business Info Edit Modal
   const [bizModalOpen, setBizModalOpen] = useState(false);
@@ -92,20 +98,16 @@ export function KnowledgePage() {
   const websiteSource = sources.find((s) => s.type === 'website');
 
   // Website sync state
-  const defaultUrl = `https://${currentWorkspace.slug || 'business'}.pk`;
-  const [websiteUrl, setWebsiteUrl] = useState(defaultUrl);
+  const [websiteUrl, setWebsiteUrl] = useState('');
 
   useEffect(() => {
-    if (websiteSource?.config?.url) {
-      setWebsiteUrl(websiteSource.config.url);
+    if (websiteSource?.url) {
+      setWebsiteUrl(websiteSource.url);
     }
-  }, [websiteSource?.config?.url]);
+  }, [websiteSource?.url]);
 
   // Additional instructions state
-  const [instructions, setInstructions] = useState(
-    currentWorkspace.aiInstructions ||
-      'Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item or variant.\nConfirm delivery address before asking for order confirmation.'
-  );
+  const [instructions, setInstructions] = useState(currentWorkspace.aiInstructions || '');
   const [savedInstructions, setSavedInstructions] = useState(false);
   const [isSavingBiz, setIsSavingBiz] = useState(false);
   const [isSavingZone, setIsSavingZone] = useState(false);
@@ -304,6 +306,12 @@ export function KnowledgePage() {
             Failed
           </span>
         );
+      case 'idle':
+        return (
+          <span className="text-[11px] font-semibold text-slate-600 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200">
+            Idle
+          </span>
+        );
       case 'pending':
       default:
         return (
@@ -314,7 +322,16 @@ export function KnowledgePage() {
     }
   };
 
+  const requestErrorMessage = (error: unknown, resource: string) => {
+    const status = (error as { status?: number } | null)?.status;
+    if (status === 403) return `You do not have access to ${resource} in this workspace.`;
+    if (status && status >= 500) return `${resource} could not be loaded because the server returned an error. Please retry.`;
+    return `${resource} could not be loaded because of a network or service error. Please retry.`;
+  };
+
   const [instructionsError, setInstructionsError] = useState<string | null>(null);
+  const [faqToDelete, setFaqToDelete] = useState<FAQItem | null>(null);
+  const [sourceToDelete, setSourceToDelete] = useState<(typeof sources)[number] | null>(null);
 
   const handleSaveInstructions = async () => {
     setInstructionsError(null);
@@ -336,12 +353,12 @@ export function KnowledgePage() {
           Knowledge Foundation
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Teach OrderPilot what it should know about your business, delivery zones, FAQs, and custom AI behavior.
+          Teach OrderPilot what it should know through FAQs, Web Page Knowledge, and custom AI behavior.
         </p>
       </div>
 
       {/* 1. Business Information */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+      {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
@@ -349,10 +366,10 @@ export function KnowledgePage() {
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Business Information</CardTitle>
           </div>
-          <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl">
+          {canMutate && <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl">
             <Edit2 className="w-3.5 h-3.5 text-[#16A34A]" />
             <span>Edit Information</span>
-          </Button>
+          </Button>}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5 text-xs">
@@ -465,10 +482,10 @@ export function KnowledgePage() {
             </p>
           </div>
         </div>
-      </Card>
+      </Card>}
 
       {/* 2. Delivery Zones & Dynamic Area Charges Manager */}
-      <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
+      {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
@@ -476,10 +493,10 @@ export function KnowledgePage() {
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
+          {canMutate && <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-3.5 h-3.5" />
             <span>Add Delivery Zone</span>
-          </Button>
+          </Button>}
         </div>
 
         <p className="text-sm text-slate-500">
@@ -526,6 +543,7 @@ export function KnowledgePage() {
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   onClick={() => handleOpenEditZone(zone)}
+                  disabled={!canMutate}
                   className="text-slate-500 hover:text-[#16A34A] transition-colors text-xs flex items-center gap-1 font-medium"
                   title="Edit Zone"
                 >
@@ -534,7 +552,8 @@ export function KnowledgePage() {
                 </button>
                 <span className="text-slate-300">|</span>
                 <button
-                  onClick={() => handleDeleteZone(zone.id)}
+                  onClick={() => canMutate && handleDeleteZone(zone.id)}
+                  disabled={!canMutate}
                   className="text-slate-500 hover:text-red-600 transition-colors text-xs flex items-center gap-1 font-medium"
                   title="Delete Zone"
                 >
@@ -545,7 +564,7 @@ export function KnowledgePage() {
             </div>
           ))}
         </div>
-      </Card>
+      </Card>}
 
       {/* 4. Website Sync */}
       <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
@@ -554,49 +573,81 @@ export function KnowledgePage() {
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Globe className="w-4.5 h-4.5 stroke-[2]" />
             </div>
-            <CardTitle className="text-base font-bold text-slate-900">Website Knowledge</CardTitle>
+            <CardTitle className="text-base font-bold text-slate-900">Web Page Knowledge</CardTitle>
           </div>
-          {websiteSource && renderStatusBadge(websiteSource.status)}
+            {websiteSource && renderStatusBadge(websiteSource.indexing_status)}
         </div>
 
+        {sourcesError && (
+          <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+            {requestErrorMessage(sourcesError, 'Knowledge sources')}
+          </div>
+        )}
+        {isLoadingSources && <p className="text-sm text-slate-500">Loading Knowledge sources…</p>}
+        {!sourcesError && !isLoadingSources && sources.length === 0 && (
+          <p className="text-sm text-slate-500">No Knowledge sources added.</p>
+        )}
+        {sources.map((source) => (
+          <div key={source.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-sm text-slate-900">{source.title || source.name}</p>
+                <p className="text-xs text-slate-500 capitalize">{source.type === 'website' ? 'Web Page Knowledge' : source.type} · {source.url || 'Manual source'}</p>
+              </div>
+              <div className="flex items-center gap-2">{renderStatusBadge(source.indexing_status || source.status)}
+                {canMutate && <button onClick={() => resyncSource(source.id)} className="p-1.5 text-slate-400 hover:text-blue-600" title="Resync source"><RefreshCw className="w-4 h-4" /></button>}
+                {canMutate && <button onClick={() => setSourceToDelete(source)} className="p-1.5 text-slate-400 hover:text-red-600" title="Delete Knowledge source"><Trash2 className="w-4 h-4" /></button>}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
+              <span>Serving: <strong>{source.serving_status || 'unavailable'}</strong></span>
+              <span>Active chunks: <strong>{source.active_chunk_count ?? 0}</strong></span>
+              <span>Searchable chunks: <strong>{source.compatible_searchable_chunk_count ?? 0}</strong></span>
+              <span>Last success: <strong>{source.last_successful_index_at ? new Date(source.last_successful_index_at).toLocaleString() : 'Never'}</strong></span>
+              <span>Last attempt: <strong>{source.last_attempt_at ? new Date(source.last_attempt_at).toLocaleString() : 'Never'}</strong></span>
+            </div>
+            {source.last_error && <p className="text-xs text-red-700">Last failed attempt: {source.last_error}</p>}
+          </div>
+        ))}
+
+        <p className="text-sm text-slate-500">Add one public webpage for OrderPilot AI to reference.</p>
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
           <div className="sm:col-span-8">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
-              Website URL
+              Public webpage URL
             </label>
             <Input
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://yourwebsite.pk"
+              placeholder="https://example.com/page"
             />
           </div>
           <div className="sm:col-span-4 flex sm:items-end pt-5 sm:pt-0 gap-2">
             <Button
               onClick={handleSyncWebsite}
-              disabled={isSyncingWebsite || websiteSource?.status === 'processing'}
+              disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
               className="font-semibold text-xs gap-1.5 w-full sm:w-auto bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
-              <span>{isSyncingWebsite || websiteSource?.status === 'processing' ? 'Syncing...' : (websiteSource ? 'Resync Website' : 'Sync Website')}</span>
+              <span>{isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Indexing...' : (websiteSource ? 'Resync Web Page' : 'Add Web Page')}</span>
             </Button>
           </div>
         </div>
 
         <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
           <span className="text-slate-500">
-            Status: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.status || 'Not connected'}</strong>
-            {websiteSource?.chunks_count !== undefined && (
-              <span className="ml-2 text-slate-400">({websiteSource.chunks_count} chunks indexed)</span>
+            Serving: <strong className="font-semibold text-slate-900 capitalize">{websiteSource?.serving_status || 'unavailable'}</strong>
+            {websiteSource?.active_chunk_count !== undefined && (
+              <span className="ml-2 text-slate-400">({websiteSource.active_chunk_count} active chunks)</span>
             )}
           </span>
           <span className="text-slate-500">
-            Last synced: <strong className="text-slate-900 font-semibold">
-              {websiteSource?.config?.last_synced_at
-                ? new Date(websiteSource.config.last_synced_at).toLocaleString()
-                : (websiteSource?.updated_at ? new Date(websiteSource.updated_at).toLocaleString() : 'Never')}
+            Last successful index: <strong className="text-slate-900 font-semibold">
+              {websiteSource?.last_successful_index_at ? new Date(websiteSource.last_successful_index_at).toLocaleString() : 'Never'}
             </strong>
           </span>
         </div>
+        {websiteSource?.last_error && <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2">{websiteSource.last_error}</p>}
       </Card>
 
       {/* 5. FAQs */}
@@ -608,11 +659,14 @@ export function KnowledgePage() {
             </div>
             <CardTitle className="text-base font-bold text-slate-900">FAQs ({faqs.length})</CardTitle>
           </div>
-          <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
+          {canMutate && <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             <Plus className="w-3.5 h-3.5" />
             <span>Add FAQ</span>
-          </Button>
+          </Button>}
         </div>
+
+        {faqsError && <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{requestErrorMessage(faqsError, 'FAQs')}</div>}
+        {isLoadingFaqs && <p className="text-sm text-slate-500">Loading FAQs…</p>}
 
         <div className="border border-slate-200/80 rounded-2xl divide-y divide-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
           {faqs.map((faq) => (
@@ -642,14 +696,16 @@ export function KnowledgePage() {
                   {faq.isActive ? 'Active' : 'Inactive'}
                 </span>
                 <button
-                  onClick={() => handleOpenEditFAQ(faq)}
+                  onClick={() => canMutate && handleOpenEditFAQ(faq)}
+                  disabled={!canMutate}
                   className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
                   title="Edit FAQ"
                 >
                   <Edit2 className="w-4 h-4" />
                 </button>
                 <button
-                  onClick={() => deleteFAQ(faq.id)}
+                  onClick={() => canMutate && setFaqToDelete(faq)}
+                  disabled={!canMutate}
                   className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
                   title="Delete FAQ"
                 >
@@ -680,6 +736,7 @@ export function KnowledgePage() {
         <textarea
           rows={4}
           value={instructions}
+          disabled={!canMutate}
           onChange={(e) => setInstructions(e.target.value)}
           placeholder={`Keep replies short and friendly.\nUse Roman Urdu when the customer writes in Roman Urdu.\nNever promise an unavailable item.`}
           className="w-full text-sm p-3.5 rounded-xl border border-slate-200 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] font-mono text-slate-900 leading-relaxed shadow-xs"
@@ -697,7 +754,7 @@ export function KnowledgePage() {
         )}
 
         <div className="flex justify-end pt-1">
-          <Button onClick={handleSaveInstructions} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
+          <Button onClick={handleSaveInstructions} disabled={!canMutate} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
             Save Instructions
           </Button>
         </div>
@@ -1022,6 +1079,30 @@ export function KnowledgePage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmModal
+        isOpen={Boolean(faqToDelete)}
+        onClose={() => setFaqToDelete(null)}
+        onConfirm={async () => {
+          if (faqToDelete) await deleteFAQ(faqToDelete.id);
+          setFaqToDelete(null);
+        }}
+        title="Delete FAQ?"
+        description="This removes the FAQ from this workspace's Knowledge base."
+        confirmText="Delete FAQ"
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(sourceToDelete)}
+        onClose={() => setSourceToDelete(null)}
+        onConfirm={async () => {
+          if (sourceToDelete) await deleteSource(sourceToDelete.id);
+          setSourceToDelete(null);
+        }}
+        title="Delete Knowledge source?"
+        description="This deletes the source and its linked indexed chunks and FAQs from this workspace."
+        confirmText="Delete source"
+      />
 
     </div>
   );

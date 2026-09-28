@@ -2787,3 +2787,20 @@
 - **Zero Push Invariant**:
   - **NO REMOTE PUSH WAS PERFORMED**. All work remains local on this machine.
 
+### [2026-09-28] Entry ID: KNOWLEDGE-PHASE-2A-TRUTHFUL-UI
+- **Contract**: Knowledge source list is metadata-only. Supported `website` and `manual` sources expose type, name/title, URL when applicable, serving status, indexing status, active chunk count, sanitized last error, last attempt timestamp, last successful index timestamp, and audit timestamps. Raw config/content/embeddings are excluded.
+- **Truth model**: `serving_status` is `ready` only when the current generation has active chunks; otherwise `unavailable`. `indexing_status` is independently `idle`, `pending`, `processing`, or `failed`. `last_attempt_at` is distinct from `last_successful_index_at`; failures do not overwrite the successful timestamp.
+- **UI contract**: Existing manual sources are visible/manageable through the existing source flow. Web Page Knowledge means one exact public URL; it is not website sync, sitemap ingestion, or a crawler. Empty AI instructions render empty. Source/FAQ API failures remain error states rather than successful empty states. Source polling runs only while indexing is pending/processing.
+- **Safety**: Document/PDF source types remain excluded from the list and fail closed in indexing. Existing tenant scoping and owner/manager mutation routes remain authoritative; operators retain read-only Knowledge access.
+
+### [2026-09-28] Entry ID: KNOWLEDGE-PHASE-2A-TRUTH-RECONCILIATION
+- **Polling**: A legacy `status=pending` source with no `pending_generation_id` is `indexing_status=idle`; only genuine pending/processing generation work enables frontend polling.
+- **Serving**: `serving_status=ready` requires at least one current-generation chunk compatible with the active retrieval provider, model, and 768-dimension contract. Historical active chunks remain separately reported as `active_chunk_count`; incompatible legacy chunks produce `compatible_searchable_chunk_count=0` and `serving_status=unavailable`.
+- **Timestamp provenance**: `last_attempt_at` and `last_indexed_at` are config JSON keys. The former is written when `NativeKnowledgeIndexer` begins an attempt; the latter only after generation activation. Legacy `last_synced_at` is not used as an inferred attempt timestamp, and `updated_at` is never used as sync provenance.
+- **Validation**: Developer source rows remain unchanged; current retrieval is Gemini `gemini-embedding-001`, making the existing manual source unavailable until an explicit resync.
+
+### [2026-09-28] Entry ID: KNOWLEDGE-PHASE-2A-SERVING-INDEXING-INDEPENDENCE
+- **Resolution**: Serving readiness no longer gates on top-level latest-attempt status. A compatible current generation remains `serving_status=ready` while indexing is `pending`, `processing`, or `failed`; indexing status remains independently reported.
+- **Polling**: Polling depends only on real pending/processing generation work. Failed attempts and stale pending rows without a pending generation do not poll, including when a previous generation remains serviceable.
+- **Validation**: Full backend suite passed 799 tests / 3,737 assertions; frontend passed 30 files / 210 tests and production build. Developer DB remained unchanged at 7 users, 23 businesses, 40 customers, 3 sources, 3 chunks, 4 FAQs, and 0 document sources.
+

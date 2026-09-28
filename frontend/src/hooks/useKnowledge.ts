@@ -2,6 +2,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { knowledgeApi } from '../api/knowledge.api';
 import { FAQItem } from '../types';
 import { useWorkspaceStore } from '../store/workspace.store';
+import { KnowledgeSourceItem } from '../types';
+
+export function shouldPollKnowledgeSources(sources: KnowledgeSourceItem[] | undefined): boolean {
+  return sources?.some((source) => ['pending', 'processing'].includes(source.indexing_status || '')) ?? false;
+}
 
 export function useKnowledge() {
   const queryClient = useQueryClient();
@@ -40,7 +45,10 @@ export function useKnowledge() {
     queryKey: ['knowledge-sources', businessId],
     queryFn: knowledgeApi.getSources,
     enabled: Boolean(businessId),
-    refetchInterval: 4000, // Poll while indexing; global background polling is disabled.
+    refetchInterval: (query) => {
+      const sources = query.state.data;
+      return shouldPollKnowledgeSources(sources) ? 4000 : false;
+    },
   });
 
   const syncWebsiteMutation = useMutation({
@@ -67,6 +75,8 @@ export function useKnowledge() {
 
   return {
     faqs: faqsQuery.data ?? [],
+    faqsError: faqsQuery.error,
+    isLoadingFaqs: faqsQuery.isLoading,
     isLoading: faqsQuery.isLoading,
     createFAQ: createFAQMutation.mutateAsync,
     updateFAQ: (id: string, faq: Partial<Omit<FAQItem, 'id' | 'aiUsageCount'>>) =>
@@ -75,6 +85,7 @@ export function useKnowledge() {
 
     // Sources
     sources: sourcesQuery.data ?? [],
+    sourcesError: sourcesQuery.error,
     isLoadingSources: sourcesQuery.isLoading,
     syncWebsite: syncWebsiteMutation.mutateAsync,
     isSyncingWebsite: syncWebsiteMutation.isPending,
