@@ -1,7 +1,9 @@
 name: Phase 2B pgvector capability
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - fix/knowledge-phase2b-retrieval
 
 jobs:
   pgvector-capability:
