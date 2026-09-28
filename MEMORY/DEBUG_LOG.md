@@ -1,5 +1,21 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-28] Entry ID: ORDERS-PAYMENT-VERIFY-RACE-001 | Component: @w-backend / @w-orders / @w-db
+- **Defect Description**: `PostgresOrderConcurrencyTest::test_verify_vs_reject_cannot_both_succeed_concurrently` failed asserting `2 is identical to 1`.
+- **Root Cause**: `RestaurantOrderStateMachine::assertPaymentVerificationAllowed()` only checked `isTerminal($order->status)` and `payment_method === 'cod'`, omitting checks for already terminal/ineligible `payment_status` (`rejected`, `paid`, `verified`, `awaiting_receipt`, or anything not `verification_pending`). When Worker B (reject) acquired the row lock first and set `payment_status = 'rejected'`, Worker A (verify) acquired the row lock second and proceeded without throwing because `assertPaymentVerificationAllowed()` allowed the transition, causing both competing operations to report success.
+- **Authoritative Fix**:
+  1. *Authoritative Lock Boundary*: Database transaction + `lockForUpdate()` on `RestaurantOrder` row.
+  2. *Verify Transition Rule*: `assertPaymentVerificationAllowed()` checks locked `payment_status`: throws `PAYMENT_ALREADY_VERIFIED` if in `['paid', 'verified']`, `PAYMENT_ALREADY_REJECTED` if `rejected`, `PAYMENT_VERIFICATION_NOT_ALLOWED` if `awaiting_receipt` or not `verification_pending`.
+  3. *Reject Transition Rule*: `assertPaymentRejectionAllowed()` checks locked `payment_status`: throws `PAYMENT_ALREADY_PAID` if in `['paid', 'verified']`, `PAYMENT_ALREADY_REJECTED` if `rejected`, `PAYMENT_REJECTION_NOT_ALLOWED` if `awaiting_receipt` or not `verification_pending`.
+  4. *Side-Effect Integrity*: Loser of the race immediately throws inside the transaction prior to mutating order status, setting timestamps/reasons, recalculating customer metrics, or queueing customer WhatsApp notifications.
+- **Validation**:
+  - PostgreSQL Order Concurrency Suite (`PostgresOrderConcurrencyTest`): 5/5 tests PASS (45 assertions).
+  - Repeated Concurrency Stress Run: 10/10 consecutive runs PASS (0 failures, 100% stable).
+  - Focused Orders Tests (`RestaurantOrdersHardeningTest`, `RestaurantOrderLifecycleTest`): 33 tests, 139 assertions: 100% PASS.
+  - Backend Full PHPUnit Suite: 788 tests, 3681 assertions: 100% PASS.
+  - Developer DB Baseline intact (`users=7, businesses=23, john_cena=1, customers=40`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-28] Entry ID: KNOWLEDGE-RAG-HARDENING-PHASE-1 | Component: @w-backend / @w-frontend / @w-rag / @w-ai / @w-knowledge
 - **Request**: Complete OrderPilot Knowledge / RAG Hardening Phase 1 (Provider Model, Scoped Reservation, Incomplete Metering Integrity, PostgreSQL Concurrency, Multi-Script Processing, Tenant Isolation).
 - **Hardening Delivered**:

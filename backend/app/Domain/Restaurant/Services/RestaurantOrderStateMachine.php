@@ -83,6 +83,30 @@ class RestaurantOrderStateMachine
                 "PAYMENT_METHOD_NOT_MANUAL_ONLINE: COD orders do not use the manual online verification workflow."
             );
         }
+
+        if (in_array($order->payment_status, ['paid', 'verified'], true)) {
+            throw new InvalidArgumentException(
+                "PAYMENT_ALREADY_VERIFIED: This order payment has already been verified and marked as paid."
+            );
+        }
+
+        if ($order->payment_status === 'rejected') {
+            throw new InvalidArgumentException(
+                "PAYMENT_ALREADY_REJECTED: Cannot verify a payment that has already been rejected."
+            );
+        }
+
+        if ($order->payment_status === 'awaiting_receipt') {
+            throw new InvalidArgumentException(
+                "PAYMENT_VERIFICATION_NOT_ALLOWED: Cannot verify payment while awaiting receipt upload."
+            );
+        }
+
+        if ($order->payment_status !== 'verification_pending') {
+            throw new InvalidArgumentException(
+                "PAYMENT_VERIFICATION_NOT_ALLOWED: Only payments in verification_pending status can be verified."
+            );
+        }
     }
 
     public static function assertPaymentRejectionAllowed(RestaurantOrder $order): void
@@ -93,7 +117,7 @@ class RestaurantOrderStateMachine
             );
         }
 
-        if ($order->payment_status === 'paid') {
+        if (in_array($order->payment_status, ['paid', 'verified'], true)) {
             throw new InvalidArgumentException(
                 "PAYMENT_ALREADY_PAID: Cannot reject a payment that has already been verified and paid."
             );
