@@ -21,14 +21,16 @@ class VectorSearchService
 
     public function getEmbeddingProvider(?string $businessId = null): string
     {
-        $geminiKey = Config::get('ai.gemini.api_key');
-        return !empty($geminiKey) ? 'gemini' : 'local_semantic';
+        return empty(Config::get('ai.gemini.api_key')) && GeminiEmbeddingClient::isTestSemanticFallbackEnabled()
+            ? 'local_semantic'
+            : 'gemini';
     }
 
     public function getEmbeddingModel(?string $businessId = null): string
     {
-        $geminiKey = Config::get('ai.gemini.api_key');
-        return !empty($geminiKey) ? GeminiEmbeddingClient::DEFAULT_MODEL : 'semantic_ngram_768';
+        return empty(Config::get('ai.gemini.api_key')) && GeminiEmbeddingClient::isTestSemanticFallbackEnabled()
+            ? 'semantic_ngram_768'
+            : GeminiEmbeddingClient::DEFAULT_MODEL;
     }
 
     /**

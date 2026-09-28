@@ -1,0 +1,39 @@
+name: Phase 2B pgvector capability
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pgvector-capability:
+    name: PostgreSQL 16 + pgvector capability proof
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orderpilot_phase2b_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d orderpilot_phase2b_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out capability proof
+        uses: actions/checkout@v4
+
+      - name: Run isolated pgvector capability proof
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql \
+            --host 127.0.0.1 \
+            --port 5432 \
+            --username postgres \
+            --dbname orderpilot_phase2b_test \
+            --set ON_ERROR_STOP=1 \
+            --file backend/tests/PostgresVectorCapability/pgvector_capability.sql
