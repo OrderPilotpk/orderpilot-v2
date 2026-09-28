@@ -11,6 +11,7 @@ use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class NativeKnowledgeIndexer implements KnowledgeIndexer
@@ -258,7 +259,7 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             foreach ($chunks as $index => $chunkText) {
                 $embedResult = $embedResults[$index];
 
-                KnowledgeChunk::create([
+                $chunkAttributes = [
                     'business_id' => $source->business_id,
                     'source_id' => $source->id,
                     'generation_id' => $newGenerationId,
@@ -271,7 +272,24 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
                         'source_type' => $source->type,
                     ],
                     'embedding' => $embedResult['vector'],
-                ]);
+                ];
+
+                if (
+                    DB::connection()->getDriverName() === 'pgsql'
+                    && Schema::hasColumn('knowledge_chunks', 'embedding_vector')
+                ) {
+                    if (
+                        ($embedResult['provider'] ?? null) !== 'gemini'
+                        || ($embedResult['model'] ?? null) !== GeminiEmbeddingClient::DEFAULT_MODEL
+                        || (int) ($embedResult['dimension'] ?? 0) !== VectorSearchService::VECTOR_DIMENSION
+                    ) {
+                        throw new \RuntimeException('INCOMPATIBLE_VECTOR_CONTRACT: PostgreSQL indexing requires the Gemini 768-dimensional retrieval contract.');
+                    }
+
+                    $chunkAttributes['embedding_vector'] = VectorSearchService::toPgVectorLiteral($embedResult['vector']);
+                }
+
+                KnowledgeChunk::create($chunkAttributes);
                 $count++;
             }
 

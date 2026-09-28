@@ -1016,6 +1016,82 @@ class KnowledgeHardeningPhase1Test extends TestCase
         });
     }
 
+    public function test_query_provider_identity_is_gemini_for_managed_and_byok_contracts(): void
+    {
+        GeminiEmbeddingClient::enableTestSemanticFallback(false);
+        [$managed] = $this->createBusinessWithUser();
+        BusinessAiSetting::create([
+            'business_id' => $managed->id,
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_MANAGED,
+        ]);
+        Config::set('ai.gemini.api_key', 'managed_platform_key');
+
+        $vectorService = app(VectorSearchService::class);
+        $this->assertSame('gemini', $vectorService->getEmbeddingProvider((string) $managed->id));
+        $this->assertSame('gemini-embedding-001', $vectorService->getEmbeddingModel((string) $managed->id));
+
+        [$byok] = $this->createBusinessWithUser();
+        BusinessAiSetting::create([
+            'business_id' => $byok->id,
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+        ]);
+        BusinessAiCredential::create([
+            'business_id' => $byok->id,
+            'provider' => BusinessAiCredential::PROVIDER_GEMINI,
+            'encrypted_secret' => 'byok_identity_key',
+            'status' => BusinessAiCredential::STATUS_VALID,
+        ]);
+        Config::set('ai.gemini.api_key', null);
+
+        $this->assertSame('gemini', $vectorService->getEmbeddingProvider((string) $byok->id));
+        $this->assertSame('gemini-embedding-001', $vectorService->getEmbeddingModel((string) $byok->id));
+    }
+
+    public function test_byok_gemini_query_vector_matches_gemini_chunk_without_global_key(): void
+    {
+        GeminiEmbeddingClient::enableTestSemanticFallback(false);
+        [$business] = $this->createBusinessWithUser();
+        BusinessAiSetting::create([
+            'business_id' => $business->id,
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+        ]);
+        BusinessAiCredential::create([
+            'business_id' => $business->id,
+            'provider' => BusinessAiCredential::PROVIDER_GEMINI,
+            'encrypted_secret' => 'byok_compatibility_key',
+            'status' => BusinessAiCredential::STATUS_VALID,
+        ]);
+        Config::set('ai.gemini.api_key', null);
+
+        $source = KnowledgeSource::create([
+            'business_id' => $business->id,
+            'name' => 'BYOK source',
+            'type' => 'manual',
+            'status' => 'ready',
+            'current_generation_id' => 'byok-generation',
+        ]);
+        KnowledgeChunk::create([
+            'business_id' => $business->id,
+            'source_id' => $source->id,
+            'generation_id' => $source->current_generation_id,
+            'embedding_provider' => 'gemini',
+            'embedding_model' => GeminiEmbeddingClient::DEFAULT_MODEL,
+            'content' => 'BYOK-compatible knowledge',
+            'embedding' => array_merge([1.0], array_fill(1, 767, 0.0)),
+        ]);
+
+        $results = app(VectorSearchService::class)->search(
+            (string) $business->id,
+            'BYOK query',
+            5,
+            array_merge([1.0], array_fill(1, 767, 0.0)),
+            0.99,
+        );
+
+        $this->assertCount(1, $results);
+        $this->assertSame('BYOK-compatible knowledge', $results[0]['content']);
+    }
+
     public function test_44_model_compatibility_cross_model_chunk_excluded_from_search(): void
     {
         [$biz] = $this->createBusinessWithUser();
