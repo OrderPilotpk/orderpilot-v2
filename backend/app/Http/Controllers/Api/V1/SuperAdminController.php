@@ -717,179 +717,199 @@ class SuperAdminController extends Controller
         $business = Business::withTrashed()->findOrFail($id);
         $name = $business->name;
 
-        DB::transaction(function () use ($business) {
-            // 1. Revoke tokens and delete user accounts associated exclusively with this business
-            $usersToEvaluate = $business->users;
-            foreach ($usersToEvaluate as $u) {
-                $u->tokens()->delete();
+        try {
+            DB::transaction(function () use ($business) {
+                // 1. Revoke tokens and delete user accounts associated exclusively with this business
+                $usersToEvaluate = $business->users;
+                foreach ($usersToEvaluate as $u) {
+                    $u->tokens()->delete();
 
-                if (!$u->isSuperAdmin()) {
-                    $otherBusinessesCount = $u->businesses()
-                        ->where('businesses.id', '!=', $business->id)
-                        ->count();
+                    if (!$u->isSuperAdmin()) {
+                        $otherBusinessesCount = $u->businesses()
+                            ->where('businesses.id', '!=', $business->id)
+                            ->count();
 
-                    if ($otherBusinessesCount === 0) {
-                        \Illuminate\Support\Facades\DB::table('password_reset_tokens')
-                            ->where('email', $u->email)
-                            ->delete();
+                        if ($otherBusinessesCount === 0) {
+                            \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+                                ->where('email', $u->email)
+                                ->delete();
 
-                        $u->businesses()->detach();
-                        $u->delete();
+                            $u->businesses()->detach();
+                            $u->delete();
+                        }
                     }
                 }
-            }
 
-            // 2. Delete physical voice note audio files from disk
-            $messages = \App\Models\Message::where('business_id', $business->id)->get();
-            foreach ($messages as $msg) {
-                $voicePath = $msg->metadata['voice_file_path'] ?? null;
-                if (!empty($voicePath) && file_exists($voicePath)) {
-                    @unlink($voicePath);
-                }
-            }
-
-            // 3. Delete physical uploaded menu flyer documents from disk
-            $flyers = \App\Models\MenuFlyer::where('business_id', $business->id)->get();
-            foreach ($flyers as $flyer) {
-                if ($flyer->file_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($flyer->file_path)) {
-                    \Illuminate\Support\Facades\Storage::disk('public')->delete($flyer->file_path);
-                }
-            }
-
-            // 4. Delete physical business logo file if custom uploaded
-            if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
-                $logoPath = 'business-logos/' . basename($business->logo_url);
-                if (\Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath)) {
-                    \Illuminate\Support\Facades\Storage::disk('public')->delete($logoPath);
-                }
-            }
-
-            // 5. Delete menu item images if uploaded to storage
-            $menuItems = \App\Models\MenuItem::where('business_id', $business->id)->get();
-            foreach ($menuItems as $item) {
-                if ($item->image_url && str_contains($item->image_url, 'storage/')) {
-                    $relativePath = \Illuminate\Support\Str::after($item->image_url, 'storage/');
-                    if (\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
-                        \Illuminate\Support\Facades\Storage::disk('public')->delete($relativePath);
+                // 2. Delete physical voice note audio files from disk
+                $messages = \App\Models\Message::where('business_id', $business->id)->get();
+                foreach ($messages as $msg) {
+                    $voicePath = $msg->metadata['voice_file_path'] ?? null;
+                    if (!empty($voicePath) && file_exists($voicePath)) {
+                        @unlink($voicePath);
                     }
                 }
-            }
 
-            // 6. Delete knowledge source files from disk if present
-            if (\Illuminate\Support\Facades\Schema::hasTable('knowledge_sources')) {
-                $ksList = \Illuminate\Support\Facades\DB::table('knowledge_sources')
-                    ->where('business_id', $business->id)
-                    ->get();
-                foreach ($ksList as $ks) {
-                    if (!empty($ks->file_path) && \Illuminate\Support\Facades\Storage::disk('public')->exists($ks->file_path)) {
-                        \Illuminate\Support\Facades\Storage::disk('public')->delete($ks->file_path);
+                // 3. Delete physical uploaded menu flyer documents from disk
+                $flyers = \App\Models\MenuFlyer::where('business_id', $business->id)->get();
+                foreach ($flyers as $flyer) {
+                    if ($flyer->file_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($flyer->file_path)) {
+                        \Illuminate\Support\Facades\Storage::disk('public')->delete($flyer->file_path);
                     }
                 }
-            }
 
-            // 7. Delete Baileys / WhatsApp session directory on disk if present
-            $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
-            if (is_dir($baileysSessionDir)) {
-                \Illuminate\Support\Facades\File::deleteDirectory($baileysSessionDir);
-            }
-
-            // 8. Delete child table records that do not have business_id column directly (via subqueries)
-            if (\Illuminate\Support\Facades\Schema::hasTable('restaurant_order_items') && \Illuminate\Support\Facades\Schema::hasTable('restaurant_orders')) {
-                \Illuminate\Support\Facades\DB::table('restaurant_order_items')
-                    ->whereIn('restaurant_order_id', function ($query) use ($business) {
-                        $query->select('id')->from('restaurant_orders')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('cart_items') && \Illuminate\Support\Facades\Schema::hasTable('carts')) {
-                \Illuminate\Support\Facades\DB::table('cart_items')
-                    ->whereIn('cart_id', function ($query) use ($business) {
-                        $query->select('id')->from('carts')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('menu_deal_items') && \Illuminate\Support\Facades\Schema::hasTable('menu_deals')) {
-                \Illuminate\Support\Facades\DB::table('menu_deal_items')
-                    ->whereIn('menu_deal_id', function ($query) use ($business) {
-                        $query->select('id')->from('menu_deals')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_variants') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
-                \Illuminate\Support\Facades\DB::table('menu_item_variants')
-                    ->whereIn('menu_item_id', function ($query) use ($business) {
-                        $query->select('id')->from('menu_items')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_add_ons') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
-                \Illuminate\Support\Facades\DB::table('menu_item_add_ons')
-                    ->whereIn('menu_item_id', function ($query) use ($business) {
-                        $query->select('id')->from('menu_items')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('ai_tool_calls') && \Illuminate\Support\Facades\Schema::hasTable('ai_runs')) {
-                \Illuminate\Support\Facades\DB::table('ai_tool_calls')
-                    ->whereIn('ai_run_id', function ($query) use ($business) {
-                        $query->select('id')->from('ai_runs')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('business_ai_statement_collections') && \Illuminate\Support\Facades\Schema::hasTable('business_ai_billing_statements')) {
-                \Illuminate\Support\Facades\DB::table('business_ai_statement_collections')
-                    ->whereIn('billing_statement_id', function ($query) use ($business) {
-                        $query->select('id')->from('business_ai_billing_statements')->where('business_id', $business->id);
-                    })->delete();
-            }
-
-            // 9. Explicitly delete records from all database tables containing business_id column
-            $tablesToClean = [
-                'restaurant_order_sequences',
-                'restaurant_orders',
-                'carts',
-                'menu_deals',
-                'menu_flyers',
-                'menu_items',
-                'menu_categories',
-                'menu_import_logs',
-                'ai_provider_calls',
-                'business_ai_budget_entries',
-                'business_ai_billing_events',
-                'business_ai_spend_reservations',
-                'business_ai_billing_statements',
-                'business_ai_settings',
-                'business_ai_credentials',
-                'business_ai_billing_settings',
-                'ai_runs',
-                'knowledge_chunks',
-                'knowledge_faqs',
-                'knowledge_sources',
-                'messages',
-                'conversations',
-                'customers',
-                'whatsapp_gateway_events',
-                'whatsapp_session_secrets',
-                'whatsapp_connections',
-                'business_hours',
-                'subscriptions',
-                'business_members',
-            ];
-
-            foreach ($tablesToClean as $table) {
-                if (\Illuminate\Support\Facades\Schema::hasTable($table) && \Illuminate\Support\Facades\Schema::hasColumn($table, 'business_id')) {
-                    \Illuminate\Support\Facades\DB::table($table)->where('business_id', $business->id)->delete();
+                // 4. Delete physical business logo file if custom uploaded
+                if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
+                    $logoPath = 'business-logos/' . basename($business->logo_url);
+                    if (\Illuminate\Support\Facades\Storage::disk('public')->exists($logoPath)) {
+                        \Illuminate\Support\Facades\Storage::disk('public')->delete($logoPath);
+                    }
                 }
-            }
 
-            // 10. Force delete business record
-            $business->forceDelete();
-        });
+                // 5. Delete menu item images if uploaded to storage
+                $menuItems = \App\Models\MenuItem::where('business_id', $business->id)->get();
+                foreach ($menuItems as $item) {
+                    if ($item->image_url && str_contains($item->image_url, 'storage/')) {
+                        $relativePath = \Illuminate\Support\Str::after($item->image_url, 'storage/');
+                        if (\Illuminate\Support\Facades\Storage::disk('public')->exists($relativePath)) {
+                            \Illuminate\Support\Facades\Storage::disk('public')->delete($relativePath);
+                        }
+                    }
+                }
 
-        return ApiResponse::success([
-            'id' => $id,
-            'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
-        ]);
+                // 6. Delete knowledge source files from disk if present
+                if (\Illuminate\Support\Facades\Schema::hasTable('knowledge_sources')) {
+                    $ksList = \Illuminate\Support\Facades\DB::table('knowledge_sources')
+                        ->where('business_id', $business->id)
+                        ->get();
+                    foreach ($ksList as $ks) {
+                        if (!empty($ks->file_path) && \Illuminate\Support\Facades\Storage::disk('public')->exists($ks->file_path)) {
+                            \Illuminate\Support\Facades\Storage::disk('public')->delete($ks->file_path);
+                        }
+                    }
+                }
+
+                // 7. Delete Baileys / WhatsApp session directory on disk if present
+                $baileysSessionDir = storage_path("app/baileys_sessions/{$business->id}");
+                if (is_dir($baileysSessionDir)) {
+                    \Illuminate\Support\Facades\File::deleteDirectory($baileysSessionDir);
+                }
+
+                // 8. Delete child table records that do not have business_id column directly (via subqueries)
+                if (\Illuminate\Support\Facades\Schema::hasTable('restaurant_order_items') && \Illuminate\Support\Facades\Schema::hasTable('restaurant_orders')) {
+                    \Illuminate\Support\Facades\DB::table('restaurant_order_items')
+                        ->whereIn('restaurant_order_id', function ($query) use ($business) {
+                            $query->select('id')->from('restaurant_orders')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('cart_items') && \Illuminate\Support\Facades\Schema::hasTable('carts')) {
+                    \Illuminate\Support\Facades\DB::table('cart_items')
+                        ->whereIn('cart_id', function ($query) use ($business) {
+                            $query->select('id')->from('carts')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('menu_deal_items') && \Illuminate\Support\Facades\Schema::hasTable('menu_deals')) {
+                    \Illuminate\Support\Facades\DB::table('menu_deal_items')
+                        ->whereIn('menu_deal_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_deals')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_variants') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
+                    \Illuminate\Support\Facades\DB::table('menu_item_variants')
+                        ->whereIn('menu_item_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_items')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_add_ons') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
+                    \Illuminate\Support\Facades\DB::table('menu_item_add_ons')
+                        ->whereIn('menu_item_id', function ($query) use ($business) {
+                            $query->select('id')->from('menu_items')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('ai_tool_calls') && \Illuminate\Support\Facades\Schema::hasTable('ai_runs')) {
+                    \Illuminate\Support\Facades\DB::table('ai_tool_calls')
+                        ->whereIn('ai_run_id', function ($query) use ($business) {
+                            $query->select('id')->from('ai_runs')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('business_ai_statement_collections') && \Illuminate\Support\Facades\Schema::hasTable('business_ai_billing_statements')) {
+                    \Illuminate\Support\Facades\DB::table('business_ai_statement_collections')
+                        ->whereIn('billing_statement_id', function ($query) use ($business) {
+                            $query->select('id')->from('business_ai_billing_statements')->where('business_id', $business->id);
+                        })->delete();
+                }
+
+                // 9. Explicitly delete records from all database tables containing business_id column
+                $tablesToClean = [
+                    'restaurant_order_sequences',
+                    'restaurant_orders',
+                    'carts',
+                    'menu_deals',
+                    'menu_flyers',
+                    'menu_items',
+                    'menu_categories',
+                    'menu_import_logs',
+                    'ai_provider_calls',
+                    'business_ai_budget_entries',
+                    'business_ai_billing_events',
+                    'business_ai_spend_reservations',
+                    'business_ai_billing_statements',
+                    'business_ai_settings',
+                    'business_ai_credentials',
+                    'business_ai_billing_settings',
+                    'ai_runs',
+                    'knowledge_chunks',
+                    'knowledge_faqs',
+                    'knowledge_sources',
+                    'messages',
+                    'conversations',
+                    'customers',
+                    'whatsapp_gateway_events',
+                    'whatsapp_session_secrets',
+                    'whatsapp_connections',
+                    'business_hours',
+                    'subscriptions',
+                    'business_members',
+                ];
+
+                foreach ($tablesToClean as $table) {
+                    if (\Illuminate\Support\Facades\Schema::hasTable($table) && \Illuminate\Support\Facades\Schema::hasColumn($table, 'business_id')) {
+                        \Illuminate\Support\Facades\DB::table($table)->where('business_id', $business->id)->delete();
+                    }
+                }
+
+                // 10. Force delete business record
+                $business->forceDelete();
+            });
+
+            return ApiResponse::success([
+                'id' => $id,
+                'message' => "Business '{$name}' and all associated database records, user accounts, WhatsApp voice notes, and media files have been permanently purged.",
+            ]);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error("Purge business error for business {$id}: " . $e->getMessage(), [
+                'exception' => get_class($e),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return ApiResponse::error(
+                "Failed to purge business '{$name}': " . $e->getMessage(),
+                'BUSINESS_PURGE_FAILED',
+                500,
+                [
+                    'error_class' => get_class($e),
+                    'file' => basename($e->getFile()),
+                    'line' => $e->getLine(),
+                ]
+            );
+        }
     }
 
     /**
