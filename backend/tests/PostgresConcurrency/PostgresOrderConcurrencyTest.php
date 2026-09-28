@@ -157,6 +157,86 @@ class PostgresOrderConcurrencyTest extends TestCase
         $this->assertSame('preparing', $order->status);
     }
 
+    /**
+     * Concurrency Test D: verify vs verify => exactly one succeeds, loser fails with PAYMENT_ALREADY_VERIFIED.
+     */
+    public function test_verify_vs_verify_cannot_double_apply(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'order_number' => 'ORD-PG-'.uniqid(),
+            'status' => 'new',
+            'subtotal' => 1200,
+            'total' => 1200,
+            'placed_at' => now(),
+            'payment_method' => 'bank_transfer',
+            'payment_status' => 'verification_pending',
+            'payment_receipt_path' => 'payment_receipts/sample.jpg',
+        ]);
+
+        $results = $this->workers([
+            ['action' => 'order_verify_payment', 'order_id' => $order->id],
+            ['action' => 'order_verify_payment', 'order_id' => $order->id],
+        ]);
+
+        $this->assertCount(2, $results);
+
+        $successful = collect($results)->where('ok', true)->count();
+        $failed = collect($results)->where('ok', false)->count();
+
+        $this->assertSame(1, $successful, 'Expected exactly one verify mutation to succeed.');
+        $this->assertSame(1, $failed, 'Expected competing verify mutation to fail.');
+
+        $loser = collect($results)->firstWhere('ok', false);
+        $this->assertStringContainsString('PAYMENT_ALREADY_VERIFIED', $loser['error'] ?? '');
+
+        $order->refresh();
+        $this->assertSame('verified', $order->payment_status);
+        $this->assertNotNull($order->payment_verified_at);
+        $this->assertNull($order->payment_rejection_reason);
+    }
+
+    /**
+     * Concurrency Test E: reject vs reject => exactly one succeeds, loser fails with PAYMENT_ALREADY_REJECTED.
+     */
+    public function test_reject_vs_reject_cannot_double_apply(): void
+    {
+        $order = RestaurantOrder::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'order_number' => 'ORD-PG-'.uniqid(),
+            'status' => 'new',
+            'subtotal' => 1200,
+            'total' => 1200,
+            'placed_at' => now(),
+            'payment_method' => 'bank_transfer',
+            'payment_status' => 'verification_pending',
+            'payment_receipt_path' => 'payment_receipts/sample.jpg',
+        ]);
+
+        $results = $this->workers([
+            ['action' => 'order_reject_payment', 'order_id' => $order->id, 'reason' => 'Reason A'],
+            ['action' => 'order_reject_payment', 'order_id' => $order->id, 'reason' => 'Reason B'],
+        ]);
+
+        $this->assertCount(2, $results);
+
+        $successful = collect($results)->where('ok', true)->count();
+        $failed = collect($results)->where('ok', false)->count();
+
+        $this->assertSame(1, $successful, 'Expected exactly one reject mutation to succeed.');
+        $this->assertSame(1, $failed, 'Expected competing reject mutation to fail.');
+
+        $loser = collect($results)->firstWhere('ok', false);
+        $this->assertStringContainsString('PAYMENT_ALREADY_REJECTED', $loser['error'] ?? '');
+
+        $order->refresh();
+        $this->assertSame('rejected', $order->payment_status);
+        $this->assertNotNull($order->payment_rejected_at);
+        $this->assertContains($order->payment_rejection_reason, ['Reason A', 'Reason B']);
+    }
+
     private function workers(array $payloads, ?int $count = null): array
     {
         $isList = array_is_list($payloads);
