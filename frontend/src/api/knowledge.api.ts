@@ -10,9 +10,8 @@ let faqsStore: FAQItem[] = [];
 
 export const knowledgeApi = {
   getFAQs: async (): Promise<FAQItem[]> => {
-    try {
-      const res = await apiClient<ApiResponse<any[]>>('/knowledge/faqs');
-      if (Array.isArray(res.data)) {
+    const res = await apiClient<ApiResponse<any[]>>('/knowledge/faqs');
+    if (Array.isArray(res.data)) {
         faqsStore = res.data.map((f: any) => ({
           id: f.id,
           category: f.category || 'General',
@@ -22,12 +21,8 @@ export const knowledgeApi = {
           aiUsageCount: f.ai_usage_count ?? 0,
         }));
         return faqsStore;
-      }
-      return [];
-    } catch (err) {
-      console.error('Failed to fetch FAQs:', err);
-      return [];
     }
+    return faqsStore;
   },
 
   createFAQ: async (faq: Omit<FAQItem, 'id' | 'aiUsageCount'>): Promise<FAQItem> => {
@@ -83,12 +78,8 @@ export const knowledgeApi = {
 
   // Knowledge Sources API
   getSources: async (): Promise<KnowledgeSourceItem[]> => {
-    try {
-      const res = await apiClient<ApiResponse<KnowledgeSourceItem[]>>('/knowledge/sources');
-      return Array.isArray(res.data) ? res.data : [];
-    } catch {
-      return [];
-    }
+    const res = await apiClient<ApiResponse<KnowledgeSourceItem[]>>('/knowledge/sources');
+    return Array.isArray(res.data) ? res.data : [];
   },
 
   syncWebsite: async (url: string, name?: string, content?: string): Promise<KnowledgeSourceItem> => {

@@ -68,6 +68,11 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
 
     private function executeIndexing(KnowledgeSource $source): array
     {
+        $source->update([
+            'config' => array_merge($source->config ?? [], [
+                'last_attempt_at' => now()->toIso8601String(),
+            ]),
+        ]);
         $content = $source->config['content'] ?? $source->config['text'] ?? '';
 
         // If website and URL is configured, fetch text using SafeExternalUrlValidator

@@ -1524,5 +1524,181 @@ class KnowledgeHardeningPhase1Test extends TestCase
             return mb_strlen($sentText, 'UTF-8') <= VectorSearchService::MAX_QUERY_CHARS;
         });
     }
-}
 
+    public function test_59_source_list_is_metadata_only_and_exposes_manual_source_truthfully(): void
+    {
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create([
+            'business_id' => $business->id, 'name' => 'Operations Manual', 'type' => 'manual', 'status' => 'ready',
+            'current_generation_id' => (string) Str::uuid(),
+            'config' => ['content' => 'private manual content', 'api_key' => 'secret-key', 'last_indexed_at' => '2026-09-28T10:00:00+00:00', 'last_attempt_at' => '2026-09-28T10:01:00+00:00'],
+        ]);
+        KnowledgeChunk::create([
+            'business_id' => $business->id, 'source_id' => $source->id, 'generation_id' => $source->current_generation_id,
+            'embedding_provider' => 'local_semantic', 'embedding_model' => 'semantic_ngram_768', 'content' => 'indexed content',
+            'embedding' => app(GeminiEmbeddingClient::class)->generateLocalSemanticVector('indexed content'),
+        ]);
+
+        $response = $this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources');
+        $response->assertOk();
+        $item = collect($response->json('data'))->firstWhere('id', $source->id);
+        $this->assertSame('manual', $item['type']);
+        $this->assertSame('ready', $item['serving_status']);
+        $this->assertSame('idle', $item['indexing_status']);
+        $this->assertSame(1, $item['active_chunk_count']);
+        $this->assertSame('2026-09-28T10:00:00+00:00', $item['last_successful_index_at']);
+        $this->assertArrayNotHasKey('config', $item);
+        $this->assertArrayNotHasKey('content', $item);
+        $this->assertArrayNotHasKey('embedding', $item);
+    }
+
+    public function test_60_failed_attempt_keeps_successful_index_timestamp_and_sanitizes_error(): void
+    {
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create([
+            'business_id' => $business->id, 'name' => 'Failed Web Page', 'type' => 'website', 'status' => 'failed',
+            'config' => ['url' => 'https://example.com/page', 'last_indexed_at' => '2026-09-27T10:00:00+00:00', 'last_attempt_at' => '2026-09-28T10:00:00+00:00', 'last_error' => 'provider api_key=secret-key failed'],
+        ]);
+        $item = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'))->firstWhere('id', $source->id);
+        $this->assertSame('unavailable', $item['serving_status']);
+        $this->assertSame('failed', $item['indexing_status']);
+        $this->assertSame('2026-09-27T10:00:00+00:00', $item['last_successful_index_at']);
+        $this->assertStringContainsString('[REDACTED]', $item['last_error']);
+    }
+
+    public function test_61_operator_can_read_but_cannot_mutate_knowledge(): void
+    {
+        [$business, $operator] = $this->createBusinessWithUser('operator');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Visible Manual', 'type' => 'manual', 'status' => 'ready']);
+        $this->actingAs($operator)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk();
+        $this->actingAs($operator)->withHeader('X-Business-Id', (string) $business->id)->deleteJson("/api/v1/knowledge/sources/{$source->id}")->assertForbidden();
+        $this->actingAs($operator)->withHeader('X-Business-Id', (string) $business->id)->postJson('/api/v1/knowledge/faqs', ['question' => 'Q', 'answer' => 'A'])->assertForbidden();
+    }
+
+    public function test_62_stale_pending_source_does_not_poll_but_real_pending_work_does(): void
+    {
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $stale = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Stale', 'type' => 'website', 'status' => 'pending']);
+        $pending = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Pending', 'type' => 'website', 'status' => 'pending', 'pending_generation_id' => (string) Str::uuid()]);
+        $processing = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Processing', 'type' => 'website', 'status' => 'processing', 'pending_generation_id' => (string) Str::uuid()]);
+        $failed = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Failed', 'type' => 'website', 'status' => 'failed']);
+
+        $items = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'));
+        $this->assertSame('idle', $items->firstWhere('id', $stale->id)['indexing_status']);
+        $this->assertSame('pending', $items->firstWhere('id', $pending->id)['indexing_status']);
+        $this->assertSame('processing', $items->firstWhere('id', $processing->id)['indexing_status']);
+        $this->assertSame('failed', $items->firstWhere('id', $failed->id)['indexing_status']);
+    }
+
+    public function test_63_serving_requires_compatible_current_generation_chunks(): void
+    {
+        Config::set('ai.gemini.api_key', 'current-retrieval-contract-key');
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $legacy = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Legacy', 'type' => 'manual', 'status' => 'ready', 'current_generation_id' => (string) Str::uuid()]);
+        KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $legacy->id, 'generation_id' => $legacy->current_generation_id, 'embedding_provider' => 'local_semantic', 'embedding_model' => 'semantic_ngram_768', 'content' => 'legacy', 'embedding' => array_fill(0, 768, 0.1)]);
+        $compatible = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Compatible', 'type' => 'manual', 'status' => 'ready', 'current_generation_id' => (string) Str::uuid()]);
+        KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $compatible->id, 'generation_id' => $compatible->current_generation_id, 'embedding_provider' => 'gemini', 'embedding_model' => 'gemini-embedding-001', 'content' => 'compatible', 'embedding' => array_fill(0, 768, 0.1)]);
+        $empty = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Empty', 'type' => 'manual', 'status' => 'ready']);
+
+        $items = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'));
+        $legacyItem = $items->firstWhere('id', $legacy->id);
+        $this->assertSame(1, $legacyItem['active_chunk_count']);
+        $this->assertSame(0, $legacyItem['compatible_searchable_chunk_count']);
+        $this->assertSame('unavailable', $legacyItem['serving_status']);
+        $this->assertSame(1, $items->firstWhere('id', $compatible->id)['compatible_searchable_chunk_count']);
+        $this->assertSame('ready', $items->firstWhere('id', $compatible->id)['serving_status']);
+        $this->assertSame('unavailable', $items->firstWhere('id', $empty->id)['serving_status']);
+    }
+
+    public function test_64_legacy_sync_timestamp_is_not_inferred_as_last_attempt(): void
+    {
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Legacy timestamps', 'type' => 'website', 'status' => 'failed', 'config' => ['last_synced_at' => '2026-09-15T08:57:35+00:00']]);
+        $item = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'))->firstWhere('id', $source->id);
+        $this->assertNull($item['last_attempt_at']);
+        $this->assertNull($item['last_successful_index_at']);
+    }
+
+    public function test_65_source_delete_removes_source_chunks_and_linked_faqs(): void
+    {
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Disposable', 'type' => 'manual', 'status' => 'ready']);
+        $chunk = KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $source->id, 'content' => 'x', 'embedding' => array_fill(0, 768, 0.1)]);
+        $faq = KnowledgeFaq::create(['business_id' => $business->id, 'source_id' => $source->id, 'question' => 'Q', 'answer' => 'A']);
+        $this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->deleteJson("/api/v1/knowledge/sources/{$source->id}")->assertOk();
+        $this->assertDatabaseMissing('knowledge_sources', ['id' => $source->id]);
+        $this->assertDatabaseMissing('knowledge_chunks', ['id' => $chunk->id]);
+        $this->assertDatabaseMissing('knowledge_faqs', ['id' => $faq->id]);
+    }
+
+    public function test_66_successful_index_records_attempt_and_success_timestamps(): void
+    {
+        [$business] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Timestamp success', 'type' => 'manual', 'status' => 'pending', 'config' => ['content' => 'A durable indexing attempt with enough content.']]);
+        $result = app(NativeKnowledgeIndexer::class)->index($source);
+        $config = $source->fresh()->config;
+        $this->assertSame('ready', $result['status']);
+        $this->assertNotNull($config['last_attempt_at'] ?? null);
+        $this->assertNotNull($config['last_indexed_at'] ?? null);
+    }
+
+    public function test_67_failed_reindex_advances_attempt_but_preserves_success_timestamp(): void
+    {
+        [$business] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Timestamp failure', 'type' => 'manual', 'status' => 'pending', 'config' => ['content' => 'A durable indexing attempt with enough content.']]);
+        app(NativeKnowledgeIndexer::class)->index($source);
+        $success = $source->fresh()->config;
+        $source->update(['config' => array_merge($success, ['content' => ''])]);
+        app(NativeKnowledgeIndexer::class)->index($source->fresh());
+        $failed = $source->fresh()->config;
+        $this->assertNotNull($failed['last_attempt_at'] ?? null);
+        $this->assertSame($success['last_indexed_at'], $failed['last_indexed_at']);
+    }
+
+    public function test_68_failed_first_index_has_attempt_but_no_success_timestamp(): void
+    {
+        [$business] = $this->createBusinessWithUser('owner');
+        $source = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'First failure', 'type' => 'manual', 'status' => 'pending', 'config' => ['content' => '']]);
+        app(NativeKnowledgeIndexer::class)->index($source);
+        $config = $source->fresh()->config;
+        $this->assertNotNull($config['last_attempt_at'] ?? null);
+        $this->assertArrayNotHasKey('last_indexed_at', $config);
+    }
+
+    public function test_69_serving_and_indexing_states_are_independent(): void
+    {
+        Config::set('ai.gemini.api_key', 'current-retrieval-contract-key');
+        [$business, $owner] = $this->createBusinessWithUser('owner');
+        $makeSource = function (string $name, string $status, ?string $pending, array $config = []) use ($business): KnowledgeSource {
+            $source = KnowledgeSource::create([
+                'business_id' => $business->id, 'name' => $name, 'type' => 'manual', 'status' => $status,
+                'current_generation_id' => (string) Str::uuid(), 'pending_generation_id' => $pending, 'config' => $config,
+            ]);
+            KnowledgeChunk::create([
+                'business_id' => $business->id, 'source_id' => $source->id, 'generation_id' => $source->current_generation_id,
+                'embedding_provider' => 'gemini', 'embedding_model' => 'gemini-embedding-001', 'content' => $name,
+                'embedding' => array_fill(0, 768, 0.1),
+            ]);
+            return $source;
+        };
+
+        $idle = $makeSource('Idle', 'ready', null);
+        $pending = $makeSource('Pending replacement', 'pending', (string) Str::uuid());
+        $processing = $makeSource('Processing replacement', 'processing', (string) Str::uuid());
+        $failed = $makeSource('Failed replacement', 'failed', null, ['last_indexed_at' => '2026-09-28T10:00:00+00:00', 'last_error' => 'DNS resolution failed']);
+        $stalePending = $makeSource('Stale pending', 'pending', null);
+
+        $items = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'));
+        foreach ([$idle, $pending, $processing, $failed, $stalePending] as $source) {
+            $this->assertSame('ready', $items->firstWhere('id', $source->id)['serving_status']);
+        }
+        $this->assertSame('idle', $items->firstWhere('id', $idle->id)['indexing_status']);
+        $this->assertSame('pending', $items->firstWhere('id', $pending->id)['indexing_status']);
+        $this->assertSame('processing', $items->firstWhere('id', $processing->id)['indexing_status']);
+        $failedItem = $items->firstWhere('id', $failed->id);
+        $this->assertSame('failed', $failedItem['indexing_status']);
+        $this->assertSame('DNS resolution failed', $failedItem['last_error']);
+        $this->assertSame('2026-09-28T10:00:00+00:00', $failedItem['last_successful_index_at']);
+        $this->assertSame('idle', $items->firstWhere('id', $stalePending->id)['indexing_status']);
+    }
+}

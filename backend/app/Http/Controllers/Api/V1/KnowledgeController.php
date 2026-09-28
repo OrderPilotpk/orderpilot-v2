@@ -6,7 +6,10 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Jobs\IndexKnowledgeSource;
 use App\Models\KnowledgeFaq;
+use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
+use App\Domain\Knowledge\Services\VectorSearchService;
+use App\Services\SensitiveDataRedactor;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +17,66 @@ use Illuminate\Validation\Rule;
 
 class KnowledgeController extends Controller
 {
+    private function sourceMetadata(KnowledgeSource $source): array
+    {
+        $config = $source->config ?? [];
+        $activeChunkCount = $source->current_generation_id
+            ? KnowledgeChunk::query()
+                ->where('source_id', $source->id)
+                ->where('business_id', $source->business_id)
+                ->where('generation_id', $source->current_generation_id)
+                ->count()
+            : 0;
+
+        $vectorSearch = app(VectorSearchService::class);
+        $currentProvider = $vectorSearch->getEmbeddingProvider((string) $source->business_id);
+        $currentModel = $vectorSearch->getEmbeddingModel((string) $source->business_id);
+        $compatibleSearchableChunkCount = 0;
+        if (in_array($source->type, ['website', 'manual'], true) && $source->current_generation_id) {
+            $compatibleSearchableChunkCount = KnowledgeChunk::query()
+                ->where('source_id', $source->id)
+                ->where('business_id', $source->business_id)
+                ->where('generation_id', $source->current_generation_id)
+                ->where('embedding_provider', $currentProvider)
+                ->where('embedding_model', $currentModel)
+                ->get()
+                ->filter(fn (KnowledgeChunk $chunk) => is_array($chunk->embedding)
+                    && count($chunk->embedding) === VectorSearchService::VECTOR_DIMENSION)
+                ->count();
+        }
+
+        $indexingStatus = match (true) {
+            in_array($source->status, ['processing', 'indexing'], true) => 'processing',
+            $source->pending_generation_id !== null => 'pending',
+            $source->status === 'pending' => 'idle',
+            $source->status === 'failed' => 'failed',
+            default => 'idle',
+        };
+
+        return [
+            'id' => $source->id,
+            'type' => in_array($source->type, ['website', 'manual'], true) ? $source->type : 'unsupported',
+            'name' => $source->name,
+            'title' => $source->name,
+            'url' => $source->type === 'website' ? ($config['url'] ?? null) : null,
+            'serving_status' => $compatibleSearchableChunkCount > 0 ? 'ready' : 'unavailable',
+            'indexing_status' => $indexingStatus,
+            'active_chunk_count' => $activeChunkCount,
+            'compatible_searchable_chunk_count' => $compatibleSearchableChunkCount,
+            'last_successful_index_at' => $config['last_indexed_at'] ?? null,
+            'last_attempt_at' => $config['last_attempt_at'] ?? null,
+            'last_error' => !empty($config['last_error'])
+                ? preg_replace(
+                    '/\b(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/i',
+                    '$1=[REDACTED]',
+                    SensitiveDataRedactor::redact((string) $config['last_error'])
+                )
+                : null,
+            'created_at' => $source->created_at?->toIso8601String(),
+            'updated_at' => $source->updated_at?->toIso8601String(),
+        ];
+    }
+
     private function getBusinessId(): ?string
     {
         return CurrentBusinessResolver::id()
@@ -119,7 +182,7 @@ class KnowledgeController extends Controller
         if ($businessId) {
             $query->where('business_id', $businessId);
         }
-        $sources = $query->latest()->get();
+        $sources = $query->latest()->get()->map(fn (KnowledgeSource $source) => $this->sourceMetadata($source))->values();
 
         return ApiResponse::success($sources);
     }
@@ -175,7 +238,7 @@ class KnowledgeController extends Controller
 
         IndexKnowledgeSource::dispatch($source->id);
 
-        return ApiResponse::success($source->fresh(), ['message' => 'Website ingestion started.']);
+        return ApiResponse::success($this->sourceMetadata($source->fresh()), ['message' => 'Web Page indexing started.']);
     }
 
     /**
@@ -200,7 +263,7 @@ class KnowledgeController extends Controller
 
         IndexKnowledgeSource::dispatch($source->id);
 
-        return ApiResponse::success($source->fresh(), ['message' => 'Re-indexing dispatched.']);
+        return ApiResponse::success($this->sourceMetadata($source->fresh()), ['message' => 'Web Page indexing dispatched.']);
     }
 
     /**

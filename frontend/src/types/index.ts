@@ -403,15 +403,17 @@ export interface FAQItem {
 export interface KnowledgeSourceItem {
   id: string;
   name: string;
-  type: 'website' | 'manual';
-  status: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
-  config?: {
-    url?: string;
-    content?: string;
-    last_synced_at?: string;
-    error?: string;
-  };
-  chunks_count?: number;
+  title?: string;
+  type: 'website' | 'manual' | 'unsupported';
+  status?: 'pending' | 'processing' | 'completed' | 'failed' | 'ready';
+  url?: string | null;
+  serving_status?: 'ready' | 'unavailable';
+  indexing_status?: 'idle' | 'pending' | 'processing' | 'failed';
+  active_chunk_count?: number;
+  compatible_searchable_chunk_count?: number;
+  last_successful_index_at?: string | null;
+  last_attempt_at?: string | null;
+  last_error?: string | null;
   created_at?: string;
   updated_at?: string;
 }
