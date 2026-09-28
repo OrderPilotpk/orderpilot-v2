@@ -15,7 +15,11 @@ return new class extends Migration
             return;
         }
 
-        DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
+        try {
+            DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Pgvector extension creation notice: ' . $e->getMessage());
+        }
 
         if (! Schema::hasColumn('knowledge_chunks', 'embedding_vector')) {
             DB::statement('ALTER TABLE knowledge_chunks ADD COLUMN embedding_vector vector(768) NULL');
