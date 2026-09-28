@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    public $withinTransaction = false;
+
     private const BACKFILL_BATCH_SIZE = 100;
 
     public function up(): void
@@ -15,10 +17,14 @@ return new class extends Migration
             return;
         }
 
-        try {
-            DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Pgvector extension creation notice: ' . $e->getMessage());
+        $extensionExists = (bool) (DB::selectOne("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'vector') as exists")?->exists ?? false);
+
+        if (! $extensionExists) {
+            try {
+                DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Pgvector extension creation notice: ' . $e->getMessage());
+            }
         }
 
         if (! Schema::hasColumn('knowledge_chunks', 'embedding_vector')) {
