@@ -818,14 +818,14 @@ class SuperAdminController extends Controller
 
                 if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_variants') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
                     \Illuminate\Support\Facades\DB::table('menu_item_variants')
-                        ->whereIn('menu_item_id', function ($query) use ($business) {
+                        ->whereIn('item_id', function ($query) use ($business) {
                             $query->select('id')->from('menu_items')->where('business_id', $business->id);
                         })->delete();
                 }
 
                 if (\Illuminate\Support\Facades\Schema::hasTable('menu_item_add_ons') && \Illuminate\Support\Facades\Schema::hasTable('menu_items')) {
                     \Illuminate\Support\Facades\DB::table('menu_item_add_ons')
-                        ->whereIn('menu_item_id', function ($query) use ($business) {
+                        ->whereIn('item_id', function ($query) use ($business) {
                             $query->select('id')->from('menu_items')->where('business_id', $business->id);
                         })->delete();
                 }
@@ -851,6 +851,8 @@ class SuperAdminController extends Controller
                     'carts',
                     'menu_deals',
                     'menu_flyers',
+                    'menu_item_variants',
+                    'menu_item_add_ons',
                     'menu_items',
                     'menu_categories',
                     'menu_import_logs',
