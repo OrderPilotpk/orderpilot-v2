@@ -11,7 +11,8 @@ class DatabaseSafetyRegressionTest extends TestCase
         $phpunit = file_get_contents(base_path('phpunit.xml'));
         $safety = file_get_contents(dirname(base_path()).'/docs/LOCAL_DATABASE_SAFETY.md');
 
-        $this->assertStringContainsString('<env name="DB_DATABASE" value=":memory:"/>', $phpunit);
+        $this->assertStringContainsString('<env name="DB_CONNECTION" value="sqlite" force="true"/>', $phpunit);
+        $this->assertStringContainsString('<env name="DB_DATABASE" value=":memory:" force="true"/>', $phpunit);
         $this->assertStringContainsString('database/database.sqlite', $safety);
         $this->assertStringContainsString('migrate:fresh', $safety);
         $this->assertStringContainsString('db:wipe', $safety);
