@@ -1,5 +1,18 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-29] Entry ID: STAGING-BUSINESS-PURGE-SQL-COLUMN-001 | Component: @w-backend / @w-superadmin / @w-db / @w-postgres
+- **Defect Description**: Business purging (`DELETE /api/v1/superadmin/businesses/{id}/purge`) worked on local SQLite dev environment but failed with HTTP 500 (`ApiError: Server Error`) on live staging (PostgreSQL).
+- **Root Cause**: `SuperAdminController::purgeBusiness()` iterated over `$tablesToClean` executing `DB::table($table)->where('business_id', $business->id)->delete()`. Several tables in `$tablesToClean` (e.g. `restaurant_order_items`, `cart_items`, `menu_deal_items`, `menu_item_variants`, `menu_item_add_ons`, `ai_tool_calls`, `business_ai_statement_collections`, `business_ai_statement_sequences`) do NOT have a `business_id` column. In PostgreSQL, executing SQL queries referencing non-existent columns throws `SQLSTATE[42703]: Undefined column: 7 ERROR: column "business_id" does not exist` at query parse time, crashing the request.
+- **Authoritative Fix**:
+  1. *Subquery Child Cleanup*: Delete records from child tables (`restaurant_order_items`, `cart_items`, `menu_deal_items`, `menu_item_variants`, `menu_item_add_ons`, `ai_tool_calls`, `business_ai_statement_collections`) via subquery matching parent table `business_id` prior to deleting parent records.
+  2. *Column Safety Verification*: Added `Schema::hasTable($table) && Schema::hasColumn($table, 'business_id')` check before calling `where('business_id', $business->id)->delete()`.
+  3. *Table Inclusion*: Added missing `menu_import_logs` table to purge list.
+  4. *Atomic Transaction Boundary*: Wrapped all physical asset, user detach, child subquery delete, parent table delete, and `forceDelete()` operations inside `DB::transaction()`.
+- **Validation**:
+  - `SuperAdminTest.php`: 12 tests, 86 assertions: 100% PASS.
+  - Verification includes dedicated complex child table purge test (`test_superadmin_can_purge_business_with_complex_child_tables`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-29] Entry ID: META-EMBEDDED-SIGNUP-ASSET-OWNERSHIP-001 | Component: @w-backend / @w-whatsapp / @w-meta / @w-db
 - **Defect Description**: Meta Embedded Signup onboarding returned false-positive `META_ASSET_ALREADY_LINKED` ("This Meta WABA ID is already connected to another business workspace") when attempting to connect a WABA ID that was previously connected to another workspace but currently disconnected/released.
 - **Root Cause**: `MetaConnectController::connect()` performed cross-tenant ownership checks using `where('meta_waba_id', $wabaId)->where('business_id', '!=', $businessId)->first()` without filtering for `status === 'connected'`. Historical/released rows retaining `meta_waba_id` permanently blocked subsequent connections for that WABA ID. Additionally, database unique constraints on `meta_waba_id` and `meta_phone_number_id` caused DB key collisions if stale disconnected rows were not nullified upon disconnect or claim. `switchToBaileys()` also left Meta credentials populated on the connection row.

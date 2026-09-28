@@ -435,6 +435,58 @@ class SuperAdminTest extends TestCase
         // Verify exclusive owner user account was purged completely
         $this->assertDatabaseMissing('users', ['id' => $owner->id]);
     }
+
+    public function test_superadmin_can_purge_business_with_complex_child_tables(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Complex Purge Store',
+            'slug' => 'complex-purge-store',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Complex Customer',
+            'phone' => '+923009990011',
+        ]);
+
+        $order = \App\Models\RestaurantOrder::create([
+            'business_id' => $business->id,
+            'order_number' => 'OP-9999',
+            'customer_id' => $customer->id,
+            'status' => 'completed',
+            'subtotal' => 500,
+            'delivery_fee' => 50,
+            'discount' => 0,
+            'total' => 550,
+            'payment_method' => 'cod',
+            'payment_status' => 'paid',
+            'source' => 'whatsapp_ai',
+            'placed_at' => now(),
+        ]);
+
+        \Illuminate\Support\Facades\DB::table('restaurant_order_items')->insert([
+            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'restaurant_order_id' => $order->id,
+            'item_name_snapshot' => 'Zinger Burger',
+            'unit_price' => 500,
+            'quantity' => 1,
+            'line_total' => 500,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->deleteJson("/api/v1/superadmin/businesses/{$business->id}/purge");
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseMissing('businesses', ['id' => $business->id]);
+        $this->assertDatabaseMissing('restaurant_orders', ['id' => $order->id]);
+        $this->assertDatabaseMissing('restaurant_order_items', ['restaurant_order_id' => $order->id]);
+    }
 }
 
 
