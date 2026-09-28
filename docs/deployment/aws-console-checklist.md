@@ -13,7 +13,7 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
 ---
 
 ## 2. IAM Role for GitHub Actions Deployment
-- [ ] Create IAM Role `GitHubActionsECRDeployRole` with Custom Trust Policy:
+- [ ] Create IAM Role `GitHubActionsStagingDeployRole` (or `GitHubActionsECRDeployRole`) with Custom Trust Policy:
   ```json
   {
     "Version": "2012-10-17",
@@ -36,10 +36,51 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
     ]
   }
   ```
-- [ ] Attach permissions:
-  - `AmazonEC2ContainerRegistryPowerUser`
-  - `AmazonECS_FullAccess`
-  - `iam:PassRole` (restricted to ECS Execution Role)
+- [ ] Attach Permissions Policy (`GitHubActionsStagingDeployPolicy`):
+  ```json
+  {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "logs:GetLogEvents",
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ],
+        "Resource": "arn:aws:logs:ap-south-1:074494041605:log-group:/ecs/orderpilot-backend-staging:*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "iam:ListAttachedRolePolicies",
+          "iam:ListRolePolicies"
+        ],
+        "Resource": "arn:aws:iam::074494041605:role/GitHubActionsStagingDeployRole"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ecs:RunTask",
+          "ecs:DescribeTasks",
+          "ecs:StopTask",
+          "ecs:UpdateService",
+          "ecs:DescribeServices"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "iam:PassRole",
+        "Resource": [
+          "arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole",
+          "arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole"
+        ]
+      }
+    ]
+  }
+  ```
 
 ---
 
