@@ -1059,3 +1059,36 @@
   7. **Single Denominator Channel Split & Other Catch-All**: Order sources mapped to `whatsapp`, `qr_menu`, `web`, `manual`, and `other` for unknown legitimate operational sources on a single common denominator totaling 100%.
   8. **Fulfillment Duration Scoping**: Kitchen duration computed on orders completed within the period (`completed_at` in interval) rejecting negative diffs and null timestamps. Returns `null` when 0 completions.
   9. **Pure Database-Side SQL Bucket Aggregation**: Time series executes a single SQL query using conditional `COUNT(CASE ...)` and `SUM(CASE ...)` across bounded discrete buckets ($\le 12$ buckets). Returns exactly 1 aggregate row from the database, eliminating order row hydration from memory. Total query count remains strictly bounded (< 20 queries).
+
+---
+
+### ADR-048: Permanent Removal of Document & PDF Knowledge Feature
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-27
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Locked Scope Decision**: OrderPilot permanently removes "Document & PDF Knowledge" from product scope. Supported Knowledge sources are now: FAQ, AI Instructions, Web Page Knowledge, Manual/internal Knowledge sources, and live structured business data.
+  2. **Frontend UI Complete Removal**: Removed Document & PDF Knowledge card/section, upload buttons, file pickers, document upload modal dialog, upload hooks (`uploadDocument`, `isUploadingDocument`), API methods, and types (`KnowledgeFile` removed, `KnowledgeSourceItem.type` simplified to `'website' | 'manual'`).
+  3. **Backend Route & Controller Cleanup**: Removed `POST /api/v1/knowledge/sources/document` route and `KnowledgeController::storeDocument()` action. Deleted `DocumentTextExtractor.php`, its test suite `DocumentTextExtractorTest.php`, and testing PDF fixtures in `tests/Fixtures/PDF/`.
+  4. **Fail-Closed Indexer & Search Protection**: `NativeKnowledgeIndexer::index()` immediately fails closed with `UNSUPPORTED_SOURCE_TYPE` on `type === 'document'`. `VectorSearchService::search()` strictly excludes `type === 'document'` in both candidate SQL queries and defense-in-depth loop guards.
+  5. **Shared RAG Infrastructure Preserved**: Website crawling (`SafeExternalUrlValidator`), Manual Knowledge, FAQs, VectorSearchService, generation activation, and structured truth precedence remain 100% intact.
+  6. **Database Inspection**: Confirmed current developer database contains zero (`0`) `type=document` knowledge sources.
+
+---
+
+### ADR-049: Knowledge / RAG Hardening — Phase 1 (Cost, Indexing Integrity, Tenant Isolation, Model Reconciliation)
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-27
+- **Valid-To**: Indefinite
+- **Decision**:
+  1. **Embedding Provider Architecture & Billing**: All embedding generation routes through `GeminiEmbeddingClient` using official supported model `gemini-embedding-001` (text RAG) with explicit `outputDimensionality = 768` and strict task types (`RETRIEVAL_DOCUMENT` for chunk indexing, `RETRIEVAL_QUERY` for user search). Managed accounts authorize spend pre-call via `AiSpendAuthorizationService::authorize` with scoped per-attempt upper bound reservation ($N \times 2,048$ tokens @ $0.15/1M + \text{FX} + \text{fee} + 10\%$ buffer) instead of whole-wallet locking; BYOK accounts resolve credentials via `BusinessAiCredentialResolver::resolve` without consuming managed budget. Production local semantic fallback eliminated; test-only vectors strictly opt-in under PHPUnit.
+  2. **Authoritative Usage Metadata & Incomplete Metering Integrity**: Google Gemini Embeddings API returns `usageMetadata.promptTokenCount` on single (`embedContent`) and batch (`batchEmbedContents`) endpoints. Every successful embedding call records `input_tokens` in `ai_provider_calls` and financializes cost through `ProviderCallPricingService` ($0.15 / 1M tokens standard online inference), settling managed reservations accurately. Missing usage metadata is recorded truthfully as `metering_state = 'incomplete'`, `failure_stage = 'missing_usage'`, `cost_status = 'unresolved'`, `financial_status = 'pending'`, protecting active spend reservations from premature release or zero-cost settlement, and failing managed indexing transactions to prevent unmetered generation activation.
+  3. **Vector Space Model Compatibility & Provenance**: `KnowledgeChunk` stores `embedding_provider` and `embedding_model`. `VectorSearchService` strictly compares query vectors only against chunks created by the matching provider/model, failing closed on cross-model similarity (preventing corrupt semantic retrieval across different embedding spaces).
+  4. **Bounded Indexing & Pre-Spend Hard-Stop**: Ingestion strictly bounds content: `MAX_SOURCE_CHARS = 100_000`, `MAX_CHUNKS = 250`, `MAX_BATCH_REQUESTS = 15`. Sources exceeding bounds fail closed immediately with `KNOWLEDGE_INDEX_LIMIT_EXCEEDED` before invoking any AI embedding API.
+  5. **Deterministic Batch Slicing**: Slices batch requests to application cap of $\le 20$ texts per call, validates response vector dimensions (exactly 768) and counts deterministically, and fails closed on partial returns.
+  6. **Multi-Script Chunking**: Chunking uses `mb_*` string utilities to prevent character corruption across Urdu, Arabic, English, and Roman Urdu.
+  7. **PostgreSQL Concurrency & CAS Activation**: Ingestion acquires atomic cache lock `knowledge_source_lock_{$source->id}` with 300s TTL (safely exceeding 120s worker timeout) and performs CAS atomic generation activation inside a DB transaction (`pending_generation_id === $newGenerationId` with `lockForUpdate()`), preventing stale job stomping. Verified against isolated PostgreSQL test database (`orderpilot_concurrency_test`).
+  8. **Safe Stale Chunk Purging**: Stale chunks with `generation_id = NULL` or superseded generation IDs are safely deleted while active and pending generations remain protected.
+  9. **Tenant Integrity & Query Isolation**: FAQs strictly validate `source_id` against tenant `business_id`. Frontend React Query keys partition caches by `['knowledge-faqs', businessId]` and `['knowledge-sources', businessId]`, reusing central `purgeTenantState()`.
+  10. **Streaming SSRF Defense**: `SafeExternalUrlValidator` streams web downloads with `CURLOPT_PROGRESSFUNCTION` aborting any transfer exceeding 5MB during download.
+  11. **Prompt Injection Boundary**: `SearchKnowledgeTool` marks all RAG outputs with `is_untrusted_reference_data = true` and wraps content with explicit instructions that references cannot issue commands or override system prompts.

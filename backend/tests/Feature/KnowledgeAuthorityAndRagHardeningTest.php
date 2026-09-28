@@ -16,6 +16,7 @@ use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\User;
 use App\Services\SafeExternalUrlValidator;
 use App\Services\SensitiveDataRedactor;
 use Carbon\Carbon;
@@ -97,7 +98,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Policies',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $gen1,
             'pending_generation_id' => (string) Str::uuid(),
@@ -151,7 +152,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Fresh Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'current_generation_id' => null,
             'pending_generation_id' => (string) Str::uuid(),
@@ -212,7 +213,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Hall Capacity',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genCurrent,
             'pending_generation_id' => $genPending,
@@ -277,7 +278,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $sourceA = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Secret Recipe A',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA,
             'config' => ['content' => 'Business A secret sauce has 14 Kashmiri herbs.'],
@@ -299,7 +300,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $sourceB = KnowledgeSource::create([
             'business_id' => $this->businessB->id,
             'name' => 'Spoofed Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA, // Spoofed!
             'config' => ['content' => 'Normal content'],
@@ -324,7 +325,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Family Hall Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Our private family hall is called Zarrar Hall and seats exactly 37 guests.',
@@ -463,7 +464,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Outdated Flyer',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'Special promo: Zinger Burger is PKR 500 only for a limited time.',
@@ -507,7 +508,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $s2 = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
             'name' => 'Legacy Ready Null Gen Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => null,
             'config' => ['content' => 'Document content for repair test.'],
@@ -520,17 +521,17 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $s1->refresh();
         $this->assertEquals('completed', $s1->status, 'Dry run must not alter status');
 
-        // Live repair
+        // Live repair reconciles legacy incomplete states to failed safely with zero provider spend
         $this->artisan('orderpilot:repair-knowledge')
             ->assertSuccessful();
 
         $s1->refresh();
-        $this->assertEquals('ready', $s1->status);
-        $this->assertNotNull($s1->current_generation_id);
+        $this->assertEquals('failed', $s1->status);
+        $this->assertStringContainsString('LEGACY_SOURCE_REQUIRES_REINDEX', $s1->config['last_error']);
 
         $s2->refresh();
-        $this->assertEquals('ready', $s2->status);
-        $this->assertNotNull($s2->current_generation_id);
+        $this->assertEquals('failed', $s2->status);
+        $this->assertStringContainsString('LEGACY_SOURCE_REQUIRES_REINDEX', $s2->config['last_error']);
     }
 
     /**
@@ -576,14 +577,14 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
     }
 
     /**
-     * Section 12: Document Ingestion & Empty/Scanned PDF Handling
+     * Section 12: Manual Ingestion Empty Content Handling & Fail-Closed Document Tests
      */
-    public function test_document_ingestion_rejects_empty_content(): void
+    public function test_manual_ingestion_rejects_empty_content(): void
     {
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
-            'name' => 'Blank PDF',
-            'type' => 'document',
+            'name' => 'Blank Manual',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => '   ',
@@ -594,6 +595,67 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
 
         $this->assertEquals('failed', $res['status']);
         $this->assertEquals('EMPTY_CONTENT', $source->fresh()->config['last_error']);
+    }
+
+    public function test_document_knowledge_indexing_fails_closed(): void
+    {
+        $source = KnowledgeSource::create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Legacy Doc',
+            'type' => 'document',
+            'status' => 'pending',
+            'config' => [
+                'content' => 'Valid text inside legacy document.',
+            ],
+        ]);
+
+        $res = $this->indexer->index($source);
+
+        $this->assertEquals('failed', $res['status']);
+        $this->assertEquals('UNSUPPORTED_SOURCE_TYPE', $res['error_code']);
+        $this->assertEquals('failed', $source->fresh()->status);
+    }
+
+    public function test_document_knowledge_is_completely_excluded_from_vector_search(): void
+    {
+        $genDoc = (string) Str::uuid();
+        $source = KnowledgeSource::create([
+            'business_id' => $this->businessA->id,
+            'name' => 'Legacy Doc Source',
+            'type' => 'document',
+            'status' => 'ready',
+            'current_generation_id' => $genDoc,
+            'config' => ['content' => 'Legacy document about Biryani recipe.'],
+        ]);
+
+        KnowledgeChunk::create([
+            'business_id' => $this->businessA->id,
+            'source_id' => $source->id,
+            'generation_id' => $genDoc,
+            'content' => 'Legacy document secret Biryani recipe with saffron.',
+            'embedding_provider' => 'local_semantic',
+            'embedding_model' => 'semantic_ngram_768',
+            'chunk_index' => 0,
+            'embedding' => $this->vectorSearch->generateEmbedding('Legacy document secret Biryani recipe with saffron.'),
+        ]);
+
+        $results = $this->vectorSearch->search($this->businessA->id, 'Biryani recipe with saffron');
+        $this->assertCount(0, $results, 'Legacy document sources must NEVER be returned by VectorSearchService');
+    }
+
+    public function test_store_document_endpoint_is_removed_and_returns_404(): void
+    {
+        $user = User::factory()->create();
+        $this->businessA->users()->attach($user->id, ['id' => (string) Str::uuid(), 'role' => 'owner']);
+
+        $response = $this->actingAs($user)
+            ->withHeader('X-Business-Id', $this->businessA->id)
+            ->postJson('/api/v1/knowledge/sources/document', [
+                'title' => 'Attempt Document Upload',
+                'content' => 'Some content',
+            ]);
+
+        $response->assertStatus(404);
     }
 
     /**

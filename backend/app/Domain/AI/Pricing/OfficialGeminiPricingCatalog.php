@@ -25,12 +25,24 @@ class OfficialGeminiPricingCatalog
             'gemini-3.5-flash' => ['display_name' => 'Gemini 3.5 Flash', 'tier' => 'standard', 'is_default' => false],
             'gemini-3.5-flash-lite' => ['display_name' => 'Gemini 3.5 Flash-Lite', 'tier' => 'economy', 'is_default' => false],
         ];
+        $internal = [
+            'gemini-embedding-001' => [
+                'display_name' => 'Gemini Embedding 001',
+                'tier' => 'standard',
+                'is_default' => false,
+                'capabilities' => ['embeddings'],
+                'runtime_role' => 'internal_embeddings',
+            ],
+        ];
 
         $definitions = [];
         foreach ($owner as $modelId => $model) {
             $definitions[] = self::definition($modelId, $model, true);
         }
         foreach ($fallback as $modelId => $model) {
+            $definitions[] = self::definition($modelId, $model, false);
+        }
+        foreach ($internal as $modelId => $model) {
             $definitions[] = self::definition($modelId, $model, false);
         }
 
@@ -77,6 +89,12 @@ class OfficialGeminiPricingCatalog
                     'cached_input_audio_per_million' => '0.05',
                 ]),
             ],
+            'gemini-embedding-001' => [
+                self::version('standard-2026-09', '2026-09-24T00:00:00Z', null, [
+                    'input_text_per_million' => '0.15',
+                    'output_per_million' => '0.00',
+                ]),
+            ],
             default => throw new \LogicException("No official pricing definition exists for [{$modelId}]."),
         };
 
@@ -89,9 +107,9 @@ class OfficialGeminiPricingCatalog
                 'status' => AiModel::STATUS_ACTIVE,
                 'enabled_for_businesses' => $ownerSelectable,
                 'is_default' => $model['is_default'],
-                'capabilities' => ['text', 'image', 'video', 'function_calling'],
+                'capabilities' => $model['capabilities'] ?? ['text', 'image', 'video', 'function_calling'],
                 'metadata' => [
-                    'runtime_role' => $ownerSelectable ? 'owner_selectable' : 'fallback_only',
+                    'runtime_role' => $model['runtime_role'] ?? ($ownerSelectable ? 'owner_selectable' : 'fallback_only'),
                     'source_checked_at' => self::SOURCE_CHECKED_AT,
                     'models_source_url' => self::MODELS_SOURCE_URL,
                 ],

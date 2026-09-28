@@ -25,14 +25,14 @@ class AiPricingCatalogSyncTest extends TestCase
         $first = $sync->sync();
         $second = $sync->sync();
 
-        $this->assertSame(6, $first['models']['created']);
-        $this->assertSame(9, $first['pricing_versions']['created']);
-        $this->assertSame(6, $second['models']['unchanged']);
-        $this->assertSame(9, $second['pricing_versions']['unchanged']);
-        $this->assertSame(6, AiModel::count());
-        $this->assertSame(9, AiModelPricingVersion::count());
+        $this->assertSame(7, $first['models']['created']);
+        $this->assertSame(10, $first['pricing_versions']['created']);
+        $this->assertSame(7, $second['models']['unchanged']);
+        $this->assertSame(10, $second['pricing_versions']['unchanged']);
+        $this->assertSame(7, AiModel::count());
+        $this->assertSame(10, AiModelPricingVersion::count());
         $this->assertTrue(AiModel::whereIn('provider_model_id', ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.1-flash-lite'])->where('enabled_for_businesses', true)->count() === 3);
-        $this->assertTrue(AiModel::whereIn('provider_model_id', ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'])->where('enabled_for_businesses', false)->count() === 3);
+        $this->assertTrue(AiModel::whereIn('provider_model_id', ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-embedding-001'])->where('enabled_for_businesses', false)->count() === 4);
         $this->assertSame(1, AiModel::where('is_default', true)->count());
         $this->assertSame('gemini-3.1-flash-lite', AiModel::where('is_default', true)->value('provider_model_id'));
     }

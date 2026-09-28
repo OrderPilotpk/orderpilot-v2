@@ -80,7 +80,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Hours Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'pending',
             'config' => [
                 'content' => 'We are open from 11am to 11pm every day for dine-in and takeaway.',
@@ -108,7 +108,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Failing Source',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $previousGenId,
             'config' => [
@@ -134,7 +134,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Branch Info',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA,
             'config' => [
@@ -185,7 +185,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
             'name' => 'Menu Guide',
-            'type' => 'document',
+            'type' => 'manual',
             'status' => 'ready',
             'current_generation_id' => $genA,
             'config' => [

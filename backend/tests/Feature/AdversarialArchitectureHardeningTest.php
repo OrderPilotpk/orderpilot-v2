@@ -6,7 +6,6 @@ use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
 use App\Domain\AI\Tools\BusinessInfoTool;
-use App\Domain\Knowledge\Services\DocumentTextExtractor;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
@@ -380,7 +379,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
     {
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
-            'type' => 'document',
+            'type' => 'manual',
             'name' => 'Menu Guide',
             'status' => 'ready',
             'current_generation_id' => 'gen_100',
@@ -392,7 +391,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'content' => 'Steak is served with black pepper sauce.',
             'embedding' => array_fill(0, 768, 0.05),
             'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_model' => 'gemini-embedding-001',
             'generation_id' => 'gen_100',
         ]);
 
@@ -415,12 +414,16 @@ class AdversarialArchitectureHardeningTest extends TestCase
         // Source is active with Generation A
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
-            'type' => 'document',
+            'type' => 'manual',
             'name' => 'Policies',
             'status' => 'indexing', // Ingestion of Gen B is currently running in background
             'current_generation_id' => 'gen_A',
             'pending_generation_id' => 'gen_B',
         ]);
+
+        $vectorService = app(VectorSearchService::class);
+        $provider = $vectorService->getEmbeddingProvider((string) $this->business->id);
+        $model = $vectorService->getEmbeddingModel((string) $this->business->id);
 
         // Gen A active chunk
         $chunkA = KnowledgeChunk::create([
@@ -428,8 +431,8 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => $this->business->id,
             'content' => 'Active Generation A: Free refund within 24 hours.',
             'embedding' => array_fill(0, 768, 0.05),
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
             'generation_id' => 'gen_A',
         ]);
 
@@ -439,12 +442,11 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => $this->business->id,
             'content' => 'Staging Generation B: Incomplete draft.',
             'embedding' => array_fill(0, 768, 0.05),
-            'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
             'generation_id' => 'gen_B',
         ]);
 
-        $vectorService = app(VectorSearchService::class);
         $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, null, 0.0);
 
         // Assert Gen A is returned and Gen B is excluded
@@ -460,7 +462,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
      {
          $source = KnowledgeSource::create([
              'business_id' => $this->business->id,
-             'type' => 'document',
+             'type' => 'manual',
              'name' => 'Menu Spec',
              'status' => 'ready',
              'current_generation_id' => 'gen_1',
@@ -691,7 +693,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
     {
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
-            'type' => 'document',
+            'type' => 'manual',
             'name' => 'Kitchen Operations Manual',
             'status' => 'ready',
             'current_generation_id' => 'gen_A',
@@ -741,7 +743,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
     {
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
-            'type' => 'document',
+            'type' => 'manual',
             'name' => 'Steak Manual',
             'status' => 'ready',
             'current_generation_id' => 'gen_gemini',
@@ -753,7 +755,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'content' => 'Gemini indexed chunk: Prime beef tenderloin cut daily.',
             'embedding' => array_fill(0, 768, 0.05),
             'embedding_provider' => 'gemini',
-            'embedding_model' => 'text-embedding-004',
+            'embedding_model' => 'gemini-embedding-001',
             'generation_id' => 'gen_gemini',
         ]);
 

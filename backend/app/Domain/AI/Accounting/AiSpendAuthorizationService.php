@@ -23,14 +23,14 @@ class AiSpendAuthorizationService
         private readonly ManagedFeePolicyResolver $fees,
     ) {}
 
-    public function authorize(AiProviderCallContext $context, string $requestedModel): AiSpendAuthorizationResult
+    public function authorize(AiProviderCallContext $context, string $requestedModel, ?int $estimatedMaxInputTokens = null): AiSpendAuthorizationResult
     {
         $mode = $context->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
         if ($mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
             return new AiSpendAuthorizationResult(true, null, 'business_api_bypass', null, '0.000000000000');
         }
 
-        return DB::transaction(function () use ($context, $requestedModel, $mode) {
+        return DB::transaction(function () use ($context, $requestedModel, $mode, $estimatedMaxInputTokens) {
             $setting = BusinessAiBillingSetting::query()->where('business_id', $context->businessId)->lockForUpdate()->first();
             if (! $setting || ! $setting->isValidManagedConfiguration()) {
                 Log::notice('Managed AI billing configuration is required before execution.', [
@@ -54,29 +54,98 @@ class AiSpendAuthorizationService
             }
 
             $available = $snapshot['available_to_authorize'];
-            if ($finite && $setting->hard_stop_enabled && ($available === null || bccomp($available, '0', DecimalMath::SCALE) <= 0)) {
-                return $this->denied('insufficient_available_budget', $available);
+            $scopedEstimate = ($estimatedMaxInputTokens !== null && $estimatedMaxInputTokens > 0)
+                ? $this->calculateEstimatedMaxCostPkr($context->businessId, $requestedModel, $estimatedMaxInputTokens)
+                : null;
+
+            if ($finite && $setting->hard_stop_enabled) {
+                if ($available === null || bccomp($available, '0', DecimalMath::SCALE) <= 0) {
+                    return $this->denied('insufficient_available_budget', $available);
+                }
+                if ($scopedEstimate !== null && bccomp($available, $scopedEstimate, DecimalMath::SCALE) < 0) {
+                    return $this->denied('insufficient_available_budget', $available);
+                }
             }
 
-            // No output-token bound exists in the current runtime. For hard-stop finite
-            // accounts, reserve all available capacity, serializing one paid request.
-            $reserved = $finite && $setting->hard_stop_enabled && $available !== null && bccomp($available, '0', DecimalMath::SCALE) > 0
-                ? DecimalMath::normalize($available)
-                : '0.000000000000';
+            // For bounded operations (e.g. embeddings with max input tokens), reserve scoped conservative maximum.
+            // For unbounded text generation, reserve available capacity to serialize one paid request.
+            $reserved = '0.000000000000';
+            if ($finite && $setting->hard_stop_enabled && $available !== null && bccomp($available, '0', DecimalMath::SCALE) > 0) {
+                $reserved = $scopedEstimate !== null
+                    ? DecimalMath::normalize($scopedEstimate)
+                    : DecimalMath::normalize($available);
+            }
+
             $reservation = AiSpendReservation::query()->create([
                 'business_id' => $context->businessId,
                 'ai_run_id' => $context->aiRunId,
                 'conversation_id' => $context->conversationId,
-                'provider' => 'gemini', 'provider_mode' => $context->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED,
+                'provider' => 'gemini',
+                'provider_mode' => $context->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED,
                 'billing_type' => $setting->billing_type,
                 'reserved_amount_pkr' => $reserved,
                 'status' => AiSpendReservation::STATUS_ACTIVE,
                 'expires_at' => Carbon::now()->addMinutes(10),
-                'metadata' => ['authorization' => $finite && $setting->hard_stop_enabled ? 'capacity_serialization' : 'non_blocking'],
+                'metadata' => [
+                    'authorization' => $scopedEstimate !== null ? 'scoped_max_estimate' : ($finite && $setting->hard_stop_enabled ? 'capacity_serialization' : 'non_blocking'),
+                    'max_input_tokens' => $estimatedMaxInputTokens,
+                ],
             ]);
 
-            return new AiSpendAuthorizationResult(true, $reservation->id, $finite && $setting->hard_stop_enabled ? 'authorized_capacity_reserved' : 'authorized', $available, $reserved);
+            return new AiSpendAuthorizationResult(
+                true,
+                $reservation->id,
+                $finite && $setting->hard_stop_enabled ? ($scopedEstimate !== null ? 'authorized_scoped_estimate' : 'authorized_capacity_reserved') : 'authorized',
+                $available,
+                $reserved
+            );
         });
+    }
+
+    public function calculateEstimatedMaxCostPkr(string $businessId, string $requestedModel, int $maxInputTokens): ?string
+    {
+        try {
+            $fx = $this->fx->resolve('USD', 'PKR', Carbon::now());
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $fee = $this->fees->snapshot($businessId, BusinessAiSetting::PROVIDER_MODE_MANAGED);
+        if ($fee['percent'] === null) {
+            return null;
+        }
+
+        $modelId = str_starts_with($requestedModel, 'models/') ? substr($requestedModel, 7) : $requestedModel;
+        $model = AiModel::query()->where('provider', 'gemini')->where('provider_model_id', $modelId)->first();
+        if (! $model) {
+            return null;
+        }
+
+        $pricing = AiModelPricingVersion::query()
+            ->where('ai_model_id', $model->id)
+            ->where('effective_from', '<=', Carbon::now())
+            ->where(function ($query) {
+                $query->whereNull('effective_until')->orWhere('effective_until', '>', Carbon::now());
+            })
+            ->first();
+
+        if (! $pricing || ! isset($pricing->pricing_data['input_text_per_million'])) {
+            return null;
+        }
+
+        $pricePerMillion = (string) $pricing->pricing_data['input_text_per_million'];
+        $tokenRatio = bcdiv((string) $maxInputTokens, '1000000', DecimalMath::SCALE);
+        $costUsd = bcmul($tokenRatio, $pricePerMillion, DecimalMath::SCALE);
+        $costPkr = bcmul($costUsd, (string) $fx->rate, DecimalMath::SCALE);
+
+        $feeRate = bcdiv((string) $fee['percent'], '100', DecimalMath::SCALE);
+        $feePkr = bcmul($costPkr, $feeRate, DecimalMath::SCALE);
+        $totalPkr = bcadd($costPkr, $feePkr, DecimalMath::SCALE);
+
+        // Add 10% safety buffer to guarantee conservative upper bound
+        $bufferedTotal = bcmul($totalPkr, '1.10', DecimalMath::SCALE);
+
+        return DecimalMath::normalize($bufferedTotal);
     }
 
     private function financialReadiness(string $businessId, string $requestedModel): ?string

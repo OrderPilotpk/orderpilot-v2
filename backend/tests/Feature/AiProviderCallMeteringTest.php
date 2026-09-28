@@ -119,9 +119,13 @@ class AiProviderCallMeteringTest extends TestCase
     {
         putenv('GEMINI_API_KEY=vector-header-secret');
         try {
-            config(['services.gemini.api_key' => 'vector-header-secret']);
+            config([
+                'services.gemini.api_key' => 'vector-header-secret',
+                'ai.gemini.api_key' => 'vector-header-secret',
+            ]);
             Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
                 'embedding' => ['values' => array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.1)],
+                'usageMetadata' => ['promptTokenCount' => 1],
             ], 200)]);
 
             $result = app(VectorSearchService::class)->generateEmbeddingResult('vector test');

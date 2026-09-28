@@ -151,7 +151,7 @@ export interface AiErrorItem {
 export interface KnowledgeItem {
   id: string;
   name: string;
-  type: 'FAQ' | 'Document' | 'Website Source' | 'Menu / Catalog';
+  type: 'FAQ' | 'Manual Source' | 'Website Source' | 'Menu / Catalog';
   status: 'indexed' | 'processing' | 'failed';
   updatedAt: string;
   itemCount: number;
@@ -938,7 +938,7 @@ export const MOCK_AI_USAGES: AiUsage[] = [
     knowledgeSources: [
       { id: 'k-1', name: 'Restaurant Menu 2026', type: 'Menu / Catalog', status: 'indexed', updatedAt: '2026-09-10', itemCount: 48 },
       { id: 'k-2', name: 'Delivery Policy & Hours', type: 'FAQ', status: 'indexed', updatedAt: '2026-09-01', itemCount: 12 },
-      { id: 'k-3', name: 'Catering & Event Services', type: 'Document', status: 'indexed', updatedAt: '2026-08-15', itemCount: 5 },
+      { id: 'k-3', name: 'Catering & Event Services', type: 'Manual Source', status: 'indexed', updatedAt: '2026-08-15', itemCount: 5 },
     ],
   },
   {
@@ -964,7 +964,7 @@ export const MOCK_AI_USAGES: AiUsage[] = [
     recentErrors: [],
     knowledgeSources: [
       { id: 'k-4', name: 'Salon Services Rate List', type: 'Menu / Catalog', status: 'indexed', updatedAt: '2026-09-05', itemCount: 32 },
-      { id: 'k-5', name: 'Bridal Package Info', type: 'Document', status: 'indexed', updatedAt: '2026-08-20', itemCount: 4 },
+      { id: 'k-5', name: 'Bridal Package Info', type: 'Manual Source', status: 'indexed', updatedAt: '2026-08-20', itemCount: 4 },
     ],
   },
   {
@@ -989,7 +989,7 @@ export const MOCK_AI_USAGES: AiUsage[] = [
     ],
     recentErrors: [],
     knowledgeSources: [
-      { id: 'k-6', name: 'Doctor Profiles & Fees', type: 'Document', status: 'indexed', updatedAt: '2026-09-01', itemCount: 8 },
+      { id: 'k-6', name: 'Doctor Profiles & Fees', type: 'Manual Source', status: 'indexed', updatedAt: '2026-09-01', itemCount: 8 },
       { id: 'k-7', name: 'Clinic FAQs & Location', type: 'FAQ', status: 'indexed', updatedAt: '2026-08-10', itemCount: 15 },
     ],
   },
@@ -1023,7 +1023,7 @@ export const MOCK_AI_USAGES: AiUsage[] = [
     ],
     knowledgeSources: [
       { id: 'k-8', name: 'Electronics Product Catalog', type: 'Menu / Catalog', status: 'indexed', updatedAt: '2026-09-12', itemCount: 240 },
-      { id: 'k-9', name: 'Warranty & Return Policy', type: 'Document', status: 'indexed', updatedAt: '2026-08-25', itemCount: 6 },
+      { id: 'k-9', name: 'Warranty & Return Policy', type: 'Manual Source', status: 'indexed', updatedAt: '2026-08-25', itemCount: 6 },
     ],
   },
 ];

@@ -38,3 +38,10 @@ Schedule::command('whatsapp:prune-gateway-events')
     ->withoutOverlapping(30)
     ->onOneServer()
     ->name('whatsapp-gateway-event-pruning');
+
+Schedule::command('orderpilot:repair-knowledge')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('knowledge-state-reconciliation');

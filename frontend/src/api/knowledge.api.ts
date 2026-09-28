@@ -99,30 +99,6 @@ export const knowledgeApi = {
     return res.data;
   },
 
-  uploadDocument: async (payload: { title: string; content?: string; file?: File }): Promise<KnowledgeSourceItem> => {
-    if (payload.file) {
-      const formData = new FormData();
-      formData.append('title', payload.title);
-      if (payload.content) formData.append('content', payload.content);
-      formData.append('file', payload.file);
-
-      const res = await apiClient<ApiResponse<KnowledgeSourceItem>>('/knowledge/sources/document', {
-        method: 'POST',
-        body: formData,
-      });
-      return res.data;
-    }
-
-    const res = await apiClient<ApiResponse<KnowledgeSourceItem>>('/knowledge/sources/document', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: payload.title,
-        content: payload.content,
-      }),
-    });
-    return res.data;
-  },
-
   resyncSource: async (id: string): Promise<KnowledgeSourceItem> => {
     const res = await apiClient<ApiResponse<KnowledgeSourceItem>>(`/knowledge/sources/${id}/resync`, {
       method: 'POST',

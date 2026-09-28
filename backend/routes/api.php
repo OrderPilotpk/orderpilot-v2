@@ -272,14 +272,13 @@ Route::prefix('v1')->group(function () {
                 // Knowledge Mutations (Owner & Manager only)
                 Route::middleware('business.role:owner,manager')->group(function () {
                     Route::post('faqs', [KnowledgeController::class, 'storeFaq']);
-                    Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq']);
-                    Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq']);
+                    Route::match(['put', 'patch'], 'faqs/{id}', [KnowledgeController::class, 'updateFaq'])->whereUuid('id');
+                    Route::delete('faqs/{id}', [KnowledgeController::class, 'destroyFaq'])->whereUuid('id');
 
-                    // Knowledge Sources (Website & Documents)
+                    // Knowledge Sources (Website & Manual)
                     Route::post('sources/website', [KnowledgeController::class, 'syncWebsite']);
-                    Route::post('sources/document', [KnowledgeController::class, 'storeDocument']);
-                    Route::post('sources/{id}/resync', [KnowledgeController::class, 'resyncSource']);
-                    Route::delete('sources/{id}', [KnowledgeController::class, 'destroySource']);
+                    Route::post('sources/{id}/resync', [KnowledgeController::class, 'resyncSource'])->whereUuid('id');
+                    Route::delete('sources/{id}', [KnowledgeController::class, 'destroySource'])->whereUuid('id');
                 });
             });
 
