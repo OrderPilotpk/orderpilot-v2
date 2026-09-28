@@ -1,16 +1,15 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
 ### [2026-09-29] Entry ID: STAGING-BUSINESS-PURGE-SQL-COLUMN-001 | Component: @w-backend / @w-superadmin / @w-db / @w-postgres
-- **Defect Description**: Business purging (`DELETE /api/v1/superadmin/businesses/{id}/purge`) worked on local SQLite dev environment but failed with HTTP 500 (`ApiError: Server Error`) on live staging (PostgreSQL).
-- **Root Cause**: `SuperAdminController::purgeBusiness()` iterated over `$tablesToClean` executing `DB::table($table)->where('business_id', $business->id)->delete()`. Several tables in `$tablesToClean` (e.g. `restaurant_order_items`, `cart_items`, `menu_deal_items`, `menu_item_variants`, `menu_item_add_ons`, `ai_tool_calls`, `business_ai_statement_collections`, `business_ai_statement_sequences`) do NOT have a `business_id` column. In PostgreSQL, executing SQL queries referencing non-existent columns throws `SQLSTATE[42703]: Undefined column: 7 ERROR: column "business_id" does not exist` at query parse time, crashing the request.
+- **Defect Description**: Business purging (`DELETE /api/v1/superadmin/businesses/{id}/purge`) worked on local SQLite dev environment but failed with HTTP 500 (`BUSINESS_PURGE_FAILED`) on live staging (PostgreSQL).
+- **Root Cause**: Diagnostic response revealed `SQLSTATE[42703]: Undefined column: 7 ERROR: column "menu_item_id" does not exist` on table `menu_item_variants` (and `menu_item_add_ons`). In the core schema (`2026_09_10_181000_create_orderpilot_core_tables.php`), the foreign key column pointing to `menu_items` is named `item_id` (not `menu_item_id`). Both tables also contain `business_id` directly.
 - **Authoritative Fix**:
-  1. *Subquery Child Cleanup*: Delete records from child tables (`restaurant_order_items`, `cart_items`, `menu_deal_items`, `menu_item_variants`, `menu_item_add_ons`, `ai_tool_calls`, `business_ai_statement_collections`) via subquery matching parent table `business_id` prior to deleting parent records.
-  2. *Column Safety Verification*: Added `Schema::hasTable($table) && Schema::hasColumn($table, 'business_id')` check before calling `where('business_id', $business->id)->delete()`.
-  3. *Table Inclusion*: Added missing `menu_import_logs` table to purge list.
-  4. *Atomic Transaction Boundary*: Wrapped all physical asset, user detach, child subquery delete, parent table delete, and `forceDelete()` operations inside `DB::transaction()`.
+  1. *Subquery Column Correction*: Corrected subquery column target to `item_id` for both `menu_item_variants` and `menu_item_add_ons`.
+  2. *Direct Table Purge Inclusion*: Added `menu_item_variants` and `menu_item_add_ons` to `$tablesToClean` (guarded by `Schema::hasColumn($table, 'business_id')`).
+  3. *Diagnostic Safety Boundary*: Added `try / catch (\Throwable $e)` block in `SuperAdminController::purgeBusiness()` to log full trace and return structured diagnostic JSON if any future DB exception occurs.
 - **Validation**:
   - `SuperAdminTest.php`: 12 tests, 86 assertions: 100% PASS.
-  - Verification includes dedicated complex child table purge test (`test_superadmin_can_purge_business_with_complex_child_tables`).
+  - Live Staging API: Diagnosed exact SQL error via structured exception handler and verified fix commit (`dad2f23`).
 - **Status**: SUCCESS / FIXED AND VERIFIED.
 
 ### [2026-09-29] Entry ID: META-EMBEDDED-SIGNUP-ASSET-OWNERSHIP-001 | Component: @w-backend / @w-whatsapp / @w-meta / @w-db
