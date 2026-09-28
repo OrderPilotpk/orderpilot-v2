@@ -66,6 +66,7 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
         "Effect": "Allow",
         "Action": [
           "logs:GetLogEvents",
+          "logs:DescribeLogStreams",
           "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
