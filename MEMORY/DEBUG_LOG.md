@@ -1,5 +1,20 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-29] Entry ID: META-EMBEDDED-SIGNUP-ASSET-OWNERSHIP-001 | Component: @w-backend / @w-whatsapp / @w-meta / @w-db
+- **Defect Description**: Meta Embedded Signup onboarding returned false-positive `META_ASSET_ALREADY_LINKED` ("This Meta WABA ID is already connected to another business workspace") when attempting to connect a WABA ID that was previously connected to another workspace but currently disconnected/released.
+- **Root Cause**: `MetaConnectController::connect()` performed cross-tenant ownership checks using `where('meta_waba_id', $wabaId)->where('business_id', '!=', $businessId)->first()` without filtering for `status === 'connected'`. Historical/released rows retaining `meta_waba_id` permanently blocked subsequent connections for that WABA ID. Additionally, database unique constraints on `meta_waba_id` and `meta_phone_number_id` caused DB key collisions if stale disconnected rows were not nullified upon disconnect or claim. `switchToBaileys()` also left Meta credentials populated on the connection row.
+- **Implementation Decision & Authoritative Rule**:
+  1. *Ownership Rule*: "One active OrderPilot workspace may own a Meta WABA / Meta phone number at a time." Active ownership requires `meta_waba_id === $wabaId` (or `meta_phone_number_id === $phoneId`), `status === 'connected'`, and `business_id !== $currentBusinessId`.
+  2. *Cross-Tenant Protection*: Active connections owned by another business reject onboarding with HTTP 422 `META_ASSET_ALREADY_LINKED`. Active connections can NEVER be auto-stolen.
+  3. *Stale Ownership Reclamation*: Released / disconnected rows (`status !== 'connected'`) of other businesses containing candidate `meta_waba_id` or `meta_phone_number_id` are safely nullified (`meta_waba_id => null`, `meta_phone_number_id => null`, `meta_access_token => null`, `coex_enabled => false`, `coex_status => null`) inside a database transaction (`DB::transaction` with `lockForUpdate()`), releasing DB unique constraints cleanly.
+  4. *Idempotency*: Reconnecting the same WABA to the same business workspace succeeds idempotently.
+  5. *Disconnect Release Consistency*: `WhatsAppService::disconnect()` (owner and super-admin disconnect) and `MetaConnectController::switchToBaileys()` nullify all Meta credentials (`meta_waba_id`, `meta_phone_number_id`, `meta_access_token`, `phone_number_id`, `display_phone_number`, `coex_enabled`, `coex_status`, `qr_code`) and record `disconnected_at`. Repeated disconnect calls remain safe and idempotent.
+- **Validation**:
+  - Dedicated Suite (`MetaAssetOwnershipTest.php`): 9 tests, 68 assertions: 100% PASS.
+  - Domain Regression Suite (`MetaCloudGatewayTest`, `WhatsAppTransportFeatureTest`, `WhatsAppConnectionTest`, `WhatsAppInboxHardeningTest`, `ConversationsApiTest`): 55 tests, 231 assertions: 100% PASS.
+  - Full Backend PHPUnit Suite: 808 tests, 3805 assertions: 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-28] Entry ID: ORDERS-PAYMENT-VERIFY-RACE-001 | Component: @w-backend / @w-orders / @w-db
 - **Defect Description**: `PostgresOrderConcurrencyTest::test_verify_vs_reject_cannot_both_succeed_concurrently` failed asserting `2 is identical to 1`.
 - **Root Cause**: `RestaurantOrderStateMachine::assertPaymentVerificationAllowed()` only checked `isTerminal($order->status)` and `payment_method === 'cod'`, omitting checks for already terminal/ineligible `payment_status` (`rejected`, `paid`, `verified`, `awaiting_receipt`, or anything not `verification_pending`). When Worker B (reject) acquired the row lock first and set `payment_status = 'rejected'`, Worker A (verify) acquired the row lock second and proceeded without throwing because `assertPaymentVerificationAllowed()` allowed the transition, causing both competing operations to report success.

@@ -91,17 +91,33 @@ class MetaConnectController extends Controller
             );
         }
 
-        // Cross-Tenant Asset Ownership Protection
-        $existingWaba = WhatsAppConnection::withoutGlobalScopes()
+        // Fast-path Cross-Tenant Active Asset Ownership Check
+        $activeWabaOwner = WhatsAppConnection::withoutGlobalScopes()
             ->where('meta_waba_id', $validated['waba_id'])
             ->where('business_id', '!=', $business->id)
+            ->where('status', 'connected')
             ->first();
-        if ($existingWaba) {
+        if ($activeWabaOwner) {
             return ApiResponse::error(
                 'META_ASSET_ALREADY_LINKED',
                 'This Meta WABA ID is already connected to another business workspace.',
                 422
             );
+        }
+
+        if (!empty($validated['phone_number_id'])) {
+            $activePhoneOwner = WhatsAppConnection::withoutGlobalScopes()
+                ->where('meta_phone_number_id', $validated['phone_number_id'])
+                ->where('business_id', '!=', $business->id)
+                ->where('status', 'connected')
+                ->first();
+            if ($activePhoneOwner) {
+                return ApiResponse::error(
+                    'META_ASSET_ALREADY_LINKED',
+                    'This Meta Phone Number ID is already connected to another business workspace.',
+                    422
+                );
+            }
         }
 
         // 2. Resolve and Validate Phone Number details from Meta Graph API
@@ -143,19 +159,6 @@ class MetaConnectController extends Controller
             );
         }
 
-        // Cross-Tenant Phone Number ID Ownership Protection
-        $existingPhone = WhatsAppConnection::withoutGlobalScopes()
-            ->where('meta_phone_number_id', $phoneNumberId)
-            ->where('business_id', '!=', $business->id)
-            ->first();
-        if ($existingPhone) {
-            return ApiResponse::error(
-                'META_ASSET_ALREADY_LINKED',
-                'This Meta Phone Number ID is already connected to another business workspace.',
-                422
-            );
-        }
-
         // Validate phone number if display phone number not fetched yet
         if (empty($displayPhoneNumber)) {
             try {
@@ -189,29 +192,93 @@ class MetaConnectController extends Controller
             }
         }
 
-        // 3. Save or update WhatsAppConnection model
-        $connection = WhatsAppConnection::firstOrCreate(
-            ['business_id' => $business->id],
-            [
-                'session_id' => $business->id,
-                'status' => 'disconnected',
-            ]
-        );
+        // 3. Concurrency-Safe Asset Ownership Verification & Connection Persistence
+        try {
+            $connection = \Illuminate\Support\Facades\DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber) {
+                // Lock rows for this WABA or Phone ID across other business workspaces
+                $otherConnections = WhatsAppConnection::withoutGlobalScopes()
+                    ->where('business_id', '!=', $business->id)
+                    ->where(function ($q) use ($validated, $phoneNumberId) {
+                        $q->where('meta_waba_id', $validated['waba_id'])
+                          ->orWhere('meta_phone_number_id', $phoneNumberId);
+                    })
+                    ->lockForUpdate()
+                    ->get();
 
-        $connection->update([
-            'transport' => 'meta_cloud',
-            'meta_waba_id' => $validated['waba_id'],
-            'meta_phone_number_id' => $phoneNumberId,
-            'meta_access_token' => $accessToken,
-            'phone_number_id' => $phoneNumberId,
-            'display_phone_number' => $displayPhoneNumber ?? 'Meta Cloud Number',
-            'coex_enabled' => true,
-            'coex_status' => 'linked',
-            'status' => 'connected',
-            'qr_code' => null,
-            'connected_at' => now(),
-            'last_connected_at' => now(),
-        ]);
+                // Reject if any OTHER business has an ACTIVE connection for this WABA or Phone Number ID
+                foreach ($otherConnections as $other) {
+                    if ($other->status === 'connected') {
+                        if ($other->meta_waba_id === $validated['waba_id']) {
+                            throw new \RuntimeException('META_WABA_ALREADY_LINKED');
+                        }
+                        if ($other->meta_phone_number_id === $phoneNumberId) {
+                            throw new \RuntimeException('META_PHONE_ALREADY_LINKED');
+                        }
+                    }
+                }
+
+                // Safely reclaim stale disconnected rows of other businesses to release unique constraints
+                foreach ($otherConnections as $stale) {
+                    if ($stale->status !== 'connected') {
+                        $stale->update([
+                            'meta_waba_id' => null,
+                            'meta_phone_number_id' => null,
+                            'meta_access_token' => null,
+                            'coex_enabled' => false,
+                            'coex_status' => null,
+                        ]);
+                    }
+                }
+
+                // Lock and update or create connection for current business
+                $conn = WhatsAppConnection::withoutGlobalScopes()
+                    ->where('business_id', $business->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$conn) {
+                    $conn = WhatsAppConnection::create([
+                        'business_id' => $business->id,
+                        'session_id' => $business->id,
+                        'status' => 'disconnected',
+                    ]);
+                }
+
+                $conn->update([
+                    'transport' => 'meta_cloud',
+                    'meta_waba_id' => $validated['waba_id'],
+                    'meta_phone_number_id' => $phoneNumberId,
+                    'meta_access_token' => $accessToken,
+                    'phone_number_id' => $phoneNumberId,
+                    'display_phone_number' => $displayPhoneNumber ?? 'Meta Cloud Number',
+                    'coex_enabled' => true,
+                    'coex_status' => 'linked',
+                    'status' => 'connected',
+                    'qr_code' => null,
+                    'connected_at' => now(),
+                    'last_connected_at' => now(),
+                    'last_error' => null,
+                ]);
+
+                return $conn;
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'META_WABA_ALREADY_LINKED') {
+                return ApiResponse::error(
+                    'META_ASSET_ALREADY_LINKED',
+                    'This Meta WABA ID is already connected to another business workspace.',
+                    422
+                );
+            }
+            if ($e->getMessage() === 'META_PHONE_ALREADY_LINKED') {
+                return ApiResponse::error(
+                    'META_ASSET_ALREADY_LINKED',
+                    'This Meta Phone Number ID is already connected to another business workspace.',
+                    422
+                );
+            }
+            throw $e;
+        }
 
         // Auto-subscribe Meta App to WABA webhooks
         try {
@@ -258,8 +325,16 @@ class MetaConnectController extends Controller
             $connection->update([
                 'transport' => 'baileys',
                 'status' => 'disconnected',
+                'display_phone_number' => null,
+                'phone_number_id' => null,
+                'meta_waba_id' => null,
+                'meta_phone_number_id' => null,
+                'meta_access_token' => null,
                 'coex_enabled' => false,
                 'coex_status' => null,
+                'qr_code' => null,
+                'disconnected_at' => now(),
+                'last_error' => null,
             ]);
 
             event(new WhatsAppConnectionUpdated($connection));
