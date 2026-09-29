@@ -80,6 +80,7 @@ class AgentRuntime
         $lastHttpStatus = 200;
         $executedCalls = [];
         $lastSuccessfulMutation = null;
+        $lastBrowseCatalogResult = null;
 
         while ($turns < self::MAX_TURNS) {
             $turns++;
@@ -164,6 +165,10 @@ class AgentRuntime
                         $executedCalls[$callSignature] = $result;
                     }
 
+                    if ($toolName === 'Browse_Catalog') {
+                        $lastBrowseCatalogResult = $result;
+                    }
+
                     // Track mutation tools for transactional safety
                     if (in_array($toolName, ['Add_To_Cart', 'Add_Deal_To_Cart', 'Update_Quantity', 'Update_Cart_Addons', 'Remove_From_Cart', 'Create_Order'], true)) {
                         if (!empty($result['success'])) {
@@ -173,7 +178,6 @@ class AgentRuntime
                             ];
                         }
                     }
-
 
                     $toolTraces[] = [
                         'tool' => $toolName,
@@ -187,6 +191,22 @@ class AgentRuntime
                             'response' => empty($result) ? (object) [] : $result,
                         ],
                     ];
+                }
+
+                if ($lastBrowseCatalogResult !== null) {
+                    $isEmpty = ($lastBrowseCatalogResult['catalog_status'] ?? '') === 'empty'
+                        || (empty($lastBrowseCatalogResult['has_flyer_images'])
+                            && ($lastBrowseCatalogResult['total_items'] ?? 0) === 0
+                            && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
+
+                    if ($isEmpty) {
+                        $finalReply = "Maazrat! Hamara menu filhal available nahi hai.";
+                    } elseif (!empty($lastBrowseCatalogResult['has_flyer_images'])) {
+                        $finalReply = "Yeh raha hamara menu! 📜";
+                    } else {
+                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? "Maazrat! Menu info available nahi hai.");
+                    }
+                    break;
                 }
 
                 $contents[] = [

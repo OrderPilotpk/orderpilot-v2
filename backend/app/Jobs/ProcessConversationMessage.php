@@ -30,8 +30,8 @@ class ProcessConversationMessage implements ShouldQueue
     {
         $lockKey = "lock:conversation:{$this->conversationId}";
 
-        // Use atomic lock to serialize messages per conversation
-        Cache::lock($lockKey, 35)->block(15, function () use ($engine) {
+        // Use atomic lock to serialize messages per conversation (extended TTL prevents lock expiration during AI execution)
+        Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
             $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
             $message = Message::find($this->messageId);
 
@@ -151,6 +151,11 @@ class ProcessConversationMessage implements ShouldQueue
                 $replyText = !empty($cartResult['is_empty'])
                     ? 'Aap ki cart abhi khali hai.'
                     : "Aap ki cart:\n{$itemsText}\n\nSubtotal: Rs " . number_format((float) ($cartResult['subtotal'] ?? 0), 0) . "\nTotal: Rs " . number_format((float) ($cartResult['total'] ?? 0), 0) . '.';
+
+                if ($this->isStaleTurn($conversation, $message)) {
+                    Log::info("ProcessConversationMessage: Suppressing stale deterministic cart read reply for conversation {$conversation->id}.");
+                    return;
+                }
 
                 $this->sendDeterministicReply($conversation, $replyText, [
                     'intent' => 'cart_read',
@@ -764,6 +769,13 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
+            // Stale-turn protection: If a newer inbound customer message exists and this response is non-mutating, suppress obsolete reply
+            if (!$this->isMutationResponse($result) && $this->isStaleTurn($conversation, $message)) {
+                Log::info("ProcessConversationMessage: Suppressing stale non-mutating AI reply for obsolete turn on conversation {$conversation->id}.");
+                $conversation->update(['ai_status' => 'idle']);
+                return;
+            }
+
             // Save Outbound AI Text Message
             $clientMessageId = (string) Str::uuid();
             $aiMessage = Message::create([
@@ -895,5 +907,43 @@ class ProcessConversationMessage implements ShouldQueue
                 ]);
             }
         }
+    }
+
+    private function isStaleTurn(Conversation $conversation, Message $message): bool
+    {
+        return Message::where('conversation_id', $conversation->id)
+            ->where('direction', 'inbound')
+            ->where('id', '!=', $message->id)
+            ->where(function ($q) use ($message) {
+                $q->where('created_at', '>', $message->created_at)
+                  ->orWhere(function ($q2) use ($message) {
+                      $q2->where('created_at', '=', $message->created_at)
+                         ->where('id', '>', $message->id);
+                  });
+            })
+            ->exists();
+    }
+
+    private function isMutationResponse(?array $result = null, array $context = []): bool
+    {
+        if (!empty($context['is_mutation'])) {
+            return true;
+        }
+
+        if ($result === null) {
+            return false;
+        }
+
+        $mutatingTools = [
+            'Add_To_Cart',
+            'Add_Deal_To_Cart',
+            'Update_Quantity',
+            'Update_Cart_Addons',
+            'Remove_From_Cart',
+            'Create_Order',
+        ];
+
+        $usedTools = $result['used_tools'] ?? [];
+        return count(array_intersect($usedTools, $mutatingTools)) > 0;
     }
 }
