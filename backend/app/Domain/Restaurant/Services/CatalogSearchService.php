@@ -212,48 +212,61 @@ class CatalogSearchService
             ];
         }
 
-        // Generate clean formatted text menu as fallback or reference
-        $textMenuLines = ["📜 *Menu Catalog*\n"];
+        $totalItems = $items->count();
+        $totalDeals = $deals->count();
+        $isEmpty = !$hasFlyers && $totalItems === 0 && $totalDeals === 0;
+        $catalogStatus = $isEmpty ? 'empty' : 'available';
 
-        if (!empty($groupedDeals)) {
-            $textMenuLines[] = "🔥 *SPECIAL DEALS & COMBO OFFERS*";
-            foreach ($groupedDeals as $g) {
-                $textMenuLines[] = "--- *" . $g['group_name'] . "* ---";
-                foreach ($g['deals'] as $d) {
-                    $savingsText = $d['savings'] > 0 ? " (Save PKR " . number_format($d['savings'], 0) . "!)" : "";
-                    $textMenuLines[] = "• *" . $d['name'] . "* - PKR " . number_format($d['price'], 0) . $savingsText;
-                    $textMenuLines[] = "  Includes: _" . $d['items_included'] . "_";
+        if ($isEmpty) {
+            $formattedTextMenu = null;
+            $instruction = "The restaurant catalog is currently empty (0 available items, 0 available deals, 0 menu flyers). Inform the customer clearly and politely that the menu is currently unavailable. Do NOT recommend any items, state 'yeh raha menu', or suggest menu media was sent.";
+        } else {
+            // Generate clean formatted text menu as fallback or reference
+            $textMenuLines = ["📜 *Menu Catalog*\n"];
+
+            if (!empty($groupedDeals)) {
+                $textMenuLines[] = "🔥 *SPECIAL DEALS & COMBO OFFERS*";
+                foreach ($groupedDeals as $g) {
+                    $textMenuLines[] = "--- *" . $g['group_name'] . "* ---";
+                    foreach ($g['deals'] as $d) {
+                        $savingsText = $d['savings'] > 0 ? " (Save PKR " . number_format($d['savings'], 0) . "!)" : "";
+                        $textMenuLines[] = "• *" . $d['name'] . "* - PKR " . number_format($d['price'], 0) . $savingsText;
+                        $textMenuLines[] = "  Includes: _" . $d['items_included'] . "_";
+                    }
+                    $textMenuLines[] = "";
+                }
+            }
+
+            foreach ($grouped as $cat) {
+                $textMenuLines[] = "*" . $cat['name'] . "*";
+                foreach ($cat['items'] as $it) {
+                    $priceStr = "PKR " . number_format($it['price'], 0);
+                    $line = "• " . $it['name'] . " - " . $priceStr;
+                    if (!empty($it['description'])) {
+                        $line .= "\n  _" . $it['description'] . "_";
+                    }
+                    $textMenuLines[] = $line;
                 }
                 $textMenuLines[] = "";
             }
-        }
+            $formattedTextMenu = trim(implode("\n", $textMenuLines));
 
-        foreach ($grouped as $cat) {
-            $textMenuLines[] = "*" . $cat['name'] . "*";
-            foreach ($cat['items'] as $it) {
-                $priceStr = "PKR " . number_format($it['price'], 0);
-                $line = "• " . $it['name'] . " - " . $priceStr;
-                if (!empty($it['description'])) {
-                    $line .= "\n  _" . $it['description'] . "_";
-                }
-                $textMenuLines[] = $line;
-            }
-            $textMenuLines[] = "";
+            $instruction = $hasFlyers
+                ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
+                : "No menu flyers uploaded. Share the text_menu directly with the customer.";
         }
-        $formattedTextMenu = trim(implode("\n", $textMenuLines));
 
         return [
+            'catalog_status' => $catalogStatus,
             'has_flyer_images' => $hasFlyers,
             'flyer_count' => $flyers->count(),
             'flyer_images' => $flyerImages,
             'text_menu' => $formattedTextMenu,
-            'total_items' => $items->count(),
-            'total_deals' => $deals->count(),
+            'total_items' => $totalItems,
+            'total_deals' => $totalDeals,
             'categories' => $grouped,
             'deal_groups' => $groupedDeals,
-            'instruction' => $hasFlyers
-                ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
-                : "No menu flyers uploaded. Share the text_menu directly with the customer.",
+            'instruction' => $instruction,
         ];
     }
 }

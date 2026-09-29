@@ -1,5 +1,19 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-29] Entry ID: MENU-HALLUCINATION-LATENCY-SERIALIZATION-001 | Component: @w-backend / @w-ai / @w-catalog / @w-serialization
+- **Defect Description**:
+  1. *Empty Catalog False Claim*: `CatalogSearchService::browse()` returned a header string `"📜 *Menu Catalog*"` and instruction `"Share text_menu directly"` even when `has_flyer_images = false`, `total_items = 0`, and `total_deals = 0`. This caused LLM hallucination where Gemini falsely claimed `"Yeh raha hamara menu"` when no catalog items or flyers existed.
+  2. *Menu Latency*: `Browse_Catalog` tool execution required two full HTTP round-trips to Gemini (Gemini -> Browse_Catalog -> Gemini again) even though catalog output formatting is canonical and deterministic.
+  3. *Stale AI Replies*: `ProcessConversationMessage` used a 35s lock TTL, which could expire during long Gemini turns (30s HTTP timeout + retries). Furthermore, obsolete non-mutating AI responses from delayed turns could still be sent after a customer had already sent a newer inbound message.
+- **Authoritative Fix**:
+  1. *Unambiguous Empty Catalog Signal*: Added explicit `catalog_status` (`'available'` | `'empty'`) to `CatalogSearchService::browse()`. When `has_flyer_images = false`, `total_items = 0`, and `total_deals = 0`, `catalog_status` is set to `'empty'`, `text_menu` is set to `null`, and the instruction explicitly mandates stating menu is unavailable without false claims.
+  2. *Deterministic AI Response Synthesis*: In `AgentRuntime::executeToolTurn()`, synthesized response text directly from canonical `CatalogSearchService::browse()` result when executing `Browse_Catalog` (empty catalog -> polite unavailable message, flyer -> greeting + flyer attachment, text menu -> canonical `$browseResult['text_menu']`) and early-terminated the execution loop (`break`), cutting LLM menu response latency by 50%+.
+  3. *Serialization & Stale Turn Hardening*: Extended conversation lock TTL from 35s to 120s (`Cache::lock($lockKey, 120)->block(30, ...)`). Added `isStaleTurn()` and `isMutationResponse()` helpers in `ProcessConversationMessage` to suppress obsolete non-mutating AI replies when a newer inbound customer message exists, while strictly preserving state-changing order/cart mutation acknowledgements.
+- **Validation**:
+  - Regression Suite (`MenuAndSerializationHardeningTest.php`): 6 tests, 34 assertions: 100% PASS (Tests A-F).
+  - Full Backend PHPUnit Suite: 861 tests, 4211 assertions: 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-29] Entry ID: STAGING-BUSINESS-PURGE-SQL-COLUMN-001 | Component: @w-backend / @w-superadmin / @w-db / @w-postgres
 - **Defect Description**: Business purging (`DELETE /api/v1/superadmin/businesses/{id}/purge`) worked on local SQLite dev environment but failed with HTTP 500 (`BUSINESS_PURGE_FAILED`) on live staging (PostgreSQL).
 - **Root Cause**: Diagnostic response revealed `SQLSTATE[42703]: Undefined column: 7 ERROR: column "menu_item_id" does not exist` on table `menu_item_variants` (and `menu_item_add_ons`). In the core schema (`2026_09_10_181000_create_orderpilot_core_tables.php`), the foreign key column pointing to `menu_items` is named `item_id` (not `menu_item_id`). Both tables also contain `business_id` directly.
