@@ -2,9 +2,9 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Models\Business;
 use App\Models\Cart;
-use App\Domain\Restaurant\Services\RestaurantCartService;
 
 class GetCartTool implements AiToolInterface
 {
@@ -26,8 +26,10 @@ class GetCartTool implements AiToolInterface
     {
         return [
             'type' => 'OBJECT',
-            'properties' => [
-            ],
+            // Gemini's Schema.properties field is a JSON map. An empty PHP
+            // array serializes as [], which the API rejects; force an empty
+            // JSON object for this parameterless tool instead.
+            'properties' => (object) [],
         ];
     }
 
@@ -36,7 +38,7 @@ class GetCartTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
@@ -46,7 +48,7 @@ class GetCartTool implements AiToolInterface
             ->with(['items.menuItem', 'items.variant', 'business', 'customer'])
             ->first();
 
-        if (!$cart) {
+        if (! $cart) {
             $cart = new Cart([
                 'business_id' => $businessId,
                 'conversation_id' => $conversationId,
