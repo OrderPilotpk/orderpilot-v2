@@ -333,7 +333,8 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
         $job1->handle($engine);
 
-        // Turn 2: Unrelated question
+        // Turn 2: Unrelated question (ensure distinct timestamp for chronological lookup)
+        sleep(1);
         $msg2 = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
@@ -346,13 +347,15 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         $job2 = new ProcessConversationMessage($this->conversation->id, $msg2->id);
         $job2->handle($engine);
 
-        // Verify response contains no signed URL
+        // Verify response contains no signed URL (fetch reply generated specifically for Turn 2)
         $latestReply = Message::where('conversation_id', $this->conversation->id)
             ->where('direction', 'outbound')
             ->where('message_type', 'text')
-            ->latest('id')
+            ->where('created_at', '>=', $msg2->created_at)
+            ->latest('created_at')
             ->first();
 
+        $this->assertNotNull($latestReply);
         $this->assertEquals('Hum subah 10 baje se raat 11 baje tak open hotay hain.', $latestReply->content);
     }
 
