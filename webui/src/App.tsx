@@ -56,6 +56,10 @@ import {
 
 type TenantState = "loading" | "active" | "unavailable" | "not_found" | "error"
 type TableQrState = "none" | "validating" | "valid" | "invalid" | "error"
+type TableQrValidation = {
+  key: string
+  state: Exclude<TableQrState, "none" | "validating">
+}
 
 function formatDetails(item: {
   sizeLabel?: string
@@ -65,7 +69,7 @@ function formatDetails(item: {
 }) {
   return [item.sizeLabel, ...(item.extras ?? []), ...(item.suggestions ?? []), item.notes]
     .filter(Boolean)
-    .join(" â€¢ ")
+    .join(" • ")
 }
 
 function formatCurrency(amount: number, currencyLabel: string) {
@@ -212,8 +216,10 @@ function LiveOrderTrackingRoute({
   const trackingToken = searchParams.get("tracking_token") || ""
 
   const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(Boolean(activeOrderId))
+  const [error, setError] = useState<string | null>(
+    activeOrderId ? null : "No order ID specified.",
+  )
 
   useEffect(() => {
     let active = true
@@ -221,8 +227,6 @@ function LiveOrderTrackingRoute({
     let terminal = false
 
     if (!activeOrderId) {
-      setError("No order ID specified.")
-      setLoading(false)
       return
     }
 
@@ -318,7 +322,7 @@ function LiveOrderTrackingRoute({
       orderId={`#${orderData.orderNumber}`}
       riderEtaValue={isDineIn ? "Your food is being crafted in the kitchen" : ""}
       status={trackingStatus.status}
-      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} â€” Order Confirmed!` : "Order Confirmed!")}
+      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
       successMessage={
         isDineIn
           ? `Your dine-in order for Table ${displayTable} has been received and is being prepared.`
@@ -341,7 +345,7 @@ function StoreApp() {
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
-  const [tableQrState, setTableQrState] = useState<TableQrState>("none")
+  const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
   const [tenantRetry, setTenantRetry] = useState(0)
   const checkoutAttemptRef = useRef<CheckoutAttemptState>({
@@ -357,12 +361,19 @@ function StoreApp() {
   const tableNumber = searchParams.get("table")
   const tableToken = searchParams.get("table_token")
   const hasTableQrParams = tableNumber !== null || tableToken !== null
+  const tableQrValidationKey = `${currentSlug}:${tableNumber}:${tableToken}:${tableQrRetry}`
+  const tableQrState: TableQrState = !hasTableQrParams
+    ? "none"
+    : !tableNumber || !tableToken
+      ? "invalid"
+      : tableQrValidation?.key === tableQrValidationKey
+        ? tableQrValidation.state
+        : "validating"
   const isDineInMode = tableQrState === "valid"
 
   useEffect(() => {
     if (currentSlug) return
     let isMounted = true
-    setIsResolvingHost(true)
     resolveStorefrontHost()
       .then((slug) => {
         if (!isMounted) return
@@ -386,34 +397,28 @@ function StoreApp() {
       isMounted = false
     }
 
-    if (!hasTableQrParams) {
-      setTableQrState("none")
-      return () => {
-        isMounted = false
-      }
-    }
-
     if (!tableNumber || !tableToken) {
-      setTableQrState("invalid")
       return () => {
         isMounted = false
       }
     }
 
-    setTableQrState("validating")
     validateTableQr(currentSlug, tableNumber, tableToken)
       .then(() => {
-        if (isMounted) setTableQrState("valid")
+        if (isMounted) setTableQrValidation({ key: tableQrValidationKey, state: "valid" })
       })
       .catch((error: { status?: number }) => {
         if (!isMounted) return
-        setTableQrState(error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error")
+        setTableQrValidation({
+          key: tableQrValidationKey,
+          state: error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error",
+        })
       })
 
     return () => {
       isMounted = false
     }
-  }, [currentSlug, hasTableQrParams, tableNumber, tableToken, tableQrRetry])
+  }, [currentSlug, tableNumber, tableToken, tableQrValidationKey])
 
   // Auto-set fulfillment mode only after backend QR validation succeeds.
   useEffect(() => {
@@ -688,7 +693,7 @@ function StoreApp() {
               {isDineInMode && (
                 <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>Dine-In â€” Table {tableNumber}</span>
+                  <span>Dine-In — Table {tableNumber}</span>
                 </div>
               )}
               {cartLimitMessage && (
@@ -760,7 +765,7 @@ function StoreApp() {
                         .map((product) =>
                           `${product.quantity ? `${product.quantity}x ` : ""}${product.name}`,
                         )
-                        .join(" â€¢ "),
+                        .join(" • "),
                     },
                     ]
                   })

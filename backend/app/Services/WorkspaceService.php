@@ -6,6 +6,7 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\User;
+use Illuminate\Support\Str;
 
 class WorkspaceService
 {
@@ -168,7 +169,16 @@ class WorkspaceService
         if (array_key_exists('payment_methods', $data)) $updatedMeta['payment_methods'] = $data['payment_methods'];
         if (array_key_exists('payment_settings', $data)) $updatedMeta['payment_settings'] = $data['payment_settings'];
         if (array_key_exists('ai_instructions', $data)) $updatedMeta['ai_instructions'] = $data['ai_instructions'];
-        if (array_key_exists('delivery_zones', $data)) $updatedMeta['delivery_zones'] = $data['delivery_zones'];
+        if (array_key_exists('delivery_zones', $data)) {
+            $updatedMeta['delivery_zones'] = array_map(
+                static function (array $zone): array {
+                    $id = trim((string) ($zone['id'] ?? ''));
+                    $zone['id'] = $id !== '' ? $id : 'zone_' . Str::uuid()->toString();
+                    return $zone;
+                },
+                $data['delivery_zones']
+            );
+        }
         if (array_key_exists('ai_reply_style', $data)) $updatedMeta['ai_reply_style'] = $data['ai_reply_style'];
         if (array_key_exists('ai_response_length', $data)) $updatedMeta['ai_response_length'] = $data['ai_response_length'];
         if (array_key_exists('ai_languages', $data)) $updatedMeta['ai_languages'] = $data['ai_languages'];

@@ -60,6 +60,7 @@ class WorkspaceController extends Controller
             'payment_settings.instructions' => 'nullable|string',
             'ai_instructions' => 'sometimes|nullable|string|max:2000',
             'delivery_zones' => 'sometimes|array|max:50',
+            'delivery_zones.*.id' => 'sometimes|nullable|string|max:100',
             'delivery_zones.*.name' => 'required_with:delivery_zones|string|max:100',
             'delivery_zones.*.fee' => 'required_with:delivery_zones|numeric|min:0',
             'delivery_zones.*.min_order' => 'sometimes|nullable|numeric|min:0',

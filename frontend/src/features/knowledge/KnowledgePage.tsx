@@ -80,6 +80,7 @@ export function KnowledgePage() {
 
   // Delivery Zone Modal
   const [zoneModalOpen, setZoneModalOpen] = useState(false);
+  const [zoneToDelete, setZoneToDelete] = useState<DeliveryZone | null>(null);
   const [zoneError, setZoneError] = useState<string | null>(null);
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [zoneName, setZoneName] = useState('');
@@ -185,7 +186,7 @@ export function KnowledgePage() {
       .filter((k) => k.length > 0);
 
     let newZones: DeliveryZone[] = [];
-    if (editingZoneId) {
+    if (editingZoneId !== null && editingZoneId !== '') {
       newZones = deliveryZones.map((z) =>
         z.id === editingZoneId
           ? {
@@ -220,12 +221,21 @@ export function KnowledgePage() {
   };
 
   const handleDeleteZone = async (zoneId: string) => {
+    if (!canMutate) return;
+    const zone = deliveryZones.find((z) => z.id === zoneId);
+    if (!zone) {
+      alert('This delivery zone could not be identified. Refresh the page and try again.');
+      return;
+    }
     const newZones = deliveryZones.filter((z) => z.id !== zoneId);
+    setIsSavingZone(true);
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
     } catch (err: any) {
       alert(err?.message || 'Failed to delete delivery zone. Please try again.');
+    } finally {
+      setIsSavingZone(false);
     }
   };
 
@@ -359,15 +369,15 @@ export function KnowledgePage() {
 
       {/* 1. Business Information */}
       {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Store className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Business Information</CardTitle>
           </div>
-          {canMutate && <Button size="sm" variant="outline" onClick={handleOpenBizModal} className="text-xs font-semibold gap-1.5 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl">
-            <Edit2 className="w-3.5 h-3.5 text-[#16A34A]" />
+          {canMutate && <Button type="button" variant="outline" onClick={handleOpenBizModal} className="h-11 w-full min-w-[170px] px-5 text-sm font-semibold gap-2 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-xl sm:w-auto">
+            <Edit2 className="w-4 h-4 text-[#16A34A]" />
             <span>Edit Information</span>
           </Button>}
         </div>
@@ -486,15 +496,15 @@ export function KnowledgePage() {
 
       {/* 2. Delivery Zones & Dynamic Area Charges Manager */}
       {isRestaurant && <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <Navigation className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">Delivery Zones & Area Rates ({deliveryZones.length})</CardTitle>
           </div>
-          {canMutate && <Button size="sm" onClick={handleOpenAddZone} className="text-xs font-semibold gap-1.5 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Plus className="w-3.5 h-3.5" />
+          {canMutate && <Button type="button" onClick={handleOpenAddZone} className="h-11 w-full min-w-[180px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm whitespace-nowrap sm:w-auto">
+            <Plus className="w-4 h-4" />
             <span>Add Delivery Zone</span>
           </Button>}
         </div>
@@ -544,7 +554,7 @@ export function KnowledgePage() {
                 <button
                   onClick={() => handleOpenEditZone(zone)}
                   disabled={!canMutate}
-                  className="text-slate-500 hover:text-[#16A34A] transition-colors text-xs flex items-center gap-1 font-medium"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A]"
                   title="Edit Zone"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
@@ -552,9 +562,9 @@ export function KnowledgePage() {
                 </button>
                 <span className="text-slate-300">|</span>
                 <button
-                  onClick={() => canMutate && handleDeleteZone(zone.id)}
+                  onClick={() => canMutate && setZoneToDelete(zone)}
                   disabled={!canMutate}
-                  className="text-slate-500 hover:text-red-600 transition-colors text-xs flex items-center gap-1 font-medium"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                   title="Delete Zone"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -595,8 +605,8 @@ export function KnowledgePage() {
                 <p className="text-xs text-slate-500 capitalize">{source.type === 'website' ? 'Web Page Knowledge' : source.type} · {source.url || 'Manual source'}</p>
               </div>
               <div className="flex items-center gap-2">{renderStatusBadge(source.indexing_status || source.status)}
-                {canMutate && <button onClick={() => resyncSource(source.id)} className="p-1.5 text-slate-400 hover:text-blue-600" title="Resync source"><RefreshCw className="w-4 h-4" /></button>}
-                {canMutate && <button onClick={() => setSourceToDelete(source)} className="p-1.5 text-slate-400 hover:text-red-600" title="Delete Knowledge source"><Trash2 className="w-4 h-4" /></button>}
+                {canMutate && <button onClick={() => resyncSource(source.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600" title="Resync source"><RefreshCw className="w-4 h-4" /></button>}
+                {canMutate && <button onClick={() => setSourceToDelete(source)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600" title="Delete Knowledge source"><Trash2 className="w-4 h-4" /></button>}
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
@@ -626,7 +636,7 @@ export function KnowledgePage() {
             <Button
               onClick={handleSyncWebsite}
               disabled={!canMutate || isSyncingWebsite || websiteSource?.indexing_status === 'processing'}
-              className="font-semibold text-xs gap-1.5 w-full sm:w-auto bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs"
+              className="h-11 w-full min-w-[175px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingWebsite || websiteSource?.status === 'processing' ? 'animate-spin' : ''}`} />
               <span>{isSyncingWebsite || websiteSource?.indexing_status === 'processing' ? 'Indexing...' : (websiteSource ? 'Resync Web Page' : 'Add Web Page')}</span>
@@ -652,15 +662,15 @@ export function KnowledgePage() {
 
       {/* 5. FAQs */}
       <Card className="p-6 sm:p-8 space-y-6 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] bg-white">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+        <div className="flex flex-col gap-3 pb-3 border-b border-slate-100 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
               <HelpCircle className="w-4.5 h-4.5 stroke-[2]" />
             </div>
             <CardTitle className="text-base font-bold text-slate-900">FAQs ({faqs.length})</CardTitle>
           </div>
-          {canMutate && <Button size="sm" onClick={handleOpenAddFAQ} className="gap-1.5 font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
-            <Plus className="w-3.5 h-3.5" />
+          {canMutate && <Button type="button" onClick={handleOpenAddFAQ} className="h-11 w-full min-w-[130px] px-5 text-sm font-semibold gap-2 bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm sm:w-auto">
+            <Plus className="w-4 h-4" />
             <span>Add FAQ</span>
           </Button>}
         </div>
@@ -698,7 +708,7 @@ export function KnowledgePage() {
                 <button
                   onClick={() => canMutate && handleOpenEditFAQ(faq)}
                   disabled={!canMutate}
-                  className="p-1.5 text-slate-400 hover:text-[#16A34A] transition-colors"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#16A34A] transition-colors"
                   title="Edit FAQ"
                 >
                   <Edit2 className="w-4 h-4" />
@@ -706,7 +716,7 @@ export function KnowledgePage() {
                 <button
                   onClick={() => canMutate && setFaqToDelete(faq)}
                   disabled={!canMutate}
-                  className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors"
                   title="Delete FAQ"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -754,7 +764,7 @@ export function KnowledgePage() {
         )}
 
         <div className="flex justify-end pt-1">
-          <Button onClick={handleSaveInstructions} disabled={!canMutate} size="sm" className="font-semibold text-xs bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs">
+          <Button type="button" onClick={handleSaveInstructions} disabled={!canMutate} className="h-11 min-w-[170px] px-5 text-sm font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-sm">
             Save Instructions
           </Button>
         </div>
@@ -1079,6 +1089,19 @@ export function KnowledgePage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmModal
+        isOpen={Boolean(zoneToDelete)}
+        onClose={() => setZoneToDelete(null)}
+        onConfirm={async () => {
+          if (zoneToDelete) await handleDeleteZone(zoneToDelete.id);
+          setZoneToDelete(null);
+        }}
+        title="Delete Delivery Zone?"
+        description={zoneToDelete ? `This will remove the delivery zone "${zoneToDelete.name}" and its area rate from this workspace.` : ''}
+        confirmText="Delete Zone"
+        isLoading={isSavingZone}
+      />
 
       <ConfirmModal
         isOpen={Boolean(faqToDelete)}

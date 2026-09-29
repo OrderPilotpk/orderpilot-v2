@@ -7,6 +7,25 @@ interface ApiResponse<T> {
   message?: string;
 }
 
+export function normalizeDeliveryZones(zones: any[]): any[] {
+  const occurrences = new Map<string, number>();
+
+  return zones.map((zone, index) => {
+    const existingId = typeof zone?.id === 'string' ? zone.id.trim() : '';
+    if (existingId) return { ...zone, id: existingId };
+
+    const base = String(zone?.name || `zone-${index}`)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || `zone-${index}`;
+    const occurrence = occurrences.get(base) || 0;
+    occurrences.set(base, occurrence + 1);
+
+    return { ...zone, id: `legacy-${base}-${occurrence + 1}` };
+  });
+}
+
 function mapWorkspace(d: any): Workspace {
   return {
     id: d.id,
@@ -39,7 +58,7 @@ function mapWorkspace(d: any): Workspace {
       instructions: '',
     },
     aiInstructions: d.ai_instructions || '',
-    deliveryZones: d.delivery_zones || [],
+    deliveryZones: normalizeDeliveryZones(Array.isArray(d.delivery_zones) ? d.delivery_zones : []),
     aiReplyStyle: d.ai_reply_style ?? null,
     aiResponseLength: d.ai_response_length ?? null,
     aiLanguages: d.ai_languages ?? null,

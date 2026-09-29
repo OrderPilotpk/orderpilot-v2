@@ -2831,3 +2831,9 @@
 - **Polling**: Polling depends only on real pending/processing generation work. Failed attempts and stale pending rows without a pending generation do not poll, including when a previous generation remains serviceable.
 - **Validation**: Full backend suite passed 799 tests / 3,737 assertions; frontend passed 30 files / 210 tests and production build. Developer DB remained unchanged at 7 users, 23 businesses, 40 customers, 3 sources, 3 chunks, 4 FAQs, and 0 document sources.
 
+
+### [2026-09-29] Entry ID: WEBUI-CODE-REVIEW-001 | Component: @w-frontend
+- **Symptom**: `npm run lint` failed with three `react-hooks/set-state-in-effect` errors in the public storefront shell; customer-facing separators also contained mojibake (`â€¢` and `â€”`).
+- **Root cause**: Synchronous effects mirrored values that could be derived from route/QR inputs, causing avoidable render cascades. The table QR result also lacked an input identity, so an older validation result could transiently describe a newly changed QR URL.
+- **Resolution [SUCCESS]**: Derived missing-order, host-loading, and immediate QR states during render; keyed asynchronous QR validation results to the exact slug/table/token/retry attempt; retained cancellation guards; replaced corrupted punctuation with Unicode bullet/em dash characters.
+- **Validation [PASS]**: `webui` ESLint and TypeScript/Vite production build pass. Frontend Vitest (33 files / 229 tests), frontend TypeScript/Vite build, and WhatsApp gateway tests/build pass. Backend test execution is environment-blocked because `backend/vendor/autoload.php` is absent.

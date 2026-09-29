@@ -82,6 +82,56 @@ class WorkspaceTest extends TestCase
         ]);
     }
 
+    public function test_delivery_zone_updates_have_stable_ids_and_do_not_duplicate_or_delete_all(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Zone Test Restaurant',
+            'slug' => 'zone-test-restaurant',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+        $token = $user->createToken('test')->plainTextToken;
+        $headers = [
+            'Authorization' => "Bearer {$token}",
+            'X-Business-Id' => $business->id,
+        ];
+
+        $initial = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'delivery_zones' => [
+                ['name' => 'Area A', 'keywords' => ['area a'], 'fee' => 100, 'min_order' => 500],
+                ['name' => 'Area B', 'keywords' => ['area b'], 'fee' => 150, 'min_order' => 700],
+            ],
+        ])->assertOk();
+
+        $zones = $initial->json('data.delivery_zones');
+        $this->assertCount(2, $zones);
+        $this->assertNotEmpty($zones[0]['id']);
+        $this->assertNotEmpty($zones[1]['id']);
+
+        $edited = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'delivery_zones' => [
+                ['id' => $zones[0]['id'], 'name' => 'Area A Updated', 'keywords' => ['area a'], 'fee' => 125, 'min_order' => 500],
+                $zones[1],
+            ],
+        ])->assertOk();
+        $editedZones = $edited->json('data.delivery_zones');
+        $this->assertCount(2, $editedZones);
+        $this->assertSame('Area A Updated', $editedZones[0]['name']);
+        $this->assertSame($zones[0]['id'], $editedZones[0]['id']);
+
+        $deleted = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'delivery_zones' => [$editedZones[1]],
+        ])->assertOk();
+        $remaining = $deleted->json('data.delivery_zones');
+        $this->assertCount(1, $remaining);
+        $this->assertSame($zones[1]['id'], $remaining[0]['id']);
+    }
+
     public function test_can_upload_business_logo(): void
     {
         \Illuminate\Support\Facades\Storage::fake('public');
