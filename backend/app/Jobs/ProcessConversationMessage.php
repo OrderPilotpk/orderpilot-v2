@@ -752,12 +752,18 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // Clean reply text if flyer images are present to strip raw URLs
+            // Clean reply text and apply defense-in-depth sanitization for private media URLs
             $replyText = (string) ($result['reply'] ?? '');
+            $replyText = preg_replace('/https?:\/\/[^\s]*orderpilot-media-[^\s]*/i', '', $replyText);
+            $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Signature=[^\s]*/i', '', $replyText);
+            $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Credential=[^\s]*/i', '', $replyText);
+            $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Security-Token=[^\s]*/i', '', $replyText);
+
             if (!empty($flyerImages)) {
                 $replyText = preg_replace('/https?:\/\/[^\s]+/', '', $replyText);
-                $replyText = trim(preg_replace('/\n\s*\n/', "\n", $replyText));
             }
+
+            $replyText = trim(preg_replace('/\n\s*\n/', "\n", $replyText));
             if (trim($replyText) === '') {
                 $replyText = !empty($flyerImages) ? "Yeh raha hamara menu! 📜" : "Ji bilkul! Aap ki khidmat mein hazir hain.";
             }
@@ -807,10 +813,8 @@ class ProcessConversationMessage implements ShouldQueue
             // 9. Create flyer image/document messages in Inbox for BOTH test and WhatsApp conversations
             $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
             foreach ($flyerImages as $flyer) {
-                $mediaUrl = $flyer['url'] ?? null;
-                if (!$mediaUrl) continue;
-
                 $logicalMediaType = $flyer['media_type'] ?? $flyerService->normalizeMediaType($flyer['extension'] ?? null, $flyer['mime_type'] ?? null);
+                $safeContent = $logicalMediaType === 'document' ? '[Menu flyer document]' : '[Menu flyer image]';
 
                 $mediaClientMsgId = (string) Str::uuid();
                 $mediaMsg = Message::create([
@@ -820,10 +824,12 @@ class ProcessConversationMessage implements ShouldQueue
                     'direction' => 'outbound',
                     'sender_type' => 'ai',
                     'message_type' => $logicalMediaType,
-                    'content' => $mediaUrl,
+                    'content' => $safeContent,
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
-                        'media_url' => $mediaUrl,
+                        'flyer_id' => $flyer['id'] ?? null,
+                        'storage_disk' => $flyer['storage_disk'] ?? $flyerService->getDefaultDisk(),
+                        'file_path' => $flyer['file_path'] ?? null,
                         'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
                         'media_type' => $logicalMediaType,
                         'original_name' => $flyer['name'] ?? null,
@@ -840,6 +846,11 @@ class ProcessConversationMessage implements ShouldQueue
                         ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
 
                     if ($target) {
+                        // Generate fresh temporary presigned URL AT SEND TIME for transport
+                        $freshMediaUrl = !empty($flyer['storage_disk']) && !empty($flyer['file_path'])
+                            ? $flyerService->generateUrl($flyer['storage_disk'], $flyer['file_path'])
+                            : ($flyer['url'] ?? null);
+
                         SendWhatsAppMessage::dispatch(
                             $conversation->business_id,
                             (string)$target,
@@ -847,7 +858,7 @@ class ProcessConversationMessage implements ShouldQueue
                             [
                                 'client_message_id' => $mediaClientMsgId,
                                 'to_jid' => (string)$target,
-                                'media_url' => $mediaUrl,
+                                'media_url' => $freshMediaUrl,
                                 'media_type' => $logicalMediaType,
                                 'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
                                 'original_name' => $flyer['name'] ?? null,

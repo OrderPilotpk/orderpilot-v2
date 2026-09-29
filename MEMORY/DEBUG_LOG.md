@@ -1,5 +1,22 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-30] Entry ID: PRESIGNED-URL-LEAK-HARDENING-001 | Component: @w-backend / @w-ai / @w-storage / @w-whatsapp / @w-inbox
+- **Defect Description**:
+  - `ProcessConversationMessage` previously stored temporary presigned S3 URLs directly in `Message.content` and `Message.metadata.media_url` for menu flyer media messages.
+  - `NativeChatbotEngine` constructed LLM conversation history directly using `(string) $m->content`.
+  - As a result, temporary `X-Amz-Signature` signed S3 URLs leaked into Gemini history, database content, Inbox history, and customer-facing WhatsApp text. On subsequent user messages, Gemini could reproduce old expired signed S3 URLs from history without calling `Browse_Catalog`.
+- **Authoritative Fix**:
+  1. *Fix ProcessConversationMessage Storage*: For menu flyer media messages, `Message.content` is persisted with safe semantic content (`'[Menu flyer image]'` / `'[Menu flyer document]'`) and `metadata` holds canonical durable storage identity (`flyer_id`, `storage_disk`, `file_path`, `media_type`, `mime_type`, `original_name`). Presigned URL query params (`X-Amz-Signature`, etc.) are never saved to the DB.
+  2. *WhatsApp Transport Generation*: Presigned HTTPS media URLs are generated exclusively at dispatch time via `MenuFlyerService::generateUrl($storage_disk, $file_path)` for `SendWhatsAppMessage` payload.
+  3. *AI History Sanitization*: Added `sanitizeMessageForAiHistory(Message $m)` in `NativeChatbotEngine.php` to map media message types (`image`, `document`, `audio`, `video`, `system_event`) to safe semantic placeholders (`'[Menu flyer image sent to customer]'`, etc.) and sanitize any residual presigned or internal media storage URLs from text messages.
+  4. *Dynamic Inbox Media URL Resolution*: Updated `ConversationService::formatMessage()` so that if `metadata` contains `file_path` and `storage_disk`, a fresh temporary presigned `mediaUrl` is generated dynamically on API read for the Inbox frontend without mutating database state.
+  5. *Outbound AI Text Defense*: Added defense-in-depth sanitization in `ProcessConversationMessage` to strip private media URLs (`orderpilot-media-`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`) from all outbound AI text replies before database persistence and dispatch, while preserving legitimate business website links.
+  6. *Deterministic Catalog Flow*: Preserved `AgentRuntime` deterministic `Browse_Catalog` behavior (`"Yeh raha hamara menu! 📜"` + native media dispatch, without raw URL output).
+- **Validation**:
+  - Dedicated Suite (`PresignedUrlLeakingHardeningTest.php`): 7 tests, 53 assertions: 100% PASS (Tests A-G).
+  - Full Backend PHPUnit Suite: 115 tests / test classes, 706 assertions: 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-30] Entry ID: INBOX-PAGINATION-HARDENING-001 | Component: @w-backend / @w-inbox / @w-conversations
 - **Defect Description**:
   - `ConversationService::getConversationMessages()` previously ordered messages by `created_at asc` before calling `paginate(50, ..., page=1)`. For active WhatsApp conversations with >50 messages, `page=1` returned the oldest 50 messages (#1..#50) instead of the newest messages (#151..#200), causing newly received WhatsApp messages to be omitted from the active frontend thread.

@@ -175,6 +175,8 @@ class CatalogSearchService
             'id' => (string) $f->id,
             'name' => (string) $f->original_name,
             'url' => (string) $f->file_url,
+            'storage_disk' => (string) ($f->storage_disk ?: 's3'),
+            'file_path' => (string) $f->file_path,
             'mime_type' => (string) $f->mime_type,
             'extension' => (string) $f->extension,
             'media_type' => $flyerService->normalizeMediaType($f->extension, $f->mime_type),

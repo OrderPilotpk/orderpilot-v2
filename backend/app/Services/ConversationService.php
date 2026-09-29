@@ -704,6 +704,11 @@ class ConversationService
 
         if (!empty($mediaPath)) {
             $mediaUrl = "/api/v1/conversations/{$m->conversation_id}/messages/{$m->id}/media";
+        } elseif (!empty($m->metadata['file_path'])) {
+            // Canonical menu flyer storage reference: generate fresh presigned URL at API response time
+            $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
+            $disk = $m->metadata['storage_disk'] ?? $flyerService->getDefaultDisk();
+            $mediaUrl = $flyerService->generateUrl($disk, $m->metadata['file_path']);
         } elseif (!empty($m->metadata['media_url'])) {
             $mediaUrl = $m->metadata['media_url'];
         } elseif (str_starts_with((string)$m->content, 'http')) {

@@ -101,13 +101,7 @@ class NativeChatbotEngine implements ChatbotEngine
             ->limit(10)
             ->get()
             ->reverse()
-            ->map(function ($m) {
-                $role = in_array($m->sender_type, ['customer', 'client']) ? 'customer' : 'assistant';
-                return [
-                    'role' => $role,
-                    'text' => (string) $m->content,
-                ];
-            })
+            ->map(fn (Message $m) => $this->sanitizeMessageForAiHistory($m))
             ->values()
             ->all();
 
@@ -297,5 +291,48 @@ class NativeChatbotEngine implements ChatbotEngine
     private function checkOperatingStatus(Business $business): array
     {
         return $this->operatingHoursService->resolve($business);
+    }
+
+    private function sanitizeMessageForAiHistory(Message $m): array
+    {
+        $role = in_array($m->sender_type, ['customer', 'client'], true) ? 'customer' : 'assistant';
+        $type = strtolower((string) $m->message_type);
+
+        if ($type === 'image') {
+            return ['role' => $role, 'text' => '[Menu flyer image sent to customer]'];
+        }
+
+        if ($type === 'document') {
+            return ['role' => $role, 'text' => '[Menu flyer document sent to customer]'];
+        }
+
+        if ($type === 'audio') {
+            return ['role' => $role, 'text' => '[Voice message]'];
+        }
+
+        if ($type === 'video') {
+            return ['role' => $role, 'text' => '[Video message]'];
+        }
+
+        if ($type === 'system_event') {
+            return ['role' => $role, 'text' => '[System notification]'];
+        }
+
+        $text = (string) $m->content;
+
+        // Defensively sanitize any presigned S3 URLs or private storage URLs from text messages
+        if (str_contains($text, 'X-Amz-Signature') || str_contains($text, 'X-Amz-Credential') || str_contains($text, 'orderpilot-media-')) {
+            $text = preg_replace('/https?:\/\/[^\s]*orderpilot-media-[^\s]*/i', '[Menu flyer image]', $text);
+            $text = preg_replace('/https?:\/\/[^\s]*X-Amz-Signature=[^\s]*/i', '[Menu flyer image]', $text);
+            $text = trim(preg_replace('/\n\s*\n/', "\n", $text));
+            if (empty($text)) {
+                $text = '[Menu flyer image sent to customer]';
+            }
+        }
+
+        return [
+            'role' => $role,
+            'text' => $text,
+        ];
     }
 }
