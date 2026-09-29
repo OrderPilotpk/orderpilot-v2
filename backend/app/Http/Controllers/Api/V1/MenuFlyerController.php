@@ -2,22 +2,35 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Http\Controllers\Controller;
 use App\Models\MenuFlyer;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class MenuFlyerController extends Controller
 {
+    public function __construct(
+        private readonly MenuFlyerService $flyerService = new MenuFlyerService()
+    ) {}
+
     /**
      * Get all uploaded menu flyers for the current business.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $flyers = MenuFlyer::latest()->get();
+        $businessId = (string) (
+            $request->attributes->get('business_id')
+            ?? $request->user()?->business_id
+            ?? $request->header('X-Business-Id')
+        );
+        if (!$businessId) {
+            $flyers = MenuFlyer::latest()->get();
+        } else {
+            // Retrieve verified flyers with deliverable URLs
+            $flyers = $this->flyerService->getUsableFlyers($businessId);
+        }
 
         return ApiResponse::success($flyers);
     }
@@ -40,50 +53,31 @@ class MenuFlyerController extends Controller
             'file.max' => 'File size must not exceed 2 MB.',
         ]);
 
-        $count = MenuFlyer::count();
+        $businessId = (string) (
+            $request->attributes->get('business_id')
+            ?? $request->user()?->business_id
+            ?? $request->header('X-Business-Id')
+        );
+
+        $count = MenuFlyer::where('business_id', $businessId)->count();
         if ($count >= 5) {
             return ApiResponse::error('LIMIT_EXCEEDED', 'Maximum limit of 5 files reached. Delete an existing file before uploading a new one.', 422);
         }
 
         $file = $request->file('file');
-        $extension = strtolower($file->getClientOriginalExtension());
-        $originalName = $file->getClientOriginalName();
-        $mimeType = $file->getMimeType() ?? 'application/octet-stream';
-        $fileSize = $file->getSize();
-
-        // Store file securely in public disk under menu-flyers directory
-        $filename = Str::uuid() . '.' . $extension;
-        $filePath = $file->storeAs('menu-flyers', $filename, 'public');
-
-        // Generate public URL
-        $fileUrl = asset('storage/' . $filePath);
-
-        $flyer = MenuFlyer::create([
-            'original_name' => $originalName,
-            'file_path' => $filePath,
-            'file_url' => $fileUrl,
-            'file_size' => $fileSize,
-            'mime_type' => $mimeType,
-            'extension' => $extension,
-            'status' => 'ready',
-        ]);
+        $flyer = $this->flyerService->storeFlyer($file, $businessId);
 
         return ApiResponse::success($flyer, [], 201);
     }
 
     /**
-     * Delete a menu flyer and remove physical file from storage.
+     * Delete a menu flyer and remove physical file from assigned storage disk.
      */
     public function destroy(string $id): JsonResponse
     {
         $flyer = MenuFlyer::findOrFail($id);
 
-        // Delete physical file from storage disk if exists
-        if ($flyer->file_path && Storage::disk('public')->exists($flyer->file_path)) {
-            Storage::disk('public')->delete($flyer->file_path);
-        }
-
-        $flyer->delete();
+        $this->flyerService->deleteFlyer($flyer);
 
         return ApiResponse::success(['message' => 'Menu flyer deleted successfully.']);
     }

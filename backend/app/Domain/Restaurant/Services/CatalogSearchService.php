@@ -165,11 +165,9 @@ class CatalogSearchService
             ];
         }
 
-        // Fetch uploaded menu flyers for business
-        $flyers = MenuFlyer::where('business_id', $businessId)
-            ->where('status', 'ready')
-            ->latest()
-            ->get();
+        // Fetch uploaded menu flyers for business (verified persistent storage)
+        $flyerService = app(MenuFlyerService::class);
+        $flyers = $flyerService->getUsableFlyers($businessId);
 
         $hasFlyers = $flyers->count() > 0;
 
@@ -179,6 +177,7 @@ class CatalogSearchService
             'url' => (string) $f->file_url,
             'mime_type' => (string) $f->mime_type,
             'extension' => (string) $f->extension,
+            'media_type' => $flyerService->normalizeMediaType($f->extension, $f->mime_type),
             'file_size' => (int) $f->file_size,
         ])->values()->all();
 

@@ -101,6 +101,8 @@ class BaileysWhatsAppGateway implements WhatsAppGateway
                     'content' => $content,
                     'mediaUrl' => $options['media_url'] ?? null,
                     'mediaType' => $options['media_type'] ?? null,
+                    'mimeType' => $options['mime_type'] ?? null,
+                    'originalName' => $options['original_name'] ?? null,
                     'caption' => $options['caption'] ?? null,
                     'clientMessageId' => $options['client_message_id'] ?? null,
                 ]);

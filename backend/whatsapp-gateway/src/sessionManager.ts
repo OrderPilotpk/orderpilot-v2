@@ -468,7 +468,7 @@ export class SessionManager {
     target: string,
     content: string,
     clientMessageId?: string,
-    mediaOptions?: { mediaUrl?: string; mediaType?: string; caption?: string }
+    mediaOptions?: { mediaUrl?: string; mediaType?: string; mimeType?: string; originalName?: string; caption?: string }
   ): Promise<{ success: boolean; messageId: string; targetJid: string }> {
     validateSessionId(sessionId, this.sessionsDir);
 
@@ -494,9 +494,9 @@ export class SessionManager {
             if (isPdf) {
               result = await s.socket.sendMessage(jid, {
                 document: mediaSource,
-                mimetype: 'application/pdf',
+                mimetype: mediaOptions.mimeType || 'application/pdf',
                 caption: mediaOptions.caption || content || undefined,
-                fileName: 'Menu_Flyer.pdf',
+                fileName: mediaOptions.originalName || 'Menu_Flyer.pdf',
               });
             } else {
               result = await s.socket.sendMessage(jid, {

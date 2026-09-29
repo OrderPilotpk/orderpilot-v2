@@ -804,10 +804,13 @@ class ProcessConversationMessage implements ShouldQueue
             event(new MessageCreated($aiMessage));
             event(new ConversationUpdated($conversation));
 
-            // 9. Create flyer image messages in Inbox for BOTH test and WhatsApp conversations
+            // 9. Create flyer image/document messages in Inbox for BOTH test and WhatsApp conversations
+            $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
             foreach ($flyerImages as $flyer) {
                 $mediaUrl = $flyer['url'] ?? null;
                 if (!$mediaUrl) continue;
+
+                $logicalMediaType = $flyer['media_type'] ?? $flyerService->normalizeMediaType($flyer['extension'] ?? null, $flyer['mime_type'] ?? null);
 
                 $mediaClientMsgId = (string) Str::uuid();
                 $mediaMsg = Message::create([
@@ -816,12 +819,14 @@ class ProcessConversationMessage implements ShouldQueue
                     'client_message_id' => $mediaClientMsgId,
                     'direction' => 'outbound',
                     'sender_type' => 'ai',
-                    'message_type' => 'image',
+                    'message_type' => $logicalMediaType,
                     'content' => $mediaUrl,
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
                         'media_url' => $mediaUrl,
                         'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
+                        'media_type' => $logicalMediaType,
+                        'original_name' => $flyer['name'] ?? null,
                     ],
                 ]);
 
@@ -843,7 +848,9 @@ class ProcessConversationMessage implements ShouldQueue
                                 'client_message_id' => $mediaClientMsgId,
                                 'to_jid' => (string)$target,
                                 'media_url' => $mediaUrl,
-                                'media_type' => $flyer['mime_type'] ?? 'image/jpeg',
+                                'media_type' => $logicalMediaType,
+                                'mime_type' => $flyer['mime_type'] ?? 'image/jpeg',
+                                'original_name' => $flyer['name'] ?? null,
                             ]
                         );
                     }

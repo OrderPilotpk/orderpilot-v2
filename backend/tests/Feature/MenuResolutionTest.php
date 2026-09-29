@@ -80,6 +80,10 @@ class MenuResolutionTest extends TestCase
 
     public function test_returns_flyer_images_when_flyers_exist()
     {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/main_menu_front.jpg', 'fake-image');
+        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/main_menu_back.pdf', 'fake-pdf');
+
         // Upload 2 flyers
         $flyer1 = MenuFlyer::create([
             'business_id' => $this->business->id,
@@ -109,11 +113,14 @@ class MenuResolutionTest extends TestCase
         $this->assertEquals(2, $result['flyer_count']);
         $this->assertCount(2, $result['flyer_images']);
         $this->assertEquals('main_menu_front.jpg', $result['flyer_images'][1]['name']);
-        $this->assertEquals('http://localhost/storage/menu-flyers/main_menu_front.jpg', $result['flyer_images'][1]['url']);
+        $this->assertStringContainsString('/storage/menu-flyers/main_menu_front.jpg', $result['flyer_images'][1]['url']);
     }
 
     public function test_browse_catalog_tool_returns_correct_payload()
     {
+        \Illuminate\Support\Facades\Storage::fake('public');
+        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/flyer_spec.jpg', 'fake-image');
+
         MenuFlyer::create([
             'business_id' => $this->business->id,
             'original_name' => 'flyer_spec.jpg',

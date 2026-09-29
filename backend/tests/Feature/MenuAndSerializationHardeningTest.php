@@ -206,16 +206,10 @@ class MenuAndSerializationHardeningTest extends TestCase
      */
     public function test_C_flyer_exists_returns_short_greeting_and_attaches_media()
     {
-        MenuFlyer::create([
-            'business_id' => $this->business->id,
-            'original_name' => 'menu_flyer.jpg',
-            'file_path' => 'menu-flyers/menu_flyer.jpg',
-            'file_url' => 'https://example.com/storage/menu-flyers/menu_flyer.jpg',
-            'file_size' => 1000000,
-            'mime_type' => 'image/jpeg',
-            'extension' => 'jpg',
-            'status' => 'ready',
-        ]);
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
+        $file = \Illuminate\Http\UploadedFile::fake()->create('menu_flyer.jpg', 500, 'image/jpeg');
+        $flyerService->storeFlyer($file, $this->business->id, 'public');
 
         $catalogService = app(CatalogSearchService::class);
         $browse = $catalogService->browse($this->business->id);

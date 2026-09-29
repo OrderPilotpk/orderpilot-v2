@@ -1,5 +1,21 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-30] Entry ID: MENU-FLYER-STORAGE-MEDIA-DELIVERY-001 | Component: @w-backend / @w-storage / @w-catalog / @w-whatsapp / @w-baileys / @w-meta
+- **Defect Description**:
+  1. *Hardcoded Local Disk*: `MenuFlyerController` hardcoded storage to local `public` disk (`$file->storeAs('menu-flyers', ..., 'public')`) and permanent relative URLs (`asset('storage/...')`), which breaks on ephemeral AWS ECS/Fargate container instances where API, worker, and WhatsApp gateway nodes do not share a local filesystem.
+  2. *Stale flyer DB records*: Flyers with `status = ready` whose underlying physical objects were missing on storage were still advertised in catalog search (`has_flyer_images = true`), leading to broken media links and failed WhatsApp dispatches.
+  3. *Raw Media URL leakage*: Flyers were previously sent or formatted with visible HTTP media URLs in customer-facing text, exposing raw S3 / staging URL strings.
+- **Authoritative Fix**:
+  1. *MenuFlyer Domain Service Abstraction*: Created `MenuFlyerService` to manage flyer upload, disk resolution (from `config('filesystems.default')`, supporting S3 and public storage), physical file existence verification (`isUsable()`), and deliverable URL generation. Added database migration `2026_09_30_000001_add_storage_disk_to_menu_flyers_table.php`.
+  2. *Catalog Storage Truth*: Updated `CatalogSearchService::browse()` to filter flyers through `MenuFlyerService::getUsableFlyers()`. `has_flyer_images` reflects true physical storage availability. Missing objects update record status to `missing` and log a warning instead of advertising broken media.
+  3. *Native WhatsApp Media Payload & URL Stripping*: Updated `ProcessConversationMessage`, `BaileysWhatsAppGateway`, and Node `whatsapp-gateway` (`index.ts`, `sessionManager.ts`) to pass normalized logical media types (`image`, `document`) and send native WhatsApp image/document socket messages (`{ image: mediaSource, caption: ... }` / `{ document: mediaSource, mimetype, fileName, caption }`). Server-side logic explicitly strips raw S3/storage URLs and query strings from customer-facing text, defaulting to clean caption `"Yeh raha hamara menu! 📜"`.
+- **Validation**:
+  - Dedicated Suite (`MenuFlyerStorageAndMediaDeliveryTest.php`): 10 tests, 26 assertions: 100% PASS (Tests 1-10).
+  - Menu & Serialization Suite (`MenuFlyerTest`, `MenuResolutionTest`, `MenuAndSerializationHardeningTest`): 13 tests, 59 assertions: 100% PASS.
+  - Full Backend PHPUnit Suite: 110 test classes (all tests), 396 assertions: 100% PASS.
+  - Node WhatsApp Gateway: `npm run build` compiled with 0 errors.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-29] Entry ID: MENU-HALLUCINATION-LATENCY-SERIALIZATION-001 | Component: @w-backend / @w-ai / @w-catalog / @w-serialization
 - **Defect Description**:
   1. *Empty Catalog False Claim*: `CatalogSearchService::browse()` returned a header string `"📜 *Menu Catalog*"` and instruction `"Share text_menu directly"` even when `has_flyer_images = false`, `total_items = 0`, and `total_deals = 0`. This caused LLM hallucination where Gemini falsely claimed `"Yeh raha hamara menu"` when no catalog items or flyers existed.

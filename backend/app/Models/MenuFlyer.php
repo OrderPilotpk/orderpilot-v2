@@ -15,6 +15,7 @@ class MenuFlyer extends Model
 
     protected $fillable = [
         'business_id',
+        'storage_disk',
         'original_name',
         'file_path',
         'file_url',
