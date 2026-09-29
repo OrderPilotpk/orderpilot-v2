@@ -120,6 +120,8 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'ORDER.Table-Test.Example.COM.',
+            'is_verified' => true,
+            'is_primary' => true,
         ]);
 
         $this->getJson('http://order.table-test.example.com/api/v1/storefront/table-test-restaurant/menu')
@@ -133,6 +135,25 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertStatus(404);
     }
 
+    public function test_forwarded_storefront_hostname_resolves_the_authoritative_custom_domain(): void
+    {
+        BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.table-test.example.com',
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $this->withHeaders(['X-Storefront-Host' => 'order.table-test.example.com'])
+            ->getJson('/api/v1/storefront/table-test-restaurant/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'table-test-restaurant');
+
+        $this->withHeaders(['X-Storefront-Host' => 'unknown.example.com'])
+            ->getJson('/api/v1/storefront/table-test-restaurant/menu')
+            ->assertStatus(404);
+    }
+
     public function test_canonical_slug_host_resolves_exact_business_and_unknown_slug_is_not_found(): void
     {
         $this->getJson('https://table-test-restaurant.orderpilot.pk/api/v1/storefront/table-test-restaurant/menu')
@@ -143,11 +164,87 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertStatus(404);
     }
 
+    public function test_owner_can_configure_custom_domain_but_it_stays_inactive_until_dns_verification(): void
+    {
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/domain', ['hostname' => 'order.custom-example.com'])
+            ->assertOk()
+            ->assertJsonPath('data.hostname', 'order.custom-example.com')
+            ->assertJsonPath('data.status', 'dns_required')
+            ->assertJsonPath('data.is_active', false);
+
+        $settings = $this->actingAsMember($this->owner)
+            ->getJson('/api/v1/table-ordering/settings')
+            ->assertOk();
+        $this->assertStringContainsString('table-test-restaurant.orderpilot.pk', (string) $settings->json('data.tables.0.url'));
+    }
+
+    public function test_custom_domain_requires_a_valid_hostname_and_owner_or_manager_access(): void
+    {
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/domain', ['hostname' => 'https://order.example.com/path'])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'INVALID_STOREFRONT_DOMAIN');
+
+        $this->actingAsMember($this->operator)
+            ->putJson('/api/v1/table-ordering/domain', ['hostname' => 'order.example.com'])
+            ->assertStatus(403);
+    }
+
+    public function test_domain_changes_preserve_old_verified_hostnames_for_printed_qr_codes(): void
+    {
+        BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'old.table-test.example.com',
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/domain', ['hostname' => 'new.table-test.example.com'])
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false)
+            ->assertJsonPath('data.is_primary', true);
+
+        $settings = $this->actingAsMember($this->owner)
+            ->getJson('/api/v1/table-ordering/settings')
+            ->assertOk();
+        $this->assertStringContainsString('table-test-restaurant.orderpilot.pk', (string) $settings->json('data.tables.0.url'));
+
+        $this->getJson('http://old.table-test.example.com/api/v1/storefront/table-test-restaurant/menu')
+            ->assertOk();
+
+        $this->actingAsMember($this->owner)
+            ->putJson('/api/v1/table-ordering/domain', ['hostname' => null])
+            ->assertOk()
+            ->assertJsonPath('data.hostname', null);
+
+        $this->getJson('http://old.table-test.example.com/api/v1/storefront/table-test-restaurant/menu')
+            ->assertOk();
+    }
+
+    public function test_unverified_active_domain_never_becomes_a_storefront_authority(): void
+    {
+        BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'unverified.table-test.example.com',
+            'is_active' => true,
+            'is_verified' => false,
+            'is_primary' => true,
+        ]);
+
+        $this->getJson('http://unverified.table-test.example.com/api/v1/storefront/table-test-restaurant/menu')
+            ->assertStatus(404);
+    }
+
     public function test_custom_hostname_status_and_normalized_uniqueness_are_authoritative(): void
     {
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.table-test.example.com',
+            'is_verified' => true,
+            'is_primary' => true,
         ]);
         $this->assertSame('order.table-test.example.com', $domain->hostname);
 
@@ -168,6 +265,8 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'Order.Table-Test.Example.COM',
+            'is_verified' => true,
+            'is_primary' => true,
         ]);
 
         $this->expectException(\Illuminate\Database\QueryException::class);

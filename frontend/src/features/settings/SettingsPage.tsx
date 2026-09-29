@@ -41,6 +41,7 @@ import {
   Plus,
   Lock,
   Sparkles,
+  Globe2,
 } from 'lucide-react';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
@@ -99,6 +100,11 @@ export function SettingsPage() {
     queryFn: workspaceApi.getTableOrderingSettings,
   });
 
+  const { data: storefrontDomainData, refetch: refetchStorefrontDomain } = useQuery({
+    queryKey: ['table-ordering-storefront-domain', currentWorkspace.id],
+    queryFn: workspaceApi.getStorefrontDomain,
+  });
+
   const [tableOrderingEnabled, setTableOrderingEnabled] = useState(false);
   const [tablesList, setTablesList] = useState<string[]>([]);
   const [newTableName, setNewTableName] = useState('');
@@ -109,6 +115,65 @@ export function SettingsPage() {
   const [tableSaveSuccess, setTableSaveSuccess] = useState(false);
   const [tableSaveError, setTableSaveError] = useState<string | null>(null);
   const [rotatingTable, setRotatingTable] = useState<string | null>(null);
+  const [customDomain, setCustomDomain] = useState('');
+  const [isSavingCustomDomain, setIsSavingCustomDomain] = useState(false);
+  const [domainMessage, setDomainMessage] = useState<string | null>(null);
+  const [domainError, setDomainError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (storefrontDomainData) {
+      setCustomDomain(storefrontDomainData.hostname || '');
+    }
+  }, [storefrontDomainData]);
+
+  useEffect(() => {
+    if (!domainMessage) return;
+    const timeout = window.setTimeout(() => setDomainMessage(null), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [domainMessage]);
+
+  const handleSaveCustomDomain = async () => {
+    setIsSavingCustomDomain(true);
+    setDomainMessage(null);
+    setDomainError(null);
+    try {
+      await workspaceApi.updateStorefrontDomain(customDomain.trim() || null);
+      await refetchStorefrontDomain();
+      await refetchTableSettings();
+      setDomainMessage(customDomain.trim() ? 'Domain saved. Add the CNAME record, then verify it.' : 'Custom domain removed. New QR codes will use the default URL.');
+    } catch (err: any) {
+      setDomainError(err.message || 'Unable to save the custom domain.');
+    } finally {
+      setIsSavingCustomDomain(false);
+    }
+  };
+
+  const handleVerifyCustomDomain = async () => {
+    setIsSavingCustomDomain(true);
+    setDomainMessage(null);
+    setDomainError(null);
+    try {
+      await workspaceApi.verifyStorefrontDomain();
+      await refetchStorefrontDomain();
+      await refetchTableSettings();
+      setDomainMessage('Domain verified and activated. New QR codes will use it.');
+    } catch (err: any) {
+      setDomainError(err.message || 'DNS record was not found yet.');
+    } finally {
+      setIsSavingCustomDomain(false);
+    }
+  };
+
+  const handleCopyDnsTarget = async () => {
+    const target = storefrontDomainData?.dns_target;
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      setDomainMessage('DNS target copied to clipboard.');
+    } catch {
+      setDomainError('Unable to copy the DNS target.');
+    }
+  };
 
   useEffect(() => {
     if (tableSettingsData) {
@@ -221,15 +286,15 @@ export function SettingsPage() {
         href={dataUrl ?? undefined}
         download={`table-${number}-qr.png`}
         aria-disabled={!dataUrl}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
+        className={`inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
           dataUrl
-            ? 'bg-emerald-50 hover:bg-emerald-100 text-[#16A34A] border-emerald-200/60'
-            : 'bg-slate-100 text-slate-400 border-slate-200 pointer-events-none'
+            ? 'text-[#16A34A] hover:bg-emerald-50'
+            : 'text-slate-400 pointer-events-none'
         }`}
         title="Download Standee QR"
       >
         <Download className="w-3.5 h-3.5" />
-        <span>{dataUrl ? 'QR PNG' : 'Preparing QR…'}</span>
+        <span>{dataUrl ? 'PNG' : 'Preparing…'}</span>
       </a>
     );
   };
@@ -999,12 +1064,20 @@ export function SettingsPage() {
                   </p>
                 </div>
               </div>
-              {tableSaveSuccess && (
-                <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
-                  <Check className="w-4 h-4 text-[#16A34A]" />
-                  <span>Table Setup Saved</span>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                {displayQrList[0]?.url && (
+                  <a href={displayQrList[0].url} target="_blank" rel="noopener noreferrer" className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-colors">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Test Customer View</span>
+                  </a>
+                )}
+                {tableSaveSuccess && (
+                  <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200/60 text-[#16A34A] text-xs font-semibold shadow-2xs">
+                    <Check className="w-4 h-4 text-[#16A34A]" />
+                    <span>Table Setup Saved</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             {tableSaveError && (
@@ -1291,12 +1364,12 @@ export function SettingsPage() {
                         </div>
 
                         {/* Action Buttons */}
-                        <div className="w-full flex items-center justify-center gap-2 pt-1 border-t border-slate-100">
+                        <div className="w-full grid grid-cols-4 items-center gap-1 pt-3 border-t border-slate-100">
                           <a
                             href={table.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
                             title="Test Order Page"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -1308,7 +1381,7 @@ export function SettingsPage() {
                               navigator.clipboard.writeText(table.url);
                               alert(`Copied URL for Table ${table.number}`);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
+                            className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-slate-600 hover:bg-slate-50 text-xs font-medium transition-colors"
                             title="Copy URL"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -1320,7 +1393,7 @@ export function SettingsPage() {
                               type="button"
                               onClick={() => void handleRotateTableQr(table.number)}
                               disabled={rotatingTable !== null}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1 px-1 py-1.5 rounded-lg text-amber-600 hover:bg-amber-50 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                               title={`Rotate QR for Table ${table.number}`}
                             >
                               <RotateCcw className={`w-3.5 h-3.5 ${rotatingTable === table.number ? 'animate-spin' : ''}`} />
@@ -1331,6 +1404,66 @@ export function SettingsPage() {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Storefront domain used by new Table QR codes */}
+            {storefrontDomainData?.can_manage && (
+              <div className="space-y-5 pt-7 border-t border-slate-100">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+                    <Globe2 className="w-4.5 h-4.5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold tracking-wide text-slate-900 uppercase">Storefront & QR Domain</h4>
+                    <p className="mt-1 text-xs text-slate-500">Newly generated table QR codes will embed this verified custom domain. Existing printed QR codes will remain intact.</p>
+                  </div>
+                </div>
+
+                {storefrontDomainData?.hostname && !storefrontDomainData?.is_active && (
+                  <div className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50/70 px-4 py-3.5">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600">
+                        <AlertCircle className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 text-xs text-rose-700">
+                        <p className="font-bold text-rose-800">DNS Propagation Incomplete for <code className="rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-rose-800">{storefrontDomainData.hostname}</code></p>
+                        <p className="mt-1">{domainError || 'The CNAME record has not yet pointed to the host server. Table scans may fall back to default URL.'}</p>
+                      </div>
+                    </div>
+                    <button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain} className="shrink-0 text-xs font-semibold text-rose-700 underline decoration-rose-300 underline-offset-2 hover:text-rose-900 disabled:opacity-50">Run Diagnostics</button>
+                  </div>
+                )}
+
+                {domainMessage && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-700">{domainMessage}</div>}
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Custom Domain Hostname</label>
+                  <div className="mt-2 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto] items-start">
+                    <div className="flex h-11 min-w-0 overflow-hidden rounded-[13px] border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+                      <span className="inline-flex items-center px-4 text-sm text-slate-400 bg-slate-50/70 border-r border-slate-200 font-mono">https://</span>
+                      <Input value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="order.pizza.com" className="h-full min-w-0 border-0 rounded-none px-3 text-sm font-medium text-slate-800 focus:ring-0" disabled={isSavingCustomDomain} />
+                    </div>
+                    <div className="flex h-11 gap-2">
+                      <Button type="button" onClick={handleSaveCustomDomain} disabled={isSavingCustomDomain} className="h-11 rounded-[13px] bg-slate-950 px-5 text-xs font-semibold text-white hover:bg-slate-800">{isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}</Button>
+                      <Button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain || !storefrontDomainData?.hostname} className="h-11 rounded-[13px] bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700"><CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />Verify DNS</Button>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-slate-400">Enter pure hostname only — omit prefixes like <code className="font-mono text-slate-500">https://</code> or trailing slashes.</p>
+                </div>
+
+                <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-700"><CheckCircle2 className="w-4 h-4 text-emerald-600" />Required DNS CNAME Record</div>
+                    <span className="text-[11px] text-slate-400">TTL: 3600 (Automatic)</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.8fr_1.2fr_1.5fr_auto] sm:items-center">
+                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span><strong className="mt-1 block font-mono text-xs text-slate-800">CNAME</strong></div>
+                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span><strong className="mt-1 block break-all font-mono text-xs text-slate-800">{storefrontDomainData?.hostname || 'order.pizza.com'}</strong></div>
+                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span><strong className="mt-1 block truncate font-mono text-xs text-emerald-700">{storefrontDomainData?.dns_target || 'storefront.orderpilot.pk'}</strong></div>
+                    <button type="button" onClick={() => void handleCopyDnsTarget()} className="justify-self-start rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:justify-self-end" title="Copy DNS target"><Copy className="w-3.5 h-3.5" /></button>
+                  </div>
+                  <div className="mt-3 text-xs text-slate-500">Default URL: <code className="font-mono text-emerald-700">{storefrontDomainData?.default_url || '—'}</code></div>
                 </div>
               </div>
             )}

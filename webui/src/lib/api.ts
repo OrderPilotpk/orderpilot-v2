@@ -123,8 +123,16 @@ export class StorefrontApiError extends Error {
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1/storefront"
 
+function storefrontHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const hostname = typeof window !== "undefined" ? window.location.hostname : ""
+  return {
+    ...(hostname ? { "X-Storefront-Host": hostname } : {}),
+    ...extra,
+  }
+}
+
 export async function resolveStorefrontHost(): Promise<string> {
-  const res = await fetch(`${API_BASE}/resolve`)
+  const res = await fetch(`${API_BASE}/resolve`, { headers: storefrontHeaders() })
   const json = await res.json().catch(() => ({}))
   if (!res.ok || !json.data?.slug) {
     throw new StorefrontApiError("Restaurant not found or inactive", res.status || 404)
@@ -135,7 +143,7 @@ export async function resolveStorefrontHost(): Promise<string> {
 export async function fetchStorefrontMenu(slug: string): Promise<StorefrontCatalog> {
   let res: Response
   try {
-    res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/menu`)
+    res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/menu`, { headers: storefrontHeaders() })
   } catch {
     throw new StorefrontApiError("Storefront service is temporarily unavailable.")
   }
@@ -152,7 +160,9 @@ export async function validateTableQr(
   tableToken: string,
 ): Promise<TableQrValidationResponse> {
   const params = new URLSearchParams({ table, table_token: tableToken })
-  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/validate?${params.toString()}`)
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/validate?${params.toString()}`, {
+    headers: storefrontHeaders(),
+  })
   const json = await res.json().catch(() => ({}))
 
   if (!res.ok) {
@@ -170,7 +180,7 @@ export async function placeStorefrontOrder(
 ): Promise<PlaceOrderResponse> {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/orders`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: storefrontHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   })
 
@@ -193,7 +203,7 @@ export async function fetchOrderStatus(orderId: string, trackingToken?: string):
     headers["X-Order-Tracking-Token"] = trackingToken
   }
   const url = `${API_BASE}/orders/${orderId}/status${trackingToken ? `?tracking_token=${encodeURIComponent(trackingToken)}` : ""}`
-  const res = await fetch(url, { headers })
+  const res = await fetch(url, { headers: storefrontHeaders(headers) })
 
   if (!res.ok) {
     throw new StorefrontApiError(

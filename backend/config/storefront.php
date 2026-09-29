@@ -2,6 +2,7 @@
 
 return [
     'base_domain' => env('STOREFRONT_BASE_DOMAIN', 'orderpilot.pk'),
+    'custom_domain_target' => env('STOREFRONT_CUSTOM_DOMAIN_TARGET', 'storefront.orderpilot.pk'),
     'scheme' => env('STOREFRONT_SCHEME', 'https'),
     'limits' => [
         'max_configured_tables' => 100,

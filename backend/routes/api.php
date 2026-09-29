@@ -143,6 +143,9 @@ Route::prefix('v1')->group(function () {
 
             // Table Ordering Settings (Restaurant QR Menu)
             Route::get('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'tableSettings']);
+            Route::get('table-ordering/domain', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'storefrontDomain']);
+            Route::put('table-ordering/domain', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateStorefrontDomain'])->middleware('business.role:owner,manager');
+            Route::post('table-ordering/domain/verify', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'verifyStorefrontDomain'])->middleware('business.role:owner,manager');
             Route::put('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
             Route::post('table-ordering/tables/{tableNumber}/rotate-token', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
 

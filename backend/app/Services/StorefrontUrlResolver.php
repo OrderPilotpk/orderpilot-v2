@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Business;
+use App\Models\BusinessStorefrontDomain;
 use InvalidArgumentException;
 
 class StorefrontUrlResolver
@@ -24,7 +25,14 @@ class StorefrontUrlResolver
             throw new InvalidArgumentException('Storefront URL scheme is invalid.');
         }
 
-        return "{$scheme}://{$slug}.{$domain}";
+        $customDomain = BusinessStorefrontDomain::query()
+            ->where('business_id', $business->id)
+            ->where('is_active', true)
+            ->where('is_verified', true)
+            ->where('is_primary', true)
+            ->first()?->hostname;
+
+        return "{$scheme}://" . ($customDomain ?: "{$slug}.{$domain}");
     }
 
     public function tableQrUrl(Business $business, string $tableNumber, string $tableToken): string

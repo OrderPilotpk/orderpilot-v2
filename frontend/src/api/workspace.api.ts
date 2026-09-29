@@ -150,4 +150,22 @@ export const workspaceApi = {
     );
     return res.data;
   },
+
+  getStorefrontDomain: async (): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain');
+    return res.data;
+  },
+
+  updateStorefrontDomain: async (hostname: string | null): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain', {
+      method: 'PUT',
+      body: JSON.stringify({ hostname }),
+    });
+    return res.data;
+  },
+
+  verifyStorefrontDomain: async (): Promise<any> => {
+    const res = await apiClient<ApiResponse<any>>('/table-ordering/domain/verify', { method: 'POST' });
+    return res.data;
+  },
 };

@@ -12,7 +12,8 @@ class StorefrontTenantResolver
     public function resolve(Request $request, ?string $routeSlug = null): ?Business
     {
         try {
-            $host = StorefrontHostname::normalize($request->getHost());
+            $forwardedHost = trim((string) $request->header('X-Storefront-Host', ''));
+            $host = StorefrontHostname::normalize($forwardedHost !== '' ? $forwardedHost : $request->getHost());
             $baseDomain = StorefrontHostname::normalize((string) config('storefront.base_domain', 'orderpilot.pk'));
         } catch (\InvalidArgumentException) {
             return null;
@@ -43,6 +44,7 @@ class StorefrontTenantResolver
             $business = BusinessStorefrontDomain::query()
                 ->where('hostname', $host)
                 ->where('is_active', true)
+                ->where('is_verified', true)
                 ->with('business')
                 ->first()?->business;
             if ($business && !$business->is_active) {
