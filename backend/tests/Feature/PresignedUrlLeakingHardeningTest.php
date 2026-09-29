@@ -249,6 +249,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
      */
     public function test_c_unrelated_question_after_flyer_has_no_urls_in_llm_history()
     {
+        \Carbon\Carbon::setTestNow(null);
         Storage::fake('s3');
         config(['filesystems.default' => 's3']);
 
@@ -319,7 +320,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'direction' => 'inbound',
             'sender_type' => 'customer',
             'content' => 'menu bhejo',
-            'created_at' => now()->subMinute(),
+            'created_at' => now()->subMinutes(5),
         ]);
 
         $job1 = new ProcessConversationMessage($this->conversation->id, $msg1->id);
@@ -333,7 +334,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'direction' => 'inbound',
             'sender_type' => 'customer',
             'content' => 'Aap ki timing kya hai?',
-            'created_at' => now(),
+            'created_at' => now()->subMinutes(2),
         ]);
 
         $job2 = new ProcessConversationMessage($this->conversation->id, $msg2->id);
