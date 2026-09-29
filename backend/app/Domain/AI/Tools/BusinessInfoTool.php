@@ -30,10 +30,10 @@ class BusinessInfoTool implements AiToolInterface
     public function getParameters(): array
     {
         return [
-            'type' => 'object',
+            'type' => 'OBJECT',
             'properties' => [
                 'area' => [
-                    'type' => 'string',
+                    'type' => 'STRING',
                     'description' => 'Optional customer delivery area, neighborhood, or sector (e.g. "Latifabad", "Qasimabad", "Saddar") to calculate the canonical delivery fee quote and minimum order requirement.',
                 ],
             ],
