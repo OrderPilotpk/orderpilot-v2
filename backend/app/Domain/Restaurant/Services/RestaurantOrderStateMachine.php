@@ -68,6 +68,36 @@ class RestaurantOrderStateMachine
                 "PAYMENT_UNVERIFIED_STATUS_ADVANCE_BLOCKED: Order payment is in '{$order->payment_status}' status. Manual online orders must be verified before advancing to '{$newStatus}'."
             );
         }
+
+        if ($newStatus === 'completed'
+            && self::isDineInCashOrder($order)
+            && $order->payment_status !== 'paid'
+        ) {
+            throw new InvalidArgumentException(
+                "DINE_IN_PAYMENT_REQUIRED: Cash must be marked paid before a dine-in order can be completed."
+            );
+        }
+    }
+
+    public static function isDineInCashOrder(RestaurantOrder $order): bool
+    {
+        return strtolower((string) $order->fulfillment_type) === 'dine_in'
+            && in_array(strtolower((string) $order->payment_method), ['cod', 'cash'], true);
+    }
+
+    public static function assertCashSettlementAllowed(RestaurantOrder $order): void
+    {
+        if ($order->status === 'cancelled') {
+            throw new InvalidArgumentException(
+                'CASH_SETTLEMENT_NOT_ALLOWED: A cancelled order cannot be marked paid.'
+            );
+        }
+
+        if (!self::isDineInCashOrder($order)) {
+            throw new InvalidArgumentException(
+                'CASH_SETTLEMENT_NOT_ALLOWED: Cash settlement is only available for dine-in cash orders.'
+            );
+        }
     }
 
     public static function assertPaymentVerificationAllowed(RestaurantOrder $order): void

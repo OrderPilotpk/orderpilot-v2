@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   BrowserRouter,
   Link,
@@ -25,41 +25,37 @@ import {
 import {
   fetchOrderStatus,
   fetchStorefrontMenu,
+  resolveStorefrontHost,
   placeStorefrontOrder,
+  StorefrontApiError,
+  validateTableQr,
   type OrderStatusResponse,
   type PlaceOrderPayload,
   type StorefrontCatalog,
 } from "@/lib/api"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
+import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import {
   CustomerProductCustomizationDialog,
   type CustomizableProduct,
-  type ProductPriceOption,
 } from "@/features/storefront/customer-product-customization-dialog"
 import {
   CustomerWebLoginPage,
   type LoginMethod,
 } from "@/features/storefront/customer-web-login-page"
+import {
+  ensureCheckoutAttemptKey,
+  type CheckoutAttemptState,
+} from "@/lib/checkoutAttempt"
+import {
+  MAX_ADDONS_PER_LINE,
+  MAX_ORDER_LINES,
+  MAX_PUBLIC_ORDER_REQUEST_BYTES,
+  MAX_QUANTITY_PER_LINE,
+} from "@/lib/storefrontLimits"
 
-type TenantState = "loading" | "active" | "unavailable" | "not_found"
-
-type RestaurantContext = {
-  slug: string
-  hostname: string
-  name: string
-  logoUrl: string
-  heroImageUrl: string
-}
-
-const restaurant: RestaurantContext = {
-  slug: "webui-test",
-  hostname: "webui-test.orderpilot.pk",
-  name: "Kababjees Fried Chicken – DHA Phase 5",
-  logoUrl:
-    "https://lh3.googleusercontent.com/aida-public/AB6AXuATY8qxDSskCnGYmbdy-IwZ4x7iilDHoCLtXUC14G-vZKWJ_vkvPqqdDg-GBrHDCdCnTEoU3n2a0H563ryk4X7H9tO6VeMoQhCQXMze6PtLHuop_JLE_hFGWUa6Z0YqtCEGFCNzfLyrwiO5QPZkjfQUDLcVxFNF8e1_AY8pWKb7_bmaomwW8xdKpOOUCI8K0KDgcOLsnSEQu50q6-Li6gdH_kPxhoYV1xqv4DYfF5HdOv3DMWYn88vJraw-F7bGe8hEpKqAZYwchCBb",
-  heroImageUrl:
-    "https://lh3.googleusercontent.com/aida-public/AB6AXuATY8qxDSskCnGYmbdy-IwZ4x7iilDHoCLtXUC14G-vZKWJ_vkvPqqdDg-GBrHDCdCnTEoU3n2a0H563ryk4X7H9tO6VeMoQhCQXMze6PtLHuop_JLE_hFGWUa6Z0YqtCEGFCNzfLyrwiO5QPZkjfQUDLcVxFNF8e1_AY8pWKb7_bmaomwW8xdKpOOUCI8K0KDgcOLsnSEQu50q6-Li6gdH_kPxhoYV1xqv4DYfF5HdOv3DMWYn88vJraw-F7bGe8hEpKqAZYwchCBb",
-}
+type TenantState = "loading" | "active" | "unavailable" | "not_found" | "error"
+type TableQrState = "none" | "validating" | "valid" | "invalid" | "error"
 
 function formatDetails(item: {
   sizeLabel?: string
@@ -69,32 +65,43 @@ function formatDetails(item: {
 }) {
   return [item.sizeLabel, ...(item.extras ?? []), ...(item.suggestions ?? []), item.notes]
     .filter(Boolean)
-    .join(" • ")
+    .join(" â€¢ ")
 }
 
-function getStoreSlug(searchParams: URLSearchParams): string {
-  const param = searchParams.get("restaurant") || searchParams.get("tenant")
-  if (param) return param
+function formatCurrency(amount: number, currencyLabel: string) {
+  return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
+}
 
+function getStoreSlug(): string {
   const host = window.location.hostname
-  if (host !== "localhost" && host !== "127.0.0.1") {
+  const isLocal = host === "localhost" || host === "127.0.0.1"
+
+  if (!isLocal) {
     const parts = host.split(".")
-    if (parts.length > 2) {
+    if (parts.length === 3 && parts[2] === "pk" && parts[1] === "orderpilot" && parts[0]) {
       return parts[0]
     }
+    return ""
   }
 
-  return "abdul-wajid-khans-business-m6DZ8"
+  return (import.meta.env.VITE_STOREFRONT_SLUG || "").trim()
 }
 
-function withTenantQuery(pathname: string, searchParams: URLSearchParams, currentSlug: string = "abdul-wajid-khans-business-m6DZ8") {
-  const params = new URLSearchParams(searchParams)
-  if (!params.get("restaurant") && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
-    params.set("restaurant", currentSlug)
-  }
-
-  const query = params.toString()
+function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
+  const query = new URLSearchParams(searchParams).toString()
   return query ? `${pathname}?${query}` : pathname
+}
+
+function withTrackingQuery(
+  pathname: string,
+  searchParams: URLSearchParams,
+  trackingToken: string,
+) {
+  const params = new URLSearchParams(searchParams)
+  params.delete("token")
+  params.delete("table_token")
+  params.set("tracking_token", trackingToken)
+  return `${pathname}?${params.toString()}`
 }
 
 function StoreUnavailable() {
@@ -129,25 +136,80 @@ function StoreNotFound() {
   )
 }
 
+function StoreLoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex min-h-svh items-center justify-center px-4">
+      <Card className="w-full max-w-xl border-amber-200 bg-white">
+        <CardHeader>
+          <CardTitle className="text-3xl text-amber-700">Store temporarily unavailable</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-[#59635a]">
+          <p>We couldn&apos;t load this restaurant right now. Please try again.</p>
+          <Button onClick={onRetry} className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
+            Try Again
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function TableQrValidationLoading() {
+  return (
+    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
+      <Card className="w-full max-w-md border-[#d9e4d6] bg-white">
+        <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-slate-700">
+          <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
+          <span>Verifying table QR...</span>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function InvalidTableQr({ temporary, onRetry }: { temporary: boolean; onRetry: () => void }) {
+  return (
+    <div className="flex min-h-svh items-center justify-center px-4 bg-[#f1fcf1]">
+      <Card className="w-full max-w-md border-rose-200 bg-white">
+        <CardHeader>
+          <CardTitle className="text-xl text-rose-700">
+            {temporary ? "Unable to verify table QR" : "Invalid table QR"}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm text-slate-600">
+          <p>
+            {temporary
+              ? "We couldn't verify this table right now. Please try again."
+              : "This table QR is no longer active. Please ask restaurant staff for assistance."}
+          </p>
+          {temporary && (
+            <Button onClick={onRetry} className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl">
+              Try Again
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 function LiveOrderTrackingRoute({
   currencyLabel,
   restaurantName,
   tableNumber,
   isDineInMode,
   searchParams,
-  currentSlug,
 }: {
   currencyLabel: string
   restaurantName?: string
   tableNumber?: string | null
   isDineInMode: boolean
   searchParams: URLSearchParams
-  currentSlug: string
 }) {
   const navigate = useNavigate()
   const { orderId, publicOrderId } = useParams()
   const activeOrderId = orderId || publicOrderId || ""
-  const trackingToken = searchParams.get("token") || ""
+  const trackingToken = searchParams.get("tracking_token") || ""
 
   const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -155,11 +217,17 @@ function LiveOrderTrackingRoute({
 
   useEffect(() => {
     let active = true
+    let timer: number | undefined
+    let terminal = false
 
     if (!activeOrderId) {
       setError("No order ID specified.")
       setLoading(false)
       return
+    }
+
+    function scheduleNextPoll() {
+      if (active && !terminal) timer = window.setTimeout(loadStatus, 10000)
     }
 
     function loadStatus() {
@@ -169,20 +237,22 @@ function LiveOrderTrackingRoute({
           setOrderData(data)
           setError(null)
           setLoading(false)
+          terminal = normalizeTrackingStatus(data.status).terminal
+          scheduleNextPoll()
         })
-        .catch((err) => {
+        .catch((err: { message?: string; status?: number }) => {
           if (!active) return
           setError((err as { message?: string })?.message || "Unable to verify order tracking credential.")
           setLoading(false)
+          if (err.status !== 404) scheduleNextPoll()
         })
     }
 
     loadStatus()
-    const interval = window.setInterval(loadStatus, 10000)
-
     return () => {
       active = false
-      window.clearInterval(interval)
+      terminal = true
+      if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [activeOrderId, trackingToken])
 
@@ -207,7 +277,7 @@ function LiveOrderTrackingRoute({
           <CardContent className="space-y-4 text-slate-600 text-sm">
             <p>Order could not be found or tracking link is invalid.</p>
             <Button
-              onClick={() => navigate(withTenantQuery("/", searchParams, currentSlug))}
+              onClick={() => navigate(withTenantQuery("/", searchParams))}
               className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl"
             >
               Return to Store Menu
@@ -218,14 +288,7 @@ function LiveOrderTrackingRoute({
     )
   }
 
-  const mappedStatus: "order_placed" | "preparing" | "out_for_delivery" | "delivered" =
-    orderData.status === "completed"
-      ? "delivered"
-      : orderData.status === "ready"
-      ? "out_for_delivery"
-      : orderData.status === "preparing"
-      ? "preparing"
-      : "order_placed"
+  const trackingStatus = normalizeTrackingStatus(orderData.status)
 
   const trackingItems = (orderData.items || []).map((item, idx) => ({
     id: `item-${idx}`,
@@ -248,14 +311,14 @@ function LiveOrderTrackingRoute({
       isOpeningWhatsApp={false}
       items={trackingItems}
       onMobileTabChange={(tab) => {
-        if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
-        if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
+        if (tab === "menu") navigate(withTenantQuery("/", searchParams))
+        if (tab === "account") navigate(withTenantQuery("/login", searchParams))
       }}
       onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
       riderEtaValue={isDineIn ? "Your food is being crafted in the kitchen" : ""}
-      status={mappedStatus}
-      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
+      status={trackingStatus.status}
+      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} â€” Order Confirmed!` : "Order Confirmed!")}
       successMessage={
         isDineIn
           ? `Your dine-in order for Table ${displayTable} has been received and is being prepared.`
@@ -272,19 +335,87 @@ function StoreApp() {
   const [tenantState, setTenantState] = useState<TenantState>("loading")
   const [loadingMethod, setLoadingMethod] = useState<LoginMethod | null>(null)
   const [cartItems, setCartItems] = useState<CustomerCartItem[]>([])
+  const [cartLimitMessage, setCartLimitMessage] = useState<string | null>(null)
+  const [cartReviewRequired, setCartReviewRequired] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState<MenuProduct | null>(null)
   const [selectedDeal, setSelectedDeal] = useState<MenuDeal | null>(null)
   const [fulfillmentMode, setFulfillmentMode] = useState<"delivery" | "pickup" | "dine_in">("delivery")
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
+  const [tableQrState, setTableQrState] = useState<TableQrState>("none")
+  const [tableQrRetry, setTableQrRetry] = useState(0)
+  const [tenantRetry, setTenantRetry] = useState(0)
+  const checkoutAttemptRef = useRef<CheckoutAttemptState>({
+    fingerprint: null,
+    idempotencyKey: null,
+  })
 
-  const currentSlug = useMemo(() => getStoreSlug(searchParams), [searchParams])
+  const initialSlug = useMemo(() => getStoreSlug(), [])
+  const [currentSlug, setCurrentSlug] = useState(initialSlug)
+  const [isResolvingHost, setIsResolvingHost] = useState(!initialSlug)
 
   // Read table ordering params from QR code URL
   const tableNumber = searchParams.get("table")
-  const tableToken = searchParams.get("token")
-  const isDineInMode = Boolean(tableNumber && tableToken)
+  const tableToken = searchParams.get("table_token")
+  const hasTableQrParams = tableNumber !== null || tableToken !== null
+  const isDineInMode = tableQrState === "valid"
 
-  // Auto-set fulfillment mode to dine_in when QR params present
+  useEffect(() => {
+    if (currentSlug) return
+    let isMounted = true
+    setIsResolvingHost(true)
+    resolveStorefrontHost()
+      .then((slug) => {
+        if (!isMounted) return
+        setCurrentSlug(slug)
+      })
+      .catch(() => {
+        if (isMounted) setTenantState("not_found")
+      })
+      .finally(() => {
+        if (isMounted) setIsResolvingHost(false)
+      })
+    return () => {
+      isMounted = false
+    }
+  }, [currentSlug])
+
+  useEffect(() => {
+    let isMounted = true
+
+    if (!currentSlug) return () => {
+      isMounted = false
+    }
+
+    if (!hasTableQrParams) {
+      setTableQrState("none")
+      return () => {
+        isMounted = false
+      }
+    }
+
+    if (!tableNumber || !tableToken) {
+      setTableQrState("invalid")
+      return () => {
+        isMounted = false
+      }
+    }
+
+    setTableQrState("validating")
+    validateTableQr(currentSlug, tableNumber, tableToken)
+      .then(() => {
+        if (isMounted) setTableQrState("valid")
+      })
+      .catch((error: { status?: number }) => {
+        if (!isMounted) return
+        setTableQrState(error.status && error.status >= 400 && error.status < 500 ? "invalid" : "error")
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [currentSlug, hasTableQrParams, tableNumber, tableToken, tableQrRetry])
+
+  // Auto-set fulfillment mode only after backend QR validation succeeds.
   useEffect(() => {
     if (isDineInMode && fulfillmentMode !== "dine_in") {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -295,6 +426,14 @@ function StoreApp() {
   useEffect(() => {
     let isMounted = true
 
+    if (hasTableQrParams && tableQrState !== "valid") return () => {
+      isMounted = false
+    }
+
+    if (!currentSlug) return () => {
+      isMounted = false
+    }
+
     fetchStorefrontMenu(currentSlug)
       .then((data) => {
         if (!isMounted) return
@@ -304,13 +443,13 @@ function StoreApp() {
       .catch((err) => {
         if (!isMounted) return
         console.error("Storefront API error:", err)
-        setTenantState("not_found")
+        setTenantState(err instanceof StorefrontApiError && err.status === 404 ? "not_found" : "error")
       })
 
     return () => {
       isMounted = false
     }
-  }, [currentSlug])
+  }, [currentSlug, hasTableQrParams, tableQrState, tenantRetry])
 
   const checkoutItems = useMemo(
     () =>
@@ -326,12 +465,20 @@ function StoreApp() {
   )
 
   function addSimpleProduct(product: MenuProduct) {
+    setCartReviewRequired(false)
     setCartItems((current) => {
       const existing = current.find((item) => item.productId === product.id && !item.details)
       if (existing) {
         return current.map((item) =>
-          item.id === existing.id ? { ...item, quantity: item.quantity + 1 } : item,
+          item.id === existing.id
+            ? { ...item, quantity: Math.min(MAX_QUANTITY_PER_LINE, item.quantity + 1) }
+            : item,
         )
+      }
+
+      if (current.length >= MAX_ORDER_LINES) {
+        setCartLimitMessage(`You can add up to ${MAX_ORDER_LINES} different items to one order.`)
+        return current
       }
 
       return [
@@ -348,52 +495,121 @@ function StoreApp() {
     })
   }
 
+  function handleProductAdd(product: MenuProduct) {
+    if (product.variants?.length || product.addOns?.length) {
+      setSelectedProduct(product)
+      return
+    }
+
+    addSimpleProduct(product)
+  }
+
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string }
     paymentMethod?: string
   }) {
     if (!isDineInMode || !tableNumber || !tableToken) return
-    if (cartItems.length === 0) return
+    if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
+    if (cartReviewRequired) return
 
     setIsSubmittingOrder(true)
 
     try {
-      const payload: PlaceOrderPayload = {
-        table_number: tableNumber,
-        token: tableToken,
-        customer_name: orderData?.customer?.fullName || undefined,
-        customer_phone: orderData?.customer?.phone || undefined,
-        payment_method: orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod",
-        items: cartItems.map((item) => {
-          const customItem = item as typeof item & {
-            variantId?: string
-            isDeal?: boolean
-            dealId?: string
-            specialInstructions?: string
+      const paymentMethod = orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod"
+      const orderItems = cartItems.map((item) => {
+        const customItem = item as typeof item & {
+          variantId?: string
+          addOnIds?: string[]
+          selectedAddOns?: Array<{ id: string; name: string; price: number }>
+          isDeal?: boolean
+          dealId?: string
+          specialInstructions?: string
+        }
+        if (customItem.isDeal || customItem.dealId) {
+          return {
+            menu_deal_id: customItem.dealId || item.productId,
+            quantity: item.quantity,
+            expected_unit_price: item.price,
+            special_instructions: customItem.specialInstructions || null,
           }
-          if (customItem.isDeal || customItem.dealId) {
-            return {
-              menu_deal_id: customItem.dealId || item.productId,
-              quantity: item.quantity,
-              special_instructions: customItem.specialInstructions || null,
-            }
-          }
+        }
           return {
             menu_item_id: item.productId,
             quantity: item.quantity,
-            variant_id: (customItem.variantId && customItem.variantId !== "standard") ? customItem.variantId : null,
+            expected_unit_price: item.price,
+            variant_id: customItem.variantId || null,
+            add_on_ids: customItem.addOnIds ?? [],
             special_instructions: customItem.specialInstructions || null,
           }
-        }),
-        idempotency_key: crypto.randomUUID(),
+      })
+
+      checkoutAttemptRef.current = ensureCheckoutAttemptKey(checkoutAttemptRef.current, {
+        tableNumber,
+        tableToken,
+        customerName: orderData?.customer?.fullName?.trim() || "",
+        customerPhone: orderData?.customer?.phone?.trim() || "",
+        paymentMethod,
+        items: orderItems,
+      })
+
+      const payload: PlaceOrderPayload = {
+        table_number: tableNumber,
+        table_token: tableToken,
+        customer_name: orderData?.customer?.fullName || undefined,
+        customer_phone: orderData?.customer?.phone || undefined,
+        payment_method: paymentMethod,
+        items: orderItems,
+        idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
+      }
+
+      if (orderItems.some((item) => item.quantity < 1 || item.quantity > MAX_QUANTITY_PER_LINE)) {
+        throw new Error(`Each item quantity must be between 1 and ${MAX_QUANTITY_PER_LINE}.`)
+      }
+      if (orderItems.some((item) => (item.add_on_ids?.length ?? 0) > MAX_ADDONS_PER_LINE)) {
+        throw new Error(`Each item can have up to ${MAX_ADDONS_PER_LINE} add-ons.`)
+      }
+      if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_PUBLIC_ORDER_REQUEST_BYTES) {
+        throw new Error("This order is too large. Please reduce item notes or cart details.")
       }
 
       const result = await placeStorefrontOrder(currentSlug, payload)
 
+      checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
+      setCartReviewRequired(false)
       setCartItems([])
-      const tokenQuery = result.trackingToken ? `&token=${encodeURIComponent(result.trackingToken)}` : ""
-      navigate(withTenantQuery(`/order/${result.id}/track`, searchParams, currentSlug) + tokenQuery)
+      if (result.trackingToken) {
+        navigate(withTrackingQuery(`/order/${result.id}/track`, searchParams, result.trackingToken))
+      }
     } catch (err: unknown) {
+      if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
+        try {
+          const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
+          setStoreCatalog(refreshedCatalog)
+          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+          setCartItems((current) => current.map((item) => {
+            const customItem = item as typeof item & { isDeal?: boolean; dealId?: string; variantId?: string; addOnIds?: string[] }
+            if (customItem.isDeal || customItem.dealId) {
+              const deal = refreshedCatalog.deals.find((candidate) => candidate.id === (customItem.dealId || item.productId))
+              return deal?.price === undefined ? item : { ...item, price: deal.price }
+            }
+            const product = refreshedCatalog.products.find((candidate) => candidate.id === item.productId)
+            if (!product) return item
+            const selectedVariant = customItem.variantId
+              ? product.variants?.find((variant) => variant.id === customItem.variantId)
+              : undefined
+            const selectedAddOnTotal = (customItem.addOnIds ?? []).reduce((total, addOnId) => {
+              const addOn = product.addOns?.find((candidate) => candidate.id === addOnId)
+              return total + (addOn?.price ?? 0)
+            }, 0)
+            return { ...item, price: (selectedVariant?.price ?? product.price) + selectedAddOnTotal }
+          }))
+          setCartReviewRequired(true)
+          navigate(withTenantQuery("/checkout", searchParams))
+        } catch {
+          setCartReviewRequired(true)
+        }
+        return
+      }
       const errorObj = err as { message?: string }
       console.error("Order placement failed:", err)
       alert(errorObj.message || "Order placement failed. Please try again.")
@@ -402,6 +618,12 @@ function StoreApp() {
     }
   }
 
+  if (isResolvingHost) return <TableQrValidationLoading />
+  if (hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
+  if (hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
+  if (hasTableQrParams && tableQrState === "error") {
+    return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
+  }
   if (tenantState === "loading") {
     return (
       <div className="flex min-h-svh items-center justify-center px-4">
@@ -420,6 +642,10 @@ function StoreApp() {
 
   if (tenantState === "unavailable") return <StoreUnavailable />
   if (tenantState === "not_found") return <StoreNotFound />
+  if (tenantState === "error") return <StoreLoadError onRetry={() => {
+    setTenantState("loading")
+    setTenantRetry((count) => count + 1)
+  }} />
 
   return (
     <>
@@ -427,22 +653,22 @@ function StoreApp() {
         <Route
           element={
             <CustomerWebLoginPage
-              backgroundImageUrl={storeCatalog?.restaurant.heroImageUrl || restaurant.heroImageUrl}
+              backgroundImageUrl={storeCatalog?.restaurant.heroImageUrl || ""}
               loadingMethod={loadingMethod}
               onContinueAsGuest={() => {
                 setLoadingMethod("guest")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 500)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 500)
               }}
               onFacebookLogin={() => {
                 setLoadingMethod("facebook")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 600)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
               }}
               onGoogleLogin={() => {
                 setLoadingMethod("google")
-                window.setTimeout(() => navigate(withTenantQuery("/", searchParams, currentSlug)), 600)
+                window.setTimeout(() => navigate(withTenantQuery("/", searchParams)), 600)
               }}
-              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl || restaurant.logoUrl}
-              restaurantName={storeCatalog?.restaurant.name || restaurant.name}
+              restaurantLogoUrl={storeCatalog?.restaurant.imageUrl || ""}
+              restaurantName={storeCatalog?.restaurant.name || ""}
             />
           }
           path="/login"
@@ -450,36 +676,57 @@ function StoreApp() {
         <Route
           element={
             <>
+              {cartReviewRequired && (
+                <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <span>One or more items changed since you opened the menu. Please review your cart.</span>
+                  <Button type="button" variant="outline" onClick={() => navigate(withTenantQuery("/checkout", searchParams))}>
+                    Review Cart
+                  </Button>
+                </div>
+              )}
               {/* Dine-in table banner */}
               {isDineInMode && (
                 <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>Dine-In — Table {tableNumber}</span>
+                  <span>Dine-In â€” Table {tableNumber}</span>
+                </div>
+              )}
+              {cartLimitMessage && (
+                <div className="mx-auto max-w-7xl px-4 pt-3 text-center text-sm font-medium text-amber-700">
+                  {cartLimitMessage}
                 </div>
               )}
               <CustomerMenuPage
                 activeMobileTab="menu"
                 cartItems={cartItems}
+                categories={storeCatalog?.categories ?? []}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deals={storeCatalog?.deals as unknown as MenuDeal[]}
                 deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
                 fulfillmentMode={fulfillmentMode as "delivery" | "pickup"}
-                onAddProduct={addSimpleProduct}
-                onCartItemQuantityChange={(item, quantity) =>
+                onAddProduct={handleProductAdd}
+                onCartItemQuantityChange={(item, quantity) => {
+                  setCartReviewRequired(false)
                   setCartItems((current) =>
                     current.map((entry) =>
-                      entry.id === item.id ? { ...entry, quantity: Math.max(1, quantity) } : entry,
+                      entry.id === item.id
+                        ? {
+                            ...entry,
+                            quantity: Math.min(MAX_QUANTITY_PER_LINE, Math.max(1, quantity)),
+                          }
+                        : entry,
                     ),
                   )
-                }
-                onCartItemRemove={(item) =>
+                }}
+                onCartItemRemove={(item) => {
+                  setCartReviewRequired(false)
                   setCartItems((current) => current.filter((entry) => entry.id !== item.id))
-                }
-                onCheckout={() => navigate(withTenantQuery("/checkout", searchParams, currentSlug))}
+                }}
+                onCheckout={() => navigate(withTenantQuery("/checkout", searchParams))}
                 onFulfillmentModeChange={isDineInMode ? () => {} : setFulfillmentMode}
                 onMobileTabChange={(tab) => {
-                  if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams, currentSlug))
-                  if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
+                  if (tab === "cart") navigate(withTenantQuery("/checkout", searchParams))
+                  if (tab === "account") navigate(withTenantQuery("/login", searchParams))
                 }}
                 onDealSelect={setSelectedDeal}
                 onProductSelect={setSelectedProduct}
@@ -492,7 +739,13 @@ function StoreApp() {
                 deal={selectedDeal as DealDetails | null}
                 key={selectedDeal?.id ?? "deal-dialog-closed"}
                 onAddDealToCart={(deal) => {
-                  setCartItems((current) => [
+                  setCartReviewRequired(false)
+                  setCartItems((current) => {
+                    if (current.length >= MAX_ORDER_LINES) {
+                      setCartLimitMessage(`You can add up to ${MAX_ORDER_LINES} different items to one order.`)
+                      return current
+                    }
+                    return [
                     ...current,
                     {
                       id: crypto.randomUUID(),
@@ -507,9 +760,10 @@ function StoreApp() {
                         .map((product) =>
                           `${product.quantity ? `${product.quantity}x ` : ""}${product.name}`,
                         )
-                        .join(" • "),
+                        .join(" â€¢ "),
                     },
-                  ])
+                    ]
+                  })
                   setSelectedDeal(null)
                 }}
                 onOpenChange={(open) => {
@@ -518,22 +772,32 @@ function StoreApp() {
                 open={Boolean(selectedDeal)}
               />
               <CustomerProductCustomizationDialog
+                basePrice={selectedProduct?.price ?? 0}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-                extras={[]}
+                extras={selectedProduct?.addOns ?? []}
                 frequentlyBoughtTogether={[]}
-                initialSizeId={(selectedProduct as unknown as { variants?: ProductPriceOption[] })?.variants?.[0]?.id || "standard"}
                 key={selectedProduct?.id ?? "dialog-closed"}
                 onAddToCart={(payload) => {
+                  setCartReviewRequired(false)
                   const product = selectedProduct ?? (storeCatalog?.products[0] as unknown as MenuProduct)
-                  const variants = ((product as unknown as { variants?: ProductPriceOption[] })?.variants || []) as ProductPriceOption[]
+                  const variants = product.variants || []
                   const sizeLabel = variants.find((size) => size.id === payload.sizeId)?.name
 
-                  setCartItems((current) => [
+                  setCartItems((current) => {
+                    if (current.length >= MAX_ORDER_LINES) {
+                      setCartLimitMessage(`You can add up to ${MAX_ORDER_LINES} different items to one order.`)
+                      return current
+                    }
+                    return [
                     ...current,
                     {
                       id: crypto.randomUUID(),
                       productId: product.id,
                       variantId: payload.sizeId,
+                      addOnIds: payload.extraIds,
+                      selectedAddOns: (product.addOns ?? [])
+                        .filter((addOn) => payload.extraIds.includes(addOn.id))
+                        .map((addOn) => ({ id: addOn.id, name: addOn.name, price: addOn.price })),
                       specialInstructions: payload.specialInstructions,
                       name: product.name,
                       imageUrl: product.imageUrl,
@@ -541,12 +805,15 @@ function StoreApp() {
                       quantity: payload.quantity,
                       details: formatDetails({
                         sizeLabel,
-                        extras: [],
+                        extras: (product.addOns ?? [])
+                          .filter((addOn) => payload.extraIds.includes(addOn.id))
+                          .map((addOn) => `${addOn.name} (+${formatCurrency(addOn.price, storeCatalog?.restaurant.currencyLabel || "Rs.")})`),
                         suggestions: [],
                         notes: payload.specialInstructions,
                       }),
                     },
-                  ])
+                    ]
+                  })
                   setSelectedProduct(null)
                 }}
                 onOpenChange={(open) => {
@@ -564,9 +831,7 @@ function StoreApp() {
                     : undefined
                 }
                 sizeOptions={
-                  (selectedProduct as unknown as { variants?: ProductPriceOption[] })?.variants?.length
-                    ? (selectedProduct as unknown as { variants: ProductPriceOption[] }).variants
-                    : [{ id: "standard", name: "Standard", price: selectedProduct?.price ?? 0 }]
+                  selectedProduct?.variants ?? []
                 }
               />
             </>
@@ -585,15 +850,13 @@ function StoreApp() {
                 phone: "",
                 deliveryAddress: isDineInMode ? `Table ${tableNumber}` : "",
               }}
-              isApplyingCoupon={false}
               isDineIn={isDineInMode}
               isSubmitting={isSubmittingOrder}
               isWebOrderingDisabled={!isDineInMode}
               items={checkoutItems}
-              onApplyCoupon={() => undefined}
               onMobileTabChange={(tab) => {
-                if (tab === "menu") navigate(withTenantQuery("/", searchParams, currentSlug))
-                if (tab === "account") navigate(withTenantQuery("/login", searchParams, currentSlug))
+                if (tab === "menu") navigate(withTenantQuery("/", searchParams))
+                if (tab === "account") navigate(withTenantQuery("/login", searchParams))
               }}
               onPlaceOrder={isDineInMode ? handlePlaceOrder : () => {}}
               tableNumber={tableNumber || undefined}
@@ -606,9 +869,8 @@ function StoreApp() {
           element={
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-              currentSlug={currentSlug}
               isDineInMode={isDineInMode}
-              restaurantName={storeCatalog?.restaurant.name || "Restaurant"}
+              restaurantName={storeCatalog?.restaurant.name}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />
@@ -619,9 +881,8 @@ function StoreApp() {
           element={
             <LiveOrderTrackingRoute
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-              currentSlug={currentSlug}
               isDineInMode={isDineInMode}
-              restaurantName={storeCatalog?.restaurant.name || "Restaurant"}
+              restaurantName={storeCatalog?.restaurant.name}
               searchParams={searchParams}
               tableNumber={tableNumber}
             />

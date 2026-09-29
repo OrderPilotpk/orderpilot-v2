@@ -18,9 +18,7 @@ class RestaurantDealController extends Controller
     private function getBusinessId(): string
     {
         return CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id
             ?? throw new \RuntimeException("Business ID could not be resolved.");
     }
 

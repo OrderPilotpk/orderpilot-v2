@@ -41,9 +41,13 @@ Route::prefix('v1')->group(function () {
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
+        Route::get('resolve', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'resolveHost']);
         Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
-        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])->middleware('throttle:30,1');
-        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus'])->middleware('throttle:60,1');
+        Route::get('{slug}/table/validate', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
+        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])
+            ->middleware([\App\Http\Middleware\RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus'])
+            ->middleware(\App\Http\Middleware\ThrottlePublicOrderTracking::class);
     });
 
     // Authenticated Routes
@@ -250,6 +254,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
+                    Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                     Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
                 });
 
@@ -261,6 +266,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
+                Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                 Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
             });
 

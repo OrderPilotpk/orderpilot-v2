@@ -142,4 +142,12 @@ export const workspaceApi = {
     });
     return res.data;
   },
+
+  rotateTableQr: async (tableNumber: string): Promise<{ number: string; tableToken: string; url: string }> => {
+    const res = await apiClient<ApiResponse<{ number: string; tableToken: string; url: string }>>(
+      `/table-ordering/tables/${encodeURIComponent(tableNumber)}/rotate-token`,
+      { method: 'POST' },
+    );
+    return res.data;
+  },
 };

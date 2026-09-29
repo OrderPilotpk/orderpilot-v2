@@ -1,0 +1,1 @@
+export const MAX_CONFIGURED_TABLES = 100;

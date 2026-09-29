@@ -101,6 +101,13 @@ export const ordersApi = {
     return res.data;
   },
 
+  settleCashPayment: async (id: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/settle-cash`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
   rejectPayment: async (id: string, rejectionReason: string): Promise<Order> => {
     const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/reject-payment`, {
       method: 'POST',

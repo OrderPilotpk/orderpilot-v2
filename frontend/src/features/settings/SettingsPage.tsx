@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
+import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../../components/ui/tabs';
 import { Button } from '../../components/ui/button';
@@ -22,6 +23,7 @@ import {
   Loader2,
   AlertCircle,
   RefreshCw,
+  RotateCcw,
   Volume2,
   VolumeX,
   CreditCard,
@@ -43,6 +45,14 @@ import {
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
+import { createTableQrDataUrl } from '../../lib/tableQr';
+import {
+  activeTableQrCredentials,
+  isPersistedActiveTable,
+  normalizeTableOrderingResponse,
+  type TableQrCredential,
+} from '../../lib/tableOrderingState';
+import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
 import { useSubscription } from '../../hooks/useSubscription';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
@@ -85,33 +95,56 @@ export function SettingsPage() {
 
   // Table Self-Ordering State & Query
   const { data: tableSettingsData, refetch: refetchTableSettings } = useQuery({
-    queryKey: ['table-ordering-settings'],
+    queryKey: ['table-ordering-settings', currentWorkspace.id, currentUser.id, currentUser.role],
     queryFn: workspaceApi.getTableOrderingSettings,
   });
 
   const [tableOrderingEnabled, setTableOrderingEnabled] = useState(false);
-  const [tablesList, setTablesList] = useState<string[]>(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  const [tablesList, setTablesList] = useState<string[]>([]);
   const [newTableName, setNewTableName] = useState('');
-  const [tableQrList, setTableQrList] = useState<Array<{ number: string; token: string; url: string }>>([]);
+  const [tableQrList, setTableQrList] = useState<TableQrCredential[]>([]);
+  const [canManageTableCredentials, setCanManageTableCredentials] = useState(false);
+  const credentialScopeRef = useRef<string | null>(null);
   const [isSavingTableOrdering, setIsSavingTableOrdering] = useState(false);
   const [tableSaveSuccess, setTableSaveSuccess] = useState(false);
   const [tableSaveError, setTableSaveError] = useState<string | null>(null);
+  const [rotatingTable, setRotatingTable] = useState<string | null>(null);
 
   useEffect(() => {
     if (tableSettingsData) {
-      setTableOrderingEnabled(tableSettingsData.enabled ?? false);
-      if (tableSettingsData.tables && tableSettingsData.tables.length > 0) {
-        setTableQrList(tableSettingsData.tables);
-        setTablesList(tableSettingsData.tables.map((t: any) => String(t.number)));
-      }
+      const snapshot = normalizeTableOrderingResponse(tableSettingsData);
+      setTableOrderingEnabled(snapshot.enabled);
+      setTableQrList(snapshot.qrCredentials);
+      setCanManageTableCredentials(snapshot.canManageCredentials);
+      setTablesList(snapshot.tableNumbers);
     }
   }, [tableSettingsData]);
+
+  useEffect(() => {
+    const scope = `${currentWorkspace.id}:${currentUser.id}:${currentUser.role}`;
+    if (credentialScopeRef.current === null) {
+      credentialScopeRef.current = scope;
+      return;
+    }
+    if (credentialScopeRef.current === scope) return;
+    credentialScopeRef.current = scope;
+    setTableQrList([]);
+    setCanManageTableCredentials(false);
+  }, [currentWorkspace.id, currentUser.id, currentUser.role]);
 
   const handleAddSingleTable = () => {
     const trimmed = newTableName.trim();
     if (!trimmed) return;
+    if (!isValidTableIdentifier(trimmed)) {
+      setTableSaveError(TABLE_IDENTIFIER_ERROR);
+      return;
+    }
     if (tablesList.includes(trimmed)) {
       setTableSaveError(`Table "${trimmed}" already exists.`);
+      return;
+    }
+    if (tablesList.length >= MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
       return;
     }
     setTablesList((prev) => [...prev, trimmed]);
@@ -124,6 +157,10 @@ export function SettingsPage() {
   };
 
   const handleAddPresetTables = (count: number) => {
+    if (tablesList.length + count > MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
+      return;
+    }
     const nextList = [...tablesList];
     let numericMax = 0;
     tablesList.forEach((t) => {
@@ -140,28 +177,88 @@ export function SettingsPage() {
     setTablesList(nextList);
   };
 
-  const displayQrList = useMemo(() => {
-    if (tableQrList.length > 0) return tableQrList;
-    return tablesList.map((t) => ({
-      number: t,
-      token: 'HMAC_PENDING_SAVE',
-      url: `${window.location.origin}?restaurant=${currentWorkspace.slug || 'store'}&table=${t}&token=preview`,
-    }));
-  }, [tableQrList, tablesList, currentWorkspace]);
+  // QR URLs are authoritative backend values. Never reconstruct them from the dashboard host.
+  const displayQrList = canManageTableCredentials
+    ? activeTableQrCredentials(tableQrList, tablesList, tableOrderingEnabled)
+    : [];
+
+  const TableQrPreview = ({ url, number }: { url: string; number: string }) => {
+    const [dataUrl, setDataUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      setDataUrl(null);
+      void createTableQrDataUrl(url).then((value) => {
+        if (active) setDataUrl(value);
+      });
+      return () => {
+        active = false;
+      };
+    }, [url]);
+
+    if (!dataUrl) {
+      return <div className="w-36 h-36 flex items-center justify-center text-xs text-slate-400">Preparing QR…</div>;
+    }
+
+    return <img src={dataUrl} alt={`QR for Table ${number}`} className="w-36 h-36 object-contain" />;
+  };
+
+  const TableQrDownload = ({ url, number }: { url: string; number: string }) => {
+    const [dataUrl, setDataUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+      let active = true;
+      void createTableQrDataUrl(url).then((value) => {
+        if (active) setDataUrl(value);
+      });
+      return () => {
+        active = false;
+      };
+    }, [url]);
+
+    return (
+      <a
+        href={dataUrl ?? undefined}
+        download={`table-${number}-qr.png`}
+        aria-disabled={!dataUrl}
+        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors border ${
+          dataUrl
+            ? 'bg-emerald-50 hover:bg-emerald-100 text-[#16A34A] border-emerald-200/60'
+            : 'bg-slate-100 text-slate-400 border-slate-200 pointer-events-none'
+        }`}
+        title="Download Standee QR"
+      >
+        <Download className="w-3.5 h-3.5" />
+        <span>{dataUrl ? 'QR PNG' : 'Preparing QR…'}</span>
+      </a>
+    );
+  };
 
   const handleSaveTableOrdering = async () => {
     setIsSavingTableOrdering(true);
     setTableSaveError(null);
+    const invalidTable = tablesList.find((table) => !isValidTableIdentifier(table.trim()));
+    const normalizedTables = tablesList.map((table) => table.trim());
+    if (normalizedTables.length > MAX_CONFIGURED_TABLES) {
+      setTableSaveError(`You can configure up to ${MAX_CONFIGURED_TABLES} tables.`);
+      setIsSavingTableOrdering(false);
+      return;
+    }
+    if (invalidTable || normalizedTables.length !== new Set(normalizedTables).size) {
+      setTableSaveError(invalidTable ? TABLE_IDENTIFIER_ERROR : 'Table identifiers must be unique.');
+      setIsSavingTableOrdering(false);
+      return;
+    }
     try {
       const res = await workspaceApi.updateTableOrderingSettings({
         enabled: tableOrderingEnabled,
-        tables: tablesList,
+        tables: normalizedTables,
       });
 
-      if (res && res.tables) {
-        setTableQrList(res.tables);
-      }
-
+      const snapshot = normalizeTableOrderingResponse(res);
+      setTableQrList(snapshot.qrCredentials);
+      setTablesList(snapshot.tableNumbers);
+      setTableOrderingEnabled(snapshot.enabled);
       await refetchTableSettings();
       setTableSaveSuccess(true);
       setTimeout(() => setTableSaveSuccess(false), 2500);
@@ -169,6 +266,35 @@ export function SettingsPage() {
       setTableSaveError(err.message || 'Failed to save table ordering settings');
     } finally {
       setIsSavingTableOrdering(false);
+    }
+  };
+
+  const handleRotateTableQr = async (tableNumber: string) => {
+    if (!canManageTableCredentials || !tableOrderingEnabled || !isPersistedActiveTable(tableNumber, tableQrList, tableOrderingEnabled)) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Existing printed QR for Table ${tableNumber} will stop working.`);
+    if (!confirmed || rotatingTable) return;
+
+    setTableSaveError(null);
+    setRotatingTable(tableNumber);
+    try {
+      const rotated = await workspaceApi.rotateTableQr(tableNumber);
+      setTableQrList((current) => [
+        ...current.filter((credential) => credential.number !== rotated.number),
+        {
+          number: String(rotated.number),
+          tableToken: String(rotated.tableToken),
+          url: String(rotated.url),
+        },
+      ]);
+      setTableSaveSuccess(true);
+      setTimeout(() => setTableSaveSuccess(false), 2500);
+    } catch (err: any) {
+      setTableSaveError(err.message || `Failed to rotate QR for Table ${tableNumber}.`);
+    } finally {
+      setRotatingTable(null);
     }
   };
 
@@ -958,7 +1084,7 @@ export function SettingsPage() {
                       handleAddSingleTable();
                     }
                   }}
-                  placeholder="Enter table identifier (e.g. Table 11 or VIP-1)..."
+                  placeholder="Enter table identifier (e.g. 11 or VIP-1)..."
                   className="h-10 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs flex-1"
                 />
                 <Button
@@ -990,17 +1116,27 @@ export function SettingsPage() {
 
                     <DiningTableSvg className="w-10 h-10 text-emerald-600 group-hover:scale-105 transition-transform" />
 
-                    <div>
-                      <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
-                        Table {tableName}
-                      </span>
-                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full inline-block mt-0.5">
-                        Active QR
-                      </span>
-                    </div>
+                      <div>
+                        <span className="font-bold text-xs sm:text-sm text-slate-900 block truncate max-w-[120px]">
+                          Table {tableName}
+                        </span>
+                           <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full inline-block mt-0.5 ${
+                          isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled)
+                            ? 'text-emerald-700 bg-emerald-50'
+                            : 'text-amber-700 bg-amber-50'
+                        }`}>
+                          {isPersistedActiveTable(tableName, tableQrList, tableOrderingEnabled) ? 'Active QR' : 'Unsaved / Preview'}
+                        </span>
+                      </div>
                   </div>
                 ))}
               </div>
+              {tablesList.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 px-5 py-8 text-center">
+                  <p className="text-sm font-semibold text-slate-700">No tables configured yet.</p>
+                  <p className="mt-1 text-xs text-slate-500">Add a table above, then save the setup to issue its secure QR credential.</p>
+                </div>
+              )}
 
               {/* Save Tables Button Bar */}
               <div className="pt-2 flex justify-end">
@@ -1042,9 +1178,17 @@ export function SettingsPage() {
 
                   <Button
                     type="button"
-                    onClick={() => {
-                      const printWin = window.open('', '_blank');
-                      if (!printWin) return;
+                  onClick={async () => {
+                    let qrDataUrls: string[];
+                    try {
+                      qrDataUrls = await Promise.all(displayQrList.map((table: any) => createTableQrDataUrl(table.url)));
+                    } catch {
+                      alert('Unable to prepare the table QR codes locally. Please try again.');
+                      return;
+                    }
+
+                    const printWin = window.open('', '_blank');
+                    if (!printWin) return;
                       const html = `
                         <!DOCTYPE html>
                         <html>
@@ -1082,13 +1226,13 @@ export function SettingsPage() {
                           </head>
                           <body>
                             <div class="grid">
-                              ${displayQrList.map((t: any) => `
+                              ${displayQrList.map((t: any, index: number) => `
                                 <div class="standee">
                                   <div>
                                     <img class="brand-logo" src="${window.location.origin}/brand/logo.png" alt="OrderPilot" />
                                     <div class="subtitle">Scan to View Menu & Place Order</div>
                                   </div>
-                                  <img class="qr" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(t.url)}" />
+                                  <img class="qr" src="${qrDataUrls[index]}" />
                                   <div>
                                     <div class="table-title">TABLE ${t.number}</div>
                                     <div class="url">Secure HMAC Token Verified</div>
@@ -1112,7 +1256,6 @@ export function SettingsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                   {displayQrList.map((table: any) => {
-                    const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(table.url)}`;
                     return (
                       <div
                         key={table.number}
@@ -1140,11 +1283,7 @@ export function SettingsPage() {
                             className="h-6 w-auto object-contain mx-auto mb-0.5"
                           />
                           <div className="p-2 bg-white rounded-xl border border-slate-100 shadow-2xs">
-                            <img
-                              src={qrImageUrl}
-                              alt={`QR for Table ${table.number}`}
-                              className="w-36 h-36 object-contain"
-                            />
+                             <TableQrPreview url={table.url} number={table.number} />
                           </div>
                           <span className="text-[10px] font-medium text-slate-400">
                             Scan with Phone Camera to Order
@@ -1175,17 +1314,19 @@ export function SettingsPage() {
                             <Copy className="w-3.5 h-3.5" />
                             <span>Copy</span>
                           </button>
-                          <a
-                            href={qrImageUrl}
-                            download={`table-${table.number}-qr.png`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#16A34A] text-xs font-semibold transition-colors border border-emerald-200/60"
-                            title="Download Standee QR"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>QR PNG</span>
-                          </a>
+                          <TableQrDownload url={table.url} number={table.number} />
+                          {isPersistedActiveTable(table.number, tableQrList, tableOrderingEnabled) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRotateTableQr(table.number)}
+                              disabled={rotatingTable !== null}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              title={`Rotate QR for Table ${table.number}`}
+                            >
+                              <RotateCcw className={`w-3.5 h-3.5 ${rotatingTable === table.number ? 'animate-spin' : ''}`} />
+                              <span>{rotatingTable === table.number ? 'Rotating...' : 'Rotate QR'}</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     );

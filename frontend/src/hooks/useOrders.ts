@@ -74,6 +74,13 @@ export function useOrders(options: {
     },
   });
 
+  const settleCashMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.settleCashPayment(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders', businessId] });
+    },
+  });
+
   return {
     orders: ordersQuery.data ?? [],
     isLoading: ordersQuery.isLoading,
@@ -89,6 +96,8 @@ export function useOrders(options: {
     rejectPayment: rejectPaymentMutation.mutate,
     rejectPaymentAsync: rejectPaymentMutation.mutateAsync,
     isRejectingPayment: rejectPaymentMutation.isPending,
+    settleCashPayment: settleCashMutation.mutateAsync,
+    isSettlingCash: settleCashMutation.isPending,
   };
 }
 

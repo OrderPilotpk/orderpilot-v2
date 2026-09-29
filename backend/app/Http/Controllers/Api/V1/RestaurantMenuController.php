@@ -32,9 +32,8 @@ class RestaurantMenuController extends Controller
     public function storeCategory(Request $request): JsonResponse
     {
         $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id;
+            ?? throw new \RuntimeException('Business context required.');
 
         $validated = $request->validate([
             'name' => [

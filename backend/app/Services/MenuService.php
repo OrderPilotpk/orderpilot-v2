@@ -26,9 +26,8 @@ class MenuService
     {
         $businessId = $data['business_id']
             ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id;
+            ?? throw new \RuntimeException('Business context required.');
 
         $name = trim($data['name']);
         $exists = MenuCategory::where('business_id', $businessId)
@@ -106,9 +105,8 @@ class MenuService
         return DB::transaction(function () use ($data) {
             $businessId = $data['business_id']
                 ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
-                ?? auth()->user()?->businesses()->first()?->id
                 ?? auth()->user()?->business_id
-                ?? \App\Models\Business::first()?->id;
+                ?? throw new \RuntimeException('Business context required.');
 
             // Tenant isolation: verify category belongs to current business
             $category = MenuCategory::where('business_id', $businessId)->find($data['category_id']);
@@ -408,9 +406,8 @@ class MenuService
     public function detachAddOn(string $addonId, ?string $parentItemId = null): int
     {
         $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id;
+            ?? throw new \RuntimeException('Business context required.');
 
         $query = MenuItemAddOn::where('business_id', $businessId);
         if ($parentItemId) {
@@ -426,9 +423,8 @@ class MenuService
     public function bulkImportMenuItems(array $itemsData, ?string $idempotencyKey = null): array
     {
         $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
-            ?? auth()->user()?->businesses()->first()?->id
             ?? auth()->user()?->business_id
-            ?? \App\Models\Business::first()?->id;
+            ?? throw new \RuntimeException('Business context required.');
 
         if ($idempotencyKey) {
             $existingLog = \App\Models\MenuImportLog::where('business_id', $businessId)

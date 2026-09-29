@@ -10,6 +10,7 @@ use App\Models\BusinessMember;
 use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuDeal;
+use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use App\Models\MenuItemVariant;
 use App\Models\RestaurantOrder;
@@ -39,6 +40,7 @@ class RestaurantOrdersHardeningTest extends TestCase
             'slug' => 'test-bistro',
             'type' => 'restaurant',
             'is_active' => true,
+            'plan' => 'Business',
             'ai_enabled' => true,
             'metadata' => [
                 'accept_orders_when_closed' => true,
@@ -255,7 +257,9 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         $response = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'items' => [
                 [
                     'menu_item_id' => $item->id,
@@ -279,18 +283,36 @@ class RestaurantOrdersHardeningTest extends TestCase
      */
     public function test_qr_order_supports_explicit_menu_deal_id(): void
     {
+        $category = MenuCategory::create([
+            'business_id' => $this->business->id,
+            'name' => 'Deals Menu',
+        ]);
+        $component = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $category->id,
+            'name' => 'Family Burger',
+            'price' => 900,
+            'is_available' => true,
+        ]);
         $deal = MenuDeal::create([
             'business_id' => $this->business->id,
             'name' => 'Family Feast',
             'price' => 2200,
             'is_available' => true,
         ]);
+        MenuDealItem::create([
+            'menu_deal_id' => $deal->id,
+            'menu_item_id' => $component->id,
+            'quantity' => 1,
+        ]);
 
         $token = TableToken::generate($this->business->id, '1', 1);
 
         $response = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'items' => [
                 [
                     'menu_deal_id' => $deal->id,
@@ -328,7 +350,9 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         $response = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'items' => [
                 [
                     'menu_item_id' => $item->id,
@@ -345,11 +369,11 @@ class RestaurantOrdersHardeningTest extends TestCase
         $this->assertNotEmpty($trackingToken);
 
         // Valid tracking request
-        $trackResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?token={$trackingToken}");
+        $trackResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token={$trackingToken}");
         $trackResponse->assertStatus(200);
 
         // Invalid tracking request
-        $tamperedResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?token=invalid_tampered_token");
+        $tamperedResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token=invalid_tampered_token");
         $tamperedResponse->assertStatus(404);
     }
 
@@ -376,7 +400,9 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         $res1 = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '2',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => $idempKey,
         ]);
@@ -387,7 +413,9 @@ class RestaurantOrdersHardeningTest extends TestCase
         // Replay same idempotency key
         $res2 = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '2',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => $idempKey,
         ]);
@@ -748,7 +776,7 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         $response = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
             'customer_name' => 'Ahmad Khan',
             'customer_phone' => '03007654321',
             'payment_method' => 'cod',
@@ -797,7 +825,9 @@ class RestaurantOrdersHardeningTest extends TestCase
         // Place order 1
         $res1 = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'payment_method' => 'cod',
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => Str::uuid()->toString(),
@@ -809,7 +839,9 @@ class RestaurantOrdersHardeningTest extends TestCase
         // Place order 2
         $res2 = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'payment_method' => 'cod',
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => Str::uuid()->toString(),
@@ -827,7 +859,7 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         // 1. Nonexistent order
         $fakeOrderId = (string) Str::uuid();
-        $this->getJson("/api/v1/storefront/orders/{$fakeOrderId}/status?token={$validToken1}")
+        $this->getJson("/api/v1/storefront/orders/{$fakeOrderId}/status?tracking_token={$validToken1}")
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
@@ -837,17 +869,17 @@ class RestaurantOrdersHardeningTest extends TestCase
             ->assertJson($generic404Structure);
 
         // 3. Existing order + wrong token
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?token=totally-invalid-random-token")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token=totally-invalid-random-token")
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
         // 4. Existing order + token belonging to another order
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?token={$validToken2}")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token={$validToken2}")
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
         // 5. Valid token + correct order succeeds with 200
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?token={$validToken1}")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token={$validToken1}")
             ->assertStatus(200)
             ->assertJsonPath('data.orderNumber', $res1->json('data.orderNumber'));
     }
@@ -874,7 +906,9 @@ class RestaurantOrdersHardeningTest extends TestCase
         // Attempting crypto or invalid method
         $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
+            'customer_name' => 'Table Customer',
+            'customer_phone' => '03001234567',
             'payment_method' => 'bitcoin_crypto',
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => Str::uuid()->toString(),
@@ -928,7 +962,7 @@ class RestaurantOrdersHardeningTest extends TestCase
         // 2. Customer attempts raw Dine-In submission with bank_transfer
         $rejectedResponse = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
             'customer_name' => 'Dine-In Customer',
             'customer_phone' => '03001234567',
             'payment_method' => 'bank_transfer',
@@ -942,7 +976,7 @@ class RestaurantOrdersHardeningTest extends TestCase
         // 3. Valid Dine-In COD/cash order succeeds and persists 'cod'
         $successResponse = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
-            'token' => $token,
+            'table_token' => $token,
             'customer_name' => 'Dine-In Customer',
             'customer_phone' => '03001234567',
             'payment_method' => 'cod',
@@ -960,7 +994,3 @@ class RestaurantOrdersHardeningTest extends TestCase
         $this->assertEquals(1200, (float) $persistedOrder->total);
     }
 }
-
-
-
-
