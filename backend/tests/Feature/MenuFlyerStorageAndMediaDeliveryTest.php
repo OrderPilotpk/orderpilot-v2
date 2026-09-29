@@ -209,7 +209,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
             ->first();
 
         $this->assertNotNull($imageMsg);
-        $this->assertEquals($flyer->file_url, $imageMsg->content);
+        $this->assertEquals('[Menu flyer image]', $imageMsg->content);
 
         // Verify text message does NOT contain raw HTTP/HTTPS URL
         $textMsg = Message::where('conversation_id', $this->conversation->id)
