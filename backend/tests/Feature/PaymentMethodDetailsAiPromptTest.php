@@ -120,7 +120,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
 
         // 4. Verify NativeChatbotEngine reaches Gemini/client layer without crashing during prompt building
         Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
                 'candidates' => [
                     [
                         'content' => [

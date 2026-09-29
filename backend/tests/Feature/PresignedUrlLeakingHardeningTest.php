@@ -114,30 +114,33 @@ class PresignedUrlLeakingHardeningTest extends TestCase
 
     private function fakeBrowseCatalogResponse(): void
     {
-        Http::fake([
-            'https://generativelanguage.googleapis.com/*' => Http::response([
-                'candidates' => [
-                    [
-                        'content' => [
-                            'role' => 'model',
-                            'parts' => [
-                                [
-                                    'functionCall' => [
-                                        'name' => 'Browse_Catalog',
-                                        'args' => (object) [],
-                                    ],
+        $response = Http::response([
+            'candidates' => [
+                [
+                    'content' => [
+                        'role' => 'model',
+                        'parts' => [
+                            [
+                                'functionCall' => [
+                                    'name' => 'Browse_Catalog',
+                                    'args' => (object) [],
                                 ],
                             ],
                         ],
-                        'finishReason' => 'STOP',
                     ],
+                    'finishReason' => 'STOP',
                 ],
-                'usageMetadata' => [
-                    'promptTokenCount' => 10,
-                    'candidatesTokenCount' => 5,
-                    'totalTokenCount' => 15,
-                ],
-            ], 200),
+            ],
+            'usageMetadata' => [
+                'promptTokenCount' => 10,
+                'candidatesTokenCount' => 5,
+                'totalTokenCount' => 15,
+            ],
+        ], 200);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => $response,
+            'generativelanguage.googleapis.com/*' => $response,
         ]);
     }
 
@@ -256,61 +259,64 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         $file = UploadedFile::fake()->create('menu.jpg', 300, 'image/jpeg');
         $this->flyerService->storeFlyer($file, $this->business->id, 's3');
 
-        Http::fake([
-            'https://generativelanguage.googleapis.com/*' => function (\Illuminate\Http\Client\Request $request) {
-                $body = json_decode($request->body(), true);
-                $contents = $body['contents'] ?? [];
+        $handler = function (\Illuminate\Http\Client\Request $request) {
+            $body = json_decode($request->body(), true);
+            $contents = $body['contents'] ?? [];
 
-                // Check if incoming prompt/history contains any signed S3 URLs
-                foreach ($contents as $turn) {
-                    foreach ($turn['parts'] ?? [] as $part) {
-                        $text = $part['text'] ?? '';
-                        $this->assertFalse(str_contains($text, 'X-Amz-Signature'), 'LLM history must not contain X-Amz-Signature URLs');
-                        $this->assertFalse(str_contains($text, 'orderpilot-media-'), 'LLM history must not contain orderpilot-media URLs');
-                    }
+            // Check if incoming prompt/history contains any signed S3 URLs
+            foreach ($contents as $turn) {
+                foreach ($turn['parts'] ?? [] as $part) {
+                    $text = $part['text'] ?? '';
+                    $this->assertFalse(str_contains($text, 'X-Amz-Signature'), 'LLM history must not contain X-Amz-Signature URLs');
+                    $this->assertFalse(str_contains($text, 'orderpilot-media-'), 'LLM history must not contain orderpilot-media URLs');
                 }
+            }
 
-                $lastTurn = end($contents);
-                $lastText = '';
-                foreach ($lastTurn['parts'] ?? [] as $part) {
-                    $lastText .= $part['text'] ?? '';
-                }
+            $lastTurn = end($contents);
+            $lastText = '';
+            foreach ($lastTurn['parts'] ?? [] as $part) {
+                $lastText .= $part['text'] ?? '';
+            }
 
-                if (str_contains($lastText, 'menu bhejo')) {
-                    return Http::response([
-                        'candidates' => [
-                            [
-                                'content' => [
-                                    'role' => 'model',
-                                    'parts' => [
-                                        [
-                                            'functionCall' => [
-                                                'name' => 'Browse_Catalog',
-                                                'args' => (object) [],
-                                            ],
-                                        ],
-                                    ],
-                                ],
-                                'finishReason' => 'STOP',
-                            ],
-                        ],
-                        'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 5, 'totalTokenCount' => 15],
-                    ], 200);
-                }
-
+            if (str_contains($lastText, 'menu bhejo')) {
                 return Http::response([
                     'candidates' => [
                         [
                             'content' => [
                                 'role' => 'model',
-                                'parts' => [['text' => 'Hum subah 10 baje se raat 11 baje tak open hotay hain.']],
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'name' => 'Browse_Catalog',
+                                            'args' => (object) [],
+                                        ],
+                                    ],
+                                ],
                             ],
                             'finishReason' => 'STOP',
                         ],
                     ],
                     'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 5, 'totalTokenCount' => 15],
                 ], 200);
-            },
+            }
+
+            return Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'role' => 'model',
+                            'parts' => [['text' => 'Hum subah 10 baje se raat 11 baje tak open hotay hain.']],
+                        ],
+                        'finishReason' => 'STOP',
+                    ],
+                ],
+                'usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 5, 'totalTokenCount' => 15],
+            ], 200);
+        };
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => $handler,
+            'generativelanguage.googleapis.com/*' => $handler,
         ]);
 
         // Turn 1: Flyer delivery
