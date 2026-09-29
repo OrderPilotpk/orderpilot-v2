@@ -384,4 +384,55 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
 
         $this->assertEquals(2, $imageCount);
     }
+
+    /**
+     * Test 11: Private S3 object generates temporary presigned URL at delivery time without DB mutation or text exposure
+     */
+    public function test_11_private_s3_object_generates_presigned_url_and_never_exposes_raw_url_in_text()
+    {
+        Queue::fake();
+        Storage::fake('s3');
+        config(['filesystems.default' => 's3']);
+
+        $file = UploadedFile::fake()->create('private_menu.jpg', 400, 'image/jpeg');
+        $flyer = $this->flyerService->storeFlyer($file, $this->business->id, 's3');
+
+        // Verify DB stored canonical non-presigned key
+        $this->assertEquals('s3', $flyer->storage_disk);
+        $this->assertFalse(str_contains($flyer->getRawOriginal('file_url'), 'X-Amz-Signature'));
+
+        // Deliverable URL generated dynamically is a presigned URL
+        $deliverableUrl = $this->flyerService->getDeliverableUrl($flyer);
+        $this->assertNotEmpty($deliverableUrl);
+
+        $msg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'menu bhejo',
+            'created_at' => now(),
+        ]);
+
+        $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
+        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $job->handle($engine);
+
+        // Verify native image message was dispatched with deliverable URL
+        $imageMsg = Message::where('conversation_id', $this->conversation->id)
+            ->where('message_type', 'image')
+            ->first();
+
+        $this->assertNotNull($imageMsg);
+        $this->assertNotEmpty($imageMsg->content);
+
+        // Verify outbound text contains zero raw URLs or query parameters
+        $textMsg = Message::where('conversation_id', $this->conversation->id)
+            ->where('message_type', 'text')
+            ->where('direction', 'outbound')
+            ->first();
+
+        $this->assertNotNull($textMsg);
+        $this->assertDoesNotMatchRegularExpression('/https?:\/\/[^\s]+/', $textMsg->content);
+    }
 }

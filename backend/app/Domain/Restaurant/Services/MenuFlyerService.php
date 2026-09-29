@@ -37,7 +37,10 @@ class MenuFlyerService
         // Store file on configured persistent disk
         Storage::disk($targetDisk)->putFileAs('menu-flyers', $file, $filename);
 
-        $fileUrl = $this->generateUrl($targetDisk, $filePath);
+        // Store canonical durable URL or path in DB without presigned parameters
+        $fileUrl = $targetDisk === 's3'
+            ? 'menu-flyers/' . $filename
+            : asset('storage/' . $filePath);
 
         return MenuFlyer::create([
             'business_id' => $businessId,
@@ -69,7 +72,7 @@ class MenuFlyerService
 
         foreach ($flyers as $flyer) {
             if ($this->isUsable($flyer)) {
-                // Ensure file_url is dynamically generated for the current disk configuration
+                // Ensure file_url is dynamically generated with fresh presigned URL for current disk configuration
                 $flyer->file_url = $this->getDeliverableUrl($flyer);
                 $usable->push($flyer);
             } else {
@@ -136,16 +139,25 @@ class MenuFlyerService
     public function generateUrl(string $disk, string $filePath): string
     {
         if ($disk === 's3') {
-            // If custom AWS_URL / CloudFront is configured or bucket is public
+            // If custom AWS_URL / CloudFront is configured
             $s3Url = config('filesystems.disks.s3.url');
             if (!empty($s3Url)) {
                 return rtrim($s3Url, '/') . '/' . ltrim($filePath, '/');
             }
 
             try {
-                return Storage::disk('s3')->url($filePath);
+                // For private S3 buckets, generate a presigned temporary URL at delivery time
+                return Storage::disk('s3')->temporaryUrl(
+                    $filePath,
+                    now()->addMinutes(30)
+                );
             } catch (\Throwable $e) {
-                Log::error("MenuFlyerService: S3 url generation exception: " . $e->getMessage());
+                Log::error("MenuFlyerService: S3 temporaryUrl generation exception: " . $e->getMessage());
+                try {
+                    return Storage::disk('s3')->url($filePath);
+                } catch (\Throwable $ex) {
+                    Log::error("MenuFlyerService: S3 url fallback exception: " . $ex->getMessage());
+                }
             }
         }
 
