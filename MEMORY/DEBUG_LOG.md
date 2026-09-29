@@ -1,5 +1,17 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-30] Entry ID: INBOX-PAGINATION-HARDENING-001 | Component: @w-backend / @w-inbox / @w-conversations
+- **Defect Description**:
+  - `ConversationService::getConversationMessages()` previously ordered messages by `created_at asc` before calling `paginate(50, ..., page=1)`. For active WhatsApp conversations with >50 messages, `page=1` returned the oldest 50 messages (#1..#50) instead of the newest messages (#151..#200), causing newly received WhatsApp messages to be omitted from the active frontend thread.
+- **Authoritative Fix**:
+  - Updated `getConversationMessages()` in `ConversationService.php` to order messages by `created_at desc, id desc` before pagination.
+  - Reversed the paginator collection (`$paginator->setCollection($paginator->getCollection()->reverse()->values());`) so the returned page payload contains the newest message window in chronological ascending order (`oldest -> newest` within the returned latest window).
+  - Preserved older history pagination (`page=2` fetches older message window in ascending order), message search, `getMessageContext()`, `clearChat()`, and `bulkDeleteMessages()`.
+- **Validation**:
+  - Dedicated Suite (`InboxPaginationHardeningTest.php`): 3 tests, 23 assertions: 100% PASS (Tests 1-3).
+  - Combined Inbox Suite (`InboxConversationManagementTest`, `WhatsAppInboxHardeningTest`, `ConversationsApiTest`): 48 tests, 227 assertions: 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-30] Entry ID: MENU-FLYER-STORAGE-MEDIA-DELIVERY-001 | Component: @w-backend / @w-storage / @w-catalog / @w-whatsapp / @w-baileys / @w-meta
 - **Defect Description**:
   1. *Hardcoded Local Disk*: `MenuFlyerController` hardcoded storage to local `public` disk (`$file->storeAs('menu-flyers', ..., 'public')`) and permanent relative URLs (`asset('storage/...')`), which breaks on ephemeral AWS ECS/Fargate container instances where API, worker, and WhatsApp gateway nodes do not share a local filesystem.

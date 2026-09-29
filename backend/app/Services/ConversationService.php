@@ -132,13 +132,17 @@ class ConversationService
 
         $query = Message::where('conversation_id', $conv->id)
             ->where('business_id', $business->id)
-            ->orderBy('created_at', 'asc');
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
 
         if ($conv->cleared_at !== null) {
             $query->where('created_at', '>', $conv->cleared_at);
         }
 
-        return $query->paginate($perPage, ['*'], 'page', $page);
+        $paginator = $query->paginate($perPage, ['*'], 'page', $page);
+        $paginator->setCollection($paginator->getCollection()->reverse()->values());
+
+        return $paginator;
     }
 
     public function createTestConversation(string $businessId): Conversation
