@@ -9,8 +9,9 @@
   1. *MenuFlyer Domain Service Abstraction*: Created `MenuFlyerService` to manage flyer upload, disk resolution (from `config('filesystems.default')`, supporting S3 and public storage), physical file existence verification (`isUsable()`), and deliverable URL generation. Added database migration `2026_09_30_000001_add_storage_disk_to_menu_flyers_table.php`.
   2. *Catalog Storage Truth*: Updated `CatalogSearchService::browse()` to filter flyers through `MenuFlyerService::getUsableFlyers()`. `has_flyer_images` reflects true physical storage availability. Missing objects update record status to `missing` and log a warning instead of advertising broken media.
   3. *Native WhatsApp Media Payload & URL Stripping*: Updated `ProcessConversationMessage`, `BaileysWhatsAppGateway`, and Node `whatsapp-gateway` (`index.ts`, `sessionManager.ts`) to pass normalized logical media types (`image`, `document`) and send native WhatsApp image/document socket messages (`{ image: mediaSource, caption: ... }` / `{ document: mediaSource, mimetype, fileName, caption }`). Server-side logic explicitly strips raw S3/storage URLs and query strings from customer-facing text, defaulting to clean caption `"Yeh raha hamara menu! 📜"`.
+  4. *Private S3 Presigned URL Delivery*: `MenuFlyerService::generateUrl()` generates a 30-minute presigned `temporaryUrl` (`Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(30))`) at delivery time while storing canonical non-presigned keys in the DB (`file_url`). Allows WhatsApp/Meta servers to fetch private S3 objects securely without making S3 buckets public.
 - **Validation**:
-  - Dedicated Suite (`MenuFlyerStorageAndMediaDeliveryTest.php`): 10 tests, 26 assertions: 100% PASS (Tests 1-10).
+  - Dedicated Suite (`MenuFlyerStorageAndMediaDeliveryTest.php`): 11 tests, 33 assertions: 100% PASS (Tests 1-11).
   - Menu & Serialization Suite (`MenuFlyerTest`, `MenuResolutionTest`, `MenuAndSerializationHardeningTest`): 13 tests, 59 assertions: 100% PASS.
   - Full Backend PHPUnit Suite: 110 test classes (all tests), 396 assertions: 100% PASS.
   - Node WhatsApp Gateway: `npm run build` compiled with 0 errors.
