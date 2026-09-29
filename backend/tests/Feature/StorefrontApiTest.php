@@ -79,4 +79,46 @@ class StorefrontApiTest extends TestCase
         $response = $this->getJson('/api/v1/storefront/non-existent-store/menu');
         $response->assertStatus(404);
     }
+
+    public function test_localhost_storefront_accepts_a_real_mixed_case_slug_without_a_default_tenant(): void
+    {
+        Business::create([
+            'name' => 'Mixed Case Local Restaurant',
+            'slug' => 'local-business-8UCSQ',
+            'is_active' => true,
+        ]);
+
+        $this->getJson('/api/v1/storefront/local-business-8UCSQ/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'local-business-8UCSQ');
+
+        $this->getJson('/api/v1/storefront/missing-business-8UCSQ/menu')
+            ->assertNotFound();
+
+        Business::create([
+            'name' => 'Inactive Local Restaurant',
+            'slug' => 'inactive-business-8UCSQ',
+            'is_active' => false,
+        ]);
+
+        $this->getJson('/api/v1/storefront/inactive-business-8UCSQ/menu')
+            ->assertNotFound();
+    }
+
+    public function test_valid_store_with_no_menu_items_is_not_treated_as_not_found(): void
+    {
+        Business::create([
+            'name' => 'Empty Store',
+            'slug' => 'empty-store',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $this->getJson('/api/v1/storefront/empty-store/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'empty-store')
+            ->assertJsonCount(0, 'data.categories')
+            ->assertJsonCount(0, 'data.products')
+            ->assertJsonCount(0, 'data.deals');
+    }
 }

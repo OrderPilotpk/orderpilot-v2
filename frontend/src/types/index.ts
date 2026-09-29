@@ -123,6 +123,7 @@ export interface OrderItem {
   quantity: number;
   variant?: string;
   addOns?: OrderItemModifier[];
+  dealComponents?: Array<{ item_name?: string; quantity: number; variant_name?: string | null }>;
   specialInstructions?: string;
 }
 

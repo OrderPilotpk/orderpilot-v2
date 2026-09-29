@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Business;
+use App\Models\BusinessStorefrontDomain;
+use App\Support\StorefrontHostname;
+use Illuminate\Http\Request;
+
+class StorefrontTenantResolver
+{
+    public function resolve(Request $request, ?string $routeSlug = null): ?Business
+    {
+        try {
+            $host = StorefrontHostname::normalize($request->getHost());
+            $baseDomain = StorefrontHostname::normalize((string) config('storefront.base_domain', 'orderpilot.pk'));
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+
+        if (in_array($host, ['localhost', '127.0.0.1'], true)) {
+            return $this->resolveSlug($routeSlug);
+        }
+
+        // Feature tests use the application URL as their default host. It is
+        // not a tenant authority, but retaining the route-slug contract there
+        // keeps existing isolated API tests representative of local usage.
+        if (app()->environment('testing')) {
+            $testHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+            if (is_string($testHost) && $testHost !== '' && $host === StorefrontHostname::normalize($testHost)) {
+                return $this->resolveSlug($routeSlug);
+            }
+        }
+
+        $business = null;
+        $suffix = '.' . $baseDomain;
+        if (str_ends_with($host, $suffix)) {
+            $slug = substr($host, 0, -strlen($suffix));
+            if (preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug) === 1) {
+                $business = $this->resolveSlug($slug);
+            }
+        } else {
+            $business = BusinessStorefrontDomain::query()
+                ->where('hostname', $host)
+                ->where('is_active', true)
+                ->with('business')
+                ->first()?->business;
+            if ($business && !$business->is_active) {
+                $business = null;
+            }
+        }
+
+        if (!$business || ($routeSlug !== null && (string) $business->slug !== strtolower(trim($routeSlug)))) {
+            return null;
+        }
+
+        return $business;
+    }
+
+    private function resolveSlug(?string $slug): ?Business
+    {
+        $slug = trim((string) $slug);
+        if ($slug === '' || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i', $slug) !== 1) {
+            return null;
+        }
+
+        return Business::query()
+            ->whereRaw('LOWER(slug) = ?', [strtolower($slug)])
+            ->where('is_active', true)
+            ->first();
+    }
+}

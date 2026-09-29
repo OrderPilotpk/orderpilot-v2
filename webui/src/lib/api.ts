@@ -63,11 +63,12 @@ export type StorefrontCatalog = {
 
 export type PlaceOrderPayload = {
   table_number: string
-  token: string
+  table_token: string
   items: Array<{
     menu_item_id?: string | null
     menu_deal_id?: string | null
     quantity: number
+    expected_unit_price?: number
     variant_id?: string | null
     add_on_ids?: string[]
     special_instructions?: string | null
@@ -103,14 +104,63 @@ export type PlaceOrderResponse = {
 
 export type OrderStatusResponse = PlaceOrderResponse
 
+export type TableQrValidationResponse = {
+  valid: true
+  table: string
+}
+
+export class StorefrontApiError extends Error {
+  readonly status?: number
+  readonly code?: string
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.name = "StorefrontApiError"
+  }
+}
+
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1/storefront"
 
+export async function resolveStorefrontHost(): Promise<string> {
+  const res = await fetch(`${API_BASE}/resolve`)
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok || !json.data?.slug) {
+    throw new StorefrontApiError("Restaurant not found or inactive", res.status || 404)
+  }
+  return String(json.data.slug)
+}
+
 export async function fetchStorefrontMenu(slug: string): Promise<StorefrontCatalog> {
-  const res = await fetch(`${API_BASE}/${slug}/menu`)
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/menu`)
+  } catch {
+    throw new StorefrontApiError("Storefront service is temporarily unavailable.")
+  }
   if (!res.ok) {
-    throw new Error(`Failed to load store catalog (${res.status})`)
+    throw new StorefrontApiError(`Failed to load store catalog (${res.status})`, res.status)
   }
   const json = await res.json()
+  return json.data
+}
+
+export async function validateTableQr(
+  slug: string,
+  table: string,
+  tableToken: string,
+): Promise<TableQrValidationResponse> {
+  const params = new URLSearchParams({ table, table_token: tableToken })
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/validate?${params.toString()}`)
+  const json = await res.json().catch(() => ({}))
+
+  if (!res.ok) {
+    const error = new Error(json.message || "This table QR is no longer active.") as Error & { status?: number }
+    error.status = res.status
+    throw error
+  }
+
   return json.data
 }
 
@@ -118,7 +168,7 @@ export async function placeStorefrontOrder(
   slug: string,
   payload: PlaceOrderPayload,
 ): Promise<PlaceOrderResponse> {
-  const res = await fetch(`${API_BASE}/${slug}/orders`, {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/orders`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -127,7 +177,11 @@ export async function placeStorefrontOrder(
   const json = await res.json()
 
   if (!res.ok) {
-    throw new Error(json.message || `Order failed (${res.status})`)
+    throw new StorefrontApiError(
+      json.error?.message || json.message || `Order failed (${res.status})`,
+      res.status,
+      json.error?.code || json.code,
+    )
   }
 
   return json.data
@@ -138,11 +192,14 @@ export async function fetchOrderStatus(orderId: string, trackingToken?: string):
   if (trackingToken) {
     headers["X-Order-Tracking-Token"] = trackingToken
   }
-  const url = `${API_BASE}/orders/${orderId}/status${trackingToken ? `?token=${encodeURIComponent(trackingToken)}` : ""}`
+  const url = `${API_BASE}/orders/${orderId}/status${trackingToken ? `?tracking_token=${encodeURIComponent(trackingToken)}` : ""}`
   const res = await fetch(url, { headers })
 
   if (!res.ok) {
-    throw new Error(`Failed to fetch order status (${res.status})`)
+    throw new StorefrontApiError(
+      res.status === 404 ? "Order not found or tracking link is invalid." : `Failed to fetch order status (${res.status})`,
+      res.status,
+    )
   }
 
   const json = await res.json()

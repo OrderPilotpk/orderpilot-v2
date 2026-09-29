@@ -42,6 +42,7 @@ class RestaurantRbacTest extends TestCase
             'is_active' => true,
             'status' => 'approved',
             'vertical' => 'restaurant',
+            'plan' => 'Business',
             'capabilities' => ['inbox', 'menu', 'orders', 'customers', 'knowledge', 'analytics', 'whatsapp_gateway'],
             'metadata' => [
                 'ai_active' => true,

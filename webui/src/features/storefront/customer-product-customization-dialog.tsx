@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { MAX_QUANTITY_PER_LINE } from "@/lib/storefrontLimits"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -52,6 +53,7 @@ type AddConfiguredProductPayload = {
 type CustomerProductCustomizationDialogProps = {
   open?: boolean
   product?: CustomizableProduct
+  basePrice?: number
   sizeOptions?: ProductPriceOption[]
   frequentlyBoughtTogether?: ProductAddOnOption[]
   extras?: ProductAddOnOption[]
@@ -68,82 +70,12 @@ type CustomerProductCustomizationDialogProps = {
   className?: string
 }
 
-const DEFAULT_IMAGE =
-  "https://lh3.googleusercontent.com/aida/AP1WRLsY4AZX0uF_PG0JoQ401q_8fcGOQlw6EmMtcjg_4_AsXLYIvh_W6bZVIjzHBSZYPsQA6Cqf4IUxikjW0A1JRdU0QTQlLN72hcxdClOGdO2cydjy9M8mZlxW55MkYQ9ZKfvKuiMjlHI2ozJsfRHUpsVwNxAEzJHQ_gXU-6ss66LPwnqTyZBPvBJnPft-H_1UukzpEMfXrDTICfB5d5sVZYNo5D5cizpYLDbA2SLnKR0JbNPHMmdXLL3y39s"
-
-const DEFAULT_PRODUCT: CustomizableProduct = {
-  id: "chicken-fajita-pizza",
-  name: "Chicken Fajita Pizza",
-  description:
-    "Grilled chicken, fajita vegetables, onions and mozzarella cheese.",
-  imageUrl: DEFAULT_IMAGE,
+const EMPTY_PRODUCT: CustomizableProduct = {
+  id: "",
+  name: "",
+  description: "",
+  imageUrl: "",
 }
-
-const DEFAULT_SIZE_OPTIONS: ProductPriceOption[] = [
-  { id: "regular-9", name: "Regular 9 inch", price: 1299 },
-  { id: "large-13", name: "Large 13 inch", price: 1699 },
-  { id: "x-large-15", name: "X-Large 15 inch", price: 2099 },
-]
-
-const DEFAULT_FREQUENTLY_BOUGHT_TOGETHER: ProductAddOnOption[] = [
-  {
-    id: "pepsi-345",
-    name: "Pepsi - 345 ml",
-    price: 100,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "seven-up-345",
-    name: "7up - 345 ml",
-    price: 100,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "mirinda-345",
-    name: "Mirinda - 345 ml",
-    price: 100,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "mountain-dew-345",
-    name: "Mountain Dew - 345 ml",
-    price: 100,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "mineral-water",
-    name: "Mineral Water - 500 ml",
-    price: 80,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "garlic-bread",
-    name: "Garlic Bread",
-    price: 299,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  {
-    id: "potato-wedges",
-    name: "Potato Wedges",
-    price: 349,
-    imageUrl: DEFAULT_IMAGE,
-  },
-  { id: "coleslaw", name: "Coleslaw", price: 180, imageUrl: DEFAULT_IMAGE },
-  { id: "dip", name: "Garlic Mayo Dip", price: 100, imageUrl: DEFAULT_IMAGE },
-  {
-    id: "lava-cake",
-    name: "Choco Lava Cake",
-    price: 499,
-    imageUrl: DEFAULT_IMAGE,
-  },
-]
-
-const DEFAULT_EXTRAS: ProductAddOnOption[] = [
-  { id: "extra-cheese", name: "Extra Cheese", price: 200 },
-  { id: "chicken-tikka", name: "Chicken Tikka", price: 250 },
-  { id: "olives", name: "Olives", price: 100 },
-  { id: "fries", name: "Fries", price: 150 },
-]
 
 function formatMoney(amount: number, currencyLabel: string) {
   return `${currencyLabel} ${Math.round(amount).toLocaleString("en-PK")}`
@@ -163,15 +95,16 @@ function updateSelectedIds(
 
 export function CustomerProductCustomizationDialog({
   open = true,
-  product = DEFAULT_PRODUCT,
-  sizeOptions = DEFAULT_SIZE_OPTIONS,
-  frequentlyBoughtTogether = DEFAULT_FREQUENTLY_BOUGHT_TOGETHER,
-  extras = DEFAULT_EXTRAS,
+  product = EMPTY_PRODUCT,
+  basePrice = 0,
+  sizeOptions = [],
+  frequentlyBoughtTogether = [],
+  extras = [],
   maxExtras = 3,
   currencyLabel = "Rs.",
-  initialSizeId = "large-13",
+  initialSizeId,
   initialFrequentlyBoughtTogetherIds = [],
-  initialExtraIds = ["extra-cheese", "fries"],
+  initialExtraIds = [],
   initialSpecialInstructions = "",
   initialQuantity = 1,
   isAdding = false,
@@ -180,7 +113,7 @@ export function CustomerProductCustomizationDialog({
   className,
 }: CustomerProductCustomizationDialogProps) {
   const radioGroupName = useId()
-  const [selectedSizeId, setSelectedSizeId] = useState(initialSizeId)
+  const [selectedSizeId, setSelectedSizeId] = useState(initialSizeId ?? "")
   const [
     selectedFrequentlyBoughtTogetherIds,
     setSelectedFrequentlyBoughtTogetherIds,
@@ -197,7 +130,7 @@ export function CustomerProductCustomizationDialog({
   )
   const startingPrice = sizeOptions.length
     ? Math.min(...sizeOptions.map((option) => option.price))
-    : 0
+    : basePrice
 
   const selectedSuggestionsTotal = useMemo(
     () =>
@@ -218,7 +151,7 @@ export function CustomerProductCustomizationDialog({
   )
 
   const unitPrice =
-    (selectedSize?.price ?? 0) + selectedSuggestionsTotal + selectedExtrasTotal
+    (selectedSize?.price ?? basePrice) + selectedSuggestionsTotal + selectedExtrasTotal
   const totalPrice = unitPrice * quantity
   const visibleSuggestions = showAllSuggestions
     ? frequentlyBoughtTogether
@@ -236,11 +169,11 @@ export function CustomerProductCustomizationDialog({
   }
 
   function handleAddToCart() {
-    if (!selectedSize) return
+    if (sizeOptions.length > 0 && !selectedSize) return
 
     onAddToCart?.({
       productId: product.id,
-      sizeId: selectedSize.id,
+      sizeId: selectedSize?.id ?? "",
       frequentlyBoughtTogetherIds: selectedFrequentlyBoughtTogetherIds,
       extraIds: selectedExtraIds,
       specialInstructions: specialInstructions.trim(),
@@ -289,11 +222,11 @@ export function CustomerProductCustomizationDialog({
             <p className="mt-2 text-sm font-semibold text-[#196E19]">
               {sizeOptions.length
                 ? `Starting from ${formatMoney(startingPrice, currencyLabel)}`
-                : "Currently unavailable"}
+                : formatMoney(basePrice, currencyLabel)}
             </p>
           </div>
 
-          <fieldset className="border-b border-[#bfcab8] px-4 py-5 sm:px-6">
+          {sizeOptions.length ? <fieldset className="border-b border-[#bfcab8] px-4 py-5 sm:px-6">
             <div className="mb-4 flex items-center justify-between gap-3">
               <legend className="text-sm font-semibold uppercase tracking-wider text-[#40493c]">
                 Choose your size
@@ -347,7 +280,7 @@ export function CustomerProductCustomizationDialog({
                 )
               })}
             </div>
-          </fieldset>
+          </fieldset> : null}
 
           {frequentlyBoughtTogether.length ? (
             <section className="border-b border-[#bfcab8] px-4 py-5 sm:px-6">
@@ -553,9 +486,9 @@ export function CustomerProductCustomizationDialog({
               <Button
                 aria-label="Increase quantity"
                 className="size-10 bg-transparent text-[#141e17] shadow-none hover:bg-white"
-                disabled={quantity >= 99 || isAdding}
+                disabled={quantity >= MAX_QUANTITY_PER_LINE || isAdding}
                 onClick={() =>
-                  setQuantity((current) => Math.min(99, current + 1))
+                    setQuantity((current) => Math.min(MAX_QUANTITY_PER_LINE, current + 1))
                 }
                 size="icon"
                 type="button"
@@ -582,7 +515,7 @@ export function CustomerProductCustomizationDialog({
             </div>
             <Button
               className="h-12 flex-1 rounded-full text-sm font-semibold sm:max-w-[220px]"
-              disabled={!selectedSize || isAdding}
+              disabled={(sizeOptions.length > 0 && !selectedSize) || isAdding}
               onClick={handleAddToCart}
               type="button"
             >

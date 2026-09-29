@@ -12,6 +12,7 @@ import {
   ShoppingBasketIcon,
   TagIcon,
   UtensilsCrossedIcon,
+  XCircleIcon,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -19,10 +20,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 
 type OrderTrackingStatus =
-  | "order_placed"
+  | "pending_confirmation"
+  | "confirmed"
   | "preparing"
-  | "out_for_delivery"
-  | "delivered"
+  | "ready"
+  | "completed"
+  | "cancelled"
+  | "unknown"
 
 type TrackingMobileTab = "menu" | "deals" | "cart" | "account"
 
@@ -65,32 +69,34 @@ type CustomerOrderTrackingPageProps = {
 
 const DEFAULT_TRACKING_STEPS: OrderTrackingStep[] = [
   {
-    id: "order_placed",
-    label: "Order Placed",
+    id: "pending_confirmation",
+    label: "Pending Confirmation",
     description: "Order received by restaurant",
   },
+  { id: "confirmed", label: "Confirmed", description: "Restaurant confirmed your order" },
   {
     id: "preparing",
     label: "Preparing",
     description: "Kitchen is crafting your order",
   },
   {
-    id: "out_for_delivery",
-    label: "Ready / Serving",
+    id: "ready",
+    label: "Ready",
     description: "Order is ready and being served",
   },
   {
-    id: "delivered",
+    id: "completed",
     label: "Completed",
     description: "Order completed successfully",
   },
 ]
 
 const STATUS_ORDER: OrderTrackingStatus[] = [
-  "order_placed",
+  "pending_confirmation",
+  "confirmed",
   "preparing",
-  "out_for_delivery",
-  "delivered",
+  "ready",
+  "completed",
 ]
 
 function formatMoney(amount: number, currencyLabel: string) {
@@ -106,14 +112,15 @@ function StatusIcon({
 }) {
   if (completed) return <CheckIcon className="size-3.5" />
   if (stepId === "preparing") return <UtensilsCrossedIcon className="size-3" />
-  if (stepId === "out_for_delivery") return <BikeIcon className="size-3.5" />
-  if (stepId === "delivered") return <PackageCheckIcon className="size-3.5" />
+  if (stepId === "ready") return <BikeIcon className="size-3.5" />
+  if (stepId === "completed") return <PackageCheckIcon className="size-3.5" />
+  if (stepId === "cancelled") return <XCircleIcon className="size-3.5" />
   return <Clock3Icon className="size-3" />
 }
 
 export function CustomerOrderTrackingPage({
   orderId = "",
-  status = "order_placed",
+  status = "pending_confirmation",
   successTitle = "Order Received",
   successMessage = "Your order is being processed.",
   estimatedArrival = "Coming to your table",
@@ -133,7 +140,20 @@ export function CustomerOrderTrackingPage({
   onMobileTabChange,
   className,
 }: CustomerOrderTrackingPageProps) {
+  const isCancelled = status === "cancelled"
+  const isUnknown = status === "unknown"
+  const visibleTrackingSteps = isCancelled
+    ? [{ id: "cancelled" as const, label: "Order Cancelled", description: "This order will not be prepared" }]
+    : isUnknown
+      ? [{ id: "unknown" as const, label: "Order Status Unavailable", description: "Please contact the restaurant" }]
+      : trackingSteps
   const currentStatusIndex = STATUS_ORDER.indexOf(status)
+  const displayTitle = isCancelled ? "Order Cancelled" : status === "completed" ? "Order Completed" : successTitle
+  const displayMessage = isCancelled
+    ? "This order was cancelled by the restaurant."
+    : status === "completed"
+      ? "This order has been completed."
+      : successMessage
   const subtotal = items.reduce(
     (total, item) => total + item.unitPrice * item.quantity,
     0,
@@ -154,13 +174,13 @@ export function CustomerOrderTrackingPage({
             <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
               <CardContent className="flex flex-col items-center px-5 py-8 text-center sm:px-8">
                 <div className="mb-4 flex size-20 animate-in items-center justify-center rounded-full bg-[#bfeec6] text-[#196E19] duration-500 zoom-in-50">
-                  <CheckCircle2Icon className="size-12 fill-[#196E19] text-white" />
+                  {isCancelled ? <XCircleIcon className="size-12 text-rose-700" /> : <CheckCircle2Icon className="size-12 fill-[#196E19] text-white" />}
                 </div>
                 <h1 className="text-2xl font-semibold tracking-tight text-[#196E19] sm:text-[30px] sm:leading-[38px]">
-                  {successTitle}
+                  {displayTitle}
                 </h1>
                 <p className="mt-1 text-base text-[#40493c]">
-                  {successMessage}
+                  {displayMessage}
                 </p>
                 <div className="mt-6 flex items-center gap-4 rounded-lg bg-[#e5f1e5] px-5 py-4">
                   <span className="text-xs font-semibold uppercase tracking-wider text-[#40493c]">
@@ -193,12 +213,12 @@ export function CustomerOrderTrackingPage({
 
               <CardContent className="px-5 pb-6 sm:px-8">
                 <ol aria-label="Order status" className="space-y-0">
-                  {trackingSteps.map((step, index) => {
+                  {visibleTrackingSteps.map((step, index) => {
                     const canonicalIndex = STATUS_ORDER.indexOf(step.id)
-                    const isCompleted = canonicalIndex < currentStatusIndex
+                    const isCompleted = !isCancelled && canonicalIndex < currentStatusIndex
                     const isCurrent = canonicalIndex === currentStatusIndex
-                    const isReached = canonicalIndex <= currentStatusIndex
-                    const isLast = index === trackingSteps.length - 1
+                    const isReached = isCancelled || (!isUnknown && canonicalIndex <= currentStatusIndex)
+                    const isLast = index === visibleTrackingSteps.length - 1
 
                     return (
                       <li className="flex gap-5" key={step.id}>
@@ -207,7 +227,9 @@ export function CustomerOrderTrackingPage({
                             aria-current={isCurrent ? "step" : undefined}
                             className={cn(
                               "relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                              isReached
+                              isCancelled
+                                ? "border-rose-600 bg-rose-600 text-white"
+                                : isReached
                                 ? "border-[#196E19] bg-[#196E19] text-white"
                                 : "border-[#bfcab8] bg-white text-[#95a093]",
                               isCurrent &&

@@ -48,6 +48,8 @@ export function OrderDetailDrawer() {
     updateStatus,
     verifyPaymentAsync,
     isVerifyingPayment,
+    settleCashPayment,
+    isSettlingCash,
     rejectPaymentAsync,
     isRejectingPayment,
   } = useOrders();
@@ -123,6 +125,10 @@ export function OrderDetailDrawer() {
     order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending';
   const isStatusAdvancementBlocked =
     isPaymentPending && ['new', 'confirmed', 'preparing', 'ready'].includes(order.status);
+  const isDineInCashOrder =
+    order.fulfillmentType === 'dine_in' &&
+    (order.paymentMethod === 'cod' || order.paymentMethod === 'cash');
+  const canMarkCashPaid = isDineInCashOrder && order.paymentStatus !== 'paid' && order.status !== 'cancelled';
 
   const getSourceIconAndLabel = () => {
     switch (order.source) {
@@ -394,6 +400,22 @@ export function OrderDetailDrawer() {
                   </Button>
                 </div>
               )}
+
+              {canMarkCashPaid && (
+                <div className="pt-3.5 border-t border-slate-100">
+                  <Button
+                    className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 text-xs rounded-xl shadow-xs"
+                    disabled={isSettlingCash}
+                    onClick={async () => {
+                      await settleCashPayment(order.id);
+                      queryClient.invalidateQueries({ queryKey: ['order', order.id] });
+                    }}
+                  >
+                    <CreditCard className="w-4 h-4 mr-1.5" />
+                    {isSettlingCash ? 'Saving...' : 'Mark Paid / Cash Collected'}
+                  </Button>
+                </div>
+              )}
             </div>
 
             {/* Items Breakdown */}
@@ -421,6 +443,16 @@ export function OrderDetailDrawer() {
                           <p className="text-xs text-slate-500 mt-0.5">
                             Add-ons: {item.addOns.map((a) => a.name).join(', ')}
                           </p>
+                        )}
+                        {item.dealComponents && item.dealComponents.length > 0 && (
+                          <div className="mt-1 text-xs text-slate-500">
+                            {item.dealComponents.map((component, index) => (
+                              <p key={`${component.item_name ?? 'component'}-${index}`}>
+                                + {component.quantity}× {component.item_name ?? 'Included item'}
+                                {component.variant_name ? ` (${component.variant_name})` : ''}
+                              </p>
+                            ))}
+                          </div>
                         )}
                         {item.specialInstructions && (
                           <p className="text-xs text-slate-500 italic mt-0.5">

@@ -270,6 +270,49 @@ class RestaurantOrderController extends Controller
     }
 
     /**
+     * Mark a dine-in cash/COD order as collected by authorized restaurant staff.
+     */
+    public function settleCash(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+
+        return DB::transaction(function () use ($request, $id, $business) {
+            $order = RestaurantOrder::where('business_id', $business->id)
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            try {
+                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCashSettlementAllowed($order);
+            } catch (\InvalidArgumentException $e) {
+                $parts = explode(':', $e->getMessage(), 2);
+                return ApiResponse::error(
+                    trim($parts[0]),
+                    trim($parts[1] ?? $e->getMessage()),
+                    422
+                );
+            }
+
+            if ($order->payment_status === 'paid') {
+                return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+            }
+
+            $order->update([
+                'payment_status' => 'paid',
+                'payment_verified_at' => now(),
+                'payment_verified_by' => $request->user()?->id,
+                'payment_rejected_at' => null,
+                'payment_rejection_reason' => null,
+            ]);
+
+            if ($order->customer_id) {
+                \App\Domain\Restaurant\Services\CustomerMetricsService::recalculate($order->customer_id);
+            }
+
+            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+        });
+    }
+
+    /**
      * Reject manual payment for an order.
      * POST /api/v1/orders/{id}/reject-payment
      */
@@ -584,6 +627,7 @@ class RestaurantOrderController extends Controller
                 'quantity' => (int) $item->quantity,
                 'variant' => $item->variant_name_snapshot,
                 'addOns' => $item->add_ons_snapshot ?? [],
+                'dealComponents' => $item->deal_snapshot['items'] ?? [],
                 'specialInstructions' => $item->special_instructions,
             ];
         })->values()->all();

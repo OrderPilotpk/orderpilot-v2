@@ -48,12 +48,6 @@ type CheckoutOrderItem = {
   unitPrice: number
 }
 
-type CheckoutCoupon = {
-  code: string
-  description: string
-  discountAmount: number
-}
-
 type CheckoutBankDetails = {
   bankName: string
   accountTitle: string
@@ -65,10 +59,8 @@ type PlaceCustomerOrderPayload = {
   customer: CheckoutCustomerDetails
   paymentMethod: CheckoutPaymentMethod
   paymentReceipt: File | null
-  couponCode: string | null
   items: CheckoutOrderItem[]
   subtotal: number
-  discountAmount: number
   deliveryFee: number
   tax: number
   total: number
@@ -77,14 +69,12 @@ type PlaceCustomerOrderPayload = {
 type CustomerCheckoutPageProps = {
   initialCustomerDetails?: Partial<CheckoutCustomerDetails>
   items?: CheckoutOrderItem[]
-  coupon?: CheckoutCoupon | null
   bankDetails?: CheckoutBankDetails | null
   deliveryFee?: number
   tax?: number
   currencyLabel?: string
   initialPaymentMethod?: CheckoutPaymentMethod
   isLocating?: boolean
-  isApplyingCoupon?: boolean
   isSubmitting?: boolean
   isWebOrderingDisabled?: boolean
   isDineIn?: boolean
@@ -92,7 +82,6 @@ type CustomerCheckoutPageProps = {
   termsOfServiceHref?: string
   activeMobileTab?: CheckoutMobileTab
   onLocateMe?: () => string | void | Promise<string | void>
-  onApplyCoupon?: (couponCode: string) => void
   onPlaceOrder?: (payload: PlaceCustomerOrderPayload) => void
   onMobileTabChange?: (tab: CheckoutMobileTab) => void
   className?: string
@@ -100,14 +89,12 @@ type CustomerCheckoutPageProps = {
 
 type CheckoutErrors = Partial<
   Record<
-    keyof CheckoutCustomerDetails | "paymentReceipt" | "couponCode",
+    keyof CheckoutCustomerDetails | "paymentReceipt",
     string
   >
 >
 
 const DEFAULT_ITEMS: CheckoutOrderItem[] = []
-
-const DEFAULT_COUPON: CheckoutCoupon | null = null
 
 const ACCEPTED_RECEIPT_TYPES = [
   "image/jpeg",
@@ -134,14 +121,12 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 export function CustomerCheckoutPage({
   initialCustomerDetails,
   items = DEFAULT_ITEMS,
-  coupon = DEFAULT_COUPON,
   bankDetails,
   deliveryFee = 150,
   tax = 0,
   currencyLabel = "Rs.",
   initialPaymentMethod = "cash_on_delivery",
   isLocating = false,
-  isApplyingCoupon = false,
   isSubmitting = false,
   isWebOrderingDisabled = false,
   isDineIn = false,
@@ -149,7 +134,6 @@ export function CustomerCheckoutPage({
   termsOfServiceHref = "/terms-of-service",
   activeMobileTab = "cart",
   onLocateMe,
-  onApplyCoupon,
   onPlaceOrder,
   onMobileTabChange,
   className,
@@ -164,7 +148,6 @@ export function CustomerCheckoutPage({
   const [paymentMethod, setPaymentMethod] =
     useState<CheckoutPaymentMethod>(initialPaymentMethod)
   const [receipt, setReceipt] = useState<File | null>(null)
-  const [couponCode, setCouponCode] = useState(coupon?.code ?? "")
   const [errors, setErrors] = useState<CheckoutErrors>({})
   const [copiedField, setCopiedField] = useState<
     "accountNumber" | "iban" | null
@@ -176,8 +159,7 @@ export function CustomerCheckoutPage({
       items.reduce((total, item) => total + item.unitPrice * item.quantity, 0),
     [items],
   )
-  const discountAmount = Math.min(coupon?.discountAmount ?? 0, subtotal)
-  const total = Math.max(subtotal - discountAmount + deliveryFee + tax, 0)
+  const total = subtotal + deliveryFee + tax
 
   function updateCustomerField(
     field: keyof CheckoutCustomerDetails,
@@ -229,21 +211,6 @@ export function CustomerCheckoutPage({
     }
   }
 
-  function handleApplyCoupon() {
-    const normalizedCode = couponCode.trim().toUpperCase()
-    if (!normalizedCode) {
-      setErrors((current) => ({
-        ...current,
-        couponCode: "Enter a promo code first.",
-      }))
-      return
-    }
-
-    setCouponCode(normalizedCode)
-    setErrors((current) => ({ ...current, couponCode: undefined }))
-    onApplyCoupon?.(normalizedCode)
-  }
-
   async function handleLocateMe() {
     const locatedAddress = await onLocateMe?.()
     if (typeof locatedAddress === "string" && locatedAddress.trim()) {
@@ -255,10 +222,11 @@ export function CustomerCheckoutPage({
     event.preventDefault()
 
     const nextErrors: CheckoutErrors = {}
+    if (!customer.fullName.trim())
+      nextErrors.fullName = isDineIn ? "Name is required for table ordering." : "Full name is required."
+    if (!customer.phone.trim())
+      nextErrors.phone = isDineIn ? "WhatsApp number is required for table ordering." : "Phone number is required."
     if (!isDineIn) {
-      if (!customer.fullName.trim())
-        nextErrors.fullName = "Full name is required."
-      if (!customer.phone.trim()) nextErrors.phone = "Phone number is required."
       if (!customer.deliveryAddress.trim()) {
         nextErrors.deliveryAddress = "Delivery address is required."
       }
@@ -278,10 +246,8 @@ export function CustomerCheckoutPage({
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: (!isDineIn && paymentMethod === "bank_transfer") ? receipt : null,
-      couponCode: coupon?.code ?? null,
       items,
       subtotal,
-      discountAmount,
       deliveryFee: isDineIn ? 0 : deliveryFee,
       tax,
       total: isDineIn ? subtotal : total,
@@ -329,7 +295,7 @@ export function CustomerCheckoutPage({
                       className="text-sm font-semibold text-[#40493c]"
                       htmlFor={`${formId}-full-name`}
                     >
-                      {isDineIn ? "Your Name (Optional)" : "Full Name"}
+                      {isDineIn ? "Name *" : "Full Name"}
                     </label>
                     <Input
                       aria-describedby={
@@ -343,8 +309,9 @@ export function CustomerCheckoutPage({
                       onChange={(event) =>
                         updateCustomerField("fullName", event.target.value)
                       }
-                      placeholder={isDineIn ? "Guest" : "John Doe"}
-                      value={customer.fullName}
+                       placeholder={isDineIn ? "Guest" : "John Doe"}
+                       required={isDineIn}
+                       value={customer.fullName}
                     />
                     <FieldError
                       id={`${formId}-full-name-error`}
@@ -357,7 +324,7 @@ export function CustomerCheckoutPage({
                       className="text-sm font-semibold text-[#40493c]"
                       htmlFor={`${formId}-phone`}
                     >
-                      {isDineIn ? "Phone Number (Optional)" : "Phone Number"}
+                      {isDineIn ? "WhatsApp Number *" : "Phone Number"}
                     </label>
                     <Input
                       aria-describedby={
@@ -372,7 +339,8 @@ export function CustomerCheckoutPage({
                       }
                       placeholder="+92 300 1234567"
                       type="tel"
-                      value={customer.phone}
+                       required={isDineIn}
+                       value={customer.phone}
                     />
                     <FieldError
                       id={`${formId}-phone-error`}
@@ -671,57 +639,6 @@ export function CustomerCheckoutPage({
               </CardContent>
             </Card>
 
-            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
-              <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
-                <TagIcon className="size-5 text-[#196E19]" />
-                <CardTitle className="text-xl font-semibold">
-                  Promo Code
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="px-5 pb-6 sm:px-6">
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <Input
-                    aria-describedby={
-                      errors.couponCode ? `${formId}-coupon-error` : undefined
-                    }
-                    aria-invalid={Boolean(errors.couponCode)}
-                    className="flex-1 uppercase"
-                    id={`${formId}-coupon`}
-                    onChange={(event) => {
-                      setCouponCode(event.target.value)
-                      setErrors((current) => ({
-                        ...current,
-                        couponCode: undefined,
-                      }))
-                    }}
-                    placeholder="Enter coupon code"
-                    value={couponCode}
-                  />
-                  <Button
-                    className="h-11 sm:px-6"
-                    disabled={isApplyingCoupon}
-                    onClick={handleApplyCoupon}
-                    type="button"
-                    variant="secondary"
-                  >
-                    {isApplyingCoupon ? (
-                      <LoaderCircleIcon className="size-4 animate-spin" />
-                    ) : null}
-                    {isApplyingCoupon ? "Applying..." : "Apply"}
-                  </Button>
-                </div>
-                <FieldError
-                  id={`${formId}-coupon-error`}
-                  message={errors.couponCode}
-                />
-                {coupon ? (
-                  <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#196E19]">
-                    <CheckCircle2Icon className="size-4" />
-                    {coupon.description}
-                  </p>
-                ) : null}
-              </CardContent>
-            </Card>
           </div>
 
           <aside className="lg:sticky lg:top-6 lg:col-span-5">
@@ -773,14 +690,6 @@ export function CustomerCheckoutPage({
                     <span className="text-[#40493c]">Subtotal</span>
                     <span>{formatMoney(subtotal, currencyLabel)}</span>
                   </div>
-                  {discountAmount > 0 ? (
-                    <div className="flex justify-between gap-4 text-[#196E19]">
-                      <span>Discount</span>
-                      <span>
-                        - {formatMoney(discountAmount, currencyLabel)}
-                      </span>
-                    </div>
-                  ) : null}
                   <div className="flex justify-between gap-4">
                     <span className="text-[#40493c]">Delivery Fee</span>
                     <span>{formatMoney(deliveryFee, currencyLabel)}</span>
@@ -876,7 +785,6 @@ export function CustomerCheckoutPage({
 
 export type {
   CheckoutBankDetails,
-  CheckoutCoupon,
   CheckoutCustomerDetails,
   CheckoutMobileTab,
   CheckoutOrderItem,
