@@ -1274,3 +1274,20 @@ Google Models API discovery persists provider metadata and explicit approval/run
 - **Migration result**: Disposable SQLite apply and rollback of migrations 008/007/006 passed. Migration 008 drops its generated index before its column for SQLite compatibility. Historical AI, plan, subscription, provider-metering data and pricing history remain preserved; no default commercial percentage or historical backfill exists.
 - **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
 - **Next**: final human code review and explicit local commit decision. No push or deployment performed.
+
+---
+
+### ADR-065: Commercial Billing & AI Observability Hardening Final Remediation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-01
+- **Scope**: Final remediation pass closing Commercial Billing and AI operations integration gaps.
+- **Decisions**:
+  1. **Unified [start, end) Custom Period Contract**: SuperAdmin Commercial Billing page and backend query services (`CommercialAdminReadService`) use a single consistent contract: `period_start` at UTC 00:00:00Z and `period_end` at exclusive UTC 00:00:00Z (next day 00:00:00Z). Developer-facing `[start, end)` text was removed from UI headers and dialogs.
+  2. **Real Statement Detail Sheet**: Statement View triggers live detail query `commercialBillingAdminApi.statement(businessId, statementId)` displaying loading Skeletons, error Retry, and full breakdown of `included_orders`, `collections`, and `adjustment_history` without fabricated values.
+  3. **AI Diagnostics Filters**: Fixed frontend parameter from `fallback_only` to `fallback`, exposed `requested_model`, `actual_model`, `unresolved_cost`, `incomplete_metering`, `date_from`, and `date_to`, and enforced 36-char UUID validation before querying by business ID.
+  4. **AI Businesses Filters**: Exposed `effective_model` and date range filters alongside existing server-side filters.
+  5. **Truthful BYOK Encryption Copy**: Replaced hardcoded `AES-256-GCM` claim with truthful copy stating API key is encrypted at rest using OrderPilot application encryption.
+  6. **Retired AI Billing Mutations Removal**: Safely removed dead mutation methods (`updateBilling`, `addBudget`, `recordCollection`, `reverseCollection`, `waive`, `voidStatement`) and unused types from `adminAiApi.ts`.
+  7. **Runtime Safety — Gemini Model Discovery Stale Models**: Stale models no longer returned by Gemini are marked disabled and non-selectable without deleting historical records; an active fallback default model is safely elected if the stale model was default.
+  8. **Runtime Safety — BYOK Setting Upsert**: When saving or verifying a BYOK credential, `BusinessAiSetting` is safely created/updated (`firstOrNew`) and its connection state (`connected`, `error`, `unverified`) is persisted.
+  9. **Zero-Fabrication Metric Cleanup**: Removed synthetic customer multipliers (`total * 0.2 / 0.8`) and fake `"Recently"` timestamp fallbacks across SuperAdmin controllers and UI components.

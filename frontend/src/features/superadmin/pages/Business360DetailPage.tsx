@@ -145,7 +145,7 @@ export function Business360DetailPage() {
         phone: u.phone || apiDetail.phone || 'N/A',
         role: u.role || 'Owner',
         status: u.status || 'active',
-        joinedAt: u.joinedAt || 'Recent',
+        joinedAt: u.joinedAt || 'Not available',
       lastActiveAt: u.lastLoginAt || 'Not available',
       lastLoginAt: u.lastLoginAt || 'Not available',
       }));

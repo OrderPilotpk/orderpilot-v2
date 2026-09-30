@@ -21,8 +21,8 @@ final class CommercialAdminReadService
     public function overview(array $filters = []): array
     {
         $timezone = config('app.timezone', 'UTC');
-        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'], $timezone)->startOfDay()->utc() : Carbon::now($timezone)->startOfMonth()->utc();
-        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'], $timezone)->startOfDay()->utc() : $start->copy()->addMonth();
+        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'])->utc() : Carbon::now($timezone)->startOfMonth()->utc();
+        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'])->utc() : $start->copy()->addMonth();
         $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', fn ($query) => $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end));
         $statements = BusinessBillingStatement::withoutGlobalScopes()->where('period_start', '>=', $start)->where('period_end', '<=', $end);
 
@@ -267,8 +267,8 @@ final class CommercialAdminReadService
         if (!empty($filters['search'])) $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
         if (!empty($filters['status'])) $query->where('statement_status', $filters['status']);
         if (!empty($filters['collection_status'])) $query->where('collection_status', $filters['collection_status']);
-        if (!empty($filters['period_start'])) $query->where('period_start', '>=', $filters['period_start']);
-        if (!empty($filters['period_end'])) $query->where('period_end', '<=', $filters['period_end']);
+        if (!empty($filters['period_start'])) $query->where('period_start', '>=', Carbon::parse($filters['period_start'])->utc());
+        if (!empty($filters['period_end'])) $query->where('period_end', '<=', Carbon::parse($filters['period_end'])->utc());
         if (!empty($filters['outstanding_only'])) $query->where('outstanding_minor', '>', 0);
     }
 }

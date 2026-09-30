@@ -11,17 +11,23 @@
 - Pricing changes supersede an effective version under a business lock; a referenced pricing version is immutable.
 - Order entries snapshot eligible order value, source, calculation, and pricing version. Invalid order totals are excluded/pending with persisted reconciliation diagnostics rather than fabricated fees.
 - Statements are period snapshots. Generation is idempotent; finalization, adjustments, collection, reversals and waivers are explicit audited SuperAdmin actions.
+- Statement Detail Sheet fetches full breakdowns (`included_orders`, `collections`, `adjustment_history`, `finalized` details) via `commercialBillingAdminApi.statement(businessId, statementId)` with Skeleton states and error retry.
 - Owner/Manager access is read-only and tenant-scoped. Commercial list filters/search/pagination execute on the server.
+- The entire SuperAdmin Commercial Billing page and backend query services use a single consistent `[start, end)` contract: `period_start` is UTC 00:00:00Z and `period_end` is exclusive UTC 00:00:00Z (the beginning of the day following the chosen end date). Both overview KPI queries, business order summaries, and statement queries filter consistently.
 - Business-local commercial periods are converted to UTC before timestamp filtering, preserving orders at month boundaries across SQLite/PostgreSQL and business timezones.
 
 ## AI runtime and credentials
 
 - Restaurant owner provider/model/BYOK mutations are disabled (`410 FEATURE_DISABLED`).
 - SuperAdmin can set a business to `managed` or `business_api`, select an active managed global default model, set a business model override, and save/test/remove an encrypted BYOK credential.
+- When saving or verifying a BYOK credential, `BusinessAiSetting` is safely created/updated (`firstOrNew`) and its connection status (`connected`, `error`, `unverified`) is persisted.
 - Managed runtime resolves the active global default model unless the business has a valid override. `business_api` runtime resolves that business's credential; it does not use managed budget/customer billing.
 - The managed Gemini secret is supplied from AWS Secrets Manager at runtime. Generic settings, API responses, logs, audits, and repository memory never contain a secret value.
+- The UI accurately states that the API key is encrypted at rest using OrderPilot application encryption (Laravel encrypted cast) without exposing hard-coded cipher names.
 - Configuration changes create safe audit records without credential material.
-- Business 360 separates AI Overview (real runs, provider calls, tool calls, latency and failures), Knowledge (real source/index/generation state), and AI Configuration (SuperAdmin controls). Gemini discovery is separate from pricing synchronization; unknown IDs default to discovered/disabled/non-selectable and only approved chat/tool-compatible models are runtime-selectable.
+- Provider call diagnostics expose `fallback` (not `fallback_only`), `requested_model`, `actual_model`, `unresolved_cost`, `incomplete_metering`, `date_from`, `date_to`, and validate Business UUIDs before querying.
+- Business 360 separates AI Overview (real runs, provider calls, tool calls, latency and failures), Knowledge (real source/index/generation state), and AI Configuration (SuperAdmin controls).
+- Gemini model discovery is non-destructive: models no longer returned by the provider API are marked disabled/unavailable for new selection while fully preserving historical call/pricing records and safely maintaining an active fallback default model.
 
 ## Scheduler and deployment
 
@@ -31,7 +37,7 @@
 
 ## Primary implementation locations
 
-- Commercial: `backend/app/Domain/CommercialBilling/`, `CommercialBillingController`, `CommercialBillingAdminController`.
-- AI policy: `backend/app/Domain/AI/Runtime/BusinessAiRuntimePolicyResolver.php`, `GlobalAiModelService.php`, `ManagedGeminiCredentialService.php`.
-- Admin UI: `frontend/src/features/superadmin/pages/CommercialBillingPage.tsx`, `AiUsageMonitoringPage.tsx`, and `BusinessUsageApiPanel.tsx`.
+- Commercial: `backend/app/Domain/CommercialBilling/`, `CommercialBillingController`, `CommercialBillingAdminController`, `CommercialAdminReadService`.
+- AI policy: `backend/app/Domain/AI/Runtime/BusinessAiRuntimePolicyResolver.php`, `GlobalAiModelService.php`, `ManagedGeminiCredentialService.php`, `GeminiModelDiscoveryService.php`, `BusinessAiCredentialVerificationService.php`.
+- Admin UI: `frontend/src/features/superadmin/pages/CommercialBillingPage.tsx`, `AiUsageMonitoringPage.tsx`, `AiDiagnostics.tsx`, `AiBusinessUsage.tsx`, and `BusinessUsageApiPanel.tsx`.
 - Scheduler task: `infra/aws/ecs/backend-scheduler-task-definition.json`.

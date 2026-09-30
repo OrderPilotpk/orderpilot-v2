@@ -47,8 +47,13 @@ export function AiDiagnostics() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [status, setStatus] = useState('');
   const [mode, setMode] = useState('');
+  const [requestedModel, setRequestedModel] = useState('');
+  const [actualModel, setActualModel] = useState('');
   const [fallbackOnly, setFallbackOnly] = useState(false);
+  const [unresolvedCost, setUnresolvedCost] = useState(false);
   const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [selectedCall, setSelectedCall] = useState<DiagnosticCall | null>(null);
 
   useEffect(() => {
@@ -58,22 +63,40 @@ export function AiDiagnostics() {
     return () => clearTimeout(timer);
   }, [businessSearch]);
 
+  const isSearchUuid = debouncedSearch.trim() === '' || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(debouncedSearch.trim());
+  const validatedBusinessId = isSearchUuid && debouncedSearch.trim() !== '' ? debouncedSearch.trim() : undefined;
+
+  const modelsQuery = useQuery({
+    queryKey: ['admin-ai-models'],
+    queryFn: adminAiApi.getModels,
+  });
+
   const diagnosticsQuery = useQuery({
     queryKey: [
       'admin-ai-diagnostics',
-      debouncedSearch,
+      validatedBusinessId,
       status,
       mode,
+      requestedModel,
+      actualModel,
       fallbackOnly,
+      unresolvedCost,
       incompleteOnly,
+      dateFrom,
+      dateTo,
     ],
     queryFn: () =>
       adminAiApi.getDiagnostics({
-        business_id: debouncedSearch || undefined,
+        business_id: validatedBusinessId,
         status: status || undefined,
         provider_mode: mode || undefined,
-        fallback_only: fallbackOnly ? 'true' : undefined,
-        incomplete_metering: incompleteOnly ? 'true' : undefined,
+        requested_model: requestedModel || undefined,
+        actual_model: actualModel || undefined,
+        fallback: fallbackOnly ? true : undefined,
+        unresolved_cost: unresolvedCost ? true : undefined,
+        incomplete_metering: incompleteOnly ? true : undefined,
+        date_from: dateFrom ? `${dateFrom}T00:00:00Z` : undefined,
+        date_to: dateTo ? `${dateTo}T23:59:59Z` : undefined,
         per_page: 50,
       }),
   });
@@ -90,60 +113,125 @@ export function AiDiagnostics() {
         />
 
         {/* Filters Toolbar */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-56 flex-1">
-            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={businessSearch}
-              onChange={(e) => setBusinessSearch(e.target.value)}
-              placeholder="Search by Business ID…"
-              className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
-            />
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-56 flex-1">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={businessSearch}
+                onChange={(e) => setBusinessSearch(e.target.value)}
+                placeholder="Filter by exact Business UUID…"
+                className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+              />
+            </div>
+
+            <select
+              aria-label="Filter by provider mode"
+              value={mode}
+              onChange={(e) => setMode(e.target.value)}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+            >
+              <option value="">All provider modes</option>
+              <option value="managed">Managed</option>
+              <option value="business_api">BYOK</option>
+            </select>
+
+            <select
+              aria-label="Filter by status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+            >
+              <option value="">All statuses</option>
+              <option value="success">Success</option>
+              <option value="failed">Failed</option>
+              <option value="prepared">Prepared</option>
+            </select>
+
+            <select
+              aria-label="Filter by requested model"
+              value={requestedModel}
+              onChange={(e) => setRequestedModel(e.target.value)}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+            >
+              <option value="">All requested models</option>
+              {modelsQuery.data?.map((m) => (
+                <option key={m.id} value={m.provider_model_id}>
+                  {m.display_name} ({m.provider_model_id})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by actual model"
+              value={actualModel}
+              onChange={(e) => setActualModel(e.target.value)}
+              className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+            >
+              <option value="">All actual models</option>
+              {modelsQuery.data?.map((m) => (
+                <option key={m.id} value={m.provider_model_id}>
+                  {m.display_name} ({m.provider_model_id})
+                </option>
+              ))}
+            </select>
           </div>
 
-          <select
-            aria-label="Filter by provider mode"
-            value={mode}
-            onChange={(e) => setMode(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
-          >
-            <option value="">All provider modes</option>
-            <option value="managed">Managed</option>
-            <option value="business_api">BYOK</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <span>From:</span>
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+              />
+              <span>To:</span>
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
+              />
+            </div>
 
-          <select
-            aria-label="Filter by status"
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-[#16A34A] focus:outline-none"
-          >
-            <option value="">All statuses</option>
-            <option value="success">Success</option>
-            <option value="failed">Failed</option>
-            <option value="prepared">Prepared</option>
-          </select>
+            <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={fallbackOnly}
+                onChange={(e) => setFallbackOnly(e.target.checked)}
+                className="rounded text-[#16A34A] focus:ring-[#16A34A]"
+              />
+              Fallback only
+            </label>
 
-          <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={fallbackOnly}
-              onChange={(e) => setFallbackOnly(e.target.checked)}
-              className="rounded text-[#16A34A] focus:ring-[#16A34A]"
-            />
-            Fallback only
-          </label>
+            <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={unresolvedCost}
+                onChange={(e) => setUnresolvedCost(e.target.checked)}
+                className="rounded text-[#16A34A] focus:ring-[#16A34A]"
+              />
+              Unresolved cost
+            </label>
 
-          <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={incompleteOnly}
-              onChange={(e) => setIncompleteOnly(e.target.checked)}
-              className="rounded text-[#16A34A] focus:ring-[#16A34A]"
-            />
-            Incomplete metering
-          </label>
+            <label className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={incompleteOnly}
+                onChange={(e) => setIncompleteOnly(e.target.checked)}
+                className="rounded text-[#16A34A] focus:ring-[#16A34A]"
+              />
+              Incomplete metering
+            </label>
+
+            {!isSearchUuid && (
+              <span className="text-[11px] text-amber-700 font-medium">
+                Enter a full 36-character UUID to filter by business
+              </span>
+            )}
+          </div>
         </div>
       </section>
 

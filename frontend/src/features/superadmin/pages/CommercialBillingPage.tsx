@@ -339,8 +339,7 @@ export function CommercialBillingPage() {
             {kpis
               ? `${formatLocalDate(kpis.period.start)} – ${formatLocalDate(kpis.period.end)}`
               : `${formatLocalDate(range.period_start)} – ${formatLocalDate(range.period_end)}`}
-          </span>{' '}
-          <span className="ml-1 text-[11px] text-slate-400">[start, end)</span>
+          </span>
         </div>
         {overviewQuery.isFetching && !overviewQuery.isLoading && (
           <span className="flex items-center gap-1 text-[11px] text-slate-400">
@@ -1099,7 +1098,7 @@ function StatementTable({
 // ----------------------------------------------------------------------
 
 function StatementDetailSheet({
-  statement,
+  statement: summary,
   onClose,
   navigate,
 }: {
@@ -1107,6 +1106,17 @@ function StatementDetailSheet({
   onClose: () => void;
   navigate: (path: string) => void;
 }) {
+  const businessId = summary.business?.id ?? '';
+  const statementId = summary.id;
+
+  const detailQuery = useQuery({
+    queryKey: ['admin-commercial-statement-detail', businessId, statementId],
+    queryFn: () => commercialBillingAdminApi.statement(businessId, statementId),
+    enabled: Boolean(businessId && statementId),
+  });
+
+  const statement = detailQuery.data ?? summary;
+
   return (
     <Sheet open={true} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-xl overflow-y-auto p-6">
@@ -1123,74 +1133,141 @@ function StatementDetailSheet({
           </div>
         </SheetHeader>
 
-        <div className="mt-5 space-y-5">
-          {/* Status Bar */}
-          <div className="flex items-center gap-3">
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block uppercase">Statement Status</span>
-              <AiStatusBadge status={statement.statement_status} />
+        {detailQuery.isLoading ? (
+          <div className="mt-5 space-y-4">
+            <Skeleton className="h-14 w-full rounded-xl" />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+                <Skeleton key={i} className="h-20 rounded-xl" />
+              ))}
             </div>
-            <div>
-              <span className="text-[10px] font-semibold text-slate-400 block uppercase">Collection Status</span>
-              <AiStatusBadge status={statement.collection_status} />
+            <Skeleton className="h-36 w-full rounded-2xl" />
+          </div>
+        ) : detailQuery.isError ? (
+          <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50/60 p-6 text-center text-xs text-rose-700">
+            <AlertCircle className="mx-auto mb-2 h-6 w-6 text-rose-600" />
+            <p className="font-semibold">Unable to fetch complete statement details.</p>
+            <p className="mt-1 text-slate-500">Showing cached summary values.</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => detailQuery.refetch()}
+              className="mt-3 rounded-xl border-rose-300 text-xs text-rose-700 hover:bg-rose-100"
+            >
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
+            </Button>
+          </div>
+        ) : (
+          <div className="mt-5 space-y-5">
+            {/* Status Bar */}
+            <div className="flex items-center gap-3">
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block uppercase">Statement Status</span>
+                <AiStatusBadge status={statement.statement_status} />
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-400 block uppercase">Collection Status</span>
+                <AiStatusBadge status={statement.collection_status} />
+              </div>
+              {statement.finalized_at && (
+                <div className="text-xs text-slate-500 ml-auto">
+                  Finalized {new Date(statement.finalized_at).toLocaleDateString()}
+                </div>
+              )}
             </div>
-            {statement.finalized_at && (
-              <div className="text-xs text-slate-500 ml-auto">
-                Finalized {new Date(statement.finalized_at).toLocaleDateString()}
+
+            {/* Financial Breakdown Grid */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <StatCard label="Billable Orders" value={String(statement.billable_orders)} />
+              <StatCard label="Eligible Value" value={statement.eligible_order_value.formatted} />
+              <StatCard label="Gross Fee" value={statement.gross_fee.formatted} />
+              <StatCard label="Adjustments" value={statement.adjustments.formatted} />
+              <StatCard label="Final Payable" value={statement.final_payable.formatted} />
+              <StatCard label="Collected" value={statement.settled.formatted} />
+              <StatCard label="Outstanding" value={statement.outstanding.formatted} alert={statement.outstanding.minor > 0} />
+            </div>
+
+            {/* Action button */}
+            {businessId && (
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4">
+                <p className="text-xs text-slate-600 mb-3">
+                  Financial actions (finalization, collections, and waivers) are managed from the Business 360 accounting ledger.
+                </p>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate(`/admin/businesses/${businessId}?tab=commercial_billing`);
+                  }}
+                  className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl h-9"
+                >
+                  Open Business Billing <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
+
+            {/* Included Orders */}
+            {statement.included_orders && statement.included_orders.length > 0 && (
+              <div className="rounded-2xl border border-slate-200/80 p-4">
+                <h4 className="text-xs font-bold text-slate-900 mb-2">
+                  Included Orders ({statement.included_orders.length})
+                </h4>
+                <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 text-xs">
+                  {statement.included_orders.map((o) => (
+                    <div key={o.id} className="py-2 flex items-center justify-between">
+                      <div>
+                        <span className="font-semibold text-slate-900">{o.order_number}</span>
+                        <span className="text-[11px] text-slate-400 ml-2">{o.source_label}</span>
+                      </div>
+                      <span className="font-semibold text-slate-700">{o.fee.formatted}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Adjustment History */}
+            {statement.adjustment_history && statement.adjustment_history.length > 0 && (
+              <div className="rounded-2xl border border-slate-200/80 p-4">
+                <h4 className="text-xs font-bold text-slate-900 mb-2">
+                  Adjustment History ({statement.adjustment_history.length})
+                </h4>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
+                  {statement.adjustment_history.map((adj) => (
+                    <div key={adj.id} className="py-2 flex items-center justify-between">
+                      <div>
+                        <span className="font-semibold text-slate-900 capitalize">{adj.type}</span>
+                        <span className="text-[11px] text-slate-400 ml-2">{adj.reason}</span>
+                      </div>
+                      <span className="font-semibold text-slate-700">{adj.amount.formatted}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Collections / Payments */}
+            {statement.collections && statement.collections.length > 0 && (
+              <div className="rounded-2xl border border-slate-200/80 p-4">
+                <h4 className="text-xs font-bold text-slate-900 mb-2">
+                  Recorded Payments ({statement.collections.length})
+                </h4>
+                <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
+                  {statement.collections.map((coll) => (
+                    <div key={coll.id} className="py-2 flex items-center justify-between">
+                      <div>
+                        <span className="font-semibold text-slate-900">{new Date(coll.collected_at).toLocaleDateString()}</span>
+                        {coll.reference && <span className="text-[11px] text-slate-400 ml-2">Ref: {coll.reference}</span>}
+                      </div>
+                      <span className="font-semibold text-emerald-700">{coll.amount.formatted}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
-
-          {/* Financial Breakdown Grid */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <StatCard label="Billable Orders" value={String(statement.billable_orders)} />
-            <StatCard label="Eligible Value" value={statement.eligible_order_value.formatted} />
-            <StatCard label="Gross Fee" value={statement.gross_fee.formatted} />
-            <StatCard label="Adjustments" value={statement.adjustments.formatted} />
-            <StatCard label="Final Payable" value={statement.final_payable.formatted} />
-            <StatCard label="Collected" value={statement.settled.formatted} />
-            <StatCard label="Outstanding" value={statement.outstanding.formatted} alert={statement.outstanding.minor > 0} />
-          </div>
-
-          {/* Action button */}
-          {statement.business?.id && (
-            <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4">
-              <p className="text-xs text-slate-600 mb-3">
-                Financial actions (finalization, collections, and waivers) are managed from the Business 360 accounting ledger.
-              </p>
-              <Button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  navigate(`/admin/businesses/${statement.business!.id}?tab=commercial_billing`);
-                }}
-                className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold rounded-xl h-9"
-              >
-                Open Business Billing <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />
-              </Button>
-            </div>
-          )}
-
-          {/* Included Orders (if present in payload) */}
-          {statement.included_orders && statement.included_orders.length > 0 && (
-            <div className="rounded-2xl border border-slate-200/80 p-4">
-              <h4 className="text-xs font-bold text-slate-900 mb-2">
-                Included Orders ({statement.included_orders.length})
-              </h4>
-              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 text-xs">
-                {statement.included_orders.map((o) => (
-                  <div key={o.id} className="py-2 flex items-center justify-between">
-                    <div>
-                      <span className="font-semibold text-slate-900">{o.order_number}</span>
-                      <span className="text-[11px] text-slate-400 ml-2">{o.source_label}</span>
-                    </div>
-                    <span className="font-semibold text-slate-700">{o.fee.formatted}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        )}
       </SheetContent>
     </Sheet>
   );
@@ -1271,9 +1348,12 @@ function periodRange(
   customEnd = ''
 ): { period_start: string; period_end: string } {
   if (period === 'custom' && customStart && customEnd) {
+    const start = new Date(`${customStart}T00:00:00Z`);
+    const endDate = new Date(`${customEnd}T00:00:00Z`);
+    endDate.setUTCDate(endDate.getUTCDate() + 1);
     return {
-      period_start: new Date(`${customStart}T00:00:00Z`).toISOString(),
-      period_end: new Date(`${customEnd}T23:59:59Z`).toISOString(),
+      period_start: start.toISOString(),
+      period_end: endDate.toISOString(),
     };
   }
   const now = new Date();

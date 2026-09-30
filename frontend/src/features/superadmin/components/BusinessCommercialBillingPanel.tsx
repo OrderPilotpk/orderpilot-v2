@@ -1371,7 +1371,7 @@ function GenerateStatementDialog({
             Generate Billing Statement
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500">
-            Computes billable orders and aggregates charges for a closed [start, end) period. Repeating the same period refreshes the open statement.
+            Computes billable orders and aggregates charges for the selected billing period. Repeating the same period refreshes the open statement.
           </DialogDescription>
         </DialogHeader>
 

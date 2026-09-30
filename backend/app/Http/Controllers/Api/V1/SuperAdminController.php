@@ -423,7 +423,7 @@ class SuperAdminController extends Controller
                         'id' => 'err-wa-1',
                         'type' => 'session_disconnected',
                         'message' => $waConn->last_error,
-                        'timestamp' => $waConn->updated_at?->diffForHumans() ?? 'Recently',
+                        'timestamp' => $waConn->updated_at?->diffForHumans(),
                         'details' => 'Socket disconnect or API authentication error',
                     ]
                 ] : [],
@@ -526,8 +526,8 @@ class SuperAdminController extends Controller
             ],
             'metrics' => [
                 'customersCount' => $customersCount,
-                'newCustomersCount' => max(0, (int)($customersCount * 0.2)),
-                'returningCustomersCount' => max(0, (int)($customersCount * 0.8)),
+                'newCustomersCount' => null,
+                'returningCustomersCount' => null,
                 'revenue' => $totalRevenue,
                 'totalTransactions' => $orderCount,
                 'completedTransactions' => $completedOrders,
@@ -1495,7 +1495,7 @@ class SuperAdminController extends Controller
             $activities->push([
                 'id' => 'conn-' . $conn->id,
                 'created_at' => $conn->updated_at?->toIso8601String(),
-                'timestamp' => $conn->updated_at?->diffForHumans() ?? 'Recently',
+                'timestamp' => $conn->updated_at?->diffForHumans(),
                 'actorName' => $conn->isMetaCloud() ? 'Meta Cloud API Gateway' : 'Baileys Multi-Device Gateway',
                 'actorRole' => 'Transport Engine',
                 'action' => 'WhatsApp Session ' . strtoupper($conn->status),
@@ -1516,7 +1516,7 @@ class SuperAdminController extends Controller
             $activities->push([
                 'id' => 'biz-' . $b->id,
                 'created_at' => $b->created_at?->toIso8601String(),
-                'timestamp' => $b->created_at?->diffForHumans() ?? 'Recently',
+                'timestamp' => $b->created_at?->diffForHumans(),
                 'actorName' => $b->users->first()?->name ?? 'Store Owner',
                 'actorRole' => 'Store Owner',
                 'action' => 'Store Registered',
@@ -1589,8 +1589,8 @@ class SuperAdminController extends Controller
                 'status' => 'active',
                 'businessId' => $biz ? (string) $biz->id : null,
                 'businessName' => $biz?->name ?? 'Platform Admin',
-                'joinedAt' => $u->created_at ? $u->created_at->format('M d, Y') : 'Recent',
-                'lastLoginAt' => $u->updated_at ? $u->updated_at->diffForHumans() : 'Recently',
+                'joinedAt' => $u->created_at ? $u->created_at->format('M d, Y') : null,
+                'lastLoginAt' => $u->updated_at ? $u->updated_at->diffForHumans() : null,
             ];
         });
 

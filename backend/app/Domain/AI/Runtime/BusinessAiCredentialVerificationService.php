@@ -23,7 +23,13 @@ final class BusinessAiCredentialVerificationService
             $valid = false;
         }
         $credential->forceFill(['status' => $valid ? BusinessAiCredential::STATUS_VALID : BusinessAiCredential::STATUS_INVALID, 'verified_at' => $valid ? now() : null])->save();
-        $business->aiSetting()->update(['connection_status' => $valid ? BusinessAiSetting::CONNECTION_CONNECTED : BusinessAiSetting::CONNECTION_ERROR, 'last_verified_at' => now()]);
+        $setting = $business->aiSetting()->firstOrNew(['business_id' => $business->id]);
+        $setting->forceFill([
+            'provider' => BusinessAiSetting::PROVIDER_GEMINI,
+            'provider_mode' => $setting->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+            'connection_status' => $valid ? BusinessAiSetting::CONNECTION_CONNECTED : BusinessAiSetting::CONNECTION_ERROR,
+            'last_verified_at' => now(),
+        ])->save();
         $this->audit->record($valid ? 'byok_credential_verified' : 'byok_credential_verification_failed', $business->id, $actorId, 'SuperAdmin connection test', null, ['status' => $credential->status]);
         if (!$valid) throw new \RuntimeException('Gemini rejected the configured business credential.');
         return $credential->fresh();

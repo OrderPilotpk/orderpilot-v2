@@ -79,6 +79,17 @@ class AiBillingApiService
             'provider' => BusinessAiCredential::PROVIDER_GEMINI, 'last_four' => $credential->key_last_four, 'status' => $credential->status,
         ]);
 
+        $setting = $business->aiSetting()->firstOrNew(['business_id' => $business->id]);
+        if (!$setting->exists) {
+            $setting->forceFill([
+                'provider' => BusinessAiSetting::PROVIDER_GEMINI,
+                'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+                'connection_status' => BusinessAiSetting::CONNECTION_UNVERIFIED,
+                'configured_by_type' => $configuredByType,
+                'configured_by_id' => $configuredById,
+            ])->save();
+        }
+
         return $credential->refresh();
     }
 

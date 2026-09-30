@@ -422,7 +422,7 @@ export function BusinessUsageApiPanel({
                 {provider.credential.configured ? 'Replace Gemini API Key' : 'Configure Gemini API Key'}
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500">
-                Enter the business’s Google Gemini API key. The secret is immediately encrypted at rest using AES-256-GCM and never logged or returned.
+                The API key is encrypted at rest using OrderPilot application encryption and is never returned after saving.
               </DialogDescription>
             </DialogHeader>
 

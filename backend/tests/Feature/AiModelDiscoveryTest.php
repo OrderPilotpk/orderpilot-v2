@@ -55,4 +55,65 @@ class AiModelDiscoveryTest extends TestCase
             try { app(\App\Domain\AI\Runtime\GlobalAiModelService::class)->setDefault($model->id, null, 'test'); $this->fail('incompatible model was accepted'); } catch (InvalidArgumentException) { $this->assertTrue(true); }
         }
     }
+
+    public function test_stale_models_are_disabled_without_deleting_history(): void
+    {
+        config(['ai.gemini.api_key' => 'test-key']);
+        $oldDiscovered = AiModel::create([
+            'provider' => 'gemini',
+            'provider_model_id' => 'stale-gemini-model',
+            'display_name' => 'Stale Model',
+            'tier' => 'standard',
+            'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
+            'enabled_for_businesses' => true,
+            'is_default' => false,
+            'metadata' => ['discovery_source' => 'google_models_api'],
+        ]);
+
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['models' => [
+            ['name' => 'models/gemini-3.1-flash-lite', 'displayName' => 'Gemini 3.1 Flash-Lite', 'supportedGenerationMethods' => ['generateContent']],
+        ]])]);
+
+        app(GeminiModelDiscoveryService::class)->sync();
+
+        // Stale model is NOT deleted
+        $this->assertDatabaseHas('ai_models', ['id' => $oldDiscovered->id]);
+        $fresh = $oldDiscovered->fresh();
+        $this->assertSame('disabled', $fresh->status);
+        $this->assertFalse((bool) $fresh->business_selectable);
+        $this->assertFalse((bool) $fresh->runtime_compatible);
+        $this->assertFalse((bool) $fresh->enabled_for_businesses);
+        $this->assertFalse($fresh->metadata['discovered_available'] ?? true);
+    }
+
+    public function test_stale_default_model_triggers_safe_fallback_default(): void
+    {
+        config(['ai.gemini.api_key' => 'test-key']);
+        $oldDefault = AiModel::create([
+            'provider' => 'gemini',
+            'provider_model_id' => 'stale-default-model',
+            'display_name' => 'Stale Default Model',
+            'tier' => 'standard',
+            'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
+            'enabled_for_businesses' => true,
+            'is_default' => true,
+            'metadata' => [],
+        ]);
+
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['models' => [
+            ['name' => 'models/gemini-3.1-flash-lite', 'displayName' => 'Gemini 3.1 Flash-Lite', 'supportedGenerationMethods' => ['generateContent']],
+        ]])]);
+
+        app(GeminiModelDiscoveryService::class)->sync();
+
+        $this->assertFalse((bool) $oldDefault->fresh()->is_default);
+        $newDefault = AiModel::where('provider_model_id', 'gemini-3.1-flash-lite')->firstOrFail();
+        $this->assertTrue((bool) $newDefault->is_default);
+    }
 }
