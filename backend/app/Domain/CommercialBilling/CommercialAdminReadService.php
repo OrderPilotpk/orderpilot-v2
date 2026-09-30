@@ -18,10 +18,11 @@ final class CommercialAdminReadService
 {
     public function __construct(private readonly CommercialReadService $read) {}
 
-    public function overview(): array
+    public function overview(array $filters = []): array
     {
-        $start = Carbon::now(config('app.timezone', 'UTC'))->startOfMonth()->utc();
-        $end = $start->copy()->addMonth();
+        $timezone = config('app.timezone', 'UTC');
+        $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'], $timezone)->startOfDay()->utc() : Carbon::now($timezone)->startOfMonth()->utc();
+        $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'], $timezone)->startOfDay()->utc() : $start->copy()->addMonth();
         $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', fn ($query) => $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end));
         $statements = BusinessBillingStatement::withoutGlobalScopes()->where('period_start', '>=', $start)->where('period_end', '<=', $end);
 

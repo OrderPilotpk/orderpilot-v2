@@ -31,9 +31,10 @@ final class CommercialBillingAdminController
         private readonly CommercialAuditService $audit,
     ) {}
 
-    public function overview(): JsonResponse
+    public function overview(Request $request): JsonResponse
     {
-        return ApiResponse::success($this->read->overview());
+        $data = $request->validate(['period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date', 'after:period_start']]);
+        return ApiResponse::success($this->read->overview($data));
     }
 
     public function businesses(Request $request): JsonResponse
