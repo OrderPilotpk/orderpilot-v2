@@ -194,4 +194,45 @@ class StorefrontApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
     }
+
+    public function test_mixed_case_db_slug_resolves_with_lowercase_public_hostname(): void
+    {
+        Business::create([
+            'name' => 'Mixed Case Test Restaurant',
+            'slug' => 'test-restaurant-m5EmV',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/test-restaurant-m5emv/menu', [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'test-restaurant-m5EmV');
+    }
+
+    public function test_ambiguous_slug_collision_fails_closed_with_404(): void
+    {
+        Business::create([
+            'name' => 'Collision Business 1',
+            'slug' => 'collision-AbC12',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        Business::create([
+            'name' => 'Collision Business 2',
+            'slug' => 'collision-abc12',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/collision-abc12/menu', [
+            'X-Storefront-Host' => 'collision-abc12.staging.orderpilot.pk',
+        ])->assertNotFound();
+    }
 }

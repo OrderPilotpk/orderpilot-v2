@@ -487,6 +487,49 @@ class SuperAdminTest extends TestCase
         $this->assertDatabaseMissing('restaurant_orders', ['id' => $order->id]);
         $this->assertDatabaseMissing('restaurant_order_items', ['restaurant_order_id' => $order->id]);
     }
+
+    public function test_superadmin_created_business_receives_lowercase_slug(): void
+    {
+        \App\Models\Plan::create([
+            'id' => 'plan-business',
+            'name' => 'Business',
+            'slug' => 'business',
+            'price_monthly' => 99.00,
+            'price_yearly' => 990.00,
+            'currency' => 'PKR',
+            'max_staff_users' => 10,
+            'max_monthly_conversations' => 10000,
+            'features' => [],
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $response = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/businesses', [
+                'name' => 'John Owner',
+                'email' => 'john.owner@example.com',
+                'password' => 'Password123!',
+                'business_name' => 'John Cenas Business 8UCSQ',
+                'business_type' => 'restaurant',
+                'phone' => '+923001234567',
+                'currency' => 'PKR',
+                'activate_immediately' => true,
+                'plan_id' => 'business',
+            ]);
+
+        $response->assertStatus(201);
+        $businessId = $response->json('data.id');
+        $this->assertNotEmpty($businessId);
+
+        $business = Business::findOrFail($businessId);
+        $slug = $business->slug;
+
+        $this->assertNotEmpty($slug);
+        $this->assertEquals(strtolower($slug), $slug);
+        $this->assertStringStartsWith('john-cenas-business-8ucsq-', $slug);
+    }
 }
 
 

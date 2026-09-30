@@ -947,7 +947,7 @@ class SuperAdminController extends Controller
 
             $business = Business::create([
                 'name' => $businessName,
-                'slug' => Str::slug($businessName) . '-' . Str::random(5),
+                'slug' => strtolower(Str::slug($businessName) . '-' . Str::random(5)),
                 'type' => $businessType,
                 'phone' => $validated['phone'] ?? null,
                 'currency' => $validated['currency'] ?? 'PKR',
