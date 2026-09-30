@@ -1,5 +1,18 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-09-30] Entry ID: VOICE-NOTE-PAYMENT-INTERCEPTOR-FIX-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-voice
+- **Defect Description**:
+  - When a customer sent a WhatsApp voice note (`message_type === 'audio'`), `ProcessConversationMessage`'s Payment Receipt Interceptor checked `$isMediaMessage` using `!empty($message->metadata['media_path'])`.
+  - Because WhatsApp voice notes store `metadata['media_path']`, voice messages were misclassified as manual payment receipts.
+  - The job intercepted the voice note and returned `"Image receive ho gayi hai, lekin is waqt aap ka koi pending order record nahi hai..."` instead of forwarding the voice note audio to Gemini AI.
+- **Authoritative Fix**:
+  1. *Exclude Voice/Audio from Payment Interceptor*: Updated `$isMediaMessage` check in `ProcessConversationMessage.php` to explicitly exclude `audio` and `voice` message types (`!in_array($message->message_type, ['audio', 'voice'], true)`).
+  2. *Voice File Path Fallback in AI Engine*: Updated `NativeChatbotEngine.php` to fall back to `metadata['media_path']` and `metadata['file_path']` if `voice_file_path` is not explicitly set, ensuring full compatibility with WhatsApp Gateway audio storage.
+- **Validation**:
+  - `VoiceNoteOrderTest.php`: 100% PASS.
+  - Full Backend PHPUnit Suite: 889 tests, 4,367 assertions: 100% PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-09-30] Entry ID: PRESIGNED-URL-LEAK-HARDENING-001 | Component: @w-backend / @w-ai / @w-storage / @w-whatsapp / @w-inbox
 - **Defect Description**:
   - `ProcessConversationMessage` previously stored temporary presigned S3 URLs directly in `Message.content` and `Message.metadata.media_url` for menu flyer media messages.

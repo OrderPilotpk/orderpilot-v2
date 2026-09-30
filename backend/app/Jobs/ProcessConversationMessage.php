@@ -409,12 +409,12 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // 6. Payment Receipt Interceptor for manual payments (P0-40)
+            // 6. Payment Receipt Interceptor for manual payments (P0-40) - Only intercept images & documents
             $isMediaMessage = ($message->message_type === 'image' 
                 || $message->message_type === 'document' 
-                || !empty($message->metadata['media_path']) 
                 || !empty($message->metadata['image_base64'])
-                || !empty($message->metadata['doc_base64']));
+                || !empty($message->metadata['doc_base64'])
+                || (!empty($message->metadata['media_path']) && !in_array($message->message_type, ['audio', 'voice'], true)));
 
             if ($isMediaMessage) {
                 $manualPaymentMethods = ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank'];

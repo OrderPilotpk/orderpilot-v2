@@ -117,7 +117,10 @@ class NativeChatbotEngine implements ChatbotEngine
 
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
-        $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
+        $voiceFilePath = $incomingMessage->metadata['voice_file_path'] 
+            ?? $incomingMessage->metadata['media_path'] 
+            ?? $incomingMessage->metadata['file_path'] 
+            ?? null;
 
         if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
