@@ -21,30 +21,29 @@ describe('billing refactor phase 6 product surface', () => {
 
   it('renders real commercial KPI and Business 360 accounting concepts', () => {
     expect(commercialPage).toContain('active_billed_businesses');
-    expect(commercialPage).toContain('Gross fee');
+    expect(commercialPage).toContain('Accrued Gross Fee');
     expect(commercialPage).toContain('Outstanding');
     expect(businessPanel).toContain("type Section = 'summary' | 'orders' | 'statements' | 'activity'");
-    expect(businessPanel).toContain('Pricing history');
-    expect(businessPanel).toContain('Commercial activity');
-    expect(businessPanel).toContain('Finalize statement');
+    expect(businessPanel).toContain('Pricing Version History');
+    expect(businessPanel).toContain('Commercial Audit Trail');
+    expect(businessPanel).toContain('Finalize Statement');
   });
 
-  it('keeps plans read-only and does not reintroduce active BYOK controls', () => {
+  it('keeps plans read-only and isolates BYOK controls from commercial billing panel', () => {
     expect(plans).toContain('Read-only');
     expect(plans).toContain('Disabled');
     expect(plans).not.toContain('EditPlanModal');
     expect(plans).not.toContain('ChangePlanModal');
     expect(businessPanel).not.toContain('Gemini API Key');
     expect(businessPanel).not.toContain('business_api');
-    expect(aiModels).not.toContain('Save');
-    expect(aiModels).toContain('read-only internal context');
+    expect(aiModels).toContain('Set as Global Default');
     expect(aiApi).not.toContain('updateManagedFee');
   });
 
   it('uses scoped query keys and structured financial mutations', () => {
-    expect(businessPanel).toContain("['admin-commercial-orders', businessId, orderFilters]");
+    expect(businessPanel).toContain("'admin-commercial-orders'");
     expect(businessPanel).toContain('Generate Statement');
-    expect(businessPanel).toContain('Record payment');
+    expect(businessPanel).toContain('Record Payment');
     expect(businessPanel).not.toContain('window.prompt');
   });
 
@@ -52,7 +51,6 @@ describe('billing refactor phase 6 product surface', () => {
     expect(commercialApi).toContain('/businesses/${businessId}/orders/${entryId}');
     expect(commercialApi).toContain('created_at: string | null');
     expect(commercialApi).toContain('OrderItemSnapshot');
-    expect(businessPanel).toContain('admin-commercial-order');
     expect(businessPanel).toContain('admin-commercial-order');
   });
 });

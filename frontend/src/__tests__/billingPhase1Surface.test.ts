@@ -34,11 +34,10 @@ describe('billing refactor phase 1 product surface', () => {
     expect(plansSource).not.toContain('ChangePlanModal');
     expect(plansSource).not.toContain('Change Plan');
     expect(businessHeaderSource).not.toContain('onClick={onChangePlanClick}');
-    // Product policy changed after phase 1: owners remain locked out, while this
-    // Business 360 panel is now the authorized SuperAdmin configuration surface.
-    expect(businessAiPanelSource).toContain('Save key');
-    expect(businessAiPanelSource).toContain('SuperAdmin-only runtime controls');
-    expect(businessAiPanelSource).toContain('Save runtime policy');
-    expect(businessAiPanelSource).toContain('BYOK credential');
+    // Product policy: owners remain locked out, while this Business 360 panel
+    // is the authorized SuperAdmin configuration surface.
+    expect(businessAiPanelSource).toContain('Save Runtime Policy');
+    expect(businessAiPanelSource).toContain('AI Runtime Configuration');
+    expect(businessAiPanelSource).toContain('BYOK Credential');
   });
 });

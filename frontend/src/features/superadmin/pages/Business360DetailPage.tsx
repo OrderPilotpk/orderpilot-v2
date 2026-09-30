@@ -51,9 +51,9 @@ export function Business360DetailPage() {
   // Selected tab (default 'overview')
   const initialTab = searchParams.get('tab') || 'overview';
   const [activeTab, setActiveTab] = useState(initialTab);
-  const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'usage_api'>(() => {
+  const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'configuration'>(() => {
     const requested = searchParams.get('ai');
-    return requested === 'knowledge' || requested === 'usage_api' ? requested : 'overview';
+    return requested === 'knowledge' || requested === 'configuration' ? requested : 'overview';
   });
 
   // Real API Queries & Mutations
@@ -1066,7 +1066,7 @@ export function Business360DetailPage() {
             {([
               ['overview', 'AI Overview'],
               ['knowledge', 'Knowledge'],
-              ['usage_api', 'AI & Platform Costs'],
+              ['configuration', 'AI Configuration'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -1079,7 +1079,7 @@ export function Business360DetailPage() {
             ))}
           </div>
 
-          {aiSubTab === 'usage_api' ? (
+          {aiSubTab === 'configuration' ? (
             <BusinessUsageApiPanel businessId={business.id} businessName={business.name} />
           ) : aiSubTab === 'knowledge' ? (
             <div className="space-y-6">

@@ -8,7 +8,18 @@ export interface PricingVersion { id: string; version: number; billing_model: st
 export interface Statement { id: string; statement_number: string; business?: { id: string; name: string }; period: { start: string; end: string }; billable_orders: number; eligible_order_value: Money; gross_fee: Money; adjustments: Money; final_payable: Money; settled: Money; outstanding: Money; statement_status: string; collection_status: string; finalized_at: string | null; currency: string; collections?: Array<{ id: string; amount: Money; status: string; reference: string | null; notes: string | null; collected_at: string; recorded_by_id: string | null; reversal_of_id: string | null }>; adjustment_history?: Array<{ id: string; type: string; amount: Money; reason: string; reference: string | null; created_at: string; reversal_of_id: string | null }>; included_orders?: OrderEntry[] }
 export interface OrderItemSnapshot { id: string; name: string; quantity: number; unit_price: Money; variant_price_adjustment: Money; variant: string | null; add_ons: unknown[] | null; deal: Record<string, unknown> | null; line_total: Money }
 export interface OrderDetail { id: string; order_number: string; date: string | null; source: string; source_label: string; eligible_value: Money; applied_rate: { basis_points: number; percent: string } | null; fee: Money; billing_status: string; exclusion_reason: string | null; currency: string; order: { id: string | null; order_number: string | null; customer: { name: string | null; phone: string | null; email: string | null } | null; customer_name: string | null; completed_at: string | null; status: string | null; source: string | null; fulfillment_type: string | null; payment_method: string | null; payment_status: string | null; delivery_address: string | null; area: string | null; table_number: string | null; items: OrderItemSnapshot[]; delivery_fee: Money; total: Money } | null; calculation: Record<string, unknown> | null; commercial: { pricing_version_id: string | null; pricing_version: number | null; billing_model: string | null; order_value: Money; eligible_value: Money; fee: Money; currency: string; billing_status: string; exclusion_reason: string | null; calculated_at: string | null; finalized_at: string | null } }
-export type OrderEntry = Omit<OrderDetail, 'order' | 'calculation' | 'commercial'>
+export type OrderEntry = Omit<OrderDetail, 'order' | 'calculation' | 'commercial'>;
+
+export interface CommercialAuditLog {
+  id: string;
+  action: string;
+  actor?: { name?: string; email?: string };
+  reason?: string;
+  reference?: string;
+  created_at: string;
+  before?: unknown;
+  after?: unknown;
+}
 
 export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
@@ -35,5 +46,5 @@ export const commercialBillingAdminApi = {
   reverseAdjustment: async (businessId: string, adjustmentId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/adjustments/${adjustmentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
   collect: async (businessId: string, statementId: string, body: Record<string, unknown>) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/collections`, { method: 'POST', body: JSON.stringify(body) }),
   reverseCollection: async (businessId: string, collectionId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/collections/${collectionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
-  audit: async (id: string, page = 1) => apiClient(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
+  audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
 };
