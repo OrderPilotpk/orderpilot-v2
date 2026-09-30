@@ -1586,9 +1586,9 @@ class RestaurantTableOrderingTest extends TestCase
         return $this->withHeaders($headers)->postJson('/api/v1/storefront/table-test-restaurant/orders', $payload);
     }
 
-    private function settingsToken(string $tableNumber, User $user): string
+    private function settingsToken(string $tableNumber, User $user, ?Business $business = null): string
     {
-        $response = $this->actingAsMember($user)
+        $response = $this->actingAsMember($user, $business)
             ->getJson('/api/v1/table-ordering/settings')
             ->assertOk();
 
@@ -1660,6 +1660,78 @@ class RestaurantTableOrderingTest extends TestCase
 
         $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}", [
             'X-Storefront-Host' => 'table-test-restaurant.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.valid', true)
+            ->assertJsonPath('data.table', '1');
+    }
+
+    public function test_mixed_case_db_slug_staging_and_production_table_qr_end_to_end(): void
+    {
+        $mixedCaseBusiness = Business::create([
+            'name' => 'Test Restaurant M5EmV',
+            'slug' => 'test-restaurant-m5EmV',
+            'type' => 'restaurant',
+            'is_active' => true,
+            'plan' => 'Business',
+            'metadata' => [
+                'table_ordering' => [
+                    'enabled' => true,
+                    'tables' => ['1'],
+                    'require_customer_name' => true,
+                    'require_customer_phone' => true,
+                    'auto_confirm' => true,
+                ],
+            ],
+        ]);
+
+        $mixedOwner = User::factory()->create();
+        BusinessMember::create([
+            'business_id' => $mixedCaseBusiness->id,
+            'user_id' => $mixedOwner->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // Staging assertion
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $token = $this->settingsToken('1', $mixedOwner, $mixedCaseBusiness);
+
+        // 1. Loads /menu
+        $this->getJson('/api/v1/storefront/test-restaurant-m5emv/menu', [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'test-restaurant-m5EmV');
+
+        // 2. Validates generated Table QR token
+        $this->getJson("/api/v1/storefront/test-restaurant-m5emv/table/validate?table=1&table_token={$token}", [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.valid', true)
+            ->assertJsonPath('data.table', '1');
+
+        // 3. Generates staging QR URL using lowercase hostname
+        $settingsRes = $this->actingAsMember($mixedOwner, $mixedCaseBusiness)
+            ->getJson('/api/v1/table-ordering/settings')
+            ->assertOk();
+        $tableUrl = $settingsRes->json('data.tables.0.url');
+        $parsedUrl = parse_url($tableUrl);
+        $this->assertEquals('test-restaurant-m5emv.staging.orderpilot.pk', $parsedUrl['host']);
+
+        // Production assertion
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/test-restaurant-m5emv/menu', [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'test-restaurant-m5EmV');
+
+        $this->getJson("/api/v1/storefront/test-restaurant-m5emv/table/validate?table=1&table_token={$token}", [
+            'X-Storefront-Host' => 'test-restaurant-m5emv.orderpilot.pk',
         ])
             ->assertOk()
             ->assertJsonPath('data.valid', true)

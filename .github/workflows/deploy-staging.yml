@@ -351,6 +351,16 @@ jobs:
             exit 1
           fi
 
+          # 9. Assert STOREFRONT_BASE_DOMAIN
+          ACTUAL_STOREFRONT_BASE_DOMAIN=$(jq -r \
+            '.containerDefinitions[0].environment[] | select(.name=="STOREFRONT_BASE_DOMAIN") | .value' \
+            "$TEMP_TASK_DEF")
+
+          if [ "$ACTUAL_STOREFRONT_BASE_DOMAIN" != "staging.orderpilot.pk" ]; then
+            echo "::error::ASSERTION FAILED: STOREFRONT_BASE_DOMAIN must equal 'staging.orderpilot.pk', got '$ACTUAL_STOREFRONT_BASE_DOMAIN'."
+            exit 1
+          fi
+
           # 9. Assert Staging Secret ARN in all secret valueFrom entries
           MISSING_SECRET_REF=$(jq -r --arg sArn "$CLEAN_SECRET_ARN" '.containerDefinitions[0].secrets[] | select(.valueFrom | contains($sArn) | not) | .name' "$TEMP_TASK_DEF")
           if [ -n "$MISSING_SECRET_REF" ]; then

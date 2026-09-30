@@ -52,7 +52,13 @@ class StorefrontTenantResolver
             }
         }
 
-        if (!$business || ($routeSlug !== null && (string) $business->slug !== strtolower(trim($routeSlug)))) {
+        if (
+            !$business ||
+            (
+                $routeSlug !== null &&
+                strtolower(trim((string) $business->slug)) !== strtolower(trim($routeSlug))
+            )
+        ) {
             return null;
         }
 
@@ -66,9 +72,14 @@ class StorefrontTenantResolver
             return null;
         }
 
-        return Business::query()
+        $matches = Business::query()
             ->whereRaw('LOWER(slug) = ?', [strtolower($slug)])
             ->where('is_active', true)
-            ->first();
+            ->limit(2)
+            ->get();
+
+        return $matches->count() === 1
+            ? $matches->first()
+            : null;
     }
 }
