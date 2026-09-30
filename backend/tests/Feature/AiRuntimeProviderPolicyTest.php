@@ -178,6 +178,9 @@ class AiRuntimeProviderPolicyTest extends TestCase
             'provider_model_id' => $providerModelId,
             'display_name' => $providerModelId,
             'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
             'enabled_for_businesses' => $enabledForBusinesses,
             'is_default' => $isDefault,
         ]);

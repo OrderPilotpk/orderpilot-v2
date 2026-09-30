@@ -106,7 +106,7 @@ class CommercialBillingApiTest extends TestCase
 
     private function pricing(Business $business): void
     {
-        app(CommercialPricingVersionService::class)->create($business->id, ['billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => ['web'], 'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'monthly', 'currency' => 'PKR', 'effective_from' => now()->subDay()]);
+        app(CommercialPricingVersionService::class)->create($business->id, ['billing_model' => 'percentage', 'rate_basis_points' => 1000, 'billable_sources' => ['web'], 'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subDay()]);
     }
 
     private function chargedOrder(Business $business, bool $billable = true, bool $withPricing = true): RestaurantOrder

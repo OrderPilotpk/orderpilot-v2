@@ -277,7 +277,7 @@ jobs:
             .containerDefinitions[0].logConfiguration.options["awslogs-group"] = $logGroup |
             .containerDefinitions[0].logConfiguration.options["awslogs-region"] = $region |
             .containerDefinitions[0].image = ($accountId + ".dkr.ecr." + $region + ".amazonaws.com/" + $ecrRepo + ":IMAGE_TAG") |
-            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk")) |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk") | set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")) |
             .containerDefinitions[0].secrets = (.containerDefinitions[0].secrets | map(.name as $n | .valueFrom as $v | ($v | split(":")[-3]) as $key | {name: $n, valueFrom: ($secretArn + ":" + $key + "::")})) |
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}] end) |
             (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}] end)

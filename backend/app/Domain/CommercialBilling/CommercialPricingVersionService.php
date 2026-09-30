@@ -135,6 +135,15 @@ final class CommercialPricingVersionService
         if (!in_array(($attributes['discount_treatment'] ?? ''), ['before_discount', 'after_discount'], true)) {
             throw new InvalidArgumentException('COMMERCIAL_DISCOUNT_POLICY_INVALID: Discount treatment is unsupported.');
         }
+        if (isset($attributes['billing_model']) && $attributes['billing_model'] !== 'percentage') {
+            throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Only percentage billing model is supported.');
+        }
+        if (isset($attributes['billing_cycle']) && $attributes['billing_cycle'] !== 'per_order') {
+            throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Only per_order billing cycle is supported.');
+        }
+        if (isset($attributes['charge_trigger']) && $attributes['charge_trigger'] !== 'completed') {
+            throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Only completed charge trigger is supported.');
+        }
 
         return compact('from', 'until', 'rate', 'sources', 'components', 'minimumFee', 'maximumFee', 'currency') + $attributes;
     }

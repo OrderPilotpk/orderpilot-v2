@@ -13,7 +13,7 @@ final class GlobalAiModelService
     public function current(): ?AiModel
     {
         return AiModel::query()->where('provider', AiModel::PROVIDER_GEMINI)->where('status', AiModel::STATUS_ACTIVE)
-            ->where('is_default', true)->orderBy('provider_model_id')->get()->first(fn (AiModel $m) => $m->isBusinessSelectable());
+            ->where('is_default', true)->orderBy('provider_model_id')->get()->first(fn (AiModel $m) => $m->isRuntimeEligibleForBusiness());
     }
 
     public function setDefault(string $modelId, ?string $actorId, string $reason): AiModel
@@ -21,8 +21,7 @@ final class GlobalAiModelService
         return DB::transaction(function () use ($modelId, $actorId, $reason): AiModel {
             $models = AiModel::query()->where('provider', AiModel::PROVIDER_GEMINI)->lockForUpdate()->get();
             $model = $models->firstWhere('id', $modelId);
-            $capabilities = $model?->capabilities ?? [];
-            if (!$model || $model->status !== AiModel::STATUS_ACTIVE || !$model->isBusinessSelectable() || !$model->isRuntimeCompatible()) {
+            if (!$model || !$model->isRuntimeEligibleForBusiness()) {
                 throw new InvalidArgumentException('AI_MODEL_NOT_RUNTIME_COMPATIBLE: Select an active approved Gemini chat/tool model.');
             }
             $old = $models->firstWhere('is_default', true);

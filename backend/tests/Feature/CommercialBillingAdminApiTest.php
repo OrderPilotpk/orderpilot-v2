@@ -142,6 +142,158 @@ class CommercialBillingAdminApiTest extends TestCase
         $this->actingAs($admin)->getJson($url.'?status=finalized')->assertOk()->assertJsonPath('meta.total', 0);
     }
 
+    public function test_commercial_overview_separates_order_accrual_and_statement_accounting(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business('financial-semantics');
+        $this->pricing($business);
+
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Financial Customer', 'phone' => '+923001234567']);
+        $order = RestaurantOrder::create([
+            'business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'FIN-'.uniqid(),
+            'status' => 'completed', 'fulfillment_type' => 'delivery', 'subtotal' => '150.00', 'delivery_fee' => '15.00',
+            'discount' => '0.00', 'total' => '165.00', 'payment_method' => 'cod', 'payment_status' => 'paid',
+            'source' => 'web', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now(),
+        ]);
+        RestaurantOrderItem::create([
+            'restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Meal', 'unit_price' => '150.00', 'quantity' => 1,
+            'line_total' => '150.00',
+        ]);
+        app(CommercialOrderBillingService::class)->process($order->id);
+
+        $start = now()->startOfMonth()->toIso8601String();
+        $end = now()->startOfMonth()->addMonth()->toIso8601String();
+        $qStart = urlencode($start);
+        $qEnd = urlencode($end);
+
+        // 1. Charged order exists, but NO statement has been generated yet
+        $response = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/overview?period_start={$qStart}&period_end={$qEnd}")->assertOk();
+        $response->assertJsonPath('data.billable_orders', 1)
+            ->assertJsonPath('data.eligible_order_value.minor', 16500)
+            ->assertJsonPath('data.accrued_gross_fee.minor', 1650)
+            ->assertJsonPath('data.statemented_payable.minor', 0)
+            ->assertJsonPath('data.gross_revenue.minor', 0)
+            ->assertJsonPath('data.outstanding.minor', 0)
+            ->assertJsonPath('data.collected.minor', 0);
+
+        // 2. Now generate monthly statement
+        $statementUrl = '/api/v1/superadmin/commercial-billing/businesses/'.$business->id.'/statements';
+        $statement = $this->actingAs($admin)->postJson($statementUrl, ['period_start' => $start, 'period_end' => $end])->assertCreated();
+        $statementId = $statement->json('data.id');
+
+        // Overview now shows both accrual and statement amounts separately without double-counting
+        $responseAfterStatement = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/overview?period_start={$qStart}&period_end={$qEnd}")->assertOk();
+        $responseAfterStatement->assertJsonPath('data.billable_orders', 1)
+            ->assertJsonPath('data.eligible_order_value.minor', 16500)
+            ->assertJsonPath('data.accrued_gross_fee.minor', 1650)
+            ->assertJsonPath('data.statemented_payable.minor', 1650)
+            ->assertJsonPath('data.gross_revenue.minor', 1650)
+            ->assertJsonPath('data.finalized_payable.minor', 0)
+            ->assertJsonPath('data.outstanding.minor', 1650);
+
+        // 3. Finalize statement and collect payment
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}/finalize", [
+            'reason' => 'Monthly billing cycle finalized',
+        ])->assertOk();
+
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}/collections", [
+            'amount_minor' => 1650, 'reference' => 'TXN-12345', 'currency' => 'PKR',
+        ])->assertCreated();
+
+        $responseAfterCollect = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/overview?period_start={$qStart}&period_end={$qEnd}")->assertOk();
+        $responseAfterCollect->assertJsonPath('data.collected.minor', 1650)
+            ->assertJsonPath('data.outstanding.minor', 0)
+            ->assertJsonPath('data.finalized_payable.minor', 1650);
+
+        // 4. Boundary check: query for another period [next month] shows 0
+        $nextStart = now()->addMonths(2)->startOfMonth()->toIso8601String();
+        $nextEnd = now()->addMonths(3)->startOfMonth()->toIso8601String();
+        $qNextStart = urlencode($nextStart);
+        $qNextEnd = urlencode($nextEnd);
+        $responseNext = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/overview?period_start={$qNextStart}&period_end={$qNextEnd}")->assertOk();
+        $responseNext->assertJsonPath('data.billable_orders', 0)
+            ->assertJsonPath('data.eligible_order_value.minor', 0)
+            ->assertJsonPath('data.accrued_gross_fee.minor', 0)
+            ->assertJsonPath('data.statemented_payable.minor', 0);
+    }
+
+    public function test_postgres_safe_outstanding_only_filter(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $bizWithOutstanding = $this->business('has-outstanding');
+        $bizClean = $this->business('no-outstanding');
+        $this->pricing($bizWithOutstanding);
+        $this->pricing($bizClean);
+
+        $start = now()->startOfMonth()->toIso8601String();
+        $end = now()->startOfMonth()->addMonth()->toIso8601String();
+        $qStart = urlencode($start);
+        $qEnd = urlencode($end);
+
+        // Create statement with outstanding on bizWithOutstanding
+        $stUrlA = "/api/v1/superadmin/commercial-billing/businesses/{$bizWithOutstanding->id}/statements";
+        $stResA = $this->actingAs($admin)->postJson($stUrlA, ['period_start' => $start, 'period_end' => $end])->assertCreated();
+        $stIdA = $stResA->json('data.id');
+        // Add positive adjustment to create outstanding
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$bizWithOutstanding->id}/adjustments", [
+            'statement_id' => $stIdA, 'amount_minor' => 500, 'adjustment_type' => 'correction', 'reason' => 'Service fee', 'currency' => 'PKR',
+        ])->assertCreated();
+
+        // Check businesses list with outstanding_only
+        $response = $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses?outstanding_only=1&period_start={$qStart}&period_end={$qEnd}")->assertOk();
+        $returnedIds = collect($response->json('data'))->pluck('id')->all();
+        $this->assertContains($bizWithOutstanding->id, $returnedIds);
+        $this->assertNotContains($bizClean->id, $returnedIds);
+    }
+
+    public function test_pricing_api_hardening_rejects_unsupported_configurations(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business('pricing-hardening');
+
+        $basePayload = [
+            'effective_from' => now()->addMonth()->toIso8601String(),
+            'rate_basis_points' => 750,
+            'billable_sources' => ['web'],
+            'eligible_value_components' => ['items', 'delivery'],
+            'discount_treatment' => 'after_discount',
+            'currency' => 'PKR',
+        ];
+
+        // 1. Invalid combination: total + delivery (causes double counting)
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'eligible_value_components' => ['total', 'delivery'],
+        ]))->assertStatus(422);
+
+        // 2. Invalid combination: total + items
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'eligible_value_components' => ['total', 'items'],
+        ]))->assertStatus(422);
+
+        // 3. Unsupported billing_model
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'billing_model' => 'fixed_flat',
+        ]))->assertStatus(422);
+
+        // 4. Unsupported charge_trigger
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'charge_trigger' => 'order_placed',
+        ]))->assertStatus(422);
+
+        // 5. Unsupported billing_cycle
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'billing_cycle' => 'annual',
+        ]))->assertStatus(422);
+
+        // 6. Valid canonical combination: ['total'] only
+        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/pricing-versions", array_merge($basePayload, [
+            'eligible_value_components' => ['total'],
+            'billing_model' => 'percentage',
+            'charge_trigger' => 'completed',
+            'billing_cycle' => 'per_order',
+        ]))->assertCreated()->assertJsonPath('data.percent', '7.50%');
+    }
+
     private function business(string $suffix): Business
     {
         return Business::create(['name' => 'Admin '.$suffix.' '.uniqid(), 'slug' => 'admin-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);

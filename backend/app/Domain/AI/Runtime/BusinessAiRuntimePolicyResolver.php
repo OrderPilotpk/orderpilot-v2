@@ -30,9 +30,7 @@ class BusinessAiRuntimePolicyResolver
     private function selectedOrDefaultModel(?BusinessAiSetting $setting): string
     {
         $override = $setting?->selectedModel()->first();
-        if ($override !== null && $override->provider === AiModel::PROVIDER_GEMINI
-            && $override->status === AiModel::STATUS_ACTIVE && $override->isBusinessSelectable()
-            && $this->runtimeCompatible($override)) {
+        if ($override !== null && $override->isRuntimeEligibleForBusiness()) {
             return $override->provider_model_id;
         }
 
@@ -42,7 +40,7 @@ class BusinessAiRuntimePolicyResolver
             ->where('is_default', true)
             ->orderBy('provider_model_id')
             ->get()
-            ->first(fn (AiModel $model): bool => $this->runtimeCompatible($model));
+            ->first(fn (AiModel $model): bool => $model->isRuntimeEligibleForBusiness());
         if ($catalogDefault !== null && trim((string) $catalogDefault->provider_model_id) !== '') {
             return $catalogDefault->provider_model_id;
         }

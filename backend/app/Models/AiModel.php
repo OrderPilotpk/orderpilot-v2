@@ -61,6 +61,18 @@ class AiModel extends Model
         return (bool) $this->enabled_for_businesses && $this->isRuntimeCompatible() && $this->status === self::STATUS_ACTIVE;
     }
 
+    public function isRuntimeEligibleForBusiness(): bool
+    {
+        return $this->provider === self::PROVIDER_GEMINI
+            && $this->status === self::STATUS_ACTIVE
+            && $this->approval_status === self::APPROVAL_APPROVED
+            && (bool) ($this->runtime_compatible ?? $this->isRuntimeCompatible())
+            && (bool) ($this->business_selectable ?? $this->isBusinessSelectable())
+            && (bool) $this->enabled_for_businesses
+            && ! (bool) $this->is_internal
+            && ! (bool) $this->fallback_only;
+    }
+
     public function pricingVersions(): HasMany
     {
         return $this->hasMany(AiModelPricingVersion::class);

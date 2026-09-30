@@ -77,7 +77,16 @@ class AiBillingApiTest extends TestCase
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->business();
-        $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-admin', 'display_name' => 'Admin Model', 'status' => 'active', 'enabled_for_businesses' => true]);
+        $model = AiModel::create([
+            'provider' => 'gemini',
+            'provider_model_id' => 'gemini-admin',
+            'display_name' => 'Admin Model',
+            'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
+            'enabled_for_businesses' => true,
+        ]);
 
         $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
             'provider_mode' => 'business_api', 'selected_model_id' => $model->id, 'reason' => 'Enable customer-owned credential',
@@ -156,8 +165,8 @@ class AiBillingApiTest extends TestCase
     public function test_super_admin_global_default_is_atomic_runtime_source_of_truth(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
-        $old = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-old', 'display_name' => 'Old', 'status' => 'active', 'enabled_for_businesses' => true, 'is_default' => true]);
-        $new = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-new', 'display_name' => 'New', 'status' => 'active', 'enabled_for_businesses' => true, 'is_default' => false, 'capabilities' => ['text', 'function_calling']]);
+        $old = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-old', 'display_name' => 'Old', 'status' => 'active', 'approval_status' => 'approved', 'runtime_compatible' => true, 'business_selectable' => true, 'enabled_for_businesses' => true, 'is_default' => true]);
+        $new = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-new', 'display_name' => 'New', 'status' => 'active', 'approval_status' => 'approved', 'runtime_compatible' => true, 'business_selectable' => true, 'enabled_for_businesses' => true, 'is_default' => false, 'capabilities' => ['text', 'function_calling']]);
 
         $this->actingAs($admin)->patchJson("/api/v1/superadmin/ai/models/{$new->id}/default", ['reason' => 'Runtime upgrade'])
             ->assertOk()->assertJsonPath('data.is_default', true);

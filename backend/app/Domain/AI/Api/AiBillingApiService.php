@@ -262,9 +262,9 @@ class AiBillingApiService
         if ($id === null) {
             return null;
         }
-        $model = AiModel::query()->whereKey($id)->where('provider', AiModel::PROVIDER_GEMINI)->where('status', AiModel::STATUS_ACTIVE)->where('enabled_for_businesses', true)->first();
-        if (! $model) {
-            throw new AiBillingApiException('invalid_model', 'The selected model is not approved for businesses.', 422);
+        $model = AiModel::query()->whereKey($id)->first();
+        if (! $model || ! $model->isRuntimeEligibleForBusiness()) {
+            throw new AiBillingApiException('invalid_model', 'The selected model is not approved for runtime business use.', 422);
         }
 
         return $model;

@@ -77,10 +77,10 @@ final class CommercialBillingAdminController
             'rate_basis_points' => ['required', 'integer', 'min:0', 'max:10000'],
             'minimum_fee_minor' => ['nullable', 'integer', 'min:0'], 'maximum_fee_minor' => ['nullable', 'integer', 'min:0'],
             'billable_sources' => ['required', 'array', 'min:1'], 'billable_sources.*' => ['string', 'max:40'],
-            'eligible_value_components' => ['required', 'array', 'min:1'], 'eligible_value_components.*' => ['string', 'max:40'],
+            'eligible_value_components' => ['required', 'array', 'min:1'], 'eligible_value_components.*' => ['in:items,delivery,total'],
             'discount_treatment' => ['required', 'in:before_discount,after_discount'],
-            'charge_trigger' => ['nullable', 'string', 'max:32'], 'billing_cycle' => ['nullable', 'string', 'max:32'],
-            'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'], 'billing_model' => ['nullable', 'string', 'max:40'],
+            'charge_trigger' => ['nullable', 'in:completed'], 'billing_cycle' => ['nullable', 'in:per_order'],
+            'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'], 'billing_model' => ['nullable', 'in:percentage'],
         ]);
         try {
             $version = $this->pricing->create($business->id, $data, (string) $request->user()->id);
@@ -97,7 +97,10 @@ final class CommercialBillingAdminController
             'minimum_fee_minor' => ['nullable', 'integer', 'min:0'], 'maximum_fee_minor' => ['nullable', 'integer', 'min:0'],
             'billable_sources' => ['required', 'array', 'min:1'], 'billable_sources.*' => ['string', 'max:40'],
             'eligible_value_components' => ['required', 'array', 'min:1'], 'eligible_value_components.*' => ['in:items,delivery,total'],
-            'discount_treatment' => ['required', 'in:before_discount,after_discount'], 'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'],
+            'discount_treatment' => ['required', 'in:before_discount,after_discount'],
+            'charge_trigger' => ['nullable', 'in:completed'], 'billing_cycle' => ['nullable', 'in:per_order'],
+            'billing_model' => ['nullable', 'in:percentage'],
+            'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'],
             'reason' => ['required', 'string', 'max:500'],
         ]);
         try {

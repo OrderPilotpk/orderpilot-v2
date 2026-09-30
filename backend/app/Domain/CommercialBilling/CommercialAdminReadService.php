@@ -26,13 +26,22 @@ final class CommercialAdminReadService
         $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', fn ($query) => $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end));
         $statements = BusinessBillingStatement::withoutGlobalScopes()->where('period_start', '>=', $start)->where('period_end', '<=', $end);
 
+        $chargedEntries = (clone $entries)->where('billing_status', OrderBillingEntry::STATUS_CHARGED);
+
         return [
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
             'active_billed_businesses' => Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions')->count(),
-            'billable_orders' => (clone $entries)->where('billing_status', OrderBillingEntry::STATUS_CHARGED)->count(),
-            'eligible_order_value' => $this->money((int) (clone $entries)->where('billing_status', OrderBillingEntry::STATUS_CHARGED)->sum('eligible_value_minor')),
-            'gross_revenue' => $this->money((int) (clone $statements)->sum('gross_fee_minor')),
+
+            // ORDER-LEDGER ACCRUAL
+            'billable_orders' => (int) (clone $chargedEntries)->count(),
+            'eligible_order_value' => $this->money((int) (clone $chargedEntries)->sum('eligible_value_minor')),
+            'accrued_gross_fee' => $this->money((int) (clone $chargedEntries)->sum('fee_amount_minor')),
+
+            // STATEMENT/COLLECTION ACCOUNTING
+            'statemented_payable' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
+            'finalized_payable' => $this->money((int) (clone $statements)->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)->sum('final_payable_minor')),
             'adjustments' => $this->money((int) (clone $statements)->sum('adjustments_minor')),
+            'gross_revenue' => $this->money((int) (clone $statements)->sum('gross_fee_minor')),
             'net_revenue' => $this->money((int) (clone $statements)->sum('final_payable_minor')),
             'collected' => $this->money((int) (clone $statements)->sum('settled_minor')),
             'outstanding' => $this->money((int) (clone $statements)->sum('outstanding_minor')),
@@ -43,17 +52,21 @@ final class CommercialAdminReadService
     /** @param array<string, mixed> $filters */
     public function businesses(array $filters = []): LengthAwarePaginator
     {
-        $entryPeriod = function ($query) use ($filters): void {
-            if (!empty($filters['period_start'])) {
-                $query->whereHas('order', fn ($order) => $order->where('completed_at', '>=', $filters['period_start']));
+        $timezone = config('app.timezone', 'UTC');
+        $startUtc = !empty($filters['period_start']) ? Carbon::parse($filters['period_start'], $timezone)->utc() : null;
+        $endUtc = !empty($filters['period_end']) ? Carbon::parse($filters['period_end'], $timezone)->utc() : null;
+
+        $entryPeriod = function ($query) use ($startUtc, $endUtc): void {
+            if ($startUtc !== null) {
+                $query->whereHas('order', fn ($order) => $order->where('completed_at', '>=', $startUtc));
             }
-            if (!empty($filters['period_end'])) {
-                $query->whereHas('order', fn ($order) => $order->where('completed_at', '<', $filters['period_end']));
+            if ($endUtc !== null) {
+                $query->whereHas('order', fn ($order) => $order->where('completed_at', '<', $endUtc));
             }
         };
-        $statementPeriod = function ($query) use ($filters): void {
-            if (!empty($filters['period_start'])) $query->where('period_start', '>=', $filters['period_start']);
-            if (!empty($filters['period_end'])) $query->where('period_end', '<=', $filters['period_end']);
+        $statementPeriod = function ($query) use ($startUtc, $endUtc): void {
+            if ($startUtc !== null) $query->where('period_start', '>=', $startUtc);
+            if ($endUtc !== null) $query->where('period_end', '<=', $endUtc);
         };
         $query = Business::query()
             ->with(['commercialPricingVersions' => fn ($q) => $q->where('effective_from', '<=', now())->where(fn ($p) => $p->whereNull('effective_until')->orWhere('effective_until', '>', now()))])
@@ -70,7 +83,12 @@ final class CommercialAdminReadService
         if (!empty($filters['billing_status'])) $query->where('commercial_billing_status', $filters['billing_status']);
         if (($filters['pricing'] ?? null) === 'configured') $query->whereHas('commercialPricingVersions');
         if (($filters['pricing'] ?? null) === 'missing') $query->whereDoesntHave('commercialPricingVersions');
-        if (!empty($filters['outstanding_only'])) $query->having('outstanding_sum', '>', 0);
+        if (!empty($filters['outstanding_only'])) {
+            $query->whereHas('commercialStatements', function ($q) use ($statementPeriod) {
+                $statementPeriod($q);
+                $q->where('outstanding_minor', '>', 0);
+            });
+        }
         if (isset($filters['rate_min']) || isset($filters['rate_max'])) {
             $query->whereHas('commercialPricingVersions', function ($q) use ($filters) {
                 $q->where('effective_from', '<=', now())->where(fn ($p) => $p->whereNull('effective_until')->orWhere('effective_until', '>', now()));
