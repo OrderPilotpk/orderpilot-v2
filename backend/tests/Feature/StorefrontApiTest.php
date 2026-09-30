@@ -168,4 +168,30 @@ class StorefrontApiTest extends TestCase
 
         $unauthorizedPreflight->assertHeaderMissing('Access-Control-Allow-Origin');
     }
+
+    public function test_storefront_tenant_resolution_with_staging_and_production_base_domains(): void
+    {
+        Business::create([
+            'name' => 'Arab Cuisine Staging',
+            'slug' => 'arab-cuisine-rjb9f',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+    }
 }

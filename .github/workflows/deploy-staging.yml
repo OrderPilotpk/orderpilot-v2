@@ -144,7 +144,8 @@ jobs:
               set_env("APP_ENV"; "staging") |
               set_env("APP_DEBUG"; "false") |
               set_env("RUN_MIGRATIONS"; "false") |
-              set_env("APP_URL"; "https://staging-api.orderpilot.pk")
+              set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
+              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -199,7 +200,8 @@ jobs:
               set_env("APP_ENV"; "staging") |
               set_env("APP_DEBUG"; "false") |
               set_env("RUN_MIGRATIONS"; "false") |
-              set_env("APP_URL"; "https://staging-api.orderpilot.pk")
+              set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
+              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")
             ) |
 
             .containerDefinitions[0].secrets = (
