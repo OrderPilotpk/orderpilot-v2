@@ -7,6 +7,59 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-059: Business 360 Commercial Billing Hook Order Fix
+- **Status**: `FIXED_LOCALLY_PENDING_BROWSER_RETEST`
+- **Valid-From**: 2026-09-30
+- **Root cause**: `BusinessCommercialBillingPanel` declared `collectMutation` and `adjustmentMutation` below loading/error early returns, so loaded renders executed more React hooks than loading/error renders.
+- **Resolution**: Moved those two existing mutation hooks above all conditional returns. No billing calculations, API contracts, authorization, or commercial data behavior changed.
+- **Validation**: Phase 6 frontend test passed `4 tests`; dashboard production build passed. No browser window was available for live acceptance in this environment.
+- **Remaining**: Human/operator must retest Restaurant Billing & Usage, SuperAdmin Commercial Billing, and Business 360 Commercial Billing in the real local browser.
+
+### ADR-058: Live Local Commercial Billing Acceptance Blocker
+- **Status**: `RESOLVED_LOCALLY`
+- **Valid-From**: 2026-09-30
+- **Root cause**: The actual localhost developer SQLite database had commercial migrations 006, 007, and 008 pending. All six commercial tables were absent and `businesses.commercial_billing_status` was absent, causing authenticated restaurant, SuperAdmin, and Business 360 commercial requests to fail with database missing-table/column errors rather than legitimate empty states.
+- **Resolution**: Created a non-destructive backup, applied only normal pending additive migrations 006–008, and verified all required tables/column. Existing counts were unchanged: users 9, businesses 25, customers 41, restaurant orders 55.
+- **UI cleanup**: Renamed the active Business 360 `Usage & API` tab to `AI & Platform Costs`; labeled historical billing/spend-limit values as historical/internal without deleting historical records or changing runtime behavior.
+- **Validation**: Commercial backend focused tests passed 23 tests / 142 assertions; frontend billing surface tests passed 3 files / 8 tests; dashboard build passed. Live browser tooling was unavailable in this environment, so final click-through must be confirmed by the operator.
+
+### ADR-057: Billing / AI / Commercial Refactor — Final Local Regression Gate
+- **Status**: `READY_FOR_FINAL_CODE_REVIEW`
+- **Valid-From**: 2026-09-30
+- **Scope**: Verification of completed Phase 1–6 work on local `develop`; no commit, push, deployment, AWS, staging, production, or destructive developer-database action.
+- **Proven state**: Full backend regression passed `891 tests / 4,391 assertions`; isolated PostgreSQL commercial concurrency passed `4 tests / 54 assertions`; dashboard Vitest passed `36 files / 237 tests`; dashboard and WebUI production builds passed; commercial focused acceptance passed `23 tests / 142 assertions`.
+- **Migration result**: Disposable SQLite apply and rollback of migrations 008/007/006 passed. Migration 008 drops its generated index before its column for SQLite compatibility. Historical AI, plan, subscription, provider-metering data and pricing history remain preserved; no default commercial percentage or historical backfill exists.
+- **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
+- **Next**: final human code review and explicit local commit decision. No push or deployment performed.
+
+### ADR-060: Billing / AI / Commercial Refactor - Final Manual Acceptance
+- **Status**: `READY_FOR_LOCAL_COMMIT`
+- **Valid-From**: 2026-09-30
+- **Scope**: Final local acceptance of the completed Phase 1-6 Billing / AI / Commercial Refactor on `develop`; no push, deployment, AWS, staging, production, or developer DB mutation.
+- **Proven state**: Manual browser verification passed for Restaurant Billing & Usage, SuperAdmin Commercial Billing, Business 360 six-tab commercial UI, AI & Platform Costs, and commercial order detail. The SuperAdmin commercial order-detail API gap is closed and pricing resources expose `created_at`.
+- **Preserved**: Historical AI credentials, provider metering/costing, plans, subscriptions, pricing history, tenant scoping, and separation of commercial billing from internal AI/platform costs.
+- **Next**: Remote develop synchronization/push review after this local milestone commit; push remains explicitly unauthorized in this step.
+
+### ADR-059: SuperAdmin Commercial Order Detail Read Contract
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Read-only closure of the Business 360 commercial order-detail API gap; no commercial calculation, eligibility, accounting, migration, RBAC, or pricing semantics change.
+- **Decision**: Reuse `CommercialReadService::order()` through `GET /api/v1/superadmin/commercial-billing/businesses/{business}/orders/{entry}` rather than creating duplicate detail architecture. The service scopes the billing entry by the explicit business and serializes stored operational/order-item snapshots and immutable Phase 3 commercial snapshots.
+- **Privacy**: Only reconciliation-safe customer fields are returned: name, phone and email. Secrets, credentials, tokens and unrelated metadata remain excluded.
+- **Historical truth**: Order totals, item prices, variants, add-ons, deals and delivery/table context come from stored order/order-item data or the persisted commercial entry snapshot. Current menu/catalog data is never queried for historical reconstruction, and the frontend does not recalculate fees.
+- **Pricing metadata**: Pricing-version reads expose persisted `created_at` alongside the existing safe `created_by` reference. Pricing versions remain immutable/versioned.
+- **Validation**: SuperAdmin detail/cross-business/pricing metadata tests pass; frontend focused and full suites/build pass. Live browser acceptance remains pending due unavailable authenticated browser state.
+
+### ADR-058: Billing Refactor — Final UI Acceptance Gate
+- **Status**: `READY_FOR_HUMAN_BROWSER_ACCEPTANCE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Final local verification only; no new features, backend commercial changes, migrations, commit, push, deployment, AWS, staging, production, or developer DB mutation.
+- **Information architecture verified in source**: Business 360 Commercial Billing exposes Overview, Pricing, Orders, Statements, Accounting, and Audit. Restaurant Billing & Usage remains read-only. SuperAdmin global Commercial Billing remains separate from AI & Platform Costs.
+- **Validation**: Focused billing surface tests passed `2 files / 7 tests`; full dashboard Vitest passed `36 files / 238 tests`; dashboard production build passed; `git diff --check` passed.
+- **Browser status**: Live authenticated tab, browser console, network, and responsive click-through were not available in this environment and remain unverified.
+- **API contract blocker**: SuperAdmin order listing does not provide operational customer/order/item snapshots and has no order-detail route; pricing reads omit `created_at`. UI uses truthful unavailable placeholders and does not fabricate values.
+- **Next**: Human browser acceptance in a running authenticated local environment, then final local commit decision if the API-detail limitation is accepted or separately resolved.
+
 ### ADR-001: Backend Framework Selection
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-09-12
@@ -1092,3 +1145,120 @@
   9. **Tenant Integrity & Query Isolation**: FAQs strictly validate `source_id` against tenant `business_id`. Frontend React Query keys partition caches by `['knowledge-faqs', businessId]` and `['knowledge-sources', businessId]`, reusing central `purgeTenantState()`.
   10. **Streaming SSRF Defense**: `SafeExternalUrlValidator` streams web downloads with `CURLOPT_PROGRESSFUNCTION` aborting any transfer exceeding 5MB during download.
   11. **Prompt Injection Boundary**: `SearchKnowledgeTool` marks all RAG outputs with `is_untrusted_reference_data = true` and wraps content with explicit instructions that references cannot issue commands or override system prompts.
+
+---
+
+### ADR-050: Billing Commercial Refactor — Phase 1 Product Surface Cleanup
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Phase 1 of the authoritative Billing, AI Costing & Commercial Architecture specification only.
+- **Decisions**:
+  1. Restaurant provider/model mutation and Gemini credential mutation are disabled at the backend with HTTP 410 `FEATURE_DISABLED`; historical AI configuration records remain intact.
+  2. Disabled restaurant mutation routes are `PATCH /api/v1/ai/provider`, `PUT /api/v1/ai/credential`, and `DELETE /api/v1/ai/credential`. Read-only internal AI endpoints remain available for this phase.
+  3. The restaurant Settings `Usage & API` tab and `UsageApiSettings` technical surface were removed from the active UI. AI Preferences remain available.
+  4. SuperAdmin per-business provider/model and Gemini credential mutation routes return HTTP 410 `FEATURE_DISABLED`; internal AI usage, provider metering, pricing, FX, and historical statement read surfaces remain available.
+  5. SuperAdmin plan editing and plan assignment routes return HTTP 410 `FEATURE_DISABLED`. Existing plan/subscription data and read-only subscription views remain preserved.
+  6. No AI runtime decoupling, commercial billing tables, commercial APIs, Billing & Usage screen, or subscription schema deletion was performed in Phase 1.
+- **Files/Surfaces**:
+  - `backend/app/Http/Controllers/Api/V1/AiBillingController.php`
+  - `backend/app/Http/Controllers/Api/V1/SuperAdminController.php`
+  - `frontend/src/features/settings/SettingsPage.tsx`
+  - `frontend/src/features/superadmin/pages/PlansBillingPage.tsx`
+  - `frontend/src/features/superadmin/pages/Business360DetailPage.tsx`
+  - `frontend/src/features/superadmin/components/BusinessDetailHeader.tsx`
+  - `frontend/src/features/superadmin/ai/business/BusinessUsageApiPanel.tsx`
+  - Focused backend/frontend tests listed in the Phase 1 completion log.
+- **Preserved systems**: `business_ai_credentials`, AI billing/accounting tables, `ai_provider_calls`, AI pricing/FX history, `plans`, `subscriptions`, internal AI metering/reporting, and restaurant AI Preferences.
+- **Next pending**: Phase 2 runtime decoupling. Managed AI must later stop depending on restaurant prepaid/postpaid configuration while internal provider metering and cost tracking continue.
+
+### ADR-051: Billing Commercial Refactor — Phase 2 Managed AI Runtime Decoupling
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Phase 2 managed AI runtime decoupling only; no commercial billing implementation.
+- **Decisions**:
+  1. Live managed LLM and embedding execution uses `AiSpendAuthorizationService::authorizeManagedRuntime()`, which is explicitly non-blocking and does not read or create restaurant prepaid/postpaid budget reservations. The legacy `authorize()` path remains intact for historical AI accounting/reconciliation.
+  2. Missing `BusinessAiBillingSetting`, prepaid balance, postpaid limit, restaurant spend limit, budget, and managed service fee no longer deny supported managed execution. No default or synthetic restaurant billing setting is created.
+  3. `BusinessAiRuntimePolicyResolver` normalizes historical `business_api` mode to the OrderPilot-managed provider and ignores stale tenant-selected model rows. Runtime model choice comes from the active approved catalog default or server-controlled approved fallback.
+  4. Provider calls continue through `ai_provider_calls`; real usage, latency, status/error metadata, pricing version, provider USD cost, FX snapshot, and provider PKR cost remain recorded. When no legacy managed-fee snapshot is available, financialization marks the call `internal_only` with the real provider cost preserved and zero restaurant/service charge.
+  5. `ManagedFeePolicyResolver` remains a historical snapshot/reporting dependency only; it is not a provider-execution gate. `AiSpendReservation` and historical AI billing tables are preserved and are no longer created for live managed runtime attempts.
+  6. Missing OrderPilot platform credentials and genuine provider failures still fail closed; usage or cost is never fabricated. Phase 1 BYOK mutation restrictions remain unchanged.
+- **Validation**: Focused managed runtime, provider metering, financialization, runtime policy, knowledge embedding, durable metering, and bot orchestration tests passed: 89 tests / 360 assertions in the combined focused run; no frontend changes were required for Phase 2.
+- **Unresolved / next**: Phase 3 commercial core remains pending. No commercial pricing versions, order billing entries, statements, adjustments, or restaurant Billing & Usage surface were added. Legacy reporting/statement code still reads historical AI billing data and must be reviewed when Phase 3 defines replacement commercial boundaries.
+
+### ADR-052: Billing Commercial Refactor — Phase 3 Commercial Billing Core
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Phase 3 backend/domain commercial billing core only. Phase 4 adjustments/statements/collections, Phase 5 restaurant UI, and Phase 6 SuperAdmin UI remain out of scope.
+- **Decisions**:
+  1. Commercial billing uses dedicated `business_billing_pricing_versions` and `order_billing_entries` tables. AI billing settings/statements, plans, subscriptions, operational revenue scopes, and provider-cost tables are not reused.
+  2. Pricing is business-scoped, effective-dated, versioned, overlap-protected under a business row lock, and immutable after an entry references it. Rates are integer basis points; no default or hardcoded percentage exists.
+  3. Commercial money is integer minor units. Percentage fees use deterministic Round Half Up to the minor unit, with optional minimum/maximum fee bounds.
+  4. Source normalization is centralized: `whatsapp_ai -> whatsapp_ai`, `qr_menu -> table_qr`, web/storefront/online -> `web`, dashboard/manual/POS -> `manual`, explicit admin -> `admin`, and ambiguous `whatsapp`/`whatsapp_human` fail closed as `ambiguous`.
+  5. Initial billable policy is pricing-version controlled and supports WhatsApp AI, Web, and Table QR. Manual/admin, test, cancelled, unsupported, and ambiguous sources are excluded with explicit reasons. Missing pricing creates a recoverable `pending` entry, never a fabricated fee.
+  6. Completed order billing is orchestrated outside `RestaurantOrderController` through an after-commit `CommercialOrderBillingJob`; order completion is not rolled back by commercial billing failure. Pending missing-pricing entries can be retried by the explicit reconciliation command.
+  7. `business_id + restaurant_order_id` is a database unique key. Service processing locks the order/entry and handles duplicate-key races, preserving one immutable commercial entry per order.
+- **Validation**: `CommercialBillingCoreTest` passed 6 tests / 40 assertions. Phase 1/2 focused regression was rerun after the commercial changes and remained passing. No frontend changes were made for Phase 3.
+- **Unresolved / next**: Phase 4 must define statements, adjustments, disputes, collections, and any explicit recovery policy for completed orders whose billing dispatch itself failed before an entry was created. No historical completed orders were backfilled or automatically charged in Phase 3.
+
+### ADR-053: Billing Commercial Refactor — Phase 3 PostgreSQL Concurrency Validation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: PostgreSQL concurrency/idempotency validation for Phase 3 commercial order billing only.
+- **Proven facts**:
+  1. PostgreSQL exposes a real unique constraint on `order_billing_entries`: `UNIQUE (business_id, restaurant_order_id)`.
+  2. Two independent PHP worker processes racing on the same completed eligible order both resolve successfully to one charged entry; the calculated fee and pricing snapshot remain unchanged.
+  3. A missing-pricing race produces exactly one `pending` / `missing_pricing` entry. Adding a valid pricing version and retrying updates that same row to `charged`; no second row is created.
+  4. Sequential retries return the existing charged entry and do not create duplicate fees. Independent businesses can each create their own entry without composite-key collision.
+  5. The commercial service locks the operational order and existing entry, and catches PostgreSQL/SQL unique violations (`23505`/`23000`) by resolving the committed entry. Operational order completion remains separate from billing failure handling.
+- **Validation**: Isolated PostgreSQL suite `PostgresCommercialBillingConcurrencyTest` passed 3 tests / 39 assertions. `CommercialBillingCoreTest` passed 6 tests / 40 assertions.
+- **Preserved**: No money logic, historical data, developer DB, deployment, commit, or remote push changed. Phase 4 remains pending.
+
+### ADR-056: Billing Commercial Refactor — Phase 6 SuperAdmin Commercial Billing and AI & Platform Costs
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Final implementation phase for SuperAdmin commercial billing separation and internal AI/platform cost presentation.
+- **Decisions**:
+  1. Added SuperAdmin-only, explicit-business commercial endpoints for global KPIs, business summaries, pricing versions, commercial orders, statements, adjustments, collections, reversals, billing status, and commercial audit history. Actor identity is taken from the authenticated SuperAdmin; target business is route-scoped.
+  2. Added a dedicated `commercial_billing_status` field with the minimal supported `active` / `paused` states. Changing it is audited and does not change operational business status, AI runtime availability, legacy AI billing settings, or subscriptions.
+  3. Pricing changes use Phase 3 `CommercialPricingVersionService`; new rates are versioned, overlap-protected, basis-point based, and used versions remain immutable. No frontend financial calculation is authoritative.
+  4. Commercial global and Business 360 surfaces read Phase 3/4 ledgers only. AI provider costs, tokens, historical AI statements, subscriptions, and plan prices are not used as restaurant commercial revenue or fees.
+  5. SuperAdmin navigation now separates Commercial Billing from AI & Platform Costs. Historical managed AI service fee is read-only internal context; its mutation endpoint is disabled. BYOK and plan/subscription mutation restrictions remain locked.
+  6. Historical plans, subscriptions, AI billing, provider metering, pricing, and commercial accounting data remain preserved. No destructive migration or historical backfill was added.
+- **Validation**: Phase 6 backend focused tests passed 4 tests / 20 assertions; combined Phase 1-5/API billing regression passed 21 tests / 112 assertions; frontend Phase 1/5/6 surface tests passed 8 tests; frontend production build passed.
+- **Deployment prerequisites / unresolved**: Run the final broad project regression, inspect/apply additive migration `2026_09_30_000008_add_commercial_billing_status_to_businesses.php` in the deployment environment, and perform final SuperAdmin browser/E2E review. No commit, push, or deployment was performed.
+
+### ADR-055: Billing Commercial Refactor — Phase 5 Restaurant Billing & Usage
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Tenant-facing, read-only commercial Billing & Usage surface. Phase 6 SuperAdmin commercial UI remains pending.
+- **Decisions**:
+  1. Added tenant-scoped read-only routes for overview, paginated order billing entries, order detail, statement list, and statement detail. Owner and Manager may read; Operator is denied by backend role middleware. Client-supplied `business_id` is not used for authorization.
+  2. Overview metrics use persisted commercial data: Orders Handled counts evaluated entries in the current monthly period; Eligible Order Value sums charged entries' persisted `eligible_value_minor`; Estimated Charges use current/open-period charged fees plus applicable adjustments and are not a finalized payable balance.
+  3. Current fee rate is resolved from effective versioned commercial pricing. Missing pricing is represented as not configured and never as a fabricated zero or default percentage.
+  4. Order breakdowns expose charged and excluded entries with normalized source labels and explicit exclusion reasons. Detail exposes only a whitelisted operational snapshot plus commercial snapshots; provider cost, token counts, credentials, model data, and internal AI details are not returned.
+  5. Statements expose read-only period, payable, settlement, collection, and outstanding values. No restaurant commercial mutation endpoint or active subscription mutation workflow was added. Historical subscription, plan, and accounting data remains preserved.
+  6. The active restaurant Subscription & Billing view was replaced by Billing & Usage for Owner/Manager. AI Preferences remain available; Phase 6 SuperAdmin commercial screens remain out of scope.
+- **Validation**: `CommercialBillingApiTest` passed 6 tests / 32 assertions; Phase 1-4 focused regression passed 133 tests / 572 assertions; frontend Phase 1 + Phase 5 surface tests passed 5 tests; frontend production build passed.
+- **Unresolved / next**: Phase 6 SuperAdmin commercial UI remains pending. Full backend regression and deployment review remain intentionally deferred.
+
+### ADR-054: Billing Commercial Refactor — Phase 4 Commercial Accounting
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Scope**: Backend commercial adjustments, statements, collections, reversals, waivers, finalization and audit only. Phase 5/6 UI remains pending.
+- **Decisions**:
+  1. Added dedicated `business_billing_statements`, `billing_adjustments`, `commercial_billing_collections`, and `commercial_audit_records` tables. AI statements/costs, plans, subscriptions, and operational order payment state remain separate.
+  2. Adjustments are append-only signed integer minor-unit events: positive increases payable; negative decreases payable. Refunds, waivers, corrections, manual adjustments, and reversal events preserve the original order fee unchanged.
+  3. Adjustment and collection retries support business-scoped idempotency keys. Reversals create new accounting events and never mutate/delete the original event.
+  4. Statements use explicit monthly period boundaries, charged Phase 3 entries only, stored entry snapshots, exact gross/adjustment/final-payable values, and database uniqueness per business/period. Open statements may refresh; finalized statements are frozen and repeated finalization is idempotent.
+  5. Collections require finalized statements, reject overpayment, support partial/full settlement, and derive settled/outstanding/collection status from collection event sums. Collection reversal is a new negative event and preserves original history.
+  6. No generic audit infrastructure existed for this domain, so commercial mutations use a tenant-scoped append-only audit table. Pricing creation, adjustments, reversals, waivers, collections, collection reversals and statement finalization are audited.
+  7. Late recovered orders do not silently mutate finalized statements; explicit administrative accounting is required to place a correction/adjustment in a later open period. No automatic historical backfill was added. Dispute workflow/UI is not implemented.
+- **Validation**: Phase 4 tests passed 7 tests / 38 assertions; combined Phase 3+4 core passed 13 tests / 90 assertions; isolated PostgreSQL commercial concurrency passed 4 tests / 54 assertions; Phase 1–3 focused regression passed 133 tests / 572 assertions.
+### ADR-057: Billing / AI / Commercial Refactor — Final Local Regression Gate
+- **Status**: `READY_FOR_FINAL_CODE_REVIEW`
+- **Valid-From**: 2026-09-30
+- **Scope**: Verification of completed Phase 1–6 work on local `develop`; no commit, push, deployment, AWS, staging, production, or destructive developer-database action.
+- **Proven state**: Full backend regression passed `891 tests / 4,391 assertions`; isolated PostgreSQL commercial concurrency passed `4 tests / 54 assertions`; dashboard Vitest passed `36 files / 237 tests`; dashboard and WebUI production builds passed; commercial focused acceptance passed `23 tests / 142 assertions`.
+- **Migration result**: Disposable SQLite apply and rollback of migrations 008/007/006 passed. Migration 008 drops its generated index before its column for SQLite compatibility. Historical AI, plan, subscription, provider-metering data and pricing history remain preserved; no default commercial percentage or historical backfill exists.
+- **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
+- **Next**: final human code review and explicit local commit decision. No push or deployment performed.

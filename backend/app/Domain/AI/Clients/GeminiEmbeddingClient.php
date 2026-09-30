@@ -13,7 +13,6 @@ use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Models\AiProviderCall;
 use App\Models\Business;
-use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Services\SensitiveDataRedactor;
@@ -151,19 +150,13 @@ class GeminiEmbeddingClient
         $context = $businessId ? new AiProviderCallContext($businessId, null, null, $providerMode, null, null, $this->model) : null;
         $reservationId = null;
 
-        // Managed Spend Authorization with scoped maximum token estimate for this batch attempt
+        // Managed runtime authorization is independent of the restaurant's
+        // historical prepaid/postpaid configuration. The estimate remains
+        // context for internal policy, but never creates a tenant reservation.
         if ($businessId && $providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
             $estimatedMaxTokens = $count * self::MAX_INPUT_TOKENS_PER_TEXT;
-            $billingSetting = BusinessAiBillingSetting::query()->where('business_id', $businessId)->first();
-            if ($billingSetting && $billingSetting->isValidManagedConfiguration()) {
-                $auth = $this->spendAuth->authorize($context, $this->model, $estimatedMaxTokens);
-                if (!$auth->authorized) {
-                    throw new AiSpendAuthorizationDeniedException($auth);
-                }
-                $reservationId = $auth->reservationId;
-                $context = $context->withReservation($reservationId);
-            } elseif ($billingSetting && $billingSetting->hard_stop_enabled) {
-                $auth = $this->spendAuth->authorize($context, $this->model, $estimatedMaxTokens);
+            $auth = $this->spendAuth->authorizeManagedRuntime($context, $this->model, $estimatedMaxTokens);
+            if (!$auth->authorized) {
                 throw new AiSpendAuthorizationDeniedException($auth);
             }
         }

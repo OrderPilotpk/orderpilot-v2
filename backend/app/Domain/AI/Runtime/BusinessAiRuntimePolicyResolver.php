@@ -13,44 +13,34 @@ class BusinessAiRuntimePolicyResolver
 {
     public function __construct(
         private readonly AiPricingVersionResolver $models,
-        private readonly BusinessAiCredentialResolver $credentials = new BusinessAiCredentialResolver(),
     ) {}
 
     public function resolve(Business $business): ManagedAiRuntimeSelection
     {
-        $setting = $business->aiSetting()->with('selectedModel')->first();
+        $setting = $business->aiSetting()->first();
         $mode = $setting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
 
         if ($mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
-            if (! $this->credentials->hasValidCredential($business)) {
-                throw new BusinessApiCredentialRequiredException();
-            }
-
-            return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting));
+            // Phase 1 disabled BYOK mutations. Existing historical rows must
+            // not keep the supported managed runtime unavailable.
+            return new ManagedAiRuntimeSelection(
+                BusinessAiSetting::PROVIDER_MODE_MANAGED,
+                $this->selectedOrDefaultModel(),
+            );
         }
 
         if ($mode !== BusinessAiSetting::PROVIDER_MODE_MANAGED) {
             throw new RuntimeException('AI provider configuration is not supported.');
         }
 
-        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting));
+        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel());
     }
 
-    private function selectedOrDefaultModel(?BusinessAiSetting $setting): string
+    private function selectedOrDefaultModel(): string
     {
-        if ($setting?->selectedModel !== null) {
-            $model = $setting->selectedModel;
-            if (
-                $model->provider !== AiModel::PROVIDER_GEMINI
-                || $model->status !== AiModel::STATUS_ACTIVE
-                || ! $model->enabled_for_businesses
-                || trim((string) $model->provider_model_id) === ''
-            ) {
-                throw new RuntimeException('The selected AI model is not available for runtime use.');
-            }
-
-            return $model->provider_model_id;
-        }
+        // Tenant-selected models are historical product configuration only.
+        // Runtime model choice is controlled by the approved catalog/default
+        // policy so stale tenant selections cannot block managed AI.
 
         $catalogDefault = AiModel::query()
             ->where('provider', AiModel::PROVIDER_GEMINI)

@@ -176,7 +176,7 @@ class GeminiLlmClient
                 try {
                     $attemptContext = $meteringContext;
                     if ($providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
-                        $authorization = app(AiSpendAuthorizationService::class)->authorize($meteringContext, $activeModel);
+                        $authorization = app(AiSpendAuthorizationService::class)->authorizeManagedRuntime($meteringContext, $activeModel);
                         if (! $authorization->authorized) {
                             throw new AiSpendAuthorizationDeniedException($authorization);
                         }
@@ -338,9 +338,11 @@ class GeminiLlmClient
         ];
     }
 
-    /** @param array<string, mixed> $data */
-    private function safeResponseMetadata(array $data): array
+    /** @param mixed $data */
+    private function safeResponseMetadata(mixed $data): array
     {
+        $data = is_array($data) ? $data : [];
+
         return array_filter([
             'model_version' => isset($data['modelVersion']) ? (string) $data['modelVersion'] : null,
             'response_id' => isset($data['responseId']) ? (string) $data['responseId'] : null,

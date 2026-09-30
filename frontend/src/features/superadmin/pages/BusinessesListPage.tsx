@@ -505,15 +505,9 @@ export function BusinessesListPage() {
                           {b.status === 'active' ? 'Suspend Business' : 'Activate Business'}
                         </button>
 
-                        <button
-                          onClick={() => {
-                            setActiveMenuId(null);
-                            setPlanModalTarget(b);
-                          }}
-                          className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
-                        >
-                          <CreditCard className="w-3.5 h-3.5 text-purple-600" />
-                          Change Plan
+                        <button type="button" disabled className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-400 rounded-lg cursor-not-allowed">
+                          <CreditCard className="w-3.5 h-3.5 text-slate-400" />
+                          Change Plan (Disabled)
                         </button>
 
                         <button

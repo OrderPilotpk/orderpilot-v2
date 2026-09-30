@@ -6,8 +6,6 @@ use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Models\AiModel;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
-use App\Models\BusinessAiCredential;
-use App\Models\BusinessAiSetting;
 use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -30,13 +28,19 @@ class AiBillingApiTest extends TestCase
             ->getJson('/api/v1/ai/usage')->assertForbidden();
 
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'managed'])
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'business_api'])
+            ->assertStatus(410);
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
             ->putJson('/api/v1/ai/credential', ['api_key' => 'gemini-secret-key-123'])
-            ->assertCreated()
-            ->assertJsonMissing(['api_key' => 'gemini-secret-key-123'])
-            ->assertJsonMissingPath('data.encrypted_secret');
+            ->assertStatus(410);
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->deleteJson('/api/v1/ai/credential')
+            ->assertStatus(410);
 
-        $credential = BusinessAiCredential::where('business_id', $business->id)->firstOrFail();
-        $this->assertNotSame('gemini-secret-key-123', $credential->getRawOriginal('encrypted_secret'));
+        $this->assertDatabaseMissing('business_ai_credentials', ['business_id' => $business->id]);
     }
 
     public function test_manager_can_read_but_cannot_mutate_owner_ai_configuration(): void
@@ -64,10 +68,10 @@ class AiBillingApiTest extends TestCase
             ->assertJsonMissing(['id' => $disabled->id]);
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
             ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'managed', 'selected_model_id' => $disabled->id])
-            ->assertStatus(422)->assertJsonPath('error.code', 'invalid_model');
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
     }
 
-    public function test_super_admin_can_configure_business_budget_and_read_safe_admin_surfaces(): void
+    public function test_super_admin_cannot_use_normal_byok_workflow_but_can_read_internal_surfaces(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->business();
@@ -75,10 +79,12 @@ class AiBillingApiTest extends TestCase
 
         $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
             'provider_mode' => 'business_api', 'selected_model_id' => $model->id,
-        ])->assertOk()->assertJsonPath('data.provider_mode', 'business_api');
+        ])->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
         $this->actingAs($admin)->putJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential", ['api_key' => 'admin-secret-key-123'])
-            ->assertCreated()->assertJsonMissingPath('data.encrypted_secret');
-        $this->assertSame(BusinessAiSetting::PROVIDER_MODE_BUSINESS_API, $business->aiSetting()->first()->provider_mode);
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
+        $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential")
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
+        $this->assertDatabaseMissing('business_ai_credentials', ['business_id' => $business->id]);
 
         $this->actingAs($admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/ai/budget-entries", [
             'amount' => '100.50', 'entry_type' => 'top_up', 'reference' => 'ADMIN-1',
@@ -89,16 +95,16 @@ class AiBillingApiTest extends TestCase
         $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/models')->assertOk()->assertJsonFragment(['id' => $model->id]);
     }
 
-    public function test_super_admin_can_update_global_fee_without_repricing_existing_usage(): void
+    public function test_super_admin_cannot_use_historical_managed_fee_as_commercial_pricing(): void
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->business();
         BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid', 'currency' => 'PKR', 'postpaid_spend_limit_minor' => 100000, 'billing_cycle_anchor' => 1]);
 
         $this->actingAs($admin)->patchJson('/api/v1/superadmin/ai/settings/managed-fee', ['percent' => '17.500'])
-            ->assertOk()->assertJsonPath('data.percent', '17.500');
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
         $this->actingAs($admin)->getJson('/api/v1/superadmin/ai/settings/managed-fee')
-            ->assertOk()->assertJsonPath('data.percent', '17.500');
+            ->assertOk()->assertJsonStructure(['data' => ['percent']]);
     }
 
     public function test_non_super_admin_cannot_use_admin_ai_controls(): void

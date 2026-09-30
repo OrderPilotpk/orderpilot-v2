@@ -79,7 +79,7 @@ class AiFinancializationTest extends TestCase
         $this->assertSame($before, $call->refresh()->only(['managed_fee_percent_snapshot', 'managed_service_fee_pkr', 'billable_ai_total_pkr']));
     }
 
-    public function test_missing_global_fee_is_unresolved_and_business_api_is_not_billable(): void
+    public function test_missing_global_fee_keeps_provider_cost_internal_and_business_api_is_not_billable(): void
     {
         DB::table('system_settings')->where('key', PlatformSettingsService::MANAGED_AI_SERVICE_FEE_KEY)->delete();
         $managed = $this->pricedCall($this->business(), '1.000000000000', BusinessAiSetting::PROVIDER_MODE_MANAGED, [
@@ -87,8 +87,11 @@ class AiFinancializationTest extends TestCase
         ]);
         $this->fx('100.000000000000');
         app(AiProviderCallFinancializer::class)->financialize($managed);
-        $this->assertSame('unresolved_fee', $managed->refresh()->financial_status);
-        $this->assertNull($managed->managed_service_fee_pkr);
+        $this->assertSame('internal_only', $managed->refresh()->financial_status);
+        $this->assertSame('100.000000000000', $managed->provider_cost_pkr);
+        $this->assertSame('0.000000000000', $managed->managed_service_fee_pkr);
+        $this->assertSame('0.000000000000', $managed->billable_ai_total_pkr);
+        $this->assertFalse($managed->financial_breakdown['orderpilot_billable']);
 
         $byok = $this->pricedCall($this->business(), '1.000000000000', BusinessAiSetting::PROVIDER_MODE_BUSINESS_API, [
             'managed_fee_mode_snapshot' => 'not_applicable', 'managed_fee_percent_snapshot' => '0.000',

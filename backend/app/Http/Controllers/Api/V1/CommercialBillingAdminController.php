@@ -1,0 +1,162 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialAdjustmentService;
+use App\Domain\CommercialBilling\CommercialAdminReadService;
+use App\Domain\CommercialBilling\CommercialAuditService;
+use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Support\ApiResponse;
+use App\Models\BillingAdjustment;
+use App\Models\Business;
+use App\Models\BusinessBillingStatement;
+use App\Models\CommercialBillingCollection;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use InvalidArgumentException;
+use LogicException;
+
+final class CommercialBillingAdminController
+{
+    public function __construct(
+        private readonly CommercialAdminReadService $read,
+        private readonly CommercialPricingVersionService $pricing,
+        private readonly CommercialStatementService $statements,
+        private readonly CommercialAdjustmentService $adjustments,
+        private readonly CommercialCollectionService $collections,
+        private readonly CommercialAuditService $audit,
+    ) {}
+
+    public function overview(): JsonResponse
+    {
+        return ApiResponse::success($this->read->overview());
+    }
+
+    public function businesses(Request $request): JsonResponse
+    {
+        $page = $this->read->businesses((int) $request->input('per_page', 20));
+        return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+
+    public function business(Business $business): JsonResponse
+    {
+        return ApiResponse::success($this->read->business($business));
+    }
+
+    public function updateStatus(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['status' => ['required', 'in:active,paused'], 'reason' => ['required', 'string', 'max:500']]);
+        $old = ['status' => $business->commercial_billing_status ?? 'active'];
+        $business->forceFill(['commercial_billing_status' => $data['status']])->save();
+        $this->audit->record($business->id, 'billing_status_changed', $business, 'user', (string) $request->user()->id, $data['reason'], null, $old, ['status' => $data['status']]);
+        return ApiResponse::success(['status' => $business->commercial_billing_status]);
+    }
+
+    public function pricing(Request $request, Business $business): JsonResponse
+    {
+        return ApiResponse::success($this->read->pricingVersions($business)->values());
+    }
+
+    public function createPricing(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate([
+            'effective_from' => ['required', 'date'], 'effective_until' => ['nullable', 'date'],
+            'rate_basis_points' => ['required', 'integer', 'min:0', 'max:10000'],
+            'minimum_fee_minor' => ['nullable', 'integer', 'min:0'], 'maximum_fee_minor' => ['nullable', 'integer', 'min:0'],
+            'billable_sources' => ['required', 'array', 'min:1'], 'billable_sources.*' => ['string', 'max:40'],
+            'eligible_value_components' => ['required', 'array', 'min:1'], 'eligible_value_components.*' => ['string', 'max:40'],
+            'discount_treatment' => ['required', 'in:before_discount,after_discount'],
+            'charge_trigger' => ['nullable', 'string', 'max:32'], 'billing_cycle' => ['nullable', 'string', 'max:32'],
+            'currency' => ['required', 'regex:/^[A-Za-z]{3}$/'], 'billing_model' => ['nullable', 'string', 'max:40'],
+        ]);
+        try {
+            $version = $this->pricing->create($business->id, $data, (string) $request->user()->id);
+            return ApiResponse::success($this->read->pricingVersions($business)->firstWhere('id', $version->id), [], 201);
+        } catch (InvalidArgumentException|LogicException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function orders(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date'], 'billing_status' => ['nullable', 'in:pending,charged,excluded'], 'source' => ['nullable', 'string', 'max:40'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
+        $page = $this->read->orders($business, $data);
+        return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+
+    public function order(Business $business, string $entry): JsonResponse
+    {
+        return ApiResponse::success($this->read->order($business, $entry));
+    }
+
+    public function statements(Request $request, Business $business): JsonResponse
+    {
+        $page = $this->read->statements($business, (int) $request->input('per_page', 20));
+        return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+
+    public function statement(Business $business, string $statement): JsonResponse
+    {
+        return ApiResponse::success($this->read->statement($business, $statement));
+    }
+
+    public function adjustments(Request $request, Business $business): JsonResponse
+    {
+        $page = $this->read->adjustments($business, (int) $request->input('per_page', 20));
+        return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+
+    public function addAdjustment(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate(['amount_minor' => ['required', 'integer', 'not_in:0'], 'reason' => ['required', 'string', 'max:500'], 'statement_id' => ['nullable', 'uuid'], 'order_billing_entry_id' => ['nullable', 'uuid'], 'adjustment_type' => ['nullable', 'in:refund,waiver,manual_adjustment,correction'], 'currency' => ['nullable', 'regex:/^[A-Za-z]{3}$/'], 'reference' => ['nullable', 'string', 'max:120'], 'idempotency_key' => ['nullable', 'string', 'max:160']]);
+        try {
+            $adjustment = $this->adjustments->add($business->id, array_merge($data, ['business_billing_statement_id' => $data['statement_id'] ?? null, 'recorded_by_type' => 'user', 'recorded_by_id' => (string) $request->user()->id]));
+            return ApiResponse::success(['id' => $adjustment->id, 'amount_minor' => $adjustment->amount_minor, 'reason' => $adjustment->reason], [], 201);
+        } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function finalize(Request $request, Business $business, string $statement): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:500']]);
+        $record = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->whereKey($statement)->firstOrFail();
+        try {
+            $final = $this->statements->finalize($record, (string) $request->user()->id, $data['reason']);
+            return ApiResponse::success(['id' => $final->id, 'status' => $final->statement_status, 'finalized_at' => $final->finalized_at?->toIso8601String()]);
+        } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function collections(Request $request, Business $business, string $statement): JsonResponse
+    {
+        $data = $request->validate(['amount_minor' => ['required', 'integer', 'min:1'], 'reference' => ['nullable', 'string', 'max:160'], 'notes' => ['nullable', 'string', 'max:500'], 'idempotency_key' => ['nullable', 'string', 'max:160'], 'collected_at' => ['nullable', 'date']]);
+        try {
+            $collection = $this->collections->record($business->id, $statement, (int) $data['amount_minor'], array_merge($data, ['recorded_by_type' => 'user', 'recorded_by_id' => (string) $request->user()->id]));
+            return ApiResponse::success(['id' => $collection->id, 'amount_minor' => $collection->amount_minor, 'status' => $collection->status], [], 201);
+        } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function reverseCollection(Request $request, Business $business, string $collection): JsonResponse
+    {
+        $data = $request->validate(['reason' => ['required', 'string', 'max:500'], 'reference' => ['nullable', 'string', 'max:160'], 'idempotency_key' => ['nullable', 'string', 'max:160']]);
+        try {
+            $reversal = $this->collections->reverse($business->id, $collection, $data['reason'], array_merge($data, ['recorded_by_type' => 'user', 'recorded_by_id' => (string) $request->user()->id]));
+            return ApiResponse::success(['id' => $reversal->id, 'status' => $reversal->status, 'amount_minor' => $reversal->amount_minor]);
+        } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function audit(Request $request, Business $business): JsonResponse
+    {
+        $page = $this->read->audit($business, (int) $request->input('per_page', 30));
+        return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+}

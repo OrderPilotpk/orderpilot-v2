@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class RestaurantOrder extends Model
 {
@@ -75,6 +76,11 @@ class RestaurantOrder extends Model
     public function items(): HasMany
     {
         return $this->hasMany(RestaurantOrderItem::class);
+    }
+
+    public function billingEntry(): HasOne
+    {
+        return $this->hasOne(OrderBillingEntry::class, 'restaurant_order_id');
     }
 
     /**

@@ -85,7 +85,9 @@ class BusinessApiOperationalHardeningTest extends TestCase
     {
         $business = $this->createBusiness('business_api', true);
 
-        Http::fake();
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response($this->geminiSuccessPayload(), 200),
+        ]);
 
         $client = new GeminiLlmClient(self::PLATFORM_KEY, self::MODEL_ID);
 
@@ -438,7 +440,9 @@ class BusinessApiOperationalHardeningTest extends TestCase
             'content' => 'Hello, I would like to order a pizza.',
         ]);
 
-        Http::fake();
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response($this->geminiSuccessPayload(), 200),
+        ]);
 
         // Execute conversation job
         $job = new ProcessConversationMessage($conversation->id, $message->id);
@@ -448,14 +452,10 @@ class BusinessApiOperationalHardeningTest extends TestCase
             app(\App\Domain\Restaurant\Services\RestaurantCartService::class)
         );
 
-        // Verify conversation transitioned to 'needs_attention'
-        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
-
-        // Verify NO HTTP requests to Gemini
-        Http::assertNothingSent();
-
-        // Verify NO fake AI messages sent to customer
-        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
+        // Historical business_api mode is normalized to managed runtime.
+        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertSentCount(1);
+        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
     }
 
     // =========================================================================

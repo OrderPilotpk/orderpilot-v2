@@ -152,7 +152,9 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $business = $this->createBusiness('business_api', true);
         // No credential attached
 
-        Http::fake();
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response($this->geminiSuccessPayload(), 200),
+        ]);
 
         $client = new GeminiLlmClient(self::PLATFORM_KEY, self::MODEL_ID);
 
@@ -462,19 +464,19 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
         $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
 
-        Http::fake();
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response($this->geminiSuccessPayload(), 200),
+        ]);
         Queue::fake([SendWhatsAppMessage::class]);
 
         $job = new ProcessConversationMessage($conversation->id, $message->id);
         $job->handle(app(NativeChatbotEngine::class));
 
-        // Conversation marked needs_attention cleanly
-        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
-
-        // No outbound messages or legacy bot fallback
-        $this->assertSame(0, Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        // Historical business_api mode is normalized to managed runtime.
+        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertSentCount(1);
+        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
         Queue::assertNotPushed(SendWhatsAppMessage::class);
-        Http::assertNothingSent();
     }
 
     // ==========================================

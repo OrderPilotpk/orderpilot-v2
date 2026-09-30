@@ -23,6 +23,7 @@ class Business extends Model
         'currency',
         'timezone',
         'is_active',
+        'commercial_billing_status',
         'approval_status',
         'requested_plan',
         'trial_ends_at',
@@ -37,6 +38,7 @@ class Business extends Model
         return [
             'type' => BusinessType::class,
             'is_active' => 'boolean',
+            'commercial_billing_status' => 'string',
             'ai_enabled' => 'boolean',
             'trial_ends_at' => 'datetime',
             'metadata' => 'array',

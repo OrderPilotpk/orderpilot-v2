@@ -5,6 +5,8 @@ use App\Http\Controllers\Api\V1\AiBillingController;
 use App\Http\Controllers\Api\Internal\WhatsAppEventWebhookController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\ConversationController;
+use App\Http\Controllers\Api\V1\CommercialBillingController;
+use App\Http\Controllers\Api\V1\CommercialBillingAdminController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
@@ -87,6 +89,26 @@ Route::prefix('v1')->group(function () {
             Route::get('settings', [SuperAdminController::class, 'settings']);
             Route::post('settings', [SuperAdminController::class, 'updateSettings']);
 
+            // Commercial Billing is separate from internal AI & Platform Costs.
+            Route::prefix('commercial-billing')->group(function () {
+                Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
+                Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
+                Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
+                Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
+                Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
+                Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
+                Route::get('businesses/{business}/orders', [CommercialBillingAdminController::class, 'orders']);
+                Route::get('businesses/{business}/orders/{entry}', [CommercialBillingAdminController::class, 'order']);
+                Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
+                Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
+                Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
+                Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
+                Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
+                Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
+                Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
+                Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
+            });
+
             // AI usage and billing administration
             Route::prefix('ai')->group(function () {
                 Route::get('overview', [AiBillingController::class, 'adminOverview']);
@@ -112,6 +134,15 @@ Route::prefix('v1')->group(function () {
 
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {
+
+            // Restaurant commercial Billing & Usage is read-only; accounting mutations remain outside tenant APIs.
+            Route::middleware('business.role:owner,manager')->prefix('billing')->group(function () {
+                Route::get('overview', [CommercialBillingController::class, 'overview']);
+                Route::get('orders', [CommercialBillingController::class, 'orders']);
+                Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
+                Route::get('statements', [CommercialBillingController::class, 'statements']);
+                Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');
+            });
 
             // Owner and manager AI usage/billing reads; owner-only mutations.
             Route::prefix('ai')->group(function () {

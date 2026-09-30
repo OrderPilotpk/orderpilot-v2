@@ -29,7 +29,6 @@ import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
-import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
@@ -42,6 +41,7 @@ import {
 } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
+import { BusinessCommercialBillingPanel } from '../components/BusinessCommercialBillingPanel';
 
 export function Business360DetailPage() {
   const { businessId } = useParams();
@@ -274,7 +274,6 @@ export function Business360DetailPage() {
 
   // Modals state
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
-  const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [typeConfirmChange, setTypeConfirmChange] = useState<BusinessType | null>(null);
@@ -303,6 +302,7 @@ export function Business360DetailPage() {
     { key: 'features', label: 'Feature Access', icon: Sliders },
     { key: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
     { key: 'ai_knowledge', label: 'AI & Knowledge', icon: Cpu },
+    { key: 'commercial_billing', label: 'Commercial Billing', icon: Receipt },
     { key: 'subscription', label: 'Subscription', icon: CreditCard },
     { key: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -523,7 +523,6 @@ export function Business360DetailPage() {
             }
           }
         }}
-        onChangePlanClick={() => setIsPlanModalOpen(true)}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
@@ -1067,7 +1066,7 @@ export function Business360DetailPage() {
             {([
               ['overview', 'AI Overview'],
               ['knowledge', 'Knowledge'],
-              ['usage_api', 'Usage & API'],
+              ['usage_api', 'AI & Platform Costs'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -1182,6 +1181,9 @@ export function Business360DetailPage() {
       )}
 
       {/* TAB 7: SUBSCRIPTION */}
+      {activeTab === 'commercial_billing' && <BusinessCommercialBillingPanel businessId={business.id} />}
+
+      {/* TAB 8: SUBSCRIPTION */}
       {activeTab === 'subscription' && (
         <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
@@ -1189,12 +1191,9 @@ export function Business360DetailPage() {
               <h2 className="text-base font-bold text-brand-navy">Current Subscription Plan</h2>
               <p className="text-xs text-brand-muted">Active tier & billing management</p>
             </div>
-            <button
-              onClick={() => setIsPlanModalOpen(true)}
-              className="px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-xs"
-            >
-              Change Plan
-            </button>
+            <span className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500">
+              Plan controls disabled
+            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
@@ -1294,16 +1293,6 @@ export function Business360DetailPage() {
         onConfirm={async (id, _status, reason, notes) => {
           await toggleStatus({ id, reason, notes });
           setIsSuspendModalOpen(false);
-        }}
-      />
-
-      <ChangePlanModal
-        business={business}
-        isOpen={isPlanModalOpen}
-        onClose={() => setIsPlanModalOpen(false)}
-        onConfirm={(_id, newPlan) => {
-          alert(`Plan change to ${newPlan} saved`);
-          setIsPlanModalOpen(false);
         }}
       />
 

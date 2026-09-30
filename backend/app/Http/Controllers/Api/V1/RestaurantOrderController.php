@@ -6,6 +6,7 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Http\Controllers\Controller;
+use App\Jobs\CommercialOrderBillingJob;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\Conversation;
 use App\Models\Customer;
@@ -167,6 +168,21 @@ class RestaurantOrderController extends Controller
             }
 
             $order->update($updateData);
+
+            if ($newStatus === 'completed') {
+                try {
+                    CommercialOrderBillingJob::dispatch((string) $order->id)->afterCommit();
+                } catch (\Throwable $exception) {
+                    // Operational completion must remain durable even if queue
+                    // dispatch is temporarily unavailable. Reconciliation can
+                    // retry pending commercial entries explicitly.
+                    Log::error('Commercial billing dispatch failed after order completion.', [
+                        'order_id' => $order->id,
+                        'business_id' => $order->business_id,
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
+            }
 
             // Update Customer metrics (Fix 18)
             if ($order->customer_id) {

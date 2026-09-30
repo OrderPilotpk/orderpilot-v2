@@ -8,7 +8,6 @@ import { BusinessTypeBadge } from './BusinessTypeBadge';
 interface BusinessDetailHeaderProps {
   business: Business;
   onSuspendClick: () => void;
-  onChangePlanClick: () => void;
   onApproveClick?: () => void;
   onArchiveClick?: () => void;
   onPurgeClick?: () => void;
@@ -17,7 +16,6 @@ interface BusinessDetailHeaderProps {
 export function BusinessDetailHeader({
   business,
   onSuspendClick,
-  onChangePlanClick,
   onApproveClick,
   onArchiveClick,
   onPurgeClick,
@@ -57,12 +55,9 @@ export function BusinessDetailHeader({
               <h1 className="text-xl sm:text-2xl font-bold text-brand-navy tracking-tight">{business.name}</h1>
               <BusinessTypeBadge type={business.type} />
               <StatusBadge status={business.status} />
-              <button
-                onClick={onChangePlanClick}
-                className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200 hover:bg-purple-200 transition-colors"
-              >
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200">
                 {business.plan.includes('Plan') || business.plan.includes('Trial') ? business.plan : `${business.plan} Plan`}
-              </button>
+              </span>
             </div>
             <p className="text-xs text-brand-muted mt-1 font-medium">{business.address}</p>
           </div>

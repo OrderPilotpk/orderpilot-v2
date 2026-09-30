@@ -40,6 +40,9 @@ const WhatsAppMonitoringPage = lazy(() =>
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
+const CommercialBillingPage = lazy(() =>
+  import('../features/superadmin/pages/CommercialBillingPage').then((m) => ({ default: m.CommercialBillingPage }))
+);
 const ActivityLogsPage = lazy(() =>
   import('../features/superadmin/pages/ActivityLogsPage').then((m) => ({ default: m.ActivityLogsPage }))
 );
@@ -663,6 +666,14 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageMonitoringPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'commercial-billing',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <CommercialBillingPage />
           </Suspense>
         ),
       },

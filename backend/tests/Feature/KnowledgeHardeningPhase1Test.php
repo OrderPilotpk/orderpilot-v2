@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Console\Commands\RepairKnowledgeCommand;
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
@@ -160,7 +159,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         });
     }
 
-    public function test_04_managed_hard_stop_prevents_embedding_provider_request(): void
+    public function test_04_managed_hard_stop_does_not_prevent_embedding_provider_request(): void
     {
         Config::set('ai.gemini.api_key', 'test_platform_key');
 
@@ -175,14 +174,17 @@ class KnowledgeHardeningPhase1Test extends TestCase
             'hard_stop_enabled' => true,
         ]);
 
-        Http::fake();
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
+            'embedding' => ['values' => array_fill(0, 768, 0.01)],
+            'usageMetadata' => ['promptTokenCount' => 10],
+        ], 200)]);
 
         $client = app(GeminiEmbeddingClient::class);
+        $result = $client->embedResult('Should not be blocked by hard stop', (string) $business->id);
 
-        $this->expectException(AiSpendAuthorizationDeniedException::class);
-        $client->embedResult('Should be blocked by hard stop', (string) $business->id);
-
-        Http::assertNothingSent();
+        $this->assertCount(768, $result['vector']);
+        $this->assertSame(0, \App\Models\AiSpendReservation::where('business_id', $business->id)->count());
+        Http::assertSentCount(1);
     }
 
     public function test_05_byok_does_not_consume_managed_balance(): void
@@ -1294,16 +1296,9 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $this->assertNull($call->provider_cost_usd);
         $this->assertNull($call->billable_ai_total_pkr);
 
-        // Verify spend reservation remains ACTIVE / protected and is NOT settled as 0
+        // Managed runtime no longer creates restaurant billing reservations.
         $reservation = \App\Models\AiSpendReservation::where('business_id', $biz->id)->latest()->first();
-        $this->assertNotNull($reservation);
-        $this->assertSame(\App\Models\AiSpendReservation::STATUS_ACTIVE, $reservation->status);
-        $this->assertNull($reservation->actual_billable_amount_pkr);
-
-        // Verify ai:release-stale-reservations does not prematurely release incomplete attempts
-        Artisan::call('ai:release-stale-reservations');
-        $reservation->refresh();
-        $this->assertSame(\App\Models\AiSpendReservation::STATUS_ACTIVE, $reservation->status);
+        $this->assertNull($reservation);
     }
 
     public function test_48b_byok_missing_usage_metadata_marks_call_incomplete_truthfully(): void
@@ -1423,7 +1418,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $this->assertEmpty($results);
     }
 
-    public function test_52_managed_reservation_conservatively_covers_actual_financialized_cost(): void
+    public function test_52_managed_provider_cost_is_recorded_without_restaurant_reservation(): void
     {
         Artisan::call('ai:sync-pricing-catalog');
         [$biz] = $this->createBusinessWithUser();
@@ -1460,13 +1455,11 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $client = app(GeminiEmbeddingClient::class);
         $client->embedResult('Test cost coverage text', (string) $biz->id);
 
-        $reservation = \App\Models\AiSpendReservation::where('business_id', $biz->id)->latest()->first();
-        $this->assertNotNull($reservation);
-        $this->assertEquals(\App\Models\AiSpendReservation::STATUS_SETTLED, $reservation->status);
-
-        // Reserved amount must have covered the final cost
-        $this->assertTrue(bccomp((string) $reservation->reserved_amount_pkr, (string) $reservation->actual_billable_amount_pkr, 6) >= 0);
-        $this->assertTrue(bccomp((string) $reservation->actual_billable_amount_pkr, '0.000000', 6) > 0);
+        $call = \App\Models\AiProviderCall::where('business_id', $biz->id)->latest()->firstOrFail();
+        $this->assertSame('calculated', $call->cost_status);
+        $this->assertNotNull($call->provider_cost_usd);
+        $this->assertNotNull($call->provider_cost_pkr);
+        $this->assertSame(0, \App\Models\AiSpendReservation::where('business_id', $biz->id)->count());
     }
 
     public function test_53_cosine_similarity_normalizes_non_unit_vectors_correctly(): void

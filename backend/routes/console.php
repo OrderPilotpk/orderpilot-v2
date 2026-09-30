@@ -45,3 +45,10 @@ Schedule::command('orderpilot:repair-knowledge')
     ->withoutOverlapping(15)
     ->onOneServer()
     ->name('knowledge-state-reconciliation');
+
+Schedule::command('commercial:reconcile-order-billing')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('commercial-order-billing-reconciliation');

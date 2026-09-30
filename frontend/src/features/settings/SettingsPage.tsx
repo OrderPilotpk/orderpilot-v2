@@ -54,16 +54,17 @@ import {
   type TableQrCredential,
 } from '../../lib/tableOrderingState';
 import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
-import { useSubscription } from '../../hooks/useSubscription';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
-import { UsageApiSettings } from './components/UsageApiSettings';
+import { BillingUsageSettings } from './components/BillingUsageSettings';
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') || 'profile';
-  const queryClient = useQueryClient();
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
+  const requestedTab = searchParams.get('tab') || 'profile';
+  const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
+  const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
+  const queryClient = useQueryClient();
   const {
     connection,
     connect: handleConnectWhatsApp,
@@ -82,8 +83,6 @@ export function SettingsPage() {
     switchToBaileys,
     revokeMetaSession,
   } = useMetaEmbeddedSignup();
-
-  const { subscription, usage } = useSubscription();
 
   const { data: settings } = useQuery({
     queryKey: ['workspace-settings', currentWorkspace.id],
@@ -689,9 +688,8 @@ export function SettingsPage() {
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
-          <TabsTrigger value="usage_api">Usage &amp; API</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
-          <TabsTrigger value="billing">Subscription & Billing</TabsTrigger>
+          {canViewCommercialBilling && <TabsTrigger value="billing_usage">Billing &amp; Usage</TabsTrigger>}
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}
@@ -2290,12 +2288,7 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 5. USAGE & API */}
-        <TabsContent value="usage_api" className="pt-4">
-          <UsageApiSettings isActive={activeTab === 'usage_api'} />
-        </TabsContent>
-
-        {/* 6. ACCOUNT */}
+        {/* 5. ACCOUNT */}
         <TabsContent value="account" className="pt-4">
           <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
             <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
@@ -2419,141 +2412,8 @@ export function SettingsPage() {
           </Card>
         </TabsContent>
 
-        {/* 6. SUBSCRIPTION & BILLING */}
-        <TabsContent value="billing" className="pt-4">
-          <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0">
-                  <CreditCard className="w-4.5 h-4.5 stroke-[2]" />
-                </div>
-                <div>
-                  <CardTitle className="text-base font-bold text-slate-900">Subscription & Plan Entitlements</CardTitle>
-                  <p className="text-xs text-slate-500 mt-0.5">Your current platform plan tier, feature capabilities, and staff seats quota.</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Active Subscription Summary */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="p-5 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-2 md:col-span-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Current Plan Tier</span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#16A34A] text-white uppercase tracking-wider shadow-xs">
-                    {subscription?.plan?.name || 'Pro'} Plan
-                  </span>
-                </div>
-                <div className="text-3xl font-extrabold text-slate-900 pt-1">
-                  Rs. {(subscription?.plan?.price_monthly || subscription?.amount || 12999).toLocaleString()}{' '}
-                  <span className="text-xs font-normal text-slate-500">/ month</span>
-                </div>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  {subscription?.plan?.description || 'Full AI automated bot, WhatsApp Cloud integration, and analytics engine.'}
-                </p>
-
-                <div className="pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
-                    <span>Billing Status: <strong className="text-slate-900 uppercase font-semibold">{subscription?.status || 'Active'}</strong></span>
-                  </div>
-                  <div className="text-slate-500">
-                    Next Renewal Date: <strong className="text-slate-900 font-semibold">{subscription?.current_period_ends_at ? new Date(subscription.current_period_ends_at).toLocaleDateString() : 'In 30 Days'}</strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Staff Quota Card */}
-              <div className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3 flex flex-col justify-between">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                    Staff User Quota
-                  </span>
-                  <div className="text-2xl font-bold text-slate-900">
-                    {usage?.staff_users?.used ?? 1} / {usage?.staff_users?.max ?? 5}{' '}
-                    <span className="text-xs font-normal text-slate-500">Seats Used</span>
-                  </div>
-                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden mt-3">
-                    <div
-                      className="bg-[#16A34A] h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min(100, (((usage?.staff_users?.used ?? 1) / (usage?.staff_users?.max ?? 5)) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  {usage?.staff_users?.available ?? 4} staff seats available on your current plan tier.
-                </p>
-              </div>
-            </div>
-
-            {/* Included Capabilities Matrix */}
-            <div className="space-y-3 pt-2">
-              <h4 className="text-xs font-bold uppercase text-slate-900 tracking-wider">
-                Active Feature Entitlements
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                {[
-                  { name: 'Direct WhatsApp QR Connection', key: 'baileys_gateway' },
-                  { name: 'WhatsApp Cloud API Integration', key: 'meta_cloud_api' },
-                  { name: 'Smart AI Assistant Engine', key: 'ai_bot' },
-                  { name: 'Menu & Catalog Sync', key: 'catalog_sync' },
-                  { name: 'Order Placement & Carts', key: 'order_placement' },
-                  { name: 'Knowledge Base & Smart Search', key: 'knowledge_faqs' },
-                  { name: 'Operational Analytics Dashboard', key: 'analytics' },
-                  { name: 'Table-Side QR Ordering', key: 'table_ordering' },
-                  { name: 'Broadcast Campaigns', key: 'broadcast' },
-                ].map((feat) => {
-                  const planFeatures = subscription?.plan?.features;
-                  let isEnabled = true;
-                  if (planFeatures) {
-                    if (Array.isArray(planFeatures)) {
-                      isEnabled = planFeatures.includes(feat.key);
-                    } else if (typeof planFeatures === 'object') {
-                      isEnabled = Boolean((planFeatures as Record<string, boolean>)[feat.key]);
-                    }
-                  }
-                  return (
-                    <div
-                      key={feat.key}
-                      className={`p-3 rounded-xl border flex items-center justify-between text-xs ${
-                        isEnabled
-                          ? 'border-emerald-200/80 bg-emerald-50/40 text-slate-900 font-medium'
-                          : 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
-                      }`}
-                    >
-                      <span>{feat.name}</span>
-                      {isEnabled ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-                      ) : (
-                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Upgrade Banner */}
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-400" />
-                  <span className="font-bold text-sm">Need More Staff Seats or Custom Limits?</span>
-                </div>
-                <p className="text-xs text-slate-300">
-                  Contact SuperAdmin or upgrade your plan tier for enterprise WhatsApp capabilities.
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => window.open('https://orderpilot.pk', '_blank')}
-                className="text-xs font-semibold bg-white text-slate-900 hover:bg-slate-100 border-none rounded-xl shrink-0"
-              >
-                Contact SuperAdmin
-              </Button>
-            </div>
-          </Card>
+        <TabsContent value="billing_usage" className="pt-4">
+          <BillingUsageSettings />
         </TabsContent>
       </Tabs>
     </div>

@@ -1,63 +1,61 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
 ### [2026-09-30] Entry ID: VOICE-NOTE-PAYMENT-INTERCEPTOR-FIX-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-voice
-- **Defect Description**:
-  - When a customer sent a WhatsApp voice note (`message_type === 'audio'`), `ProcessConversationMessage`'s Payment Receipt Interceptor checked `$isMediaMessage` using `!empty($message->metadata['media_path'])`.
-  - Because WhatsApp voice notes store `metadata['media_path']`, voice messages were misclassified as manual payment receipts.
-  - The job intercepted the voice note and returned `"Image receive ho gayi hai, lekin is waqt aap ka koi pending order record nahi hai..."` instead of forwarding the voice note audio to Gemini AI.
-- **Authoritative Fix**:
-  1. *Exclude Voice/Audio from Payment Interceptor*: Updated `$isMediaMessage` check in `ProcessConversationMessage.php` to explicitly exclude `audio` and `voice` message types (`!in_array($message->message_type, ['audio', 'voice'], true)`).
-  2. *Voice File Path Fallback in AI Engine*: Updated `NativeChatbotEngine.php` to fall back to `metadata['media_path']` and `metadata['file_path']` if `voice_file_path` is not explicitly set, ensuring full compatibility with WhatsApp Gateway audio storage.
-- **Validation**:
-  - `VoiceNoteOrderTest.php`: 100% PASS.
-  - Full Backend PHPUnit Suite: 889 tests, 4,367 assertions: 100% PASS.
+- **Defect Description**: WhatsApp audio messages were misclassified as manual payment receipts because the interceptor relied only on `metadata.media_path`.
+- **Authoritative Fix**: Audio/voice types are excluded from the payment interceptor, and the AI engine supports `media_path`/`file_path` fallbacks for voice files.
+- **Validation**: Voice-note tests and the reported backend validation passed; no billing behavior was changed.
 - **Status**: SUCCESS / FIXED AND VERIFIED.
 
 ### [2026-09-30] Entry ID: PRESIGNED-URL-LEAK-HARDENING-001 | Component: @w-backend / @w-ai / @w-storage / @w-whatsapp / @w-inbox
-- **Defect Description**:
-  - `ProcessConversationMessage` previously stored temporary presigned S3 URLs directly in `Message.content` and `Message.metadata.media_url` for menu flyer media messages.
-  - `NativeChatbotEngine` constructed LLM conversation history directly using `(string) $m->content`.
-  - As a result, temporary `X-Amz-Signature` signed S3 URLs leaked into Gemini history, database content, Inbox history, and customer-facing WhatsApp text. On subsequent user messages, Gemini could reproduce old expired signed S3 URLs from history without calling `Browse_Catalog`.
-- **Authoritative Fix**:
-  1. *Fix ProcessConversationMessage Storage*: For menu flyer media messages, `Message.content` is persisted with safe semantic content (`'[Menu flyer image]'` / `'[Menu flyer document]'`) and `metadata` holds canonical durable storage identity (`flyer_id`, `storage_disk`, `file_path`, `media_type`, `mime_type`, `original_name`). Presigned URL query params (`X-Amz-Signature`, etc.) are never saved to the DB.
-  2. *WhatsApp Transport Generation*: Presigned HTTPS media URLs are generated exclusively at dispatch time via `MenuFlyerService::generateUrl($storage_disk, $file_path)` for `SendWhatsAppMessage` payload.
-  3. *AI History Sanitization*: Added `sanitizeMessageForAiHistory(Message $m)` in `NativeChatbotEngine.php` to map media message types (`image`, `document`, `audio`, `video`, `system_event`) to safe semantic placeholders (`'[Menu flyer image sent to customer]'`, etc.) and sanitize any residual presigned or internal media storage URLs from text messages.
-  4. *Dynamic Inbox Media URL Resolution*: Updated `ConversationService::formatMessage()` so that if `metadata` contains `file_path` and `storage_disk`, a fresh temporary presigned `mediaUrl` is generated dynamically on API read for the Inbox frontend without mutating database state.
-  5. *Outbound AI Text Defense*: Added defense-in-depth sanitization in `ProcessConversationMessage` to strip private media URLs (`orderpilot-media-`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`) from all outbound AI text replies before database persistence and dispatch, while preserving legitimate business website links.
-  6. *Deterministic Catalog Flow*: Preserved `AgentRuntime` deterministic `Browse_Catalog` behavior (`"Yeh raha hamara menu! 📜"` + native media dispatch, without raw URL output).
-- **Validation**:
-  - Dedicated Suite (`PresignedUrlLeakingHardeningTest.php`): 7 tests, 53 assertions: 100% PASS (Tests A-G).
-  - Full Backend PHPUnit Suite: 115 tests / test classes, 706 assertions: 100% PASS.
-- **Status**: SUCCESS / FIXED AND VERIFIED.
+- **Resolution [SUCCESS]**: Menu flyer messages persist safe semantic content and canonical storage identity; temporary S3 URLs are generated only at dispatch/read time and are sanitized from AI history, database text, Inbox history, and outbound customer replies.
+- **Validation**: Presigned URL hardening and related menu/media tests passed; no billing behavior was changed.
 
 ### [2026-09-30] Entry ID: INBOX-PAGINATION-HARDENING-001 | Component: @w-backend / @w-inbox / @w-conversations
-- **Defect Description**:
-  - `ConversationService::getConversationMessages()` previously ordered messages by `created_at asc` before calling `paginate(50, ..., page=1)`. For active WhatsApp conversations with >50 messages, `page=1` returned the oldest 50 messages (#1..#50) instead of the newest messages (#151..#200), causing newly received WhatsApp messages to be omitted from the active frontend thread.
-- **Authoritative Fix**:
-  - Updated `getConversationMessages()` in `ConversationService.php` to order messages by `created_at desc, id desc` before pagination.
-  - Reversed the paginator collection (`$paginator->setCollection($paginator->getCollection()->reverse()->values());`) so the returned page payload contains the newest message window in chronological ascending order (`oldest -> newest` within the returned latest window).
-  - Preserved older history pagination (`page=2` fetches older message window in ascending order), message search, `getMessageContext()`, `clearChat()`, and `bulkDeleteMessages()`.
-- **Validation**:
-  - Dedicated Suite (`InboxPaginationHardeningTest.php`): 3 tests, 23 assertions: 100% PASS (Tests 1-3).
-  - Combined Inbox Suite (`InboxConversationManagementTest`, `WhatsAppInboxHardeningTest`, `ConversationsApiTest`): 48 tests, 227 assertions: 100% PASS.
-- **Status**: SUCCESS / FIXED AND VERIFIED.
+- **Resolution [SUCCESS]**: Conversation pagination now selects the newest message window and returns that window in chronological order, while preserving older-page behavior and message search.
+- **Validation**: Dedicated and combined Inbox suites passed; no billing behavior was changed.
 
 ### [2026-09-30] Entry ID: MENU-FLYER-STORAGE-MEDIA-DELIVERY-001 | Component: @w-backend / @w-storage / @w-catalog / @w-whatsapp / @w-baileys / @w-meta
-- **Defect Description**:
-  1. *Hardcoded Local Disk*: `MenuFlyerController` hardcoded storage to local `public` disk (`$file->storeAs('menu-flyers', ..., 'public')`) and permanent relative URLs (`asset('storage/...')`), which breaks on ephemeral AWS ECS/Fargate container instances where API, worker, and WhatsApp gateway nodes do not share a local filesystem.
-  2. *Stale flyer DB records*: Flyers with `status = ready` whose underlying physical objects were missing on storage were still advertised in catalog search (`has_flyer_images = true`), leading to broken media links and failed WhatsApp dispatches.
-  3. *Raw Media URL leakage*: Flyers were previously sent or formatted with visible HTTP media URLs in customer-facing text, exposing raw S3 / staging URL strings.
-- **Authoritative Fix**:
-  1. *MenuFlyer Domain Service Abstraction*: Created `MenuFlyerService` to manage flyer upload, disk resolution (from `config('filesystems.default')`, supporting S3 and public storage), physical file existence verification (`isUsable()`), and deliverable URL generation. Added database migration `2026_09_30_000001_add_storage_disk_to_menu_flyers_table.php`.
-  2. *Catalog Storage Truth*: Updated `CatalogSearchService::browse()` to filter flyers through `MenuFlyerService::getUsableFlyers()`. `has_flyer_images` reflects true physical storage availability. Missing objects update record status to `missing` and log a warning instead of advertising broken media.
-  3. *Native WhatsApp Media Payload & URL Stripping*: Updated `ProcessConversationMessage`, `BaileysWhatsAppGateway`, and Node `whatsapp-gateway` (`index.ts`, `sessionManager.ts`) to pass normalized logical media types (`image`, `document`) and send native WhatsApp image/document socket messages (`{ image: mediaSource, caption: ... }` / `{ document: mediaSource, mimetype, fileName, caption }`). Server-side logic explicitly strips raw S3/storage URLs and query strings from customer-facing text, defaulting to clean caption `"Yeh raha hamara menu! 📜"`.
-  4. *Private S3 Presigned URL Delivery*: `MenuFlyerService::generateUrl()` generates a 30-minute presigned `temporaryUrl` (`Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(30))`) at delivery time while storing canonical non-presigned keys in the DB (`file_url`). Allows WhatsApp/Meta servers to fetch private S3 objects securely without making S3 buckets public.
-- **Validation**:
-  - Dedicated Suite (`MenuFlyerStorageAndMediaDeliveryTest.php`): 11 tests, 33 assertions: 100% PASS (Tests 1-11).
-  - Menu & Serialization Suite (`MenuFlyerTest`, `MenuResolutionTest`, `MenuAndSerializationHardeningTest`): 13 tests, 59 assertions: 100% PASS.
-  - Full Backend PHPUnit Suite: 110 test classes (all tests), 396 assertions: 100% PASS.
-  - Node WhatsApp Gateway: `npm run build` compiled with 0 errors.
-- **Status**: SUCCESS / FIXED AND VERIFIED.
+- **Resolution [SUCCESS]**: Menu flyers use configurable storage with physical-object checks, canonical stored keys, temporary delivery URLs, native WhatsApp media payloads, and raw URL stripping from customer-facing text.
+- **Validation**: Menu flyer storage/media delivery, menu serialization, and WhatsApp gateway validation passed; no billing behavior was changed.
+
+### [2026-09-30] Entry ID: BUSINESS-360-COMMERCIAL-HOOK-ORDER-001 | Component: @w-superadmin / @w-frontend
+- **Observed**: Business 360 → Commercial Billing crashed with React `Rendered more hooks than during the previous render`.
+- **Exact root cause**: `collectMutation` and `adjustmentMutation` in `BusinessCommercialBillingPanel.tsx` were declared after loading/error early returns. They executed only after the detail query loaded, changing the hook count/order between renders.
+- **Fix**: Moved both existing `useMutation` declarations above all conditional returns. No commercial calculations, endpoints, or billing architecture changed.
+- **Related review**: Other newly added Phase 6 commercial panels had no hooks declared below conditional returns.
+- **Validation [PASS]**: Phase 6 frontend tests 4 / 4; dashboard production build PASS. Live browser click-through was not available because the Computer Use environment exposed no browser window/tab.
+
+### [2026-09-30] Entry ID: BILLING-LIVE-BROWSER-BLOCKER-001 | Component: @w-billing / @w-dashboard / @w-database
+- **Observed**: Local authenticated commercial screens showed generic load errors for Restaurant Billing & Usage, SuperAdmin Commercial Billing, and Business 360 Commercial Billing.
+- **Exact root cause**: Local `backend/database/database.sqlite` reported migrations 006, 007, and 008 as Pending; schema probe found zero commercial tables and no `businesses.commercial_billing_status` column. The read services therefore attempted to query absent commercial tables and returned 500-level failures.
+- **Fix**: Backed up the developer SQLite database to `backend/database/backups/database-before-commercial-migrations-2026-09-30.sqlite`, applied only pending additive migrations 006–008, and verified existing data counts remained users 9, businesses 25, customers 41, orders 55.
+- **Label fix**: Business 360 active tab now says `AI & Platform Costs`; legacy billing/spend-limit values are explicitly historical/internal.
+- **Validation [PASS]**: Commercial API tests 23 / 142, frontend billing surface tests 3 files / 8, dashboard build PASS. Browser retest could not be executed because no browser tab was available to the automation environment.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-FINAL-REGRESSION | Component: @w-billing / @w-ai / @w-superadmin / @w-frontend
+- **Request**: Run final full regression, migration, concurrency, accounting, UI/build, security and acceptance gate for completed Billing / AI / Commercial Refactor phases 1–6.
+- **Blockers resolved locally**: Nullable Gemini error response metadata was normalized safely; stale runtime tests now assert the Phase 2 managed-runtime decoupling contract without weakening credential isolation or accounting assertions.
+- **Migration correction**: Migration 008 rollback now drops `businesses_commercial_billing_status_index` before its column; disposable apply and rollback passed.
+- **Validation [PASS]**: Backend `891 / 4,391`; PostgreSQL commercial `4 / 54`; dashboard `36 files / 237`; dashboard build PASS; WebUI build PASS; commercial focused `23 / 142`.
+- **Safety**: Only in-memory or disposable databases were used. No developer DB migration, commit, push, deployment, AWS, staging or production action occurred. Live browser review remains pending because no local browser tab was available.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-FINAL-UI-ACCEPTANCE
+- **Request**: Perform final UI acceptance and code review for Business 360 Commercial Billing, restaurant Billing & Usage, SuperAdmin Commercial Billing, and AI & Platform Costs without adding features or changing backend commercial logic.
+- **Validation [PASS]**: Focused frontend billing surface tests passed 2 files / 7 tests; full dashboard Vitest passed 36 files / 238 tests; dashboard production build passed; `git diff --check` passed.
+- **Source review [PASS]**: Redesigned billing screens use real React Query/API data, persisted commercial ledger values, read-only restaurant flows, and backend-authoritative historical fee fields. No mock commercial records, fake trends, console logging, or frontend historical-fee recalculation was added.
+- **Browser limitation**: No active browser/app tab was available to this agent, so live authenticated click-through, browser console, network, and responsive acceptance remain unverified and must not be reported as passed.
+- **Confirmed API limitation**: SuperAdmin commercial order list has no customer/order-total/item snapshot fields, and no SuperAdmin order-detail route is exposed. The Business 360 order drawer therefore shows persisted commercial ledger fields and truthful unavailable placeholders for missing operational data. Pricing read data also omits `created_at`.
+- **Safety**: No backend code, migrations, developer database, commit, push, deployment, AWS, staging, or production state was changed during this acceptance gate.
+- **Next**: Human browser acceptance against a running authenticated local environment, then final local commit review if the API-detail limitation is accepted or separately resolved.
+
+### [2026-09-30] Entry ID: BILLING-FINAL-API-GAP-CLOSURE
+- **Request**: Close the two proven read-only UI acceptance gaps: SuperAdmin commercial order detail snapshots and pricing-version `created_at` metadata.
+- **Resolution [SUCCESS]**: Added the tenant-scoped read service through the SuperAdmin route `GET /api/v1/superadmin/commercial-billing/businesses/{business}/orders/{entry}`. The route is explicit-business scoped and returns persisted order/customer/item snapshots plus persisted commercial billing fields; it does not query current menu data or recalculate historical fees.
+- **Exposed detail fields**: Safe customer name/phone/email, order status/source/completion, fulfillment/payment, delivery/area/table context, stored order value, item name/quantity/unit/variant/add-on/deal/line snapshots, pricing version, billing model/rate/order/eligible/fee snapshots, calculation breakdown, billing status, exclusion reason, calculated_at and finalized_at.
+- **Pricing metadata**: SuperAdmin pricing-version resources now include persisted `created_at`; no pricing creation or immutability behavior changed.
+- **Security**: Detail lookup requires both the selected business and billing-entry business match. Cross-business access test passes; no credentials, tokens, provider secrets or unrelated customer metadata are returned.
+- **Validation [PASS]**: `CommercialBillingAdminApiTest` passed 5 tests / 35 assertions; focused frontend billing tests passed 2 files / 8 tests; full dashboard Vitest passed 36 files / 239 tests; dashboard production build passed; `git diff --check` passed.
+- **Safety**: No destructive migration, developer DB mutation, commit, push, deployment, AWS, staging or production action occurred. Live browser acceptance remains pending because no authenticated browser tab was available.
 
 ### [2026-09-29] Entry ID: MENU-HALLUCINATION-LATENCY-SERIALIZATION-001 | Component: @w-backend / @w-ai / @w-catalog / @w-serialization
 - **Defect Description**:
@@ -2910,3 +2908,74 @@
 - **Root cause**: Synchronous effects mirrored values that could be derived from route/QR inputs, causing avoidable render cascades. The table QR result also lacked an input identity, so an older validation result could transiently describe a newly changed QR URL.
 - **Resolution [SUCCESS]**: Derived missing-order, host-loading, and immediate QR states during render; keyed asynchronous QR validation results to the exact slug/table/token/retry attempt; retained cancellation guards; replaced corrupted punctuation with Unicode bullet/em dash characters.
 - **Validation [PASS]**: `webui` ESLint and TypeScript/Vite production build pass. Frontend Vitest (33 files / 229 tests), frontend TypeScript/Vite build, and WhatsApp gateway tests/build pass. Backend test execution is environment-blocked because `backend/vendor/autoload.php` is absent.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-1 | Component: @w-billing / @w-ai / @w-superadmin / @w-frontend
+- **Request**: Execute Phase 1 only from `ORDERPILOT_BILLING_AI_COMMERCIAL_ARCHITECTURE_AGENT_SPEC.md.md`.
+- **Root causes addressed**: Restaurant users could still mutate provider mode/model and Gemini credentials; the restaurant `Usage & API` technical screen was active; SuperAdmin plan edit/assignment and per-business BYOK mutation controls were active.
+- **Resolution [SUCCESS]**: Restaurant provider/model/credential mutation endpoints now fail closed with HTTP 410 `FEATURE_DISABLED`; SuperAdmin per-business provider/model/credential mutation endpoints now fail closed; SuperAdmin plan edit and plan assignment endpoints now fail closed. The restaurant `Usage & API` tab was removed while AI Preferences remained. SuperAdmin plan UI and Business 360 plan controls are read-only/disabled. The Business 360 AI panel is now read-only internal cost/usage reporting with no provider, model, or credential mutation controls.
+- **Preserved**: No historical AI credential, AI billing/accounting, provider metering, pricing/FX, plan, subscription, or internal AI reporting tables/data were deleted or migrated. Managed AI runtime was intentionally not decoupled in this phase. No commercial billing tables or APIs were added.
+- **Focused validation [PASS]**: Backend `php artisan test --filter='AiBillingApiTest|SubscriptionPlanTest'`: 11 tests / 59 assertions. Frontend Vitest: 3 files / 8 tests. Dashboard production build (`npm run build`): PASS. `git diff --check`: PASS.
+- **Database safety**: Developer database was not intentionally modified; no destructive migrations, `migrate:fresh`, or `db:wipe` were run.
+- **Unresolved / next**: Phase 2 runtime decoupling remains pending. Existing internal AI accounting/runtime dependencies on `BusinessAiBillingSetting` are deliberately unchanged. Phase 3 commercial billing, Phase 4 accounting, Phase 5 restaurant Billing & Usage, and Phase 6 SuperAdmin commercial surfaces remain unstarted.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-2 | Component: @w-ai / @w-knowledge / @w-whatsapp
+- **Request**: Execute Phase 2 managed AI runtime decoupling only from the authoritative Billing, AI Costing & Commercial Architecture specification.
+- **Root cause**: Live managed LLM and embedding paths used the legacy `BusinessAiBillingSetting` through `AiSpendAuthorizationService`, so missing restaurant prepaid/postpaid configuration, hard stops, spend limits, or managed-fee readiness could deny operational AI execution.
+- **Resolution [SUCCESS]**: Added `authorizeManagedRuntime()` as a non-blocking runtime authorization path; LLM and embeddings no longer create restaurant spend reservations or depend on restaurant billing configuration. Historical `authorize()`, reservations, billing settings, pricing, FX, statements, and metering tables remain intact. Historical `business_api` mode is normalized to managed runtime and stale tenant model selections no longer block approved runtime model resolution. Missing managed fee snapshots produce `internal_only` financialization with real provider cost and FX preserved, never fabricated zero provider cost.
+- **Preserved**: `ai_provider_calls` preparation/finalization, usage tokens, latency/status/error metadata, pricing versions, provider USD cost, FX snapshots, provider PKR cost, and genuine platform credential/provider failure behavior. Phase 1 BYOK mutation restrictions remain unchanged.
+- **Focused validation [PASS]**: Combined managed runtime, configuration policy, financialization, provider metering, runtime policy, Knowledge embedding, durable metering, and bot orchestration tests: 89 tests / 360 assertions. `git diff --check` passed.
+- **Database safety**: No migrations, destructive database commands, developer DB edits, commit, push, or deployment performed.
+- **Unresolved / next**: Phase 3 commercial core remains pending. No commercial pricing versions, order billing entries, statements, adjustments, commercial APIs, or Billing & Usage UI were added.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-3 | Component: @w-commercial-billing / @w-orders
+- **Request**: Execute Phase 3 commercial billing core only.
+- **Gap addressed**: OrderPilot had no dedicated business-scoped commercial pricing versions, source normalization, eligible completed-order fee calculation, immutable per-order commercial entry, or recoverable completion trigger.
+- **Resolution [SUCCESS]**: Added additive commercial pricing and order billing tables, exact basis-point/minor-unit calculation, effective-period overlap protection, source normalization, eligibility service, immutable pricing snapshots, unique per-business order entries, after-commit completion job, and pending missing-pricing reconciliation.
+- **Rules proven**: WhatsApp AI, Web, and Table QR can be billable by pricing policy; QR normalizes to `table_qr`; dashboard/admin/test/cancelled/ambiguous/unsupported sources are not charged; missing pricing remains `pending` without a fake fee; old order snapshots are used instead of current menu prices.
+- **Validation [PASS]**: `CommercialBillingCoreTest`: 6 tests / 40 assertions. No frontend build was required. Static commercial review found no float fee arithmetic, hardcoded commercial percentage, AI billing table reuse, or automatic historical backfill.
+- **Database safety**: Additive migration only; no destructive commands, historical charge/backfill, commit, push, or deployment performed. Developer database was not intentionally modified; tests use isolated RefreshDatabase databases.
+- **Unresolved / next**: Phase 4 remains pending for commercial statements, adjustments, disputes, collections, and explicit recovery policy for a completion whose billing dispatch fails before an entry exists.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-3-PG-CONCURRENCY | Component: @w-commercial-billing / @w-postgresql
+- **Request**: Validate the final Phase 3 blocker using actual PostgreSQL concurrent workers only.
+- **Environment**: Isolated `orderpilot_concurrency_test` PostgreSQL database with the existing project worker convention. A full pending migration attempt stopped at the unrelated pgvector extension migration; only the additive commercial migration was then applied to this isolated test database. Developer SQLite was not used.
+- **Resolution [SUCCESS]**: Added `PostgresCommercialBillingConcurrencyTest` and a dedicated `commercial_billing_worker.php`. Two independent processes raced the same eligible order and both returned the same single charged entry. A second race without pricing created one pending missing-pricing entry; after pricing was added, retry charged that same row once. A composite tenant test created independent entries without collision.
+- **Database proof**: PostgreSQL reported `UNIQUE (business_id, restaurant_order_id)` on `order_billing_entries`; application existence checks are not the sole protection.
+- **Validation**: PostgreSQL commercial concurrency test passed 3 / 39; `CommercialBillingCoreTest` passed 6 / 40. No production code or money logic changed. No uncaught unique violation, duplicate entry, duplicate fee, or operational completion rollback was observed.
+- **Next**: Phase 4 remains pending. No commit, push, deployment, historical backfill, or developer DB mutation performed.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-6 | Component: @w-commercial-billing / @w-superadmin
+- **Request**: Implement Phase 6 SuperAdmin Commercial Billing and AI & Platform Costs only.
+- **Resolution [SUCCESS]**: Added SuperAdmin-only commercial read/mutation routes backed by Phase 3/4 services; global commercial KPIs; Business 360 Commercial Billing panel; versioned pricing creation; active/paused commercial billing status with audit; statement finalization; collection/reversal APIs; order, adjustment, and audit views. Added separate Commercial Billing navigation and renamed internal AI area to AI & Platform Costs.
+- **Safety**: Historical managed AI fee mutation is disabled and labeled internal/read-only. BYOK and plan/subscription mutations remain disabled. Commercial values are not derived from provider cost, tokens, old AI statements, or subscriptions. No raw provider secrets or mock commercial/infrastructure costs were added.
+- **Validation [PASS]**: `CommercialBillingAdminApiTest`: 4 tests / 20 assertions. Combined focused billing/Phase 1-5 regression: 21 tests / 112 assertions. Frontend Phase 1/5/6 surface tests: 3 files / 8 tests. Frontend production build: PASS with existing large-chunk warning. `git diff --check`: pending final worktree check.
+- **Database safety**: Added only additive migration `2026_09_30_000008_add_commercial_billing_status_to_businesses.php`. No destructive migration, historical backfill, commit, push, deployment, or intentional developer DB mutation performed.
+- **Unresolved / next**: Final broad project regression, deployment migration review, and browser/E2E acceptance remain pending. Phase 6 implementation itself is complete.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-5 | Component: @w-commercial-billing / @w-restaurant-settings
+- **Request**: Implement Phase 5 restaurant Billing & Usage only from the authoritative commercial billing specification.
+- **Resolution [SUCCESS]**: Added read-only tenant commercial billing APIs for overview, paginated order entries/details, and statements/details. Owner and Manager access is enforced server-side; Operators and cross-tenant resources are rejected. The restaurant Settings surface now exposes Billing & Usage instead of the old active Subscription & Billing view. AI Preferences remain available and no restaurant mutation API was introduced.
+- **Data contract**: Overview and order/statement values are sourced from persisted Phase 3/4 commercial entries, pricing snapshots, adjustments, statements, and collections. Missing current pricing is shown as not configured; excluded entries and reasons remain visible. No mock/fake totals or technical AI/provider/token/credential data are exposed.
+- **Validation [PASS]**: `CommercialBillingApiTest`: 6 tests / 32 assertions. Phase 1-4 focused backend regression: 133 tests / 572 assertions. Frontend Phase 1 + Phase 5 surface tests: 2 files / 5 tests. Frontend production build: PASS. `git diff --check`: pending final worktree check.
+- **Database safety**: No destructive migration, historical backfill, commit, push, deployment, or intentional developer DB mutation performed. Existing Phase 1-4 work and historical AI/subscription systems remain preserved.
+- **Unresolved / next**: Phase 6 SuperAdmin commercial UI remains pending. Full backend regression is intentionally not rerun in Phase 5.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-4 | Component: @w-commercial-accounting
+- **Request**: Implement Phase 4 commercial accounting only: append-only adjustments, statements, collections, reversals, waivers, finalization and audit.
+- **Resolution [SUCCESS]**: Added additive migration `2026_09_30_000007_create_commercial_accounting_tables.php`, dedicated tenant-scoped models/services, exact integer minor-unit calculations, explicit period statements, frozen entry snapshots, collection settlement/reversal handling, and append-only commercial audit records. Phase 3 original `order_billing_entries.fee_amount_minor` remains unchanged.
+- **PostgreSQL correction**: Initial isolated migration exposed an invalid self-referencing FK definition for reversal rows. Reversal UUID links are now indexed and validated transactionally by the append-only services; all business/statement/order foreign keys and idempotency constraints remain database-backed. Migration and concurrency suites pass on isolated PostgreSQL.
+- **Rules**: Finalized statements cannot be silently refreshed; overpayments are rejected; late recovered entries require explicit future-period accounting; no historical backfill, UI, AI-cost reuse, or operational payment coupling was added.
+- **Validation**: `CommercialAccountingTest` 7 / 38; `CommercialBillingCoreTest` 6 / 40; combined core 13 / 90; PostgreSQL Phase 3+4 concurrency 4 / 54; Phase 1–3 focused regression 133 / 572. `git diff --check` passed.
+- **Next**: Phase 5 restaurant Billing & Usage UI and Phase 6 SuperAdmin commercial UI remain pending. No commit, push, deployment, or developer DB mutation performed.
+
+### [2026-09-30] Entry ID: BILLING-REFACTOR-FINAL-MANUAL-ACCEPTANCE | Component: @w-billing / @w-ai / @w-superadmin
+- **Acceptance [PASS]**: Per final manual browser verification, Restaurant Billing & Usage, SuperAdmin Commercial Billing, Business 360's six-tab commercial UI, AI & Platform Costs, and the commercial order-detail flow were verified successfully.
+- **API/UI result**: Commercial order-detail API gap is closed, including persisted operational/item snapshots and pricing `created_at` metadata. No remaining code or UI blocker was reported for the completed refactor scope.
+- **Preservation**: Historical AI credentials, provider metering/costing, plans, subscriptions, pricing history, tenant scoping, and separation between commercial billing and internal AI/platform costs remain preserved.
+- **Next**: Remote develop synchronization/push review. No push or deployment is authorized by this entry.
+### [2026-09-30] Entry ID: BILLING-REFACTOR-FINAL-REGRESSION | Component: @w-billing / @w-ai / @w-superadmin / @w-frontend
+- **Request**: Run final full regression, migration, concurrency, accounting, UI/build, security and acceptance gate for completed Billing / AI / Commercial Refactor phases 1–6.
+- **Blockers resolved locally**: Nullable Gemini error response metadata was normalized safely; stale runtime tests now assert the Phase 2 managed-runtime decoupling contract without weakening credential isolation or accounting assertions.
+- **Migration correction**: Migration 008 rollback now drops `businesses_commercial_billing_status_index` before its column; disposable apply and rollback passed.
+- **Validation [PASS]**: Backend `891 / 4,391`; PostgreSQL commercial `4 / 54`; dashboard `36 files / 237`; dashboard build PASS; WebUI build PASS; commercial focused `23 / 142`.
+- **Safety**: Only in-memory or disposable databases were used. No developer DB migration, commit, push, deployment, AWS, staging or production action occurred. Live browser review remains pending because no local browser tab was available.

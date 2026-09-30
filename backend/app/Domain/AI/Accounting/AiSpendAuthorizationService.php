@@ -23,6 +23,16 @@ class AiSpendAuthorizationService
         private readonly ManagedFeePolicyResolver $fees,
     ) {}
 
+    /**
+     * Authorize a managed provider attempt using the OrderPilot runtime policy.
+     * The legacy authorize() method remains for historical AI billing
+     * accounting and reconciliation; it is not a live-runtime gate.
+     */
+    public function authorizeManagedRuntime(AiProviderCallContext $context, string $requestedModel, ?int $estimatedMaxInputTokens = null): AiSpendAuthorizationResult
+    {
+        return new AiSpendAuthorizationResult(true, null, 'managed_runtime_authorized', null, '0.000000000000');
+    }
+
     public function authorize(AiProviderCallContext $context, string $requestedModel, ?int $estimatedMaxInputTokens = null): AiSpendAuthorizationResult
     {
         $mode = $context->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;

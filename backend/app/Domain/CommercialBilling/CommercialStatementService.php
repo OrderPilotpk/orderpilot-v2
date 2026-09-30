@@ -1,0 +1,171 @@
+<?php
+
+namespace App\Domain\CommercialBilling;
+
+use App\Models\BillingAdjustment;
+use App\Models\Business;
+use App\Models\BusinessBillingStatement;
+use App\Models\CommercialBillingCollection;
+use App\Models\OrderBillingEntry;
+use Carbon\CarbonInterface;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+final class CommercialStatementService
+{
+    public function __construct(private readonly CommercialAuditService $audit) {}
+
+    public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
+    {
+        if ($periodEnd->lessThanOrEqualTo($periodStart)) {
+            throw new InvalidArgumentException('COMMERCIAL_STATEMENT_PERIOD_INVALID: period_end must be after period_start.');
+        }
+
+        return DB::transaction(function () use ($businessId, $periodStart, $periodEnd, $actorId): BusinessBillingStatement {
+            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+            $statement = BusinessBillingStatement::withoutGlobalScopes()
+                ->where('business_id', $businessId)
+                ->where('period_start', $periodStart)
+                ->where('period_end', $periodEnd)
+                ->lockForUpdate()
+                ->first();
+
+            if ($statement?->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
+                return $statement;
+            }
+
+            if (!$statement) {
+                try {
+                    $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
+                        'business_id' => $businessId,
+                        'statement_number' => $this->nextStatementNumber($businessId, $periodStart),
+                        'period_start' => $periodStart,
+                        'period_end' => $periodEnd,
+                        'currency' => strtoupper((string) (Business::query()->whereKey($businessId)->value('currency') ?: 'PKR')),
+                        'statement_status' => BusinessBillingStatement::STATUS_OPEN,
+                        'collection_status' => BusinessBillingStatement::COLLECTION_UNPAID,
+                    ]);
+                    $this->audit->record($businessId, 'statement_created', $statement, 'user', $actorId);
+                } catch (QueryException $exception) {
+                    if (!$this->isUniqueViolation($exception)) {
+                        throw $exception;
+                    }
+                    $statement = BusinessBillingStatement::withoutGlobalScopes()
+                        ->where('business_id', $businessId)
+                        ->where('period_start', $periodStart)
+                        ->where('period_end', $periodEnd)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+                }
+            }
+
+            return $this->refreshOpen($statement);
+        });
+    }
+
+    public function finalize(BusinessBillingStatement|string $statement, ?string $actorId = null, ?string $reason = null): BusinessBillingStatement
+    {
+        $statementId = $statement instanceof BusinessBillingStatement ? $statement->id : $statement;
+
+        return DB::transaction(function () use ($statementId, $actorId, $reason): BusinessBillingStatement {
+            $current = BusinessBillingStatement::withoutGlobalScopes()->lockForUpdate()->findOrFail($statementId);
+            if ($current->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
+                return $current;
+            }
+            if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
+                throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
+            }
+
+            $current = $this->refreshOpen($current);
+            $old = $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot']);
+            $current->update([
+                'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
+                'finalized_at' => now(),
+                'finalized_by_type' => 'user',
+                'finalized_by_id' => $actorId,
+            ]);
+            $this->audit->record($current->business_id, 'statement_finalized', $current, 'user', $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot']));
+
+            return $current->fresh();
+        });
+    }
+
+    public function refreshOpen(BusinessBillingStatement $statement): BusinessBillingStatement
+    {
+        if ($statement->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
+            return $statement;
+        }
+
+        $entries = $this->entriesForPeriod($statement);
+        $entryIds = $entries->pluck('id')->values()->all();
+        $adjustments = BillingAdjustment::withoutGlobalScopes()
+            ->where('business_id', $statement->business_id)
+            ->where(function ($query) use ($statement, $entryIds) {
+                $query->where('business_billing_statement_id', $statement->id);
+                if ($entryIds !== []) {
+                    $query->orWhereIn('order_billing_entry_id', $entryIds);
+                }
+            })
+            ->sum('amount_minor');
+        $gross = (int) $entries->sum(fn (OrderBillingEntry $entry): int => (int) $entry->fee_amount_minor);
+        $adjustmentMinor = (int) $adjustments;
+        $final = $gross + $adjustmentMinor;
+        if ($final < 0) {
+            throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NEGATIVE_PAYABLE: Adjustments cannot reduce payable below zero.');
+        }
+
+        $statement->update([
+            'billable_orders' => $entries->count(),
+            'eligible_order_value_minor' => (int) $entries->sum(fn (OrderBillingEntry $entry): int => (int) $entry->eligible_value_minor),
+            'gross_fee_minor' => $gross,
+            'adjustments_minor' => $adjustmentMinor,
+            'final_payable_minor' => $final,
+            'outstanding_minor' => max(0, $final - (int) $statement->settled_minor),
+            'entry_snapshot' => $entryIds,
+        ]);
+
+        return $statement->fresh();
+    }
+
+    public function recalculateCollectionTotals(BusinessBillingStatement $statement): BusinessBillingStatement
+    {
+        $settled = (int) CommercialBillingCollection::withoutGlobalScopes()
+            ->where('business_billing_statement_id', $statement->id)
+            ->sum('amount_minor');
+        $outstanding = max(0, (int) $statement->final_payable_minor - $settled);
+        $status = $settled <= 0
+            ? BusinessBillingStatement::COLLECTION_UNPAID
+            : ($outstanding === 0 ? BusinessBillingStatement::COLLECTION_PAID : BusinessBillingStatement::COLLECTION_PARTIAL);
+        $statement->update(['settled_minor' => $settled, 'outstanding_minor' => $outstanding, 'collection_status' => $status]);
+
+        return $statement->fresh();
+    }
+
+    private function entriesForPeriod(BusinessBillingStatement $statement)
+    {
+        return OrderBillingEntry::withoutGlobalScopes()
+            ->with('order')
+            ->where('business_id', $statement->business_id)
+            ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
+            ->whereHas('order', function ($query) use ($statement) {
+                $query->where('business_id', $statement->business_id)
+                    ->where('completed_at', '>=', $statement->period_start)
+                    ->where('completed_at', '<', $statement->period_end);
+            })->get();
+    }
+
+    private function nextStatementNumber(string $businessId, CarbonInterface $periodStart): string
+    {
+        $prefix = 'COM-'.$periodStart->format('Ym').'-'.$businessId.'-';
+        $sequence = BusinessBillingStatement::withoutGlobalScopes()->where('statement_number', 'like', $prefix.'%')->count() + 1;
+
+        return $prefix.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
+    }
+
+    private function isUniqueViolation(QueryException $exception): bool
+    {
+        return in_array((string) $exception->getCode(), ['23000', '23505'], true)
+            || str_contains(strtolower($exception->getMessage()), 'unique');
+    }
+}

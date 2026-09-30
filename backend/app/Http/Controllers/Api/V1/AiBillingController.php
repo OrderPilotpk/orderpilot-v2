@@ -39,6 +39,8 @@ class AiBillingController
 
     public function ownerUpdateProvider(Request $request): JsonResponse
     {
+        return $this->phaseOneDisabled('Restaurant provider and model configuration is no longer available.');
+
         $validated = $request->validate(['provider_mode' => ['required', Rule::in(['managed', 'business_api'])], 'selected_model_id' => 'nullable|uuid']);
         try {
             return ApiResponse::success($this->api->provider($this->api->updateProvider($request->attributes->get('business'), $validated, 'owner', $request->user()->id), $request->attributes->get('business')->aiCredential()->first()));
@@ -54,6 +56,8 @@ class AiBillingController
 
     public function ownerCredential(Request $request): JsonResponse
     {
+        return $this->phaseOneDisabled('Restaurant Gemini API credentials are no longer configurable.');
+
         $validated = $request->validate(['api_key' => 'required|string|min:8|max:4096']);
         try {
             $credential = $this->api->saveCredential($request->attributes->get('business'), $validated['api_key'], 'owner', $request->user()->id);
@@ -65,6 +69,8 @@ class AiBillingController
 
     public function ownerRemoveCredential(Request $request): JsonResponse
     {
+        return $this->phaseOneDisabled('Restaurant Gemini API credentials are no longer configurable.');
+
         $this->api->removeCredential($request->attributes->get('business'));
         return ApiResponse::success(['configured' => false]);
     }
@@ -136,6 +142,8 @@ class AiBillingController
 
     public function adminUpdateProvider(Request $request, string $business): JsonResponse
     {
+        return $this->phaseOneDisabled('Per-business provider and model configuration is disabled in the normal SuperAdmin workflow.');
+
         $record = Business::query()->findOrFail($business);
         $validated = $request->validate(['provider_mode' => ['required', Rule::in(['managed', 'business_api'])], 'selected_model_id' => 'nullable|uuid']);
         try { return ApiResponse::success($this->api->provider($this->api->updateProvider($record, $validated, 'super_admin', $request->user()->id), $record->aiCredential()->first())); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
@@ -150,6 +158,8 @@ class AiBillingController
 
     public function adminCredential(Request $request, string $business): JsonResponse
     {
+        return $this->phaseOneDisabled('Per-business Gemini API credentials are disabled in the normal SuperAdmin workflow.');
+
         $record = Business::query()->findOrFail($business);
         $validated = $request->validate(['api_key' => 'required|string|min:8|max:4096']);
         try { $credential = $this->api->saveCredential($record, $validated['api_key'], 'super_admin', $request->user()->id); return ApiResponse::success(['configured' => true, 'last_four' => $credential->key_last_four, 'status' => $credential->status, 'verified_at' => null, 'configured_by' => 'super_admin'], [], 201); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
@@ -157,6 +167,8 @@ class AiBillingController
 
     public function adminRemoveCredential(string $business): JsonResponse
     {
+        return $this->phaseOneDisabled('Per-business Gemini API credentials are disabled in the normal SuperAdmin workflow.');
+
         $record = Business::query()->findOrFail($business);
         $this->api->removeCredential($record);
 
@@ -244,8 +256,7 @@ class AiBillingController
     public function adminFee(Request $request): JsonResponse
     {
         if ($request->isMethod('get')) return ApiResponse::success(['percent' => app(PlatformSettingsService::class)->getManagedAiServiceFeePercent()]);
-        $validated = $request->validate(['percent' => 'required']);
-        try { return ApiResponse::success(['percent' => $this->api->updateGlobalFee($validated['percent'])]); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
+        return $this->phaseOneDisabled('Managed AI service fee is historical/internal only; commercial pricing uses versioned commercial billing policies.');
     }
 
     public function adminFx(): JsonResponse
@@ -313,5 +324,10 @@ class AiBillingController
     private function domainError(AiBillingApiException $exception): JsonResponse
     {
         return ApiResponse::error($exception->errorCode, $exception->getMessage(), $exception->status);
+    }
+
+    private function phaseOneDisabled(string $message): JsonResponse
+    {
+        return ApiResponse::error('FEATURE_DISABLED', $message, 410);
     }
 }

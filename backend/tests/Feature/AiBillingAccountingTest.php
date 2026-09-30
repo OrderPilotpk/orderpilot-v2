@@ -140,35 +140,31 @@ class AiBillingAccountingTest extends TestCase
         Carbon::setTestNow();
     }
 
-    public function test_hard_stop_prepaid_does_not_send_http_when_exhausted(): void
+    public function test_managed_runtime_ignores_legacy_prepaid_exhaustion(): void
     {
         $business = $this->business();
         $this->setting($business, 'prepaid', null, true);
         $this->entry($business, 10000);
         $this->providerCall($business, '100.000000000000');
         $this->readiness($business);
-        Http::fake();
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->successPayload(), 200)]);
 
-        try {
-            (new GeminiLlmClient('test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
-            $this->fail('Expected authorization denial.');
-        } catch (AiSpendAuthorizationDeniedException $exception) {
-            $this->assertSame('insufficient_available_budget', $exception->result->reason);
-        }
-        Http::assertNothingSent();
+        (new GeminiLlmClient('test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
+
+        Http::assertSentCount(1);
+        $this->assertDatabaseHas('ai_provider_calls', ['business_id' => $business->id, 'status' => 'success']);
     }
 
-    public function test_hard_stop_finite_postpaid_does_not_send_http_when_exhausted(): void
+    public function test_managed_runtime_ignores_legacy_postpaid_exhaustion(): void
     {
         $business = $this->business();
         $this->setting($business, 'postpaid', 10000, true);
         $this->providerCall($business, '100.000000000000');
         $this->readiness($business);
-        Http::fake();
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->successPayload(), 200)]);
 
-        $this->expectException(AiSpendAuthorizationDeniedException::class);
         (new GeminiLlmClient('test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
     }
 
     public function test_disabled_hard_stop_allows_overage_and_retains_actual_charge(): void
@@ -205,15 +201,14 @@ class AiBillingAccountingTest extends TestCase
         $this->entry($business, 10000);
         $this->readiness($business);
         Http::fake(function () use ($business) {
-            $this->assertDatabaseHas('business_ai_spend_reservations', ['business_id' => $business->id, 'status' => 'active']);
+            $this->assertDatabaseMissing('business_ai_spend_reservations', ['business_id' => $business->id]);
 
             return Http::response(['usageMetadata' => ['promptTokenCount' => 10, 'candidatesTokenCount' => 2, 'totalTokenCount' => 12], 'candidates' => [['content' => ['parts' => [['text' => 'ok']]]]]], 200);
         });
 
         (new GeminiLlmClient('test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
         $call = AiProviderCall::latest()->firstOrFail();
-        $this->assertNotNull($call->spend_reservation_id);
-        $this->assertSame('settled', $call->spendReservation()->value('status'));
+        $this->assertNull($call->spend_reservation_id);
     }
 
     public function test_failed_no_usage_releases_and_billable_failure_settles_its_own_reservation(): void
@@ -285,18 +280,17 @@ class AiBillingAccountingTest extends TestCase
         $this->assertSame('15.000000000000', app(BusinessAiBillingAccountService::class)->snapshot($business->id)['remaining_balance']);
     }
 
-    public function test_retry_or_fallback_cannot_send_without_a_new_authorization(): void
+    public function test_managed_runtime_does_not_reauthorize_legacy_budget_on_retry_or_fallback(): void
     {
         $business = $this->business();
         $this->setting($business, 'prepaid', null, true);
         $this->entry($business, 10000);
         $this->readiness($business);
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 503)]);
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->successPayload(), 200)]);
 
-        $this->expectException(AiSpendAuthorizationDeniedException::class);
         (new GeminiLlmClient('test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
         Http::assertSentCount(1);
-        $this->assertSame(1, AiProviderCall::where('business_id', $business->id)->count());
+        $this->assertSame(1, AiProviderCall::where('business_id', $business->id)->whereNull('spend_reservation_id')->count());
     }
 
     public function test_missing_fx_or_pricing_fails_closed_for_finite_hard_stop(): void
@@ -353,5 +347,20 @@ class AiBillingAccountingTest extends TestCase
         FxRateSnapshot::create(['base_currency' => 'USD', 'quote_currency' => 'PKR', 'rate' => '280.000000000000', 'effective_from' => now()->subMinute()]);
         $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'gemini-test', 'display_name' => 'Test', 'status' => 'active']);
         AiModelPricingVersion::create(['ai_model_id' => $model->id, 'version' => 'test', 'currency' => 'USD', 'effective_from' => now()->subMinute(), 'status' => 'active', 'pricing_data' => ['input_text_per_million' => '1', 'output_per_million' => '1']]);
+    }
+
+    /** @return array<string, mixed> */
+    private function successPayload(): array
+    {
+        return [
+            'usageMetadata' => [
+                'promptTokenCount' => 10,
+                'candidatesTokenCount' => 2,
+                'totalTokenCount' => 12,
+            ],
+            'candidates' => [[
+                'content' => ['parts' => [['text' => 'ok']]],
+            ]],
+        ];
     }
 }

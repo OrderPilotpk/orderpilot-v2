@@ -59,7 +59,7 @@ class AiDurableMeteringLifecycleTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_prepare_failure_blocks_http_and_releases_managed_reservation(): void
+    public function test_prepare_failure_blocks_http_without_creating_a_restaurant_reservation(): void
     {
         $business = $this->readyBusiness();
         $recorder = new class extends GeminiProviderCallRecorder {
@@ -76,7 +76,7 @@ class AiDurableMeteringLifecycleTest extends TestCase
         } finally {
             Http::assertNothingSent();
             $this->assertSame(0, AiProviderCall::query()->count());
-            $this->assertSame(AiSpendReservation::STATUS_RELEASED, AiSpendReservation::query()->firstOrFail()->status);
+            $this->assertSame(0, AiSpendReservation::query()->count());
         }
     }
 
@@ -102,7 +102,7 @@ class AiDurableMeteringLifecycleTest extends TestCase
         $call = AiProviderCall::query()->firstOrFail();
         $this->assertSame(AiProviderCall::METERING_STATE_INCOMPLETE, $call->metering_state);
         $this->assertSame('finalize_failed', $call->failure_stage);
-        $this->assertSame(AiSpendReservation::STATUS_ACTIVE, $call->spendReservation()->value('status'));
+        $this->assertNull($call->spend_reservation_id);
     }
 
     public function test_provider_failure_with_finalize_failure_does_not_fallback_or_retry_http(): void

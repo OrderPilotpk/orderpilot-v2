@@ -1656,6 +1656,8 @@ class SuperAdminController extends Controller
      */
     public function updatePlan(Request $request, string $id): JsonResponse
     {
+        return $this->phaseOneDisabled('Subscription plan editing is disabled while the commercial billing model is being finalized.');
+
         $plan = Plan::findOrFail($id);
 
         $validated = $request->validate([
@@ -1687,6 +1689,8 @@ class SuperAdminController extends Controller
      */
     public function assignPlan(Request $request, string $businessId): JsonResponse
     {
+        return $this->phaseOneDisabled('Subscription plan assignment is disabled while the commercial billing model is being finalized.');
+
         $business = Business::findOrFail($businessId);
 
         $validated = $request->validate([
@@ -1912,7 +1916,10 @@ class SuperAdminController extends Controller
             'details' => $result['message'],
         ]);
     }
+
+    private function phaseOneDisabled(string $message): JsonResponse
+    {
+        return ApiResponse::error('FEATURE_DISABLED', $message, 410);
+    }
 }
-
-
 

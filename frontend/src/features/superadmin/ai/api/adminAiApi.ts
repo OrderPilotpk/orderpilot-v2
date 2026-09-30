@@ -94,7 +94,6 @@ export const adminAiApi = {
     apiClient<ApiResponse<{ id: string; amount_minor: number; currency: string; entry_type: string; reference: string; created_at: string }>>(`/superadmin/businesses/${businessId}/ai/budget-entries`, { method: 'POST', body: JSON.stringify(payload) }),
   getModels: async () => (await apiClient<ApiResponse<AiModel[]>>('/superadmin/ai/models')).data,
   getManagedFee: async () => (await apiClient<ApiResponse<{ percent: string }>>('/superadmin/ai/settings/managed-fee')).data,
-  updateManagedFee: async (percent: string) => (await apiClient<ApiResponse<{ percent: string }>>('/superadmin/ai/settings/managed-fee', { method: 'PATCH', body: JSON.stringify({ percent }) })).data,
   getFx: async (page = 1) => apiClient<ApiResponse<FxSnapshot[]>>(`/superadmin/ai/fx?page=${page}`),
   getStatements: async (filters: StatementFilters = {}) => apiClient<ApiResponse<BillingStatement[]>>(`/superadmin/ai/statements${query(filters as Record<string, string | number | undefined>)}`),
   getStatement: async (statementId: string) => (await apiClient<ApiResponse<BillingStatement>>(`/superadmin/ai/statements/${statementId}`)).data,

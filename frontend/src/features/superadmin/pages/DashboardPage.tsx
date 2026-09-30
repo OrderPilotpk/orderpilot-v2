@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -37,6 +38,7 @@ import {
 } from '../mock/mockAdminData';
 
 import { useSuperAdminOverview, useSuperAdminHealth } from '../../../hooks/useSuperAdmin';
+import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -47,6 +49,7 @@ export function DashboardPage() {
   // Real API Queries
   const { data: overviewData, isLoading: isOverviewLoading } = useSuperAdminOverview();
   const { data: healthData } = useSuperAdminHealth();
+  const { data: commercialOverview } = useQuery({ queryKey: ['admin-commercial-overview'], queryFn: commercialBillingAdminApi.overview });
 
   const apiKpis = overviewData?.kpis;
   const apiTypeCounts = (overviewData as any)?.businesses_by_type;
@@ -79,7 +82,7 @@ export function DashboardPage() {
 
   const totalUsersCount = apiKpis?.total_users ?? 0;
   const totalTransactionsCount = apiKpis?.total_orders ?? 0;
-  const monthlyRevenue = apiKpis?.total_revenue ?? 0;
+  const commercialRevenue = commercialOverview?.net_revenue?.formatted ?? 'Not configured';
   const whatsappConnectedCount = apiKpis?.whatsapp_connected ?? 0;
   const aiConversationsCount = apiKpis?.ai_conversations ?? 0;
 
@@ -190,12 +193,12 @@ export function DashboardPage() {
         />
 
         <AdminStatCard
-          title="Monthly Subscription Revenue"
-          value={`Rs. ${monthlyRevenue.toLocaleString()}`}
-          subtitle="Platform subscription revenue from businesses"
+          title="Commercial Revenue"
+          value={commercialRevenue}
+          subtitle="Open OrderPilot commercial revenue ledger"
           icon={CircleDollarSign}
           iconColor="text-emerald-600"
-          onClick={() => navigate('/admin/plans')}
+          onClick={() => navigate('/admin/commercial-billing')}
         />
 
         <AdminStatCard

@@ -51,21 +51,20 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $this->assertTrue((bool) $business->fresh()->ai_enabled);
     }
 
-    public function test_missing_configuration_blocks_gemini_http_and_durable_provider_attempt_creation(): void
+    public function test_missing_configuration_does_not_block_managed_gemini_or_durable_provider_attempt_creation(): void
     {
         $business = $this->business(['ai_enabled' => true]);
-        Http::fake();
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
+            'usageMetadata' => ['promptTokenCount' => 1, 'candidatesTokenCount' => 1, 'totalTokenCount' => 2],
+            'candidates' => [['content' => ['parts' => [['text' => 'managed reply']]]]],
+        ], 200)]);
 
-        try {
-            (new GeminiLlmClient('managed-test-key', 'gemini-test'))->generateContent([], [], null, new AiProviderCallContext($business->id));
-            $this->fail('Expected a billing configuration denial.');
-        } catch (AiSpendAuthorizationDeniedException $exception) {
-            $this->assertSame('billing_configuration_required', $exception->result->reason);
-        }
+        $result = (new GeminiLlmClient('managed-test-key', 'gemini-test'))
+            ->generateContent([], [], null, new AiProviderCallContext($business->id));
 
-        Http::assertNothingSent();
+        $this->assertSame('managed reply', $result['text']);
         $this->assertSame(0, AiSpendReservation::query()->count());
-        $this->assertSame(0, AiProviderCall::query()->count());
+        $this->assertSame(1, AiProviderCall::query()->count());
     }
 
     public function test_configured_prepaid_zero_balance_uses_existing_insufficient_budget_policy(): void
@@ -93,13 +92,14 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $this->assertSame('0.000000000000', $unlimitedResult->reservedAmount);
     }
 
-    public function test_business_api_still_fails_at_runtime_policy_before_managed_billing_logic(): void
+    public function test_legacy_business_api_mode_is_normalized_to_managed_runtime(): void
     {
         $business = $this->business(['ai_enabled' => true]);
         BusinessAiSetting::create(['business_id' => $business->id, 'provider_mode' => 'business_api']);
 
-        $this->expectException(BusinessApiCredentialRequiredException::class);
-        app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
+        $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
+
+        $this->assertSame(BusinessAiSetting::PROVIDER_MODE_MANAGED, $selection->providerMode);
     }
 
     public function test_configuration_denial_marks_attention_without_customer_fallback_or_retry_work(): void

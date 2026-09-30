@@ -22,7 +22,7 @@ export function AiUsageMonitoringPage() {
   const setSection = (section: AiUsageSection) => setSearchParams({ section });
 
   return <div className="space-y-5">
-    <AdminHeader title="AI Engine & Usage" subtitle="Platform-wide AI usage, approved models, billing status, and quota visibility." primaryAction={<button type="button" className="flex items-center gap-2 rounded-xl border border-brand-border bg-white px-3 py-2 text-xs font-semibold text-brand-navy shadow-xs hover:bg-brand-bg"><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>} />
+    <AdminHeader title="AI & Platform Costs" subtitle="Internal provider usage and cost telemetry. This area is not restaurant commercial billing." primaryAction={<button type="button" className="flex items-center gap-2 rounded-xl border border-brand-border bg-white px-3 py-2 text-xs font-semibold text-brand-navy shadow-xs hover:bg-brand-bg"><RefreshCw className="h-3.5 w-3.5" /> Refresh</button>} />
     <div className="overflow-x-auto"><div className="flex min-w-max items-center gap-1 rounded-xl border border-brand-border bg-white p-1 shadow-xs">{sections.map(({ key, label, icon: Icon }) => <button key={key} type="button" onClick={() => setSection(key)} className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors sm:px-4 ${activeSection === key ? 'bg-brand-primary text-white shadow-xs' : 'text-brand-muted hover:bg-brand-bg hover:text-brand-navy'}`}><Icon className="h-3.5 w-3.5" />{label}</button>)}</div></div>
     {activeSection === 'overview' && <AiUsageOverview />}
     {activeSection === 'businesses' && <AiBusinessUsage />}
