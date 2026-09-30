@@ -68,13 +68,17 @@ interface ApiResponse<T> {
 
 export const commercialBillingApi = {
   getOverview: async (): Promise<CommercialOverview> => (await apiClient<ApiResponse<CommercialOverview>>('/billing/overview')).data,
-  getOrders: async (page = 1): Promise<Page<CommercialOrderRow>> => {
-    const response = await apiClient<ApiResponse<CommercialOrderRow[]>>(`/billing/orders?page=${page}&per_page=12`);
+  getOrders: async (page = 1, filters: { search?: string; source?: string; billing_status?: string } = {}): Promise<Page<CommercialOrderRow>> => {
+    const params = new URLSearchParams({ page: String(page), per_page: '12' });
+    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    const response = await apiClient<ApiResponse<CommercialOrderRow[]>>(`/billing/orders?${params}`);
     return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 12, total: response.data.length } };
   },
   getOrder: async (id: string): Promise<CommercialOrderRow> => (await apiClient<ApiResponse<CommercialOrderRow>>(`/billing/orders/${id}`)).data,
-  getStatements: async (page = 1): Promise<Page<CommercialStatementRow>> => {
-    const response = await apiClient<ApiResponse<CommercialStatementRow[]>>(`/billing/statements?page=${page}&per_page=12`);
+  getStatements: async (page = 1, filters: { status?: string; collection_status?: string } = {}): Promise<Page<CommercialStatementRow>> => {
+    const params = new URLSearchParams({ page: String(page), per_page: '12' });
+    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    const response = await apiClient<ApiResponse<CommercialStatementRow[]>>(`/billing/statements?${params}`);
     return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 12, total: response.data.length } };
   },
   getStatement: async (id: string): Promise<CommercialStatementRow> => (await apiClient<ApiResponse<CommercialStatementRow>>(`/billing/statements/${id}`)).data,

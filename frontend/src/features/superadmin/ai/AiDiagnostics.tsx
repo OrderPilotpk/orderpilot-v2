@@ -1,0 +1,14 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { adminAiApi } from './api/adminAiApi';
+
+export function AiDiagnostics() {
+  const [status, setStatus] = useState('');
+  const [mode, setMode] = useState('');
+  const diagnostics = useQuery({ queryKey: ['admin-ai-diagnostics', status, mode], queryFn: () => adminAiApi.getDiagnostics({ status: status || undefined, provider_mode: mode || undefined, per_page: 50 }) });
+  return <section className="rounded-2xl border border-brand-border bg-white p-5 shadow-xs">
+    <div><h2 className="text-sm font-bold text-brand-navy">Provider-call diagnostics</h2><p className="mt-1 text-xs text-brand-muted">Real provider attempts only. Prompts and customer content are not exposed.</p></div>
+    <div className="mt-4 flex flex-wrap gap-2"><select aria-label="Provider mode" value={mode} onChange={(e) => setMode(e.target.value)} className="rounded-lg border border-brand-border px-3 py-2 text-xs"><option value="">All provider modes</option><option value="managed">Managed</option><option value="business_api">BYOK</option></select><select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-brand-border px-3 py-2 text-xs"><option value="">All statuses</option><option value="success">Success</option><option value="failed">Failed</option><option value="prepared">Prepared</option></select></div>
+    {diagnostics.isLoading ? <p className="mt-6 text-xs text-brand-muted">Loading diagnostics…</p> : diagnostics.isError ? <p className="mt-6 text-xs text-rose-700">Unable to load diagnostics.</p> : diagnostics.data?.data.length ? <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-xs"><thead className="border-b text-[10px] uppercase text-brand-muted"><tr>{['Time', 'Mode', 'Requested', 'Actual', 'Attempt', 'Status', 'Failure stage', 'HTTP', 'Latency', 'Cost state'].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead><tbody className="divide-y">{diagnostics.data.data.map((call) => <tr key={call.id}><td className="px-2 py-2">{new Date(call.timestamp).toLocaleString()}</td><td className="px-2 py-2">{call.provider_mode}</td><td className="px-2 py-2">{call.requested_model}</td><td className="px-2 py-2">{call.actual_model ?? 'Not available'}</td><td className="px-2 py-2">{call.attempt_index}</td><td className="px-2 py-2">{call.status}</td><td className="px-2 py-2">{call.failure_stage ?? 'Not available'}</td><td className="px-2 py-2">{call.http_status ?? 'Not available'}</td><td className="px-2 py-2">{call.latency_ms === null ? 'Not available' : `${call.latency_ms} ms`}</td><td className="px-2 py-2">{call.cost_status ?? 'Not available'}</td></tr>)}</tbody></table></div> : <p className="mt-6 rounded-xl border border-dashed border-brand-border p-6 text-center text-xs text-brand-muted">No provider calls match these filters.</p>}
+  </section>;
+}

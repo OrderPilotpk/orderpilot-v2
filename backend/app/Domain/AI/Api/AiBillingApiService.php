@@ -17,6 +17,7 @@ use App\Models\BusinessAiBillingStatement;
 use App\Services\PlatformSettingsService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use App\Domain\AI\Runtime\AiConfigurationAuditService;
 
 class AiBillingApiService
 {
@@ -25,6 +26,7 @@ class AiBillingApiService
         private readonly BusinessAiBillingStatementService $statements,
         private readonly ManagedFeePolicyResolver $fees,
         private readonly PlatformSettingsService $platformSettings,
+        private readonly AiConfigurationAuditService $configurationAudit,
     ) {}
 
     /** @return array<string, mixed> */
@@ -65,6 +67,7 @@ class AiBillingApiService
             throw new AiBillingApiException('credential_required', 'A non-empty Gemini API key is required.', 422);
         }
         $credential = $business->aiCredential()->firstOrNew(['business_id' => $business->id]);
+        $replacing = $credential->exists;
         $credential->forceFill([
             'provider' => BusinessAiCredential::PROVIDER_GEMINI, 'credential_type' => BusinessAiCredential::TYPE_API_KEY,
             'encrypted_secret' => $secret, 'key_last_four' => substr($secret, -4),
@@ -72,13 +75,18 @@ class AiBillingApiService
             'configured_by_type' => $configuredByType, 'configured_by_id' => $configuredById,
             'rotated_at' => now(),
         ])->save();
+        $this->configurationAudit->record($replacing ? 'byok_credential_replaced' : 'byok_credential_added', $business->id, $configuredById, null, null, [
+            'provider' => BusinessAiCredential::PROVIDER_GEMINI, 'last_four' => $credential->key_last_four, 'status' => $credential->status,
+        ]);
 
         return $credential->refresh();
     }
 
-    public function removeCredential(Business $business): void
+    public function removeCredential(Business $business, ?string $actorId = null): void
     {
+        $credential = $business->aiCredential()->first();
         $business->aiCredential()->delete();
+        if ($credential) $this->configurationAudit->record('byok_credential_removed', $business->id, $actorId, null, ['provider' => $credential->provider, 'last_four' => $credential->key_last_four], null);
     }
 
     /** @param array<string, mixed> $data */
@@ -90,11 +98,15 @@ class AiBillingApiService
         }
         $model = $this->approvedModel($data['selected_model_id'] ?? null);
         $setting = $business->aiSetting()->firstOrNew(['business_id' => $business->id]);
+        $old = $setting->exists ? ['provider_mode' => $setting->provider_mode, 'selected_model_id' => $setting->selected_model_id] : null;
         $setting->forceFill([
             'provider' => BusinessAiSetting::PROVIDER_GEMINI, 'provider_mode' => $mode,
             'selected_model_id' => $model?->id, 'configured_by_type' => $configuredByType,
             'configured_by_id' => $configuredById, 'connection_status' => $setting->connection_status ?: BusinessAiSetting::CONNECTION_UNVERIFIED,
         ])->save();
+        $this->configurationAudit->record('business_ai_configuration_changed', $business->id, $configuredById, $data['reason'] ?? null, $old, [
+            'provider_mode' => $mode, 'selected_model_id' => $model?->id,
+        ]);
 
         return $setting->refresh()->load('selectedModel');
     }
@@ -230,7 +242,7 @@ class AiBillingApiService
     /** @return array<string, mixed> */
     public function call(AiProviderCall $call): array
     {
-        return ['id' => $call->id, 'timestamp' => ($call->started_at ?: $call->created_at)?->toIso8601String(), 'status' => $call->status, 'provider_mode' => $call->provider_mode, 'requested_model' => $call->requested_model, 'actual_model' => $call->actual_model, 'call_type' => $call->call_type, 'token_summary' => ['input' => $call->input_tokens, 'output' => $call->output_tokens, 'thinking' => $call->thinking_tokens, 'cached_input' => $call->cached_input_tokens, 'audio_input' => $call->audio_input_tokens], 'provider_cost_usd' => $this->money($call->provider_cost_usd, 'USD'), 'provider_cost_pkr' => $this->money($call->provider_cost_pkr, 'PKR'), 'managed_service_fee_pkr' => $this->money($call->managed_service_fee_pkr, 'PKR'), 'billable_ai_total_pkr' => $this->money($call->billable_ai_total_pkr, 'PKR'), 'financial_status' => $call->financial_status];
+        return ['id' => $call->id, 'business_id' => $call->business_id, 'timestamp' => ($call->started_at ?: $call->created_at)?->toIso8601String(), 'status' => $call->status, 'metering_state' => $call->metering_state, 'provider_mode' => $call->provider_mode, 'requested_model' => $call->requested_model, 'actual_model' => $call->actual_model, 'attempt_index' => $call->attempt_index, 'fallback' => (int) $call->attempt_index > 1, 'call_type' => $call->call_type, 'http_status' => $call->http_status, 'latency_ms' => $call->latency_ms, 'failure_stage' => $call->failure_stage, 'safe_error' => $call->provider_error_message, 'token_summary' => ['input' => $call->input_tokens, 'output' => $call->output_tokens, 'thinking' => $call->thinking_tokens, 'cached_input' => $call->cached_input_tokens, 'audio_input' => $call->audio_input_tokens], 'provider_cost_usd' => $this->money($call->provider_cost_usd, 'USD'), 'provider_cost_pkr' => $this->money($call->provider_cost_pkr, 'PKR'), 'cost_status' => $call->cost_status, 'pricing_version_id' => $call->pricing_version_id, 'financial_status' => $call->financial_status];
     }
 
     /** @return array<string, mixed> */
@@ -242,7 +254,7 @@ class AiBillingApiService
     /** @return array<string, mixed> */
     public function model(AiModel $model, bool $includePricing = false): array
     {
-        return ['id' => $model->id, 'provider' => $model->provider, 'provider_model_id' => $model->provider_model_id, 'display_name' => $model->display_name, 'tier' => $model->tier, 'status' => $model->status, 'enabled_for_businesses' => (bool) $model->enabled_for_businesses, 'is_default' => (bool) $model->is_default, 'pricing_versions' => $includePricing ? $model->pricingVersions()->orderByDesc('effective_from')->get()->map(fn ($version) => ['id' => $version->id, 'version' => $version->version, 'currency' => $version->currency, 'effective_from' => $version->effective_from?->toIso8601String(), 'effective_until' => $version->effective_until?->toIso8601String(), 'status' => $version->status, 'pricing_data' => $version->pricing_data, 'source_url' => $version->source_url, 'notes' => $version->notes])->values() : null];
+        return ['id' => $model->id, 'provider' => $model->provider, 'provider_model_id' => $model->provider_model_id, 'display_name' => $model->display_name, 'tier' => $model->tier, 'status' => $model->status, 'approval_status' => $model->approval_status, 'is_preview' => (bool) $model->is_preview, 'is_internal' => (bool) $model->is_internal, 'fallback_only' => (bool) $model->fallback_only, 'runtime_compatible' => $model->isRuntimeCompatible(), 'business_selectable' => $model->isBusinessSelectable(), 'enabled_for_businesses' => (bool) $model->enabled_for_businesses, 'is_default' => (bool) $model->is_default, 'discovered_at' => $model->discovered_at?->toIso8601String(), 'pricing_versions' => $includePricing ? $model->pricingVersions()->orderByDesc('effective_from')->get()->map(fn ($version) => ['id' => $version->id, 'version' => $version->version, 'currency' => $version->currency, 'effective_from' => $version->effective_from?->toIso8601String(), 'effective_until' => $version->effective_until?->toIso8601String(), 'status' => $version->status, 'pricing_data' => $version->pricing_data, 'source_url' => $version->source_url, 'notes' => $version->notes])->values() : null];
     }
 
     private function approvedModel(?string $id): ?AiModel
@@ -297,12 +309,14 @@ class AiBillingApiService
                 ? ($hasCredential ? 'operational' : 'credential_required')
                 : 'operational',
             'selected_model' => $setting?->selectedModel ? $this->model($setting->selectedModel) : null,
+            'model_inheritance' => $setting?->selected_model_id ? 'override' : 'global',
             'connection_status' => $setting?->connection_status ?: BusinessAiSetting::CONNECTION_UNVERIFIED,
             'credential' => $credential ? [
                 'configured' => true,
                 'last_four' => $credential->key_last_four,
                 'status' => $credential->status,
                 'verified_at' => $credential->verified_at?->toIso8601String(),
+                'rotated_at' => $credential->rotated_at?->toIso8601String(),
                 'configured_by' => $credential->configured_by_type,
             ] : [
                 'configured' => false,

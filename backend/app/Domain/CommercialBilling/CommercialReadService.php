@@ -64,6 +64,16 @@ final class CommercialReadService
         if (!empty($filters['source'])) {
             $query->where('source_snapshot', $filters['source']);
         }
+        if (!empty($filters['pricing_version_id'])) {
+            $query->where('pricing_version_id', $filters['pricing_version_id']);
+        }
+        if (!empty($filters['search'])) {
+            $term = '%'.strtolower($filters['search']).'%';
+            $query->where(function ($q) use ($term) {
+                $q->whereRaw('LOWER(order_number_snapshot) LIKE ?', [$term])
+                    ->orWhereHas('order.customer', fn ($customer) => $customer->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(phone) LIKE ?', [$term]));
+            });
+        }
 
         $paginator = $query->orderByDesc('created_at')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry)));
@@ -82,12 +92,17 @@ final class CommercialReadService
         return $this->orderRow($entry, true);
     }
 
-    public function statements(Business $business, int $perPage = 20): LengthAwarePaginator
+    /** @param array<string, mixed> $filters */
+    public function statements(Business $business, array $filters = []): LengthAwarePaginator
     {
-        $paginator = BusinessBillingStatement::withoutGlobalScopes()
-            ->where('business_id', $business->id)
-            ->orderByDesc('period_start')
-            ->paginate(min(100, max(1, $perPage)));
+        $query = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id);
+        if (!empty($filters['search'])) $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+        if (!empty($filters['status'])) $query->where('statement_status', $filters['status']);
+        if (!empty($filters['collection_status'])) $query->where('collection_status', $filters['collection_status']);
+        if (!empty($filters['period_start'])) $query->where('period_start', '>=', $filters['period_start']);
+        if (!empty($filters['period_end'])) $query->where('period_end', '<=', $filters['period_end']);
+        if (!empty($filters['outstanding_only'])) $query->where('outstanding_minor', '>', 0);
+        $paginator = $query->orderByDesc('period_start')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (BusinessBillingStatement $statement) => $this->statementRow($statement)));
         return $paginator;
     }
@@ -121,12 +136,17 @@ final class CommercialReadService
 
     private function periodEntries(string $businessId, CarbonInterface $start, CarbonInterface $end)
     {
+        // Convert business-local period boundaries to UTC before binding them to
+        // database timestamp columns. SQLite/PostgreSQL drivers may otherwise
+        // strip the offset and exclude orders created around a month boundary.
+        $startUtc = $start->copy()->utc();
+        $endUtc = $end->copy()->utc();
         return OrderBillingEntry::withoutGlobalScopes()
             ->where('business_id', $businessId)
-            ->whereHas('order', function ($query) use ($businessId, $start, $end) {
+            ->whereHas('order', function ($query) use ($businessId, $startUtc, $endUtc) {
                 $query->where('business_id', $businessId)
-                    ->where('completed_at', '>=', $start)
-                    ->where('completed_at', '<', $end);
+                    ->where('completed_at', '>=', $startUtc)
+                    ->where('completed_at', '<', $endUtc);
             });
     }
 

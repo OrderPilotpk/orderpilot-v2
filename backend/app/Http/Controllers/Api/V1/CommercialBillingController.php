@@ -23,11 +23,12 @@ class CommercialBillingController extends Controller
         $request->validate([
             'period_start' => ['nullable', 'date'],
             'period_end' => ['nullable', 'date'],
+            'search' => ['nullable', 'string', 'max:120'],
             'billing_status' => ['nullable', 'in:pending,charged,excluded'],
             'source' => ['nullable', 'string', 'max:40'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
-        $paginator = $this->read->orders($this->business(), $request->only(['period_start', 'period_end', 'billing_status', 'source', 'per_page']));
+        $paginator = $this->read->orders($this->business(), $request->only(['search', 'period_start', 'period_end', 'billing_status', 'source', 'per_page']));
         return ApiResponse::success($paginator->items(), $this->meta($paginator));
     }
 
@@ -38,8 +39,8 @@ class CommercialBillingController extends Controller
 
     public function statements(Request $request): JsonResponse
     {
-        $request->validate(['per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
-        $paginator = $this->read->statements($this->business(), (int) $request->query('per_page', 20));
+        $data = $request->validate(['search' => ['nullable', 'string', 'max:120'], 'status' => ['nullable', 'in:open,finalized'], 'collection_status' => ['nullable', 'in:unpaid,partial,paid'], 'period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date'], 'per_page' => ['nullable', 'integer', 'min:1', 'max:100']]);
+        $paginator = $this->read->statements($this->business(), $data);
         return ApiResponse::success($paginator->items(), $this->meta($paginator));
     }
 

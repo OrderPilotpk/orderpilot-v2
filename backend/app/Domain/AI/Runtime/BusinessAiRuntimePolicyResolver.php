@@ -20,35 +20,29 @@ class BusinessAiRuntimePolicyResolver
         $setting = $business->aiSetting()->first();
         $mode = $setting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
 
-        if ($mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
-            // Phase 1 disabled BYOK mutations. Existing historical rows must
-            // not keep the supported managed runtime unavailable.
-            return new ManagedAiRuntimeSelection(
-                BusinessAiSetting::PROVIDER_MODE_MANAGED,
-                $this->selectedOrDefaultModel(),
-            );
-        }
-
-        if ($mode !== BusinessAiSetting::PROVIDER_MODE_MANAGED) {
+        if (!in_array($mode, [BusinessAiSetting::PROVIDER_MODE_MANAGED, BusinessAiSetting::PROVIDER_MODE_BUSINESS_API], true)) {
             throw new RuntimeException('AI provider configuration is not supported.');
         }
 
-        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel());
+        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting));
     }
 
-    private function selectedOrDefaultModel(): string
+    private function selectedOrDefaultModel(?BusinessAiSetting $setting): string
     {
-        // Tenant-selected models are historical product configuration only.
-        // Runtime model choice is controlled by the approved catalog/default
-        // policy so stale tenant selections cannot block managed AI.
+        $override = $setting?->selectedModel()->first();
+        if ($override !== null && $override->provider === AiModel::PROVIDER_GEMINI
+            && $override->status === AiModel::STATUS_ACTIVE && $override->isBusinessSelectable()
+            && $this->runtimeCompatible($override)) {
+            return $override->provider_model_id;
+        }
 
         $catalogDefault = AiModel::query()
             ->where('provider', AiModel::PROVIDER_GEMINI)
             ->where('status', AiModel::STATUS_ACTIVE)
-            ->where('enabled_for_businesses', true)
             ->where('is_default', true)
             ->orderBy('provider_model_id')
-            ->first();
+            ->get()
+            ->first(fn (AiModel $model): bool => $this->runtimeCompatible($model));
         if ($catalogDefault !== null && trim((string) $catalogDefault->provider_model_id) !== '') {
             return $catalogDefault->provider_model_id;
         }
@@ -67,5 +61,10 @@ class BusinessAiRuntimePolicyResolver
         }
 
         return $catalogMatch?->provider_model_id ?? $configured;
+    }
+
+    private function runtimeCompatible(AiModel $model): bool
+    {
+        return $model->isRuntimeCompatible();
     }
 }

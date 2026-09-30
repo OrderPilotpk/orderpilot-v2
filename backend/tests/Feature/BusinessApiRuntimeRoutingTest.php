@@ -472,10 +472,10 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $job = new ProcessConversationMessage($conversation->id, $message->id);
         $job->handle(app(NativeChatbotEngine::class));
 
-        // Historical business_api mode is normalized to managed runtime.
-        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
-        Http::assertSentCount(1);
-        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
+        // BYOK now fails closed; it must never fall back to the platform credential.
+        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertNothingSent();
+        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 

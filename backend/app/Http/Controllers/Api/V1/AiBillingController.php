@@ -18,6 +18,11 @@ use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use App\Domain\AI\Runtime\BusinessAiCredentialVerificationService;
+use App\Domain\AI\Runtime\GlobalAiModelService;
+use App\Domain\AI\Runtime\ManagedGeminiCredentialService;
+use App\Domain\AI\Pricing\GeminiModelDiscoveryService;
+use InvalidArgumentException;
 
 class AiBillingController
 {
@@ -25,6 +30,10 @@ class AiBillingController
         private readonly AiBillingApiService $api,
         private readonly BusinessAiBillingStatementService $statements,
         private readonly BusinessAiStatementCollectionService $collections,
+        private readonly BusinessAiCredentialVerificationService $credentialVerification,
+        private readonly GlobalAiModelService $globalModels,
+        private readonly ManagedGeminiCredentialService $managedCredential,
+        private readonly GeminiModelDiscoveryService $modelDiscovery,
     ) {}
 
     public function ownerOverview(Request $request): JsonResponse
@@ -40,13 +49,6 @@ class AiBillingController
     public function ownerUpdateProvider(Request $request): JsonResponse
     {
         return $this->phaseOneDisabled('Restaurant provider and model configuration is no longer available.');
-
-        $validated = $request->validate(['provider_mode' => ['required', Rule::in(['managed', 'business_api'])], 'selected_model_id' => 'nullable|uuid']);
-        try {
-            return ApiResponse::success($this->api->provider($this->api->updateProvider($request->attributes->get('business'), $validated, 'owner', $request->user()->id), $request->attributes->get('business')->aiCredential()->first()));
-        } catch (AiBillingApiException $exception) {
-            return $this->domainError($exception);
-        }
     }
 
     public function ownerModels(): JsonResponse
@@ -57,22 +59,11 @@ class AiBillingController
     public function ownerCredential(Request $request): JsonResponse
     {
         return $this->phaseOneDisabled('Restaurant Gemini API credentials are no longer configurable.');
-
-        $validated = $request->validate(['api_key' => 'required|string|min:8|max:4096']);
-        try {
-            $credential = $this->api->saveCredential($request->attributes->get('business'), $validated['api_key'], 'owner', $request->user()->id);
-            return ApiResponse::success(['configured' => true, 'last_four' => $credential->key_last_four, 'status' => $credential->status, 'verified_at' => null, 'configured_by' => 'owner'], [], 201);
-        } catch (AiBillingApiException $exception) {
-            return $this->domainError($exception);
-        }
     }
 
     public function ownerRemoveCredential(Request $request): JsonResponse
     {
         return $this->phaseOneDisabled('Restaurant Gemini API credentials are no longer configurable.');
-
-        $this->api->removeCredential($request->attributes->get('business'));
-        return ApiResponse::success(['configured' => false]);
     }
 
     public function ownerCalls(Request $request): JsonResponse
@@ -95,40 +86,78 @@ class AiBillingController
         return ApiResponse::success($this->api->statement($record));
     }
 
-    public function adminOverview(): JsonResponse
+    public function adminOverview(Request $request): JsonResponse
     {
-        $businesses = Business::query()->with(['aiSetting.selectedModel', 'aiBillingSetting', 'aiCredential'])->get();
-        $calls = AiProviderCall::query()->where('provider_mode', 'managed')->where('financial_status', 'calculated')->get(['business_id', 'provider_cost_pkr', 'managed_service_fee_pkr', 'billable_ai_total_pkr']);
-        $totals = ['provider_cost_pkr' => '0.000000000000', 'managed_service_fee_pkr' => '0.000000000000', 'billable_ai_total_pkr' => '0.000000000000'];
-        foreach ($calls as $call) {
-            foreach (array_keys($totals) as $field) {
-                $totals[$field] = \App\Domain\AI\Pricing\DecimalMath::add($totals[$field], (string) ($call->{$field} ?: '0'));
-            }
-        }
-        return ApiResponse::success(['businesses' => ['ai_enabled' => $businesses->filter(fn (Business $business) => $business->isAiEnabled())->count(), 'managed' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'managed')->count(), 'business_api_configured' => $businesses->filter(fn (Business $business) => $business->aiSetting?->provider_mode === 'business_api' && $business->aiCredential !== null)->count()], 'financial' => ['provider_cost_pkr' => $this->api->money($totals['provider_cost_pkr'], 'PKR'), 'managed_service_fee_pkr' => $this->api->money($totals['managed_service_fee_pkr'], 'PKR'), 'billable_ai_total_pkr' => $this->api->money($totals['billable_ai_total_pkr'], 'PKR')], 'financial_unresolved_calls' => AiProviderCall::query()->where('provider_mode', 'managed')->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])->count(), 'provider_health' => ['gemini' => ['calls' => $calls->count(), 'status' => $calls->isEmpty() ? 'no_data' : 'active']]]);
+        $data = $request->validate(['date_from' => 'nullable|date', 'date_to' => 'nullable|date|after:date_from']);
+        $from = isset($data['date_from']) ? \Carbon\Carbon::parse($data['date_from']) : now()->subDays(30);
+        $to = isset($data['date_to']) ? \Carbon\Carbon::parse($data['date_to']) : now();
+        $calls = AiProviderCall::withoutGlobalScopes()->where('created_at', '>=', $from)->where('created_at', '<', $to);
+        $totals = (clone $calls)->selectRaw('COUNT(*) as calls, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as successful, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as failed, COALESCE(SUM(input_tokens),0) as input_tokens, COALESCE(SUM(output_tokens),0) as output_tokens, COALESCE(SUM(thinking_tokens),0) as thinking_tokens, COALESCE(SUM(cached_input_tokens),0) as cached_tokens, COALESCE(SUM(audio_input_tokens),0) as audio_tokens, SUM(CASE WHEN attempt_index > 1 THEN 1 ELSE 0 END) as fallbacks', [AiProviderCall::STATUS_SUCCESS, AiProviderCall::STATUS_FAILED])->first();
+        $costs = (clone $calls)->where('metering_state', AiProviderCall::METERING_STATE_FINALIZED)->where('cost_status', 'calculated')->whereNotNull('provider_cost_usd')
+            ->selectRaw('COALESCE(SUM(provider_cost_usd),0) as usd, COALESCE(SUM(provider_cost_pkr),0) as pkr')->first();
+        $meteredLatency = (clone $calls)->whereNotNull('latency_ms');
+        $latencyCount = (clone $meteredLatency)->count();
+        $percentile = function (float $ratio) use ($meteredLatency, $latencyCount): ?int {
+            if ($latencyCount === 0) return null;
+            return (int) (clone $meteredLatency)->orderBy('latency_ms')->skip((int) floor(($latencyCount - 1) * $ratio))->value('latency_ms');
+        };
+        $unresolved = (clone $calls)->where(fn ($q) => $q->whereIn('metering_state', [AiProviderCall::METERING_STATE_PREPARED, AiProviderCall::METERING_STATE_INCOMPLETE])->orWhereIn('cost_status', ['pending', 'unresolved', 'error']))->count();
+        return ApiResponse::success([
+            'period' => ['start' => $from->toIso8601String(), 'end' => $to->toIso8601String(), 'semantics' => '[start,end)'],
+            'calls' => ['total' => (int) $totals->calls, 'successful' => (int) $totals->successful, 'failed' => (int) $totals->failed, 'fallbacks' => (int) $totals->fallbacks, 'incomplete_metering' => (clone $calls)->where('metering_state', AiProviderCall::METERING_STATE_INCOMPLETE)->count()],
+            'tokens' => ['input' => (int) $totals->input_tokens, 'output' => (int) $totals->output_tokens, 'thinking' => (int) $totals->thinking_tokens, 'cached' => (int) $totals->cached_tokens, 'audio' => (int) $totals->audio_tokens],
+            'internal_provider_cost' => ['usd' => $this->api->money($costs->usd, 'USD'), 'pkr' => $this->api->money($costs->pkr, 'PKR')],
+            'unresolved_cost_calls' => $unresolved,
+            'latency_ms' => ['p50' => $percentile(.50), 'p95' => $percentile(.95)],
+        ]);
     }
 
     public function adminBusinesses(Request $request): JsonResponse
     {
-        $query = Business::query()->with(['aiSetting.selectedModel', 'aiBillingSetting']);
+        $data = $request->validate(['search' => 'nullable|string|max:120', 'provider_mode' => ['nullable', Rule::in(['managed', 'business_api'])], 'ai_enabled' => 'nullable|boolean', 'model' => 'nullable|string|max:120', 'health' => ['nullable', Rule::in(['healthy', 'errors', 'no_data'])], 'errors_only' => 'nullable|boolean', 'byok_only' => 'nullable|boolean', 'date_from' => 'nullable|date', 'date_to' => 'nullable|date|after:date_from', 'per_page' => 'nullable|integer|min:1|max:100']);
+        $query = Business::query()->with(['aiSetting.selectedModel', 'aiCredential']);
         if ($request->filled('search')) {
             $search = '%'.strtolower((string) $request->query('search')).'%';
             $query->where(function ($q) use ($search) { $q->whereRaw('LOWER(name) LIKE ?', [$search])->orWhereRaw('LOWER(phone) LIKE ?', [$search]); });
         }
         if ($request->filled('provider_mode')) $query->whereHas('aiSetting', fn ($q) => $q->where('provider_mode', $request->query('provider_mode')));
-        if ($request->filled('billing_type')) $query->whereHas('aiBillingSetting', fn ($q) => $q->where('billing_type', $request->query('billing_type')));
         if ($request->filled('ai_enabled')) $query->where('ai_enabled', filter_var($request->query('ai_enabled'), FILTER_VALIDATE_BOOLEAN));
+        if ($request->boolean('byok_only')) $query->whereHas('aiSetting', fn ($q) => $q->where('provider_mode', 'business_api'));
+        if ($request->filled('model')) $query->whereHas('aiSetting.selectedModel', fn ($q) => $q->where('provider_model_id', $request->query('model')));
+        $callScope = function ($q) use ($data) { if (!empty($data['date_from'])) $q->where('created_at', '>=', $data['date_from']); if (!empty($data['date_to'])) $q->where('created_at', '<', $data['date_to']); };
+        if ($request->boolean('errors_only') || ($data['health'] ?? null) === 'errors') $query->whereHas('aiProviderCalls', function ($q) use ($callScope) { $callScope($q); $q->where('status', AiProviderCall::STATUS_FAILED); });
+        if (($data['health'] ?? null) === 'no_data') $query->whereDoesntHave('aiProviderCalls', $callScope);
+        if (($data['health'] ?? null) === 'healthy') $query->whereHas('aiProviderCalls', $callScope)->whereDoesntHave('aiProviderCalls', function ($q) use ($callScope) { $callScope($q); $q->where('status', AiProviderCall::STATUS_FAILED); });
         $paginator = $query->latest()->paginate(min(100, max(1, (int) $request->query('per_page', 20))));
         $pageBusinesses = collect($paginator->items());
-        $unresolvedBusinessIds = AiProviderCall::query()
-            ->whereIn('business_id', $pageBusinesses->pluck('id'))
-            ->where('provider_mode', 'managed')
-            ->whereIn('financial_status', ['pending', 'unresolved_fx', 'unresolved_fee'])
-            ->distinct()
-            ->pluck('business_id')
-            ->flip();
-        $items = $pageBusinesses->map(fn (Business $business) => ['id' => $business->id, 'name' => $business->name, 'type' => $business->type?->value ?? (string) $business->type, 'ai_enabled' => $business->isAiEnabled(), 'provider_mode' => $business->aiSetting?->provider_mode, 'selected_model' => $business->aiSetting?->selectedModel ? $this->api->model($business->aiSetting->selectedModel) : null, 'billing_type' => $business->aiBillingSetting?->billing_type, 'billing_configuration_status' => $business->aiBillingSetting?->isValidManagedConfiguration() ? 'configured' : 'required', 'connection_status' => $business->aiSetting?->connection_status, 'financial_health' => $unresolvedBusinessIds->has($business->id) ? 'unresolved' : 'healthy']);
+        $callQuery = AiProviderCall::withoutGlobalScopes()->whereIn('business_id', $pageBusinesses->pluck('id'));
+        if (!empty($data['date_from'])) $callQuery->where('created_at', '>=', $data['date_from']);
+        if (!empty($data['date_to'])) $callQuery->where('created_at', '<', $data['date_to']);
+        $metrics = $callQuery->selectRaw('business_id, COUNT(*) calls, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) successes, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) failures, COALESCE(SUM(total_tokens),0) tokens, COALESCE(SUM(CASE WHEN metering_state = ? AND cost_status = ? THEN provider_cost_pkr ELSE 0 END),0) provider_cost_pkr, MAX(created_at) last_activity', [AiProviderCall::STATUS_SUCCESS, AiProviderCall::STATUS_FAILED, AiProviderCall::METERING_STATE_FINALIZED, 'calculated'])->groupBy('business_id')->get()->keyBy('business_id');
+        $global = $this->globalModels->current();
+        $items = $pageBusinesses->map(function (Business $business) use ($metrics, $global) {
+            $metric = $metrics->get($business->id); $calls = (int) ($metric?->calls ?? 0); $failures = (int) ($metric?->failures ?? 0);
+            return ['id' => $business->id, 'name' => $business->name, 'type' => $business->type?->value ?? (string) $business->type, 'ai_enabled' => $business->isAiEnabled(), 'provider_mode' => $business->aiSetting?->provider_mode ?? 'managed',
+                'effective_model' => $business->aiSetting?->selectedModel?->provider_model_id ?? $global?->provider_model_id, 'model_inheritance' => $business->aiSetting?->selected_model_id ? 'override' : 'global',
+                'calls' => $calls, 'success_rate' => $calls ? round(((int) $metric->successes / $calls) * 100, 2) : null, 'tokens' => (int) ($metric?->tokens ?? 0),
+                'provider_cost' => $this->api->money($metric?->provider_cost_pkr ?? 0, 'PKR'), 'last_activity' => $metric?->last_activity,
+                'health' => $calls === 0 ? 'no_data' : ($failures > 0 ? 'errors' : 'healthy'), 'credential_configured' => $business->aiCredential !== null];
+        });
         return ApiResponse::success($items->values(), ['current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total()]);
+    }
+
+    public function adminDiagnostics(Request $request): JsonResponse
+    {
+        $data = $request->validate(['business_id' => 'nullable|uuid', 'provider_mode' => ['nullable', Rule::in(['managed', 'business_api'])], 'requested_model' => 'nullable|string|max:120', 'actual_model' => 'nullable|string|max:120', 'status' => ['nullable', Rule::in(['prepared', 'success', 'failed'])], 'http_status' => 'nullable|integer|min:100|max:599', 'fallback' => 'nullable|boolean', 'unresolved_cost' => 'nullable|boolean', 'incomplete_metering' => 'nullable|boolean', 'date_from' => 'nullable|date', 'date_to' => 'nullable|date|after:date_from', 'per_page' => 'nullable|integer|min:1|max:100']);
+        $query = AiProviderCall::withoutGlobalScopes();
+        foreach (['business_id', 'provider_mode', 'requested_model', 'actual_model', 'status', 'http_status'] as $field) if (isset($data[$field])) $query->where($field, $data[$field]);
+        if (!empty($data['fallback'])) $query->where('attempt_index', '>', 1);
+        if (!empty($data['unresolved_cost'])) $query->where(fn ($q) => $q->whereNull('provider_cost_usd')->orWhereIn('cost_status', ['pending', 'unresolved', 'error']));
+        if (!empty($data['incomplete_metering'])) $query->where('metering_state', AiProviderCall::METERING_STATE_INCOMPLETE);
+        if (!empty($data['date_from'])) $query->where('created_at', '>=', $data['date_from']);
+        if (!empty($data['date_to'])) $query->where('created_at', '<', $data['date_to']);
+        $page = $query->latest('created_at')->paginate(min(100, max(1, (int) ($data['per_page'] ?? 20))));
+        return ApiResponse::success(collect($page->items())->map(fn (AiProviderCall $call) => $this->api->call($call))->values(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
     }
 
     public function adminBusinessUsage(Request $request, string $business): JsonResponse
@@ -136,30 +165,23 @@ class AiBillingController
         $record = Business::query()->findOrFail($business);
         $data = $this->api->ownerOverview($record);
         $data['configuration_audit'] = ['provider_configured_by' => $record->aiSetting?->configured_by_type, 'provider_configured_at' => $record->aiSetting?->updated_at?->toIso8601String(), 'billing_updated_at' => $record->aiBillingSetting?->updated_at?->toIso8601String()];
-        $data['global_managed_fee_percent'] = $this->platformFee();
         return ApiResponse::success($data);
     }
 
     public function adminUpdateProvider(Request $request, string $business): JsonResponse
     {
-        return $this->phaseOneDisabled('Per-business provider and model configuration is disabled in the normal SuperAdmin workflow.');
-
         $record = Business::query()->findOrFail($business);
-        $validated = $request->validate(['provider_mode' => ['required', Rule::in(['managed', 'business_api'])], 'selected_model_id' => 'nullable|uuid']);
+        $validated = $request->validate(['provider_mode' => ['required', Rule::in(['managed', 'business_api'])], 'selected_model_id' => 'nullable|uuid', 'reason' => 'required|string|max:500']);
         try { return ApiResponse::success($this->api->provider($this->api->updateProvider($record, $validated, 'super_admin', $request->user()->id), $record->aiCredential()->first())); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
     }
 
     public function adminUpdateBilling(Request $request, string $business): JsonResponse
     {
-        $record = Business::query()->findOrFail($business);
-        $validated = $request->validate(['billing_type' => ['required', Rule::in(['prepaid', 'postpaid'])], 'postpaid_spend_limit' => 'nullable', 'hard_stop_enabled' => 'required|boolean', 'alert_thresholds' => 'nullable|array', 'alert_thresholds.*' => 'integer|min:0|max:100', 'managed_fee_mode' => ['required', Rule::in(['global', 'custom'])], 'managed_fee_percent' => 'nullable', 'billing_cycle_anchor' => 'nullable|integer|min:1|max:31']);
-        try { return ApiResponse::success($this->api->billing($this->api->updateBilling($record, $validated, 'super_admin', $request->user()->id), app(\App\Domain\AI\Accounting\BusinessAiBillingAccountService::class)->snapshot($record->id))); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI customer billing configuration is historical only. Use Commercial Billing for customer charges.', 410);
     }
 
     public function adminCredential(Request $request, string $business): JsonResponse
     {
-        return $this->phaseOneDisabled('Per-business Gemini API credentials are disabled in the normal SuperAdmin workflow.');
-
         $record = Business::query()->findOrFail($business);
         $validated = $request->validate(['api_key' => 'required|string|min:8|max:4096']);
         try { $credential = $this->api->saveCredential($record, $validated['api_key'], 'super_admin', $request->user()->id); return ApiResponse::success(['configured' => true, 'last_four' => $credential->key_last_four, 'status' => $credential->status, 'verified_at' => null, 'configured_by' => 'super_admin'], [], 201); } catch (AiBillingApiException $exception) { return $this->domainError($exception); }
@@ -167,90 +189,78 @@ class AiBillingController
 
     public function adminRemoveCredential(string $business): JsonResponse
     {
-        return $this->phaseOneDisabled('Per-business Gemini API credentials are disabled in the normal SuperAdmin workflow.');
-
         $record = Business::query()->findOrFail($business);
-        $this->api->removeCredential($record);
+        $this->api->removeCredential($record, (string) request()->user()->id);
 
         return ApiResponse::success(['configured' => false]);
     }
 
-    public function adminBudget(Request $request, string $business): JsonResponse
+    public function adminVerifyCredential(Request $request, string $business): JsonResponse
     {
         $record = Business::query()->findOrFail($business);
-        $validated = $request->validate([
-            'amount' => 'required',
-            'entry_type' => ['required', Rule::in(['top_up', 'adjustment'])],
-            'reference' => 'required|string|min:3|max:255',
-            'notes' => 'nullable|string|max:2000',
-        ]);
         try {
-            $entry = $this->api->addBudget($record, $validated['amount'], $validated['entry_type'], $validated['notes'] ?? null, $validated['reference'], 'super_admin', $request->user()->id);
-            return ApiResponse::success([
-                'id' => $entry->id,
-                'amount_minor' => $entry->amount_minor,
-                'currency' => $entry->currency,
-                'entry_type' => $entry->entry_type,
-                'reference' => $entry->reference,
-                'created_at' => $entry->created_at?->toIso8601String(),
-            ], [], 201);
-        } catch (AiBillingApiException $exception) {
-            return $this->domainError($exception);
+            $credential = $this->credentialVerification->verify($record, (string) $request->user()->id);
+            return ApiResponse::success(['configured' => true, 'last_four' => $credential->key_last_four, 'status' => $credential->status, 'verified_at' => $credential->verified_at?->toIso8601String()]);
+        } catch (\Throwable) {
+            return ApiResponse::error('CREDENTIAL_VERIFICATION_FAILED', 'The configured Gemini credential could not be verified.', 422);
         }
+    }
+
+    public function adminBudget(Request $request, string $business): JsonResponse
+    {
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI prepaid balances are historical only. Customer charges are recorded in Commercial Billing.', 410);
     }
 
     public function adminRecordCollection(Request $request, string $business, string $statement): JsonResponse
     {
-        $this->statementForBusiness($business, $statement);
-        $validated = $request->validate([
-            'amount_minor' => 'required|integer|min:1',
-            'reference' => 'required|string|min:3|max:255',
-            'payment_method' => 'nullable|string|max:100',
-            'notes' => 'nullable|string|max:2000',
-        ]);
-        try {
-            return ApiResponse::success($this->api->statement(
-                $this->collections->recordCollection(
-                    $statement,
-                    $validated['amount_minor'],
-                    $validated['payment_method'] ?? null,
-                    $validated['reference'],
-                    $validated['notes'] ?? null,
-                    'super_admin',
-                    $request->user()->id
-                )
-            ));
-        } catch (BillingStatementException $exception) {
-            return ApiResponse::error('STATEMENT_NOT_COLLECTIBLE', $exception->getMessage(), 422);
-        }
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI statements are read-only. Record customer collections in Commercial Billing.', 410);
     }
 
     public function adminReverseCollection(Request $request, string $business, string $statement, string $collection): JsonResponse
     {
-        $this->statementForBusiness($business, $statement);
-        BusinessAiStatementCollection::query()
-            ->whereKey($collection)
-            ->where('billing_statement_id', $statement)
-            ->firstOrFail();
-        $validated = $request->validate(['reason' => 'required|string|max:2000']);
-        try { return ApiResponse::success($this->api->statement($this->collections->reverseCollection($collection, $validated['reason']))); } catch (BillingStatementException $exception) { return ApiResponse::error('COLLECTION_REVERSAL_REJECTED', $exception->getMessage(), 422); }
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI statements are read-only. Reverse customer collections in Commercial Billing.', 410);
     }
 
     public function adminWaive(Request $request, string $business, string $statement): JsonResponse
     {
-        $this->statementForBusiness($business, $statement); $validated = $request->validate(['reason' => 'required|string|max:2000']);
-        try { return ApiResponse::success($this->api->statement($this->collections->waiveOutstanding($statement, $validated['reason'], 'super_admin', $request->user()->id))); } catch (BillingStatementException $exception) { return ApiResponse::error('STATEMENT_WAIVER_REJECTED', $exception->getMessage(), 422); }
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI statements are read-only. Use Commercial Billing adjustments.', 410);
     }
 
     public function adminVoid(Request $request, string $business, string $statement): JsonResponse
     {
-        $this->statementForBusiness($business, $statement); $validated = $request->validate(['reason' => 'required|string|max:2000']);
-        try { return ApiResponse::success($this->api->statement($this->collections->voidStatement($statement, $validated['reason'], 'super_admin', $request->user()->id))); } catch (BillingStatementException $exception) { return ApiResponse::error('STATEMENT_VOID_REJECTED', $exception->getMessage(), 422); }
+        return ApiResponse::error('FEATURE_RETIRED', 'Legacy AI statements are read-only. Use Commercial Billing statements.', 410);
     }
 
     public function adminModels(): JsonResponse
     {
         return ApiResponse::success(AiModel::query()->where('provider', AiModel::PROVIDER_GEMINI)->with('pricingVersions')->orderBy('display_name')->get()->map(fn (AiModel $model) => $this->api->model($model, true))->values());
+    }
+
+    public function adminDiscoverModels(): JsonResponse
+    {
+        try { return ApiResponse::success($this->modelDiscovery->sync()); }
+        catch (\Throwable) { return ApiResponse::error('GEMINI_MODEL_DISCOVERY_FAILED', 'Gemini model discovery failed; the existing catalog was preserved.', 422); }
+    }
+
+    public function adminSetDefaultModel(Request $request, string $model): JsonResponse
+    {
+        $data = $request->validate(['reason' => 'required|string|max:500']);
+        try {
+            return ApiResponse::success($this->api->model($this->globalModels->setDefault($model, (string) $request->user()->id, $data['reason'])));
+        } catch (InvalidArgumentException $exception) {
+            return ApiResponse::error('INVALID_RUNTIME_MODEL', $exception->getMessage(), 422);
+        }
+    }
+
+    public function managedCredentialStatus(): JsonResponse
+    {
+        return ApiResponse::success($this->managedCredential->status());
+    }
+
+    public function testManagedCredential(): JsonResponse
+    {
+        try { return ApiResponse::success($this->managedCredential->test()); }
+        catch (\Throwable) { return ApiResponse::error('MANAGED_CREDENTIAL_TEST_FAILED', 'The managed Gemini connection test failed.', 422); }
     }
 
     public function adminFee(Request $request): JsonResponse
@@ -314,11 +324,6 @@ class AiBillingController
     private function statementForBusiness(string $business, string $statement): BusinessAiBillingStatement
     {
         return BusinessAiBillingStatement::query()->where('business_id', $business)->whereKey($statement)->firstOrFail();
-    }
-
-    private function platformFee(): ?string
-    {
-        return app(PlatformSettingsService::class)->getManagedAiServiceFeePercent();
     }
 
     private function domainError(AiBillingApiException $exception): JsonResponse

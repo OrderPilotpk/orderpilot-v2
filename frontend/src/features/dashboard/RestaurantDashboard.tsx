@@ -200,7 +200,7 @@ export function RestaurantDashboard() {
         : 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2 rounded-xl shrink-0',
       title,
       desc: c.lastMessage || 'Active WhatsApp conversation',
-      time: c.lastMessageTime || 'Recently',
+      time: c.lastMessageTime || 'Not available',
     };
   });
 

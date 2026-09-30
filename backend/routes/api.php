@@ -93,17 +93,21 @@ Route::prefix('v1')->group(function () {
             Route::prefix('commercial-billing')->group(function () {
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
+                Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
                 Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
+                Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);
                 Route::get('businesses/{business}/orders', [CommercialBillingAdminController::class, 'orders']);
                 Route::get('businesses/{business}/orders/{entry}', [CommercialBillingAdminController::class, 'order']);
                 Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
+                Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
                 Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
                 Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
                 Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
-                Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
+                  Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
+                  Route::post('businesses/{business}/adjustments/{adjustment}/reverse', [CommercialBillingAdminController::class, 'reverseAdjustment']);
                 Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
                 Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
                 Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
@@ -113,7 +117,12 @@ Route::prefix('v1')->group(function () {
             Route::prefix('ai')->group(function () {
                 Route::get('overview', [AiBillingController::class, 'adminOverview']);
                 Route::get('businesses', [AiBillingController::class, 'adminBusinesses']);
+                Route::get('diagnostics', [AiBillingController::class, 'adminDiagnostics']);
                 Route::get('models', [AiBillingController::class, 'adminModels']);
+                Route::post('models/discover', [AiBillingController::class, 'adminDiscoverModels']);
+                Route::patch('models/{model}/default', [AiBillingController::class, 'adminSetDefaultModel']);
+                Route::get('managed-credential', [AiBillingController::class, 'managedCredentialStatus']);
+                Route::post('managed-credential/test', [AiBillingController::class, 'testManagedCredential'])->middleware('throttle:5,1');
                 Route::get('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::patch('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::get('fx', [AiBillingController::class, 'adminFx']);
@@ -125,6 +134,7 @@ Route::prefix('v1')->group(function () {
             Route::patch('businesses/{business}/ai/billing', [AiBillingController::class, 'adminUpdateBilling']);
             Route::put('businesses/{business}/ai/credential', [AiBillingController::class, 'adminCredential']);
             Route::delete('businesses/{business}/ai/credential', [AiBillingController::class, 'adminRemoveCredential']);
+            Route::post('businesses/{business}/ai/credential/test', [AiBillingController::class, 'adminVerifyCredential'])->middleware('throttle:5,1');
             Route::post('businesses/{business}/ai/budget-entries', [AiBillingController::class, 'adminBudget']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections', [AiBillingController::class, 'adminRecordCollection']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections/{collection}/reverse', [AiBillingController::class, 'adminReverseCollection']);

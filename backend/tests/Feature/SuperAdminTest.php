@@ -150,7 +150,6 @@ class SuperAdminTest extends TestCase
                     'defaultCurrency' => 'PKR',
                     'defaultTimezone' => 'Asia/Karachi',
                     'allowPublicSignups' => true,
-                    'maintenanceMode' => false,
                 ],
             ]);
 
@@ -160,6 +159,13 @@ class SuperAdminTest extends TestCase
         $this->assertDatabaseHas('system_settings', [
             'key' => 'platform_settings',
         ]);
+
+        $this->actingAs($admin)->postJson('/api/v1/superadmin/settings', [
+            'gateway' => ['sessionSecret' => 'must-never-persist'],
+            'aiEngine' => ['apiKey' => 'must-never-persist'],
+        ])->assertStatus(422);
+        $stored = (string) \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'platform_settings')->value('value');
+        $this->assertStringNotContainsString('must-never-persist', $stored);
     }
 
     public function test_superadmin_can_toggle_broadcast_feature_override(): void
@@ -488,5 +494,4 @@ class SuperAdminTest extends TestCase
         $this->assertDatabaseMissing('restaurant_order_items', ['restaurant_order_id' => $order->id]);
     }
 }
-
 

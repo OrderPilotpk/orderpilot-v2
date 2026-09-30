@@ -132,6 +132,26 @@ class Business extends Model
         return $this->hasMany(Subscription::class);
     }
 
+    public function commercialPricingVersions(): HasMany
+    {
+        return $this->hasMany(BusinessBillingPricingVersion::class);
+    }
+
+    public function commercialBillingEntries(): HasMany
+    {
+        return $this->hasMany(OrderBillingEntry::class);
+    }
+
+    public function commercialStatements(): HasMany
+    {
+        return $this->hasMany(BusinessBillingStatement::class);
+    }
+
+    public function aiProviderCalls(): HasMany
+    {
+        return $this->hasMany(AiProviderCall::class);
+    }
+
     public function latestSubscription(): HasOne
     {
         return $this->hasOne(Subscription::class)->latest('created_at');

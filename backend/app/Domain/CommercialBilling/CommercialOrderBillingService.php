@@ -13,6 +13,7 @@ final class CommercialOrderBillingService
     public function __construct(
         private readonly CommercialOrderEligibilityService $eligibility,
         private readonly EligibleOrderValueCalculator $values,
+        private readonly OrderFinancialReconciliationService $reconciliation,
     ) {}
 
     public function process(string $orderId): ?OrderBillingEntry
@@ -62,6 +63,21 @@ final class CommercialOrderBillingService
                 $entryData['billing_status'] = OrderBillingEntry::STATUS_PENDING;
                 $entryData['exclusion_reason'] = 'missing_pricing';
             } elseif ($result['eligible']) {
+                $reconciliation = $this->reconciliation->reconcile($order);
+                if (!$reconciliation['consistent']) {
+                    $entryData['billing_status'] = OrderBillingEntry::STATUS_PENDING;
+                    $entryData['exclusion_reason'] = 'data_inconsistent';
+                    $entryData['calculation_breakdown'] = array_merge($entryData['calculation_breakdown'], [
+                        'review_reason' => $reconciliation['reason'],
+                        'reconciliation' => $reconciliation['breakdown'],
+                    ]);
+
+                    if ($existing) {
+                        $existing->fill($entryData)->save();
+                        return $existing->refresh();
+                    }
+                    return OrderBillingEntry::create($entryData);
+                }
                 $calculation = $this->values->calculate($order, [
                     'eligible_value_components' => $pricing->eligible_value_components,
                     'discount_treatment' => $pricing->discount_treatment,

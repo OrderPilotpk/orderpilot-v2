@@ -452,10 +452,10 @@ class BusinessApiOperationalHardeningTest extends TestCase
             app(\App\Domain\Restaurant\Services\RestaurantCartService::class)
         );
 
-        // Historical business_api mode is normalized to managed runtime.
-        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
-        Http::assertSentCount(1);
-        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
+        // A live BYOK business without a valid credential fails before any provider request.
+        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertNothingSent();
+        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
     }
 
     // =========================================================================

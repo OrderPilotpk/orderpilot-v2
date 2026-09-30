@@ -34,8 +34,8 @@ export function UsersListPage() {
         role: u.role || 'Staff',
         status: u.status || 'active',
         joinedAt: u.joinedAt || 'Recent',
-        lastActiveAt: u.lastLoginAt || 'Recently',
-        lastLoginAt: u.lastLoginAt || 'Recently',
+        lastActiveAt: u.lastLoginAt || 'Not available',
+        lastLoginAt: u.lastLoginAt || 'Not available',
         activityCount: 0,
       }));
     }

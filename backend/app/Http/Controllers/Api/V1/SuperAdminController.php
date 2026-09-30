@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
+use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
 use App\Models\Conversation;
@@ -11,7 +13,13 @@ use App\Models\Plan;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
+use App\Models\AiRun;
+use App\Models\AiToolCall;
+use App\Models\AiProviderCall;
+use App\Models\KnowledgeSource;
+use App\Models\KnowledgeChunk;
 use App\Services\WhatsAppService;
+use App\Services\SensitiveDataRedactor;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -265,25 +273,31 @@ class SuperAdminController extends Controller
         // 3. AI Usage & Knowledge
         $businessAiMessages = Message::where('business_id', $business->id)->where('sender_type', 'ai')->count();
         $businessConversationsCount = Conversation::where('business_id', $business->id)->count();
-        $businessToolCallsCount = Message::where('business_id', $business->id)->where('sender_type', 'ai')->whereNotNull('metadata')->count();
-        $businessAiFailures = Message::where('business_id', $business->id)->where('status', 'failed')->count();
-        $faqs = Schema::hasTable('knowledge_faqs')
-            ? DB::table('knowledge_faqs')->where('business_id', $business->id)->get()->map(fn ($f) => [
-                'id' => (string) $f->id,
-                'name' => $f->question ?? 'FAQ Item',
-                'type' => 'FAQ',
-                'itemCount' => 1,
-                'status' => 'indexed',
-            ])
-            : (Schema::hasTable('knowledge_sources')
-                ? DB::table('knowledge_sources')->where('business_id', $business->id)->get()->map(fn ($f) => [
-                    'id' => (string) $f->id,
-                    'name' => $f->name ?? 'Knowledge Source',
-                    'type' => $f->type ?? 'Source',
-                    'itemCount' => 1,
-                    'status' => 'indexed',
-                ])
-                : collect());
+        $businessAiRuns = AiRun::query()->where('business_id', $business->id);
+        $businessToolCallsCount = AiToolCall::query()->whereHas('aiRun', fn ($q) => $q->where('business_id', $business->id))->count();
+        $businessAiFailures = (clone $businessAiRuns)->where('status', 'failed')->count()
+            + AiProviderCall::withoutGlobalScopes()->where('business_id', $business->id)->where('status', AiProviderCall::STATUS_FAILED)->count();
+        $toolBreakdown = AiToolCall::query()
+            ->whereHas('aiRun', fn ($q) => $q->where('business_id', $business->id))
+            ->select('tool_name', DB::raw('COUNT(*) as calls_count'))
+            ->groupBy('tool_name')->orderByDesc('calls_count')->get()
+            ->map(fn ($call) => ['toolName' => $call->tool_name, 'callsCount' => (int) $call->calls_count])->values();
+        $knowledgeSources = KnowledgeSource::query()->where('business_id', $business->id)->get()->map(function (KnowledgeSource $source) {
+            $activeChunks = $source->current_generation_id
+                ? KnowledgeChunk::query()->where('source_id', $source->id)->where('generation_id', $source->current_generation_id)->count()
+                : 0;
+            $config = is_array($source->config) ? $source->config : [];
+            $status = match (true) {
+                $source->status === 'failed' => 'failed',
+                in_array($source->status, ['processing', 'indexing'], true) || $source->pending_generation_id !== null => 'processing',
+                $source->current_generation_id !== null && $activeChunks > 0 => 'indexed',
+                default => 'pending',
+            };
+            $lastError = !empty($config['last_error'])
+                ? preg_replace('/\b(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/i', '$1=[REDACTED]', SensitiveDataRedactor::redact((string) $config['last_error']))
+                : null;
+            return ['id' => (string) $source->id, 'name' => $source->name, 'type' => $source->type, 'itemCount' => $activeChunks, 'status' => $status, 'generationId' => $source->current_generation_id, 'lastIndexedAt' => $config['last_indexed_at'] ?? null, 'lastError' => $lastError];
+        })->values();
 
         // 4. Activity Audit Trail for this business
         $activityLogs = collect();
@@ -330,7 +344,8 @@ class SuperAdminController extends Controller
                 'details' => $o->delivery_address ?? $o->customer_phone ?? '',
             ]);
 
-        $avgLatency = (int) \App\Models\AiRun::where('business_id', $business->id)->avg('latency_ms');
+        $avgLatency = (int) (clone $businessAiRuns)->whereNotNull('latency_ms')->avg('latency_ms');
+        $tokensUsed = (int) (clone $businessAiRuns)->selectRaw('COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) as total_tokens')->value('total_tokens');
 
         $activeSub = $business->activeSubscription()->with('plan')->first();
 
@@ -362,7 +377,7 @@ class SuperAdminController extends Controller
             $reqPlan = ucfirst($business->requested_plan ?? 'Business');
             $computedPlan = "{$reqPlan} Plan";
             $subPlanName = "{$reqPlan} Plan";
-            $subAmount = $reqPlan === 'Starter' ? 9999 : ($reqPlan === 'Pro' ? 12999 : 24999);
+            $subAmount = null;
             $subStatus = $business->is_active ? 'active' : 'expired';
             $subRenewsAt = $business->trial_ends_at ? $business->trial_ends_at->toFormattedDateString() : 'Expired';
         }
@@ -415,16 +430,17 @@ class SuperAdminController extends Controller
             ],
             'ai' => [
                 'enabled' => $business->isAiEnabled(),
-                'model' => config('ai.gemini.model', 'gemini-2.0-flash'),
+                'model' => rescue(fn () => app(BusinessAiRuntimePolicyResolver::class)->resolve($business)->requestedModel, app(GlobalAiModelService::class)->current()?->provider_model_id),
                 'conversationsCount' => $businessConversationsCount,
                 'messagesCount' => $businessAiMessages,
                 'toolCallsCount' => $businessToolCallsCount,
                 'failedCount' => $businessAiFailures,
                 'humanTakeoversCount' => Conversation::where('business_id', $business->id)->where('handling_mode', 'human')->count(),
                 'avgResponseTimeMs' => $avgLatency > 0 ? $avgLatency : null,
-                'tokensUsed' => null,
-                'toolBreakdown' => [],
-                'knowledgeSources' => $faqs,
+                'tokensUsed' => $tokensUsed,
+                'lastUsedAt' => $recentMsgs->firstWhere('sender_type', 'ai')?->created_at?->toIso8601String(),
+                'toolBreakdown' => $toolBreakdown,
+                'knowledgeSources' => $knowledgeSources,
             ],
             'subscription' => [
                 'plan' => $subPlanName,
@@ -603,7 +619,7 @@ class SuperAdminController extends Controller
             ->orWhere('id', 'plan-' . $planSlug)
             ->first() ?: Plan::where('slug', 'business')->first();
 
-        $trialDays = (int) $request->input('trial_days', 3);
+        $trialDays = (int) $request->input('trial_days', app(\App\Services\PlatformSettingsService::class)->getTrialDays());
 
         $business->approval_status = 'approved';
         $business->is_active = true;
@@ -639,7 +655,7 @@ class SuperAdminController extends Controller
             'approval_status' => 'approved',
             'is_active' => true,
             'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'message' => "Registration approved! 3-day free trial on Business Plan activated for {$business->name}.",
+            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.",
         ]);
     }
 
@@ -931,7 +947,8 @@ class SuperAdminController extends Controller
             'activate_immediately' => 'nullable|boolean',
         ]);
 
-        $result = DB::transaction(function () use ($validated) {
+        $configuredTrialDays = app(\App\Services\PlatformSettingsService::class)->getTrialDays();
+        $result = DB::transaction(function () use ($validated, $configuredTrialDays) {
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -955,7 +972,7 @@ class SuperAdminController extends Controller
                 'is_active' => $activateImmediately,
                 'approval_status' => $activateImmediately ? 'approved' : 'pending',
                 'requested_plan' => $requestedPlan,
-                'trial_ends_at' => $activateImmediately ? now()->addDays(3) : null,
+                'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
             ]);
 
             BusinessMember::create([
@@ -990,8 +1007,8 @@ class SuperAdminController extends Controller
                     'amount' => 0.00,
                     'currency' => $business->currency ?? 'PKR',
                     'starts_at' => now(),
-                    'trial_ends_at' => now()->addDays(3),
-                    'current_period_ends_at' => now()->addDays(3),
+                    'trial_ends_at' => now()->addDays($configuredTrialDays),
+                    'current_period_ends_at' => now()->addDays($configuredTrialDays),
                 ]);
             }
 
@@ -1144,8 +1161,8 @@ class SuperAdminController extends Controller
         }
 
         // 3. Gemini API check
-        $geminiModel = config('ai.gemini.model', 'gemini-3.6-flash');
-        $geminiStatus = 'configured (' . $geminiModel . ')';
+        $geminiModel = app(GlobalAiModelService::class)->current()?->provider_model_id;
+        $geminiStatus = $geminiModel ? 'configured ('.$geminiModel.')' : 'not configured';
 
         return ApiResponse::success([
             'timestamp' => now()->toIso8601String(),
@@ -1311,7 +1328,7 @@ class SuperAdminController extends Controller
      */
     public function aiUsageStats(): JsonResponse
     {
-        $activeModel = config('ai.gemini.model', 'gemini-2.0-flash');
+        $activeModel = app(GlobalAiModelService::class)->current()?->provider_model_id;
         $todayStart = now()->startOfDay();
 
         $totalConversations = Conversation::count();
@@ -1345,7 +1362,7 @@ class SuperAdminController extends Controller
                 'businessName' => $b->name,
                 'businessType' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
                 'aiEnabled' => $b->isAiEnabled(),
-                'model' => $activeModel,
+                'model' => rescue(fn () => app(BusinessAiRuntimePolicyResolver::class)->resolve($b)->requestedModel, $activeModel),
                 'conversationsCount' => $convCount,
                 'messagesCount' => $msgCount,
                 'toolCallsCount' => $toolsCount,
@@ -1392,7 +1409,7 @@ class SuperAdminController extends Controller
 
         return ApiResponse::success([
             'active_model' => $activeModel,
-            'fallback_models' => ['gemini-2.0-flash'],
+            'fallback_models' => [],
             'total_conversations' => $totalConversations,
             'total_ai_messages' => $totalAiMessages,
             'today_ai_messages' => $todayAiMessages,
@@ -1400,7 +1417,7 @@ class SuperAdminController extends Controller
             'total_failures' => $totalFailures,
             'avg_response_time_ms' => $overallAvgLatency > 0 ? $overallAvgLatency : null,
             'daily_quota_limit' => null,
-            'status' => 'operational',
+            'status' => $activeModel ? 'configured' : 'not_configured',
             'businesses' => $businesses->values(),
             'grouped_errors' => $groupedErrors,
         ]);
@@ -1797,11 +1814,10 @@ class SuperAdminController extends Controller
      */
     public function settings(): JsonResponse
     {
-        $settingRecord = \Illuminate\Support\Facades\DB::table('system_settings')
-            ->where('key', 'platform_settings')
-            ->first();
-
         $hasSecret = !empty(config('services.whatsapp_gateway.secret')) || !empty(env('GATEWAY_SECRET'));
+        $platform = app(\App\Services\PlatformSettingsService::class);
+        $globalModel = app(\App\Domain\AI\Runtime\GlobalAiModelService::class)->current();
+        $managedCredential = app(\App\Domain\AI\Runtime\ManagedGeminiCredentialService::class)->status();
 
         $defaultSettings = [
             'general' => [
@@ -1810,19 +1826,10 @@ class SuperAdminController extends Controller
                 'defaultCurrency' => 'PKR',
                 'defaultTimezone' => 'Asia/Karachi',
                 'allowPublicSignups' => true,
-                'maintenanceMode' => false,
             ],
             'defaults' => [
                 'defaultPlan' => null,
-                'trialDays' => 14,
-                'autoVerifyEmails' => true,
-                'maxTeamMembersPerBusiness' => 5,
-            ],
-            'businessTypes' => [
-                'restaurant' => true,
-                'retail' => true,
-                'services' => true,
-                'grocery' => true,
+                'trialDays' => $platform->getTrialDays(),
             ],
             'gateway' => [
                 'baileysServerUrl' => config('services.whatsapp_gateway.url', 'http://localhost:3001'),
@@ -1830,28 +1837,24 @@ class SuperAdminController extends Controller
                 'session_secret_configured' => $hasSecret,
                 'enableCoexistence' => true,
             ],
-            'aiEngine' => [
-                'defaultModel' => config('ai.gemini.model', 'gemini-2.0-flash'),
-                'maxTokensPerReply' => 400,
-                'ragSimilarityThreshold' => 0.75,
-                'fallbackToHuman' => true,
-            ],
-            'notifications' => [
-                'adminNewSignupAlerts' => true,
-                'gatewayDisconnections' => true,
-                'aiFailureSpikes' => true,
-                'dailyReportEmail' => 'admin@orderpilot.ai',
+            'aiRuntime' => [
+                'defaultModel' => $globalModel ? ['id' => $globalModel->id, 'provider_model_id' => $globalModel->provider_model_id, 'display_name' => $globalModel->display_name] : null,
+                'fallbackEnabled' => true,
+                'fallbackModels' => app(\App\Domain\AI\Clients\GeminiLlmClient::class)->getRuntimeCandidateModels($globalModel?->provider_model_id),
+                'managedCredential' => $managedCredential,
             ],
         ];
 
-        if ($settingRecord && !empty($settingRecord->value)) {
-            $savedSettings = json_decode($settingRecord->value, true);
-            if (is_array($savedSettings)) {
-                $settings = array_replace_recursive($defaultSettings, $savedSettings);
-                $settings['gateway']['session_secret_configured'] = $hasSecret;
-                unset($settings['gateway']['sessionSecret']);
-                return ApiResponse::success($settings);
+        $savedSettings = $platform->getSettings();
+        if ($savedSettings !== []) {
+            $settings = $defaultSettings;
+            foreach (['general', 'defaults', 'gateway'] as $section) {
+                foreach (array_keys($defaultSettings[$section]) as $key) {
+                    if (array_key_exists($key, $savedSettings[$section] ?? [])) $settings[$section][$key] = $savedSettings[$section][$key];
+                }
             }
+            $settings['gateway']['session_secret_configured'] = $hasSecret;
+            return ApiResponse::success($settings);
         }
 
         return ApiResponse::success($defaultSettings);
@@ -1863,25 +1866,19 @@ class SuperAdminController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'general' => 'nullable|array',
+            'general' => 'nullable|array:platformName,supportEmail,defaultCurrency,defaultTimezone,allowPublicSignups',
             'general.platformName' => 'nullable|string|max:100',
             'general.supportEmail' => 'nullable|email|max:150',
             'general.defaultCurrency' => 'nullable|string|max:10',
             'general.defaultTimezone' => 'nullable|string|max:50',
             'general.allowPublicSignups' => 'nullable|boolean',
-            'general.maintenanceMode' => 'nullable|boolean',
-            'defaults' => 'nullable|array',
+            'defaults' => 'nullable|array:defaultPlan,trialDays',
             'defaults.defaultPlan' => 'nullable|string|in:Starter,Pro,Business',
             'defaults.trialDays' => 'nullable|integer|min:0|max:365',
-            'defaults.autoVerifyEmails' => 'nullable|boolean',
-            'defaults.maxTeamMembersPerBusiness' => 'nullable|integer|min:1|max:100',
-            'businessTypes' => 'nullable|array',
-            'gateway' => 'nullable|array',
+            'gateway' => 'nullable|array:baileysServerUrl,metaCloudWebhookUrl,enableCoexistence',
             'gateway.baileysServerUrl' => 'nullable|url|max:255',
             'gateway.metaCloudWebhookUrl' => 'nullable|url|max:255',
             'gateway.enableCoexistence' => 'nullable|boolean',
-            'aiEngine' => 'nullable|array',
-            'notifications' => 'nullable|array',
         ]);
 
         \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
@@ -1922,4 +1919,3 @@ class SuperAdminController extends Controller
         return ApiResponse::error('FEATURE_DISABLED', $message, 410);
     }
 }
-

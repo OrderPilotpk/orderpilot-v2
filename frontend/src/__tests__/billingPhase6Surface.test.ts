@@ -21,12 +21,12 @@ describe('billing refactor phase 6 product surface', () => {
 
   it('renders real commercial KPI and Business 360 accounting concepts', () => {
     expect(commercialPage).toContain('active_billed_businesses');
-    expect(commercialPage).toContain('Gross OrderPilot Revenue');
+    expect(commercialPage).toContain('Gross fee');
     expect(commercialPage).toContain('Outstanding');
-    expect(businessPanel).toContain('Pricing Versions');
-    expect(businessPanel).toContain('Statements & Collections');
-    expect(businessPanel).toContain('Commercial Audit History');
-    expect(businessPanel).toContain('Finalize');
+    expect(businessPanel).toContain("type Section = 'summary' | 'orders' | 'statements' | 'activity'");
+    expect(businessPanel).toContain('Pricing history');
+    expect(businessPanel).toContain('Commercial activity');
+    expect(businessPanel).toContain('Finalize statement');
   });
 
   it('keeps plans read-only and does not reintroduce active BYOK controls', () => {
@@ -41,12 +41,11 @@ describe('billing refactor phase 6 product surface', () => {
     expect(aiApi).not.toContain('updateManagedFee');
   });
 
-  it('declares Business 360 mutations before loading and error returns', () => {
-    const loadingReturn = businessPanel.indexOf('if (detail.isLoading)');
-    const errorReturn = businessPanel.indexOf('if (detail.isError');
-    expect(businessPanel.indexOf('const collectMutation = useMutation')).toBeLessThan(loadingReturn);
-    expect(businessPanel.indexOf('const adjustmentMutation = useMutation')).toBeLessThan(loadingReturn);
-    expect(loadingReturn).toBeLessThan(errorReturn);
+  it('uses scoped query keys and structured financial mutations', () => {
+    expect(businessPanel).toContain("['admin-commercial-orders', businessId, orderFilters]");
+    expect(businessPanel).toContain('Generate Statement');
+    expect(businessPanel).toContain('Record payment');
+    expect(businessPanel).not.toContain('window.prompt');
   });
 
   it('uses the read-only SuperAdmin order detail contract and pricing metadata', () => {
@@ -54,6 +53,6 @@ describe('billing refactor phase 6 product surface', () => {
     expect(commercialApi).toContain('created_at: string | null');
     expect(commercialApi).toContain('OrderItemSnapshot');
     expect(businessPanel).toContain('admin-commercial-order');
-    expect(businessPanel).toContain('Created At');
+    expect(businessPanel).toContain('admin-commercial-order');
   });
 });

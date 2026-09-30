@@ -1,18 +1,18 @@
 import { useSearchParams } from 'react-router-dom';
-import { BarChart3, Building2, FileText, RefreshCw, Settings2 } from 'lucide-react';
+import { BarChart3, Building2, RefreshCw, Settings2, Stethoscope } from 'lucide-react';
 import { AdminHeader } from '../components/AdminHeader';
-import { AiBillingStatements } from '../ai/AiBillingStatements';
+import { AiDiagnostics } from '../ai/AiDiagnostics';
 import { AiBusinessUsage } from '../ai/AiBusinessUsage';
 import { AiModelsPricing } from '../ai/AiModelsPricing';
 import { AiUsageOverview } from '../ai/AiUsageOverview';
 
-type AiUsageSection = 'overview' | 'businesses' | 'models' | 'billing';
+type AiUsageSection = 'overview' | 'businesses' | 'models' | 'diagnostics';
 
 const sections: Array<{ key: AiUsageSection; label: string; icon: typeof BarChart3 }> = [
   { key: 'overview', label: 'Overview', icon: BarChart3 },
   { key: 'businesses', label: 'Businesses', icon: Building2 },
-  { key: 'models', label: 'Models & Pricing', icon: Settings2 },
-  { key: 'billing', label: 'Billing & Statements', icon: FileText },
+  { key: 'models', label: 'Models', icon: Settings2 },
+  { key: 'diagnostics', label: 'Diagnostics', icon: Stethoscope },
 ];
 
 export function AiUsageMonitoringPage() {
@@ -27,6 +27,6 @@ export function AiUsageMonitoringPage() {
     {activeSection === 'overview' && <AiUsageOverview />}
     {activeSection === 'businesses' && <AiBusinessUsage />}
     {activeSection === 'models' && <AiModelsPricing />}
-    {activeSection === 'billing' && <AiBillingStatements />}
+    {activeSection === 'diagnostics' && <AiDiagnostics />}
   </div>;
 }

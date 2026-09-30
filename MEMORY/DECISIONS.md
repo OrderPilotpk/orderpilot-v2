@@ -32,6 +32,18 @@
 - **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
 - **Next**: final human code review and explicit local commit decision. No push or deployment performed.
 
+### ADR-062: Gemini discovery is metadata-only and fail-safe
+
+Google Models API discovery persists provider metadata and explicit approval/runtime/business-selectability classification without modifying the checked-in pricing catalog or historical provider pricing snapshots. Unknown models remain disabled until approved; incompatible models cannot become global defaults; provider failures preserve local state.
+
+### ADR-061: Commercial Billing and SuperAdmin BYOK Completion
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Supersedes where inconsistent**: Earlier Task 1-12 preview/billing decisions and the temporary SuperAdmin BYOK disablement.
+- **Decision**: Commercial Billing is the only current customer-billing system. AI & Platform Costs remains internal provider-cost observability. Owner AI provider/model/BYOK writes are disabled; SuperAdmin provider mode, BYOK credential and global managed-model controls are live, audited and affect runtime. Managed credentials remain AWS Secrets Manager runtime inputs. A separate ECS scheduler task runs exactly one Laravel scheduler and does not schedule legacy AI statement generation.
+- **Safety**: Commercial figures are persisted/snapshotted and server-filtered; malformed source totals are not charged. Secrets are neither serialized nor written to audit records. Historical AI financial records remain read-only archival data.
+- **Validation**: Focused commercial, AI/security/runtime, frontend, CI/task-definition validation and broad project validation are recorded with the implementation completion report.
+
 ### ADR-060: Billing / AI / Commercial Refactor - Final Manual Acceptance
 - **Status**: `READY_FOR_LOCAL_COMMIT`
 - **Valid-From**: 2026-09-30

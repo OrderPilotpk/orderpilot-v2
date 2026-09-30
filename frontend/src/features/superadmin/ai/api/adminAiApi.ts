@@ -12,10 +12,12 @@ import {
 } from '../../../settings/api/aiUsageApi';
 
 export interface AdminAiOverview {
-  businesses: { ai_enabled: number; managed: number; business_api_configured: number };
-  financial: { provider_cost_pkr: Money | null; managed_service_fee_pkr: Money | null; billable_ai_total_pkr: Money | null };
-  financial_unresolved_calls: number;
-  provider_health: Record<string, { calls: number; status: string }>;
+  period: { start: string; end: string; semantics: string };
+  calls: { total: number; successful: number; failed: number; fallbacks: number; incomplete_metering: number };
+  tokens: { input: number; output: number; thinking: number; cached: number; audio: number };
+  internal_provider_cost: { usd: Money | null; pkr: Money | null };
+  unresolved_cost_calls: number;
+  latency_ms: { p50: number | null; p95: number | null };
 }
 
 export interface AdminBusinessRow {
@@ -24,10 +26,15 @@ export interface AdminBusinessRow {
   type: string;
   ai_enabled: boolean;
   provider_mode: string | null;
-  selected_model: AiModel | null;
-  billing_type: 'prepaid' | 'postpaid' | null;
-  connection_status: string | null;
-  financial_health: string;
+  effective_model: string | null;
+  model_inheritance: 'global' | 'override';
+  calls: number;
+  success_rate: number | null;
+  tokens: number;
+  provider_cost: Money | null;
+  last_activity: string | null;
+  health: string;
+  credential_configured: boolean;
 }
 
 export interface BusinessAiUsageDetail {
@@ -79,10 +86,10 @@ const query = (params: Record<string, string | number | undefined>) => {
 
 export const adminAiApi = {
   getOverview: async () => (await apiClient<ApiResponse<AdminAiOverview>>('/superadmin/ai/overview')).data,
-  getBusinesses: async (params: { search?: string; provider_mode?: string; billing_type?: string; ai_enabled?: string; page?: number; per_page?: number } = {}) =>
+  getBusinesses: async (params: { search?: string; provider_mode?: string; ai_enabled?: string; model?: string; health?: string; errors_only?: string; byok_only?: string; date_from?: string; date_to?: string; page?: number; per_page?: number } = {}) =>
     apiClient<ApiResponse<AdminBusinessRow[]>>(`/superadmin/ai/businesses${query(params)}`),
   getBusinessUsage: async (businessId: string) => (await apiClient<ApiResponse<BusinessAiUsageDetail>>(`/superadmin/businesses/${businessId}/ai/usage`)).data,
-  updateProvider: async (businessId: string, payload: { provider_mode: 'managed' | 'business_api'; selected_model_id: string | null }) =>
+  updateProvider: async (businessId: string, payload: { provider_mode: 'managed' | 'business_api'; selected_model_id: string | null; reason: string }) =>
     (await apiClient<ApiResponse<ProviderConfiguration>>(`/superadmin/businesses/${businessId}/ai/provider`, { method: 'PATCH', body: JSON.stringify(payload) })).data,
   updateBilling: async (businessId: string, payload: BillingConfigurationInput) =>
     (await apiClient<ApiResponse<BillingSnapshot>>(`/superadmin/businesses/${businessId}/ai/billing`, { method: 'PATCH', body: JSON.stringify(payload) })).data,
@@ -90,9 +97,16 @@ export const adminAiApi = {
     (await apiClient<ApiResponse<CredentialState>>(`/superadmin/businesses/${businessId}/ai/credential`, { method: 'PUT', body: JSON.stringify({ api_key: apiKey }) })).data,
   removeCredential: async (businessId: string) =>
     (await apiClient<ApiResponse<CredentialState>>(`/superadmin/businesses/${businessId}/ai/credential`, { method: 'DELETE' })).data,
+  verifyCredential: async (businessId: string) =>
+    (await apiClient<ApiResponse<CredentialState>>(`/superadmin/businesses/${businessId}/ai/credential/test`, { method: 'POST' })).data,
   addBudget: async (businessId: string, payload: { amount: string; entry_type: 'top_up' | 'adjustment'; notes?: string; reference: string }) =>
     apiClient<ApiResponse<{ id: string; amount_minor: number; currency: string; entry_type: string; reference: string; created_at: string }>>(`/superadmin/businesses/${businessId}/ai/budget-entries`, { method: 'POST', body: JSON.stringify(payload) }),
   getModels: async () => (await apiClient<ApiResponse<AiModel[]>>('/superadmin/ai/models')).data,
+  discoverModels: async () => (await apiClient<ApiResponse<{ discovered: number; created: number; updated: number; unknown: number }>>('/superadmin/ai/models/discover', { method: 'POST' })).data,
+  setDefaultModel: async (modelId: string, reason: string) => (await apiClient<ApiResponse<AiModel>>(`/superadmin/ai/models/${modelId}/default`, { method: 'PATCH', body: JSON.stringify({ reason }) })).data,
+  getManagedCredential: async () => (await apiClient<ApiResponse<{ configured: boolean; status: string; source: string; last_verified_at: string | null; rotation_mode: string }>>('/superadmin/ai/managed-credential')).data,
+  testManagedCredential: async () => (await apiClient<ApiResponse<{ configured: boolean; status: string; source: string; last_verified_at: string | null; rotation_mode: string }>>('/superadmin/ai/managed-credential/test', { method: 'POST' })).data,
+  getDiagnostics: async (params: Record<string, string | number | undefined> = {}) => apiClient<ApiResponse<Array<{ id: string; business_id: string; timestamp: string; status: string; metering_state: string; provider_mode: string; requested_model: string; actual_model: string | null; attempt_index: number; fallback: boolean; http_status: number | null; latency_ms: number | null; failure_stage: string | null; cost_status: string | null; safe_error: string | null }>>>(`/superadmin/ai/diagnostics${query(params)}`),
   getManagedFee: async () => (await apiClient<ApiResponse<{ percent: string }>>('/superadmin/ai/settings/managed-fee')).data,
   getFx: async (page = 1) => apiClient<ApiResponse<FxSnapshot[]>>(`/superadmin/ai/fx?page=${page}`),
   getStatements: async (filters: StatementFilters = {}) => apiClient<ApiResponse<BillingStatement[]>>(`/superadmin/ai/statements${query(filters as Record<string, string | number | undefined>)}`),

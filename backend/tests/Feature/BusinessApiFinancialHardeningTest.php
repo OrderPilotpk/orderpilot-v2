@@ -590,16 +590,17 @@ class BusinessApiFinancialHardeningTest extends TestCase
 
         $callData = $ownerOverview['recent_provider_calls']['data'][0];
         $this->assertSame('business_api', $callData['provider_mode']);
-        $this->assertSame('0.000000000000', $callData['managed_service_fee_pkr']['amount']);
-        $this->assertSame('0.000000000000', $callData['billable_ai_total_pkr']['amount']);
+        // Customer-facing managed-fee/billable fields were retired with AI customer billing.
+        $this->assertArrayNotHasKey('managed_service_fee_pkr', $callData);
+        $this->assertArrayNotHasKey('billable_ai_total_pkr', $callData);
         $this->assertTrue(bccomp($callData['provider_cost_pkr']['amount'], '0', 2) > 0);
 
-        // Admin Overview
-        $adminOverview = app(\App\Http\Controllers\Api\V1\AiBillingController::class)->adminOverview()->getData(true)['data'];
-        $this->assertSame('0.000000000000', $adminOverview['financial']['billable_ai_total_pkr']['amount']);
-        $this->assertSame('0.000000000000', $adminOverview['financial']['managed_service_fee_pkr']['amount']);
-        $this->assertSame('0.000000000000', $adminOverview['financial']['provider_cost_pkr']['amount']);
-        $this->assertSame(0, $adminOverview['financial_unresolved_calls']);
+        // SuperAdmin sees real internal provider cost, never a customer receivable.
+        $adminRequest = new \Illuminate\Http\Request(['date_from' => now()->subDay()->toDateTimeString(), 'date_to' => now()->addMinute()->toDateTimeString()]);
+        $adminOverview = app(\App\Http\Controllers\Api\V1\AiBillingController::class)->adminOverview($adminRequest)->getData(true)['data'];
+        $this->assertArrayNotHasKey('financial', $adminOverview);
+        $this->assertTrue(bccomp($adminOverview['internal_provider_cost']['pkr']['amount'], '0', 2) > 0);
+        $this->assertSame(0, $adminOverview['unresolved_cost_calls']);
     }
 
     // =========================================================================
