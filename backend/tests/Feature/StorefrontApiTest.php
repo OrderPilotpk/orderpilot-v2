@@ -121,4 +121,77 @@ class StorefrontApiTest extends TestCase
             ->assertJsonCount(0, 'data.products')
             ->assertJsonCount(0, 'data.deals');
     }
+
+    public function test_cors_preflight_for_wildcard_staging_and_production_origins(): void
+    {
+        Business::create([
+            'name' => 'Arab Cuisine',
+            'slug' => 'arab-cuisine-rjb9f',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $stagingPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://arab-cuisine-rjb9f.staging.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'x-storefront-host',
+        ]);
+
+        $stagingPreflight->assertHeader('Access-Control-Allow-Origin', 'https://arab-cuisine-rjb9f.staging.orderpilot.pk');
+
+        $prodPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://arab-cuisine-rjb9f.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'x-storefront-host',
+        ]);
+
+        $prodPreflight->assertHeader('Access-Control-Allow-Origin', 'https://arab-cuisine-rjb9f.orderpilot.pk');
+
+        $rootStagingPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://staging.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $rootStagingPreflight->assertHeader('Access-Control-Allow-Origin', 'https://staging.orderpilot.pk');
+
+        $appPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://app.orderpilot.pk',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $appPreflight->assertHeader('Access-Control-Allow-Origin', 'https://app.orderpilot.pk');
+
+        $unauthorizedPreflight = $this->call('OPTIONS', '/api/v1/storefront/arab-cuisine-rjb9f/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://evil.example.com',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]);
+
+        $unauthorizedPreflight->assertHeaderMissing('Access-Control-Allow-Origin');
+    }
+
+    public function test_storefront_tenant_resolution_with_staging_and_production_base_domains(): void
+    {
+        Business::create([
+            'name' => 'Arab Cuisine Staging',
+            'slug' => 'arab-cuisine-rjb9f',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        $this->getJson('/api/v1/storefront/arab-cuisine-rjb9f/menu', [
+            'X-Storefront-Host' => 'arab-cuisine-rjb9f.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.slug', 'arab-cuisine-rjb9f');
+    }
 }

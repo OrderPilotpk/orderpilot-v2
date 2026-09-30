@@ -77,18 +77,35 @@ function formatCurrency(amount: number, currencyLabel: string) {
 }
 
 function getStoreSlug(): string {
-  const host = window.location.hostname
+  const host = window.location.hostname.toLowerCase()
+
   const isLocal = host === "localhost" || host === "127.0.0.1"
 
-  if (!isLocal) {
-    const parts = host.split(".")
-    if (parts.length === 3 && parts[2] === "pk" && parts[1] === "orderpilot" && parts[0]) {
-      return parts[0]
-    }
-    return ""
+  if (isLocal) {
+    return (import.meta.env.VITE_STOREFRONT_SLUG || "").trim()
   }
 
-  return (import.meta.env.VITE_STOREFRONT_SLUG || "").trim()
+  const stagingSuffix = ".staging.orderpilot.pk"
+
+  if (host.endsWith(stagingSuffix)) {
+    const slug = host.slice(0, -stagingSuffix.length)
+
+    if (slug && !slug.includes(".")) {
+      return slug
+    }
+  }
+
+  const productionSuffix = ".orderpilot.pk"
+
+  if (host.endsWith(productionSuffix)) {
+    const slug = host.slice(0, -productionSuffix.length)
+
+    if (slug && !slug.includes(".")) {
+      return slug
+    }
+  }
+
+  return ""
 }
 
 function withTenantQuery(pathname: string, searchParams: URLSearchParams) {

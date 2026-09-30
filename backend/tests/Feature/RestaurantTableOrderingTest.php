@@ -1609,4 +1609,60 @@ class RestaurantTableOrderingTest extends TestCase
             'items' => RestaurantOrderItem::count(),
         ];
     }
+
+    public function test_staging_dashboard_generates_staging_qr_url(): void
+    {
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $response = $this->actingAsMember($this->owner)
+            ->getJson('/api/v1/table-ordering/settings')
+            ->assertOk();
+
+        $table1 = $response->json('data.tables.0');
+        $url = $table1['url'];
+        $token = $table1['tableToken'];
+
+        $parsedUrl = parse_url($url);
+
+        $this->assertEquals('table-test-restaurant.staging.orderpilot.pk', $parsedUrl['host']);
+        $this->assertNotEquals('table-test-restaurant.orderpilot.pk', $parsedUrl['host']);
+        $this->assertStringContainsString('table_token=' . $token, $url);
+    }
+
+    public function test_generated_staging_qr_token_validates_on_staging_host(): void
+    {
+        config(['storefront.base_domain' => 'staging.orderpilot.pk']);
+
+        $token = $this->settingsToken('1', $this->owner);
+
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}", [
+            'X-Storefront-Host' => 'table-test-restaurant.staging.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.valid', true)
+            ->assertJsonPath('data.table', '1');
+    }
+
+    public function test_production_table_qr_url_and_validation_remains_unchanged(): void
+    {
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        $response = $this->actingAsMember($this->owner)
+            ->getJson('/api/v1/table-ordering/settings')
+            ->assertOk();
+
+        $table1 = $response->json('data.tables.0');
+        $parsedUrl = parse_url($table1['url']);
+
+        $this->assertEquals('table-test-restaurant.orderpilot.pk', $parsedUrl['host']);
+
+        $token = $this->settingsToken('1', $this->owner);
+
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}", [
+            'X-Storefront-Host' => 'table-test-restaurant.orderpilot.pk',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.valid', true)
+            ->assertJsonPath('data.table', '1');
+    }
 }
