@@ -49,7 +49,7 @@ class ConfiguredTargetDomainProvider implements StorefrontDomainProviderInterfac
 
         // ConfiguredTargetDomainProvider is strictly diagnostic/manual.
         // A generic CNAME target does not prove CloudFront TLS/distribution readiness
-        // without an authoritative provider (such as CloudFront SaaS Manager).
+        // without an authoritative provider.
         // It cannot automatically activate domains.
         $status = $domain->status ?: BusinessStorefrontDomain::STATUS_PENDING_DNS;
         if ($status === BusinessStorefrontDomain::STATUS_ACTIVE && (!$domain->is_active || !$domain->is_verified)) {
@@ -78,12 +78,15 @@ class ConfiguredTargetDomainProvider implements StorefrontDomainProviderInterfac
             'domain_ownership_status' => $inspection['domain_ownership_status'],
             'certificate_status' => $inspection['certificate_status'],
             'deployment_status' => $inspection['deployment_status'],
-            'error' => $inspection['error'] ?: 'Configured-target provider requires CloudFront SaaS Manager or authoritative management for automated SSL and edge activation.',
+            'error' => $inspection['error'] ?: 'Automated activation requires an authoritative managed domain provider.',
         ];
     }
 
     public function deactivate(BusinessStorefrontDomain $domain): bool
     {
+        // ConfiguredTarget has no cloud resources to clean up.
+        // Delete the row so the hostname is immediately released.
+        $domain->delete();
         return true;
     }
 }

@@ -5,22 +5,28 @@ namespace App\Jobs;
 use App\Models\BusinessStorefrontDomain;
 use Aws\Acm\AcmClient;
 use Aws\CloudFront\CloudFrontClient;
+use Aws\Exception\AwsException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 30;
-    public int $backoff = 30;
+    public int $tries = 20;
+
+    public function backoff(): array
+    {
+        return [30, 60, 120, 180, 300];
+    }
 
     public function __construct(
-        public readonly string|int $domainId,
+        public readonly string $domainId,
         public readonly ?CloudFrontClient $cloudFrontClient = null,
         public readonly ?AcmClient $acmClient = null
     ) {}
@@ -54,82 +60,162 @@ class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
         $certArn = $domain->certificate_reference;
 
         try {
-            // Step 1: Handle CloudFront Distribution Cleanup
+            // ==========================================
+            // Step 1: CloudFront Distribution Cleanup
+            // ==========================================
             if ($distId) {
-                $distConfigRes = $cfClient->getDistributionConfig(['Id' => $distId]);
-                $distConfig = $distConfigRes['DistributionConfig'];
-                $eTag = (string) ($distConfigRes['ETag'] ?? '');
+                try {
+                    $distRes = $cfClient->getDistribution(['Id' => $distId]);
+                    $dist = $distRes['Distribution'];
+                    $distConfig = $dist['DistributionConfig'];
 
-                if ((bool) ($distConfig['Enabled'] ?? false)) {
-                    // Disable distribution
-                    $distConfig['Enabled'] = false;
-                    $cfClient->updateDistribution([
+                    // Ownership validation before any mutation
+                    $aliases = $distConfig['Aliases']['Items'] ?? [];
+                    $viewerCertArn = $distConfig['ViewerCertificate']['ACMCertificateArn'] ?? null;
+                    $comment = (string) ($distConfig['Comment'] ?? '');
+                    $env = (string) app()->environment();
+
+                    if (!in_array($domain->hostname, $aliases, true)
+                        || ($certArn && $viewerCertArn !== $certArn)
+                        || !str_contains($comment, "OrderPilot Storefront [{$env}]")
+                        || !str_contains($comment, $domain->hostname)
+                    ) {
+                        throw new RuntimeException("DISTRIBUTION_OWNERSHIP_MISMATCH: CloudFront distribution {$distId} does not match domain {$domain->hostname} ownership requirements.");
+                    }
+
+                    $distConfigRes = $cfClient->getDistributionConfig(['Id' => $distId]);
+                    $currentConfig = $distConfigRes['DistributionConfig'];
+                    $eTag = (string) ($distConfigRes['ETag'] ?? '');
+
+                    if ((bool) ($currentConfig['Enabled'] ?? false)) {
+                        // Disable distribution
+                        $currentConfig['Enabled'] = false;
+                        $cfClient->updateDistribution([
+                            'Id' => $distId,
+                            'IfMatch' => $eTag,
+                            'DistributionConfig' => $currentConfig,
+                        ]);
+
+                        $domain->update([
+                            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+                            'deployment_status' => 'disabling',
+                        ]);
+
+                        $this->release(60);
+                        return;
+                    }
+
+                    // Distribution is disabled. Check if deployed
+                    $distStatus = (string) ($dist['Status'] ?? 'InProgress');
+                    if ($distStatus !== 'Deployed') {
+                        $domain->update([
+                            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+                            'deployment_status' => 'disabling',
+                        ]);
+
+                        $this->release(60);
+                        return;
+                    }
+
+                    // Distribution is disabled and Deployed! We can delete it.
+                    $latestConfigRes = $cfClient->getDistributionConfig(['Id' => $distId]);
+                    $latestETag = (string) ($latestConfigRes['ETag'] ?? $eTag);
+
+                    $cfClient->deleteDistribution([
                         'Id' => $distId,
-                        'IfMatch' => $eTag,
-                        'DistributionConfig' => $distConfig,
+                        'IfMatch' => $latestETag,
                     ]);
 
+                    $distId = null;
                     $domain->update([
-                        'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
-                        'deployment_status' => 'disabling',
+                        'provider_resource_id' => null,
+                        'dns_target' => null,
+                        'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+                        'deployment_status' => 'deleted',
                     ]);
-
-                    // Release back to queue to wait for deployment
-                    $this->release(30);
-                    return;
+                } catch (AwsException $e) {
+                    if ($e->getAwsErrorCode() === 'NoSuchDistribution' || str_contains($e->getMessage(), 'NoSuchDistribution')) {
+                        // Idempotency: distribution was already deleted
+                        $distId = null;
+                        $domain->update([
+                            'provider_resource_id' => null,
+                            'dns_target' => null,
+                            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+                            'deployment_status' => 'deleted',
+                        ]);
+                    } else {
+                        throw $e;
+                    }
                 }
-
-                // Distribution is disabled. Check if deployed
-                $distRes = $cfClient->getDistribution(['Id' => $distId]);
-                $distStatus = (string) ($distRes['Distribution']['Status'] ?? 'InProgress');
-
-                if ($distStatus !== 'Deployed') {
-                    $domain->update([
-                        'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
-                        'deployment_status' => 'disabling',
-                    ]);
-
-                    $this->release(30);
-                    return;
-                }
-
-                // Distribution is disabled and Deployed! We can delete it.
-                // Fetch latest ETag before deletion
-                $latestConfigRes = $cfClient->getDistributionConfig(['Id' => $distId]);
-                $latestETag = (string) ($latestConfigRes['ETag'] ?? $eTag);
-
-                $cfClient->deleteDistribution([
-                    'Id' => $distId,
-                    'IfMatch' => $latestETag,
-                ]);
-
-                $domain->update([
-                    'provider_resource_id' => null,
-                    'dns_target' => null,
-                    'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
-                    'deployment_status' => 'deleted',
-                ]);
             }
 
-            // Step 2: Handle ACM Certificate Cleanup (only after distribution is deleted)
+            // ==========================================
+            // Step 2: ACM Certificate Cleanup
+            // ==========================================
             if ($certArn) {
-                // Safety check: ensure certificate belongs to this domain record
-                $acmClient->deleteCertificate([
-                    'CertificateArn' => $certArn,
-                ]);
+                try {
+                    $certDescRes = $acmClient->describeCertificate(['CertificateArn' => $certArn]);
+                    $cert = $certDescRes['Certificate'] ?? [];
 
-                $domain->update([
-                    'certificate_reference' => null,
-                    'certificate_status' => 'deleted',
-                    'domain_ownership_status' => 'released',
-                ]);
+                    // Safety check 1: InUseBy must be empty
+                    $inUseBy = $cert['InUseBy'] ?? [];
+                    if (!empty($inUseBy)) {
+                        $domain->update([
+                            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+                            'last_error' => 'Certificate is still in use by edge resources.',
+                        ]);
+
+                        $this->release(60);
+                        return;
+                    }
+
+                    // Safety check 2: Verify ownership tags
+                    $tagsRes = $acmClient->listTagsForCertificate(['CertificateArn' => $certArn]);
+                    $tagsList = $tagsRes['Tags'] ?? [];
+                    $tags = [];
+                    foreach ($tagsList as $t) {
+                        $tags[$t['Key']] = $t['Value'];
+                    }
+
+                    if (($tags['ManagedBy'] ?? '') !== 'OrderPilot'
+                        || ($tags['StorefrontDomainId'] ?? '') !== (string) $domain->id
+                        || ($tags['BusinessId'] ?? '') !== (string) $domain->business_id
+                        || ($tags['Hostname'] ?? '') !== (string) $domain->hostname
+                    ) {
+                        throw new RuntimeException("CERTIFICATE_OWNERSHIP_MISMATCH: Certificate {$certArn} tags do not match OrderPilot ownership requirements.");
+                    }
+
+                    $acmClient->deleteCertificate([
+                        'CertificateArn' => $certArn,
+                    ]);
+
+                    $certArn = null;
+                    $domain->update([
+                        'certificate_reference' => null,
+                        'certificate_status' => 'deleted',
+                        'domain_ownership_status' => 'released',
+                    ]);
+                } catch (AwsException $e) {
+                    if ($e->getAwsErrorCode() === 'ResourceNotFoundException' || str_contains($e->getMessage(), 'ResourceNotFoundException')) {
+                        // Idempotency: certificate was already deleted
+                        $certArn = null;
+                        $domain->update([
+                            'certificate_reference' => null,
+                            'certificate_status' => 'deleted',
+                            'domain_ownership_status' => 'released',
+                        ]);
+                    } else {
+                        throw $e;
+                    }
+                }
             }
 
-            $domain->update([
-                'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
-                'last_error' => null,
-                'last_checked_at' => now(),
-            ]);
+            // ==========================================
+            // Step 3: Release Hostname After Complete Success
+            // ==========================================
+            // Only after all AWS resources are successfully verified/deleted,
+            // delete the DB row so the hostname is released for future legitimate use.
+            $domain->delete();
 
         } catch (\Throwable $e) {
             Log::error('Custom domain infrastructure cleanup failed', [

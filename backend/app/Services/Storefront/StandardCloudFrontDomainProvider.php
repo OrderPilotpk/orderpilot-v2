@@ -7,6 +7,7 @@ use App\Jobs\CleanupStorefrontCustomDomainInfrastructure;
 use App\Models\BusinessStorefrontDomain;
 use Aws\Acm\AcmClient;
 use Aws\CloudFront\CloudFrontClient;
+use Aws\Exception\AwsException;
 use RuntimeException;
 
 class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterface
@@ -79,6 +80,8 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
         $validationRecord = $this->extractValidationRecord($certDesc);
 
         $metadata = $domain->provider_metadata ?? [];
+        $metadata['environment'] = (string) app()->environment();
+        $metadata['template_distribution_id'] = $this->templateDistributionId;
         if ($validationRecord) {
             $metadata['certificate_validation_record'] = $validationRecord;
         }
@@ -114,25 +117,98 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
         // 3. Certificate is ISSUED. Now create or inspect the dedicated CloudFront distribution
         $distId = $domain->provider_resource_id;
-        $dnsTarget = $domain->dns_target;
 
         if (!$distId) {
+            // Idempotency / Recovery check: Paginate listDistributions to see if distribution already exists
+            $existing = $this->findExistingDistributionForHostname($hostname);
+            if ($existing) {
+                $validation = $this->validateExistingDistribution($existing['Id'], $domain, $certArn);
+                if (!$validation['valid']) {
+                    return [
+                        'provider' => 'standard_cloudfront',
+                        'dns_target' => null,
+                        'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                        'domain_ownership_status' => 'failed',
+                        'certificate_status' => 'issued',
+                        'deployment_status' => 'failed',
+                        'provider_metadata' => $metadata,
+                        'error' => 'DOMAIN_ALIAS_CONFLICT: ' . $validation['error'],
+                    ];
+                }
+
+                // Valid OrderPilot distribution recovered!
+                $distId = (string) $existing['Id'];
+                $dnsTarget = (string) $existing['DomainName'];
+                $distStatus = (string) ($existing['Status'] ?? 'InProgress');
+
+                $metadata['distribution_domain_name'] = $dnsTarget;
+                $domain->update([
+                    'provider_resource_id' => $distId,
+                    'dns_target' => $dnsTarget,
+                    'provider_metadata' => $metadata,
+                ]);
+
+                return [
+                    'provider' => 'standard_cloudfront',
+                    'provider_resource_id' => $distId,
+                    'dns_target' => $dnsTarget,
+                    'certificate_reference' => $certArn,
+                    'status' => $distStatus === 'Deployed' ? BusinessStorefrontDomain::STATUS_PENDING_DNS : BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT,
+                    'domain_ownership_status' => 'verified',
+                    'certificate_status' => 'issued',
+                    'deployment_status' => $distStatus === 'Deployed' ? 'deployed' : 'in_progress',
+                    'provider_metadata' => $metadata,
+                ];
+            }
+
+            // No existing distribution found; create a new one from template
             $templateId = $this->requireTemplateDistributionId();
             $templateConfigRes = $this->cloudFrontClient->getDistributionConfig(['Id' => $templateId]);
             $templateConfig = $templateConfigRes['DistributionConfig'];
 
             $distributionConfig = $this->buildDistributionConfig($domain, $templateConfig, $certArn);
 
-            $createRes = $this->cloudFrontClient->createDistribution([
-                'DistributionConfig' => $distributionConfig,
-            ]);
+            try {
+                $createRes = $this->cloudFrontClient->createDistribution([
+                    'DistributionConfig' => $distributionConfig,
+                ]);
 
-            $dist = $createRes['Distribution'];
-            $distId = (string) $dist['Id'];
-            $dnsTarget = (string) $dist['DomainName'];
-            $distStatus = (string) ($dist['Status'] ?? 'InProgress');
+                $dist = $createRes['Distribution'];
+                $distId = (string) $dist['Id'];
+                $dnsTarget = (string) $dist['DomainName'];
+                $distStatus = (string) ($dist['Status'] ?? 'InProgress');
+            } catch (\Throwable $e) {
+                // In case of timeout or duplicate alias collision on retry
+                $recovery = $this->findExistingDistributionForHostname($hostname);
+                if ($recovery) {
+                    $validation = $this->validateExistingDistribution($recovery['Id'], $domain, $certArn);
+                    if ($validation['valid']) {
+                        $distId = (string) $recovery['Id'];
+                        $dnsTarget = (string) $recovery['DomainName'];
+                        $distStatus = (string) ($recovery['Status'] ?? 'InProgress');
+                    } else {
+                        return [
+                            'provider' => 'standard_cloudfront',
+                            'dns_target' => null,
+                            'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                            'domain_ownership_status' => 'failed',
+                            'certificate_status' => 'issued',
+                            'deployment_status' => 'failed',
+                            'provider_metadata' => $metadata,
+                            'error' => 'DOMAIN_ALIAS_CONFLICT: The custom domain is already associated with an incompatible CloudFront distribution.',
+                        ];
+                    }
+                } else {
+                    throw $e;
+                }
+            }
 
             $metadata['distribution_domain_name'] = $dnsTarget;
+            $domain->update([
+                'provider_resource_id' => $distId,
+                'dns_target' => $dnsTarget,
+                'provider_metadata' => $metadata,
+            ]);
 
             return [
                 'provider' => 'standard_cloudfront',
@@ -171,6 +247,8 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
         $validationRecord = $this->extractValidationRecord($certDesc);
 
         $metadata = $domain->provider_metadata ?? [];
+        $metadata['environment'] = (string) app()->environment();
+        $metadata['template_distribution_id'] = $this->templateDistributionId;
         if ($validationRecord) {
             $metadata['certificate_validation_record'] = $validationRecord;
         }
@@ -255,6 +333,23 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             ];
         }
 
+        // Security assertion: Comment must match expected OrderPilot environment marker
+        $comment = (string) ($distConfig['Comment'] ?? '');
+        $expectedEnv = (string) app()->environment();
+        if (!str_contains($comment, "OrderPilot Storefront [{$expectedEnv}]") || !str_contains($comment, $domain->hostname)) {
+            return [
+                'provider' => 'standard_cloudfront',
+                'dns_target' => $dnsTarget,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'issued',
+                'deployment_status' => 'failed',
+                'provider_metadata' => $metadata,
+                'https_ready' => false,
+                'error' => 'Distribution environment mismatch: distribution comment does not match current environment.',
+            ];
+        }
+
         $isEnabled = (bool) ($distConfig['Enabled'] ?? false);
         if (!$isEnabled) {
             return [
@@ -302,10 +397,71 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
     public function deactivate(BusinessStorefrontDomain $domain): bool
     {
-        // Immediately dispatch async cleanup job so request is not held open
-        CleanupStorefrontCustomDomainInfrastructure::dispatch((int) $domain->id);
+        // Immediately dispatch async cleanup job preserving exact UUID string
+        CleanupStorefrontCustomDomainInfrastructure::dispatch((string) $domain->id);
 
         return true;
+    }
+
+    protected function findExistingDistributionForHostname(string $hostname): ?array
+    {
+        $marker = null;
+        do {
+            $params = ['MaxItems' => '100'];
+            if ($marker) {
+                $params['Marker'] = $marker;
+            }
+
+            try {
+                $res = $this->cloudFrontClient->listDistributions($params);
+            } catch (\Throwable $e) {
+                return null;
+            }
+
+            $distList = $res['DistributionList'] ?? [];
+            $items = $distList['Items'] ?? [];
+
+            foreach ($items as $item) {
+                $aliases = $item['Aliases']['Items'] ?? [];
+                if (in_array($hostname, $aliases, true)) {
+                    return $item;
+                }
+            }
+
+            $isTruncated = (bool) ($distList['IsTruncated'] ?? false);
+            $marker = $isTruncated ? ($distList['NextMarker'] ?? null) : null;
+        } while ($isTruncated && $marker);
+
+        return null;
+    }
+
+    protected function validateExistingDistribution(string $distId, BusinessStorefrontDomain $domain, string $expectedCertArn): array
+    {
+        try {
+            $distRes = $this->cloudFrontClient->getDistribution(['Id' => $distId]);
+            $dist = $distRes['Distribution'];
+            $config = $dist['DistributionConfig'];
+
+            $aliases = $config['Aliases']['Items'] ?? [];
+            if (!in_array($domain->hostname, $aliases, true)) {
+                return ['valid' => false, 'error' => 'Distribution does not contain exact hostname.'];
+            }
+
+            $certArn = $config['ViewerCertificate']['ACMCertificateArn'] ?? null;
+            if ($certArn !== $expectedCertArn) {
+                return ['valid' => false, 'error' => 'Distribution uses a different ACM certificate.'];
+            }
+
+            $comment = (string) ($config['Comment'] ?? '');
+            $expectedEnv = (string) app()->environment();
+            if (!str_contains($comment, "OrderPilot Storefront [{$expectedEnv}]") || !str_contains($comment, $domain->hostname)) {
+                return ['valid' => false, 'error' => 'Distribution comment does not match OrderPilot environment marker.'];
+            }
+
+            return ['valid' => true];
+        } catch (\Throwable $e) {
+            return ['valid' => false, 'error' => $e->getMessage()];
+        }
     }
 
     private function describeCertificateSafe(string $certArn): array
@@ -336,6 +492,8 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
         array $templateConfig,
         string $certArn
     ): array {
+        $env = (string) app()->environment();
+
         return [
             'CallerReference' => 'orderpilot-storefront-' . $domain->id,
             'Aliases' => [
@@ -348,7 +506,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             'DefaultCacheBehavior' => $templateConfig['DefaultCacheBehavior'],
             'CacheBehaviors' => $templateConfig['CacheBehaviors'] ?? ['Quantity' => 0, 'Items' => []],
             'CustomErrorResponses' => $templateConfig['CustomErrorResponses'] ?? ['Quantity' => 0, 'Items' => []],
-            'Comment' => 'OrderPilot Storefront for ' . $domain->hostname,
+            'Comment' => "OrderPilot Storefront [{$env}] - {$domain->hostname}",
             'Logging' => $templateConfig['Logging'] ?? ['Enabled' => false, 'IncludeCookies' => false, 'Bucket' => '', 'Prefix' => ''],
             'PriceClass' => $templateConfig['PriceClass'] ?? 'PriceClass_All',
             'Enabled' => true,

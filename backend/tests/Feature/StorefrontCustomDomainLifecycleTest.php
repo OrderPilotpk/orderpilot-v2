@@ -424,7 +424,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
 
         $verification = $provider->verify($domain);
         $this->assertFalse($verification['https_ready']);
-        $this->assertStringContainsString('requires CloudFront SaaS Manager', $verification['error']);
+        $this->assertStringContainsString('authoritative managed domain provider', $verification['error']);
     }
 
     public function test_saving_custom_hostname_calls_request_certificate_in_us_east_1_and_persists_arn(): void
@@ -620,6 +620,16 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        // listDistributions checks for existing distribution (none found)
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [],
+                ],
+            ]);
+
         // Template GetDistributionConfig
         $mockCf->shouldReceive('getDistributionConfig')
             ->once()
@@ -712,6 +722,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                     'Status' => 'Deployed',
                     'DistributionConfig' => [
                         'Enabled' => true,
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
                         'Aliases' => [
                             'Quantity' => 1,
                             'Items' => ['order.burgerqueen.com'],
@@ -821,6 +832,19 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         ]);
 
         // Phase 1: Distribution is enabled. UpdateDistribution disables it.
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'EDIST123456'])
+            ->andReturn([
+                'Distribution' => [
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
         $mockCf->shouldReceive('getDistributionConfig')
             ->once()
             ->with(['Id' => 'EDIST123456'])
@@ -850,6 +874,20 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $mockCf2 = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
         $mockAcm2 = \Mockery::mock(\Aws\Acm\AcmClient::class);
 
+        $mockCf2->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'EDIST123456'])
+            ->andReturn([
+                'Distribution' => [
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
         $mockCf2->shouldReceive('getDistributionConfig')
             ->once()
             ->with(['Id' => 'EDIST123456'])
@@ -857,15 +895,6 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 'ETag' => 'ETAG2',
                 'DistributionConfig' => [
                     'Enabled' => false,
-                ],
-            ]);
-
-        $mockCf2->shouldReceive('getDistribution')
-            ->once()
-            ->with(['Id' => 'EDIST123456'])
-            ->andReturn([
-                'Distribution' => [
-                    'Status' => 'Deployed',
                 ],
             ]);
 
@@ -883,6 +912,27 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 'IfMatch' => 'ETAG_LATEST',
             ]);
 
+        $mockAcm2->shouldReceive('describeCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'])
+            ->andReturn([
+                'Certificate' => [
+                    'InUseBy' => [],
+                ],
+            ]);
+
+        $mockAcm2->shouldReceive('listTagsForCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'])
+            ->andReturn([
+                'Tags' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                    ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                    ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                ],
+            ]);
+
         $mockAcm2->shouldReceive('deleteCertificate')
             ->once()
             ->with([
@@ -892,11 +942,499 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $job2 = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf2, $mockAcm2);
         $job2->handle();
 
+        // Row is deleted after complete cleanup!
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+    }
+
+    public function test_deactivate_dispatches_cleanup_job_with_exact_string_uuid(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST123456',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+        ]);
+
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $provider->deactivate($domain);
+
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\CleanupStorefrontCustomDomainInfrastructure::class, function ($job) use ($domain) {
+            return $job->domainId === (string) $domain->id && is_string($job->domainId);
+        });
+    }
+
+    public function test_legacy_migration_transitions_active_verified_to_pending_revalidation(): void
+    {
+        $legacyActive = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'legacy-active.restaurant.com',
+            'is_active' => true,
+            'is_verified' => true,
+            'status' => 'pending_provisioning',
+        ]);
+
+        $legacyInactive = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'legacy-inactive.restaurant.com',
+            'is_active' => false,
+            'is_verified' => false,
+            'status' => 'pending_provisioning',
+        ]);
+
+        // Execute the exact 2-step backfill logic from migration
+        \Illuminate\Support\Facades\DB::table('business_storefront_domains')
+            ->where(function ($query) {
+                $query->where('is_active', false)
+                    ->orWhere('is_verified', false);
+            })
+            ->update([
+                'status' => 'pending_dns',
+                'is_active' => false,
+                'is_verified' => false,
+                'domain_ownership_status' => 'pending',
+                'certificate_status' => 'pending',
+                'deployment_status' => 'pending',
+            ]);
+
+        \Illuminate\Support\Facades\DB::table('business_storefront_domains')
+            ->where('is_active', true)
+            ->where('is_verified', true)
+            ->update([
+                'status' => 'pending_revalidation',
+                'is_active' => false,
+                'is_verified' => false,
+                'domain_ownership_status' => 'pending',
+                'certificate_status' => 'pending',
+                'deployment_status' => 'pending',
+            ]);
+
+        $legacyActive->refresh();
+        $legacyInactive->refresh();
+
+        $this->assertSame('pending_revalidation', $legacyActive->status);
+        $this->assertFalse((bool) $legacyActive->is_active);
+        $this->assertFalse((bool) $legacyActive->is_verified);
+
+        $this->assertSame('pending_dns', $legacyInactive->status);
+        $this->assertFalse((bool) $legacyInactive->is_active);
+        $this->assertFalse((bool) $legacyInactive->is_verified);
+    }
+
+    public function test_hostname_released_only_after_cleanup_completes(): void
+    {
+        $businessB = Business::create([
+            'name' => 'Burger King',
+            'slug' => 'burger-king',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        // Business A has custom domain
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'menu.sharedbrand.com',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+
+        // Removal starts for Business A
+        $service->deactivate($domain);
         $domain->refresh();
-        $this->assertNull($domain->provider_resource_id);
-        $this->assertNull($domain->certificate_reference);
-        $this->assertSame('deleted', $domain->deployment_status);
-        $this->assertSame('deleted', $domain->certificate_status);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION, $domain->status);
+
+        // Business B tries to claim the hostname while cleanup is in progress -> fails
+        try {
+            $service->provision($businessB, 'menu.sharedbrand.com');
+            $this->fail('Expected DOMAIN_ALREADY_IN_USE while cleanup was pending');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('DOMAIN_ALREADY_IN_USE', $e->getMessage());
+        }
+
+        // Now cleanup completes successfully
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+        $job->handle();
+
+        // Row is deleted
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+
+        // Business B can now successfully configure the hostname
+        $domainB = $service->provision($businessB, 'menu.sharedbrand.com');
+        $this->assertSame($businessB->id, $domainB->business_id);
+        $this->assertSame('menu.sharedbrand.com', $domainB->hostname);
+    }
+
+    public function test_cleanup_retries_idempotently_if_distribution_already_deleted(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST123456',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        // Distribution is already deleted in AWS (crash/retry case A)
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->andThrow(new \Aws\Exception\AwsException('Distribution not found', new \Aws\Command('getDistribution'), ['code' => 'NoSuchDistribution']));
+
+        // Should proceed to certificate cleanup
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['InUseBy' => []]]);
+
+        $mockAcm->shouldReceive('listTagsForCertificate')
+            ->once()
+            ->andReturn([
+                'Tags' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                    ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                    ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                ],
+            ]);
+
+        $mockAcm->shouldReceive('deleteCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123']);
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+        $job->handle();
+
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+    }
+
+    public function test_cleanup_retries_idempotently_if_certificate_already_deleted(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        // Certificate already deleted in AWS (crash/retry case B)
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andThrow(new \Aws\Exception\AwsException('Cert not found', new \Aws\Command('describeCertificate'), ['code' => 'ResourceNotFoundException']));
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+        $job->handle();
+
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+    }
+
+    public function test_cleanup_fails_closed_if_certificate_tags_mismatch(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['InUseBy' => []]]);
+
+        // Tags belong to a different business/hostname
+        $mockAcm->shouldReceive('listTagsForCertificate')
+            ->once()
+            ->andReturn([
+                'Tags' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OtherEntity'],
+                ],
+            ]);
+
+        $mockAcm->shouldNotReceive('deleteCertificate');
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+
+        try {
+            $job->handle();
+            $this->fail('Expected CERTIFICATE_OWNERSHIP_MISMATCH');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('CERTIFICATE_OWNERSHIP_MISMATCH', $e->getMessage());
+        }
+
+        $domain->refresh();
+        $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
+        $this->assertStringContainsString('CERTIFICATE_OWNERSHIP_MISMATCH', $domain->last_error);
+    }
+
+    public function test_cleanup_waits_if_certificate_still_in_use(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        // Still in use
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['InUseBy' => ['arn:aws:cloudfront::123:distribution/ABC']]]);
+
+        $mockAcm->shouldNotReceive('deleteCertificate');
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+        $job->handle();
+
+        $domain->refresh();
+        $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
+        $this->assertStringContainsString('Certificate is still in use', $domain->last_error);
+    }
+
+    public function test_distribution_recovery_recovers_existing_matching_distribution(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        // listDistributions finds candidate
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'RECOVERED_ID_1',
+                            'DomainName' => 'd_recovered.cloudfront.net',
+                            'Status' => 'Deployed',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        // getDistribution confirms candidate
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'RECOVERED_ID_1'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'RECOVERED_ID_1',
+                    'DomainName' => 'd_recovered.cloudfront.net',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        // createDistribution must NOT be called
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame('RECOVERED_ID_1', $res['provider_resource_id']);
+        $this->assertSame('d_recovered.cloudfront.net', $res['dns_target']);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DNS, $res['status']);
+    }
+
+    public function test_distribution_recovery_paginates_and_finds_distribution(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        // Page 1: Truncated
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->with(['MaxItems' => '100'])
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => true,
+                    'NextMarker' => 'MARKER_PAGE_2',
+                    'Items' => [
+                        [
+                            'Id' => 'OTHER_DIST',
+                            'Aliases' => ['Items' => ['other.restaurant.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        // Page 2: Contains target
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->with(['MaxItems' => '100', 'Marker' => 'MARKER_PAGE_2'])
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'RECOVERED_ID_PAGE_2',
+                            'DomainName' => 'd_page2.cloudfront.net',
+                            'Status' => 'InProgress',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'RECOVERED_ID_PAGE_2'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'RECOVERED_ID_PAGE_2',
+                    'DomainName' => 'd_page2.cloudfront.net',
+                    'Status' => 'InProgress',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame('RECOVERED_ID_PAGE_2', $res['provider_resource_id']);
+    }
+
+    public function test_conflicting_distribution_fails_closed_with_domain_alias_conflict(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        // listDistributions finds candidate with conflicting cert/comment
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'CONFLICT_ID',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'CONFLICT_ID'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'CONFLICT_ID',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:999999999999:certificate/other-cert'],
+                        'Comment' => 'Another Customer App',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('DOMAIN_ALIAS_CONFLICT', $res['error']);
     }
 
 
