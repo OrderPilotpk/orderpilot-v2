@@ -119,42 +119,75 @@ class StorefrontDomainProvisioningService
             throw new InvalidArgumentException('Use a custom domain owned by your restaurant, not an OrderPilot domain.');
         }
 
-        $ownedByAnother = BusinessStorefrontDomain::query()
+        // Query existing hostname row before selecting provider
+        $existingDomain = BusinessStorefrontDomain::query()
             ->where('hostname', $normalized)
-            ->where('business_id', '!=', $business->id)
-            ->exists();
+            ->first();
 
-        if ($ownedByAnother) {
-            throw new RuntimeException('DOMAIN_ALREADY_IN_USE');
-        }
+        if ($existingDomain) {
+            if ($existingDomain->business_id !== $business->id) {
+                throw new RuntimeException('DOMAIN_ALREADY_IN_USE');
+            }
 
-        $provider = $this->getConfiguredProvider();
-        $providerKey = (string) config('storefront.provider', 'configured_target');
-        if ($provider instanceof MockDomainProvider) {
-            $providerKey = 'mock';
-        } elseif ($provider instanceof StandardCloudFrontDomainProvider) {
-            $providerKey = 'standard_cloudfront';
-        } elseif ($provider instanceof ConfiguredTargetDomainProvider) {
-            $providerKey = 'configured_target';
+            // Block re-add while cleanup is in progress
+            if (in_array($existingDomain->status, [
+                BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+                BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            ], true)) {
+                throw new RuntimeException('DOMAIN_CLEANUP_IN_PROGRESS');
+            }
+
+            // Re-promoting an existing active alias: do not re-provision ACM or CloudFront
+            if ($existingDomain->status === BusinessStorefrontDomain::STATUS_ACTIVE && $existingDomain->is_active && $existingDomain->is_verified) {
+                if ($existingDomain->is_primary) {
+                    return $existingDomain;
+                }
+
+                return DB::transaction(function () use ($business, $existingDomain) {
+                    BusinessStorefrontDomain::query()
+                        ->where('business_id', $business->id)
+                        ->where('is_primary', true)
+                        ->where('id', '!=', $existingDomain->id)
+                        ->update(['is_primary' => false]);
+
+                    $existingDomain->update([
+                        'is_primary' => true,
+                        'last_checked_at' => now(),
+                    ]);
+
+                    return $existingDomain->fresh();
+                });
+            }
+
+            // Existing domain for same business: resolve provider from row
+            $provider = $this->resolveProviderForDomain($existingDomain);
+            $providerKey = (string) $existingDomain->provider;
+        } else {
+            // Brand new hostname row: use currently configured provider
+            $provider = $this->getConfiguredProvider();
+            $providerKey = (string) config('storefront.provider', 'configured_target');
+            if ($provider instanceof MockDomainProvider) {
+                $providerKey = 'mock';
+            } elseif ($provider instanceof StandardCloudFrontDomainProvider) {
+                $providerKey = 'standard_cloudfront';
+            } elseif ($provider instanceof ConfiguredTargetDomainProvider) {
+                $providerKey = 'configured_target';
+            }
         }
 
         // 1. Transaction 1: Create or update domain row in pending_provisioning status
-        $domain = DB::transaction(function () use ($business, $normalized, $providerKey) {
+        $domain = DB::transaction(function () use ($business, $normalized, $providerKey, $existingDomain) {
             $currentPrimary = BusinessStorefrontDomain::query()
                 ->where('business_id', $business->id)
                 ->where('is_primary', true)
                 ->first();
 
-            if ($currentPrimary && $currentPrimary->hostname === $normalized && $currentPrimary->isActive()) {
-                return $currentPrimary;
-            }
-
-            if ($currentPrimary) {
+            if ($currentPrimary && (!$existingDomain || $currentPrimary->id !== $existingDomain->id)) {
                 // Demote old primary to alias
                 $currentPrimary->update(['is_primary' => false]);
             }
 
-            $domain = BusinessStorefrontDomain::query()->firstOrNew(['hostname' => $normalized]);
+            $domain = $existingDomain ?: BusinessStorefrontDomain::query()->firstOrNew(['hostname' => $normalized]);
             $domain->business_id = $business->id;
             $domain->hostname = $normalized;
             $domain->provider = $providerKey;
@@ -169,17 +202,13 @@ class StorefrontDomainProvisioningService
             return $domain;
         });
 
-        if ($domain->isActive()) {
-            return $domain;
-        }
-
         // 2. Provider operation OUTSIDE the database transaction
         try {
             $providerResult = $provider->provision($domain);
         } catch (\Throwable $e) {
             $providerResult = [
                 'provider' => $providerKey,
-                'dns_target' => null,
+                'dns_target' => $domain->dns_target,
                 'status' => BusinessStorefrontDomain::STATUS_FAILED,
                 'domain_ownership_status' => 'failed',
                 'certificate_status' => 'failed',
@@ -191,14 +220,21 @@ class StorefrontDomainProvisioningService
         // 3. Transaction 2: Update provider IDs and status in a short second transaction
         DB::transaction(function () use ($domain, $providerResult, $providerKey) {
             $domain->refresh();
-            $domain->dns_target = $providerResult['dns_target'] ?? self::resolveConfiguredTarget();
+
+            // Determine dns_target preserving existing where present
+            $target = $providerResult['dns_target'] ?? $domain->dns_target;
+            if (!$target && ($providerKey === 'configured_target' || ($providerResult['provider'] ?? '') === 'configured_target')) {
+                $target = self::resolveConfiguredTarget();
+            }
+
+            $domain->dns_target = $target;
             $domain->provider = $providerResult['provider'] ?? $providerKey;
             $domain->provider_resource_id = $providerResult['provider_resource_id'] ?? $domain->provider_resource_id;
             $domain->provider_connection_group_id = $providerResult['provider_connection_group_id'] ?? $domain->provider_connection_group_id;
             $domain->certificate_reference = $providerResult['certificate_reference'] ?? $domain->certificate_reference;
-            $domain->domain_ownership_status = $providerResult['domain_ownership_status'] ?? 'pending';
-            $domain->certificate_status = $providerResult['certificate_status'] ?? 'pending';
-            $domain->deployment_status = $providerResult['deployment_status'] ?? 'pending';
+            $domain->domain_ownership_status = $providerResult['domain_ownership_status'] ?? ($domain->domain_ownership_status ?: 'pending');
+            $domain->certificate_status = $providerResult['certificate_status'] ?? ($domain->certificate_status ?: 'pending');
+            $domain->deployment_status = $providerResult['deployment_status'] ?? ($domain->deployment_status ?: 'pending');
             $domain->provider_metadata = $providerResult['provider_metadata'] ?? $domain->provider_metadata;
             $domain->status = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
             $domain->last_error = $providerResult['error'] ?? null;
@@ -402,6 +438,8 @@ class StorefrontDomainProvisioningService
 
     public function deactivate(BusinessStorefrontDomain $domain): void
     {
+        $provider = $this->resolveProviderForDomain($domain);
+
         $domain->update([
             'is_active' => false,
             'is_verified' => false,
@@ -410,7 +448,7 @@ class StorefrontDomainProvisioningService
             'last_checked_at' => now(),
         ]);
 
-        $this->resolveProviderForDomain($domain)->deactivate($domain);
+        $provider->deactivate($domain);
     }
 
     protected function fetchDnsRecords(string $hostname): array

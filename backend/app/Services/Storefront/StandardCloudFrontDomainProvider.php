@@ -52,7 +52,37 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
         $hostname = $domain->hostname;
         $certArn = $domain->certificate_reference;
 
-        // 1. Request ACM Certificate in us-east-1 if not already requested
+        // 1. Enforce ACM Region: CloudFront viewer ACM certificates MUST be in us-east-1
+        if ($this->acmRegion !== 'us-east-1') {
+            return [
+                'provider' => 'standard_cloudfront',
+                'dns_target' => null,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'certificate_reference' => $certArn,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'failed',
+                'deployment_status' => 'failed',
+                'error' => "INVALID_ACM_REGION: CloudFront viewer certificates must be requested in 'us-east-1', got '{$this->acmRegion}'.",
+            ];
+        }
+
+        // 2. Fail Fast: Require template distribution ID before requesting ACM certificate
+        try {
+            $this->requireTemplateDistributionId();
+        } catch (\Throwable $e) {
+            return [
+                'provider' => 'standard_cloudfront',
+                'dns_target' => null,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'certificate_reference' => $certArn,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'failed',
+                'deployment_status' => 'failed',
+                'error' => $e->getMessage(),
+            ];
+        }
+
+        // 3. Request ACM Certificate in us-east-1 if not already requested
         if (!$certArn) {
             $idempotencyToken = substr(md5('cert-' . $domain->id . '-' . $hostname), 0, 32);
             $tags = [

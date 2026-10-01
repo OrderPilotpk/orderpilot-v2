@@ -1582,13 +1582,24 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
             'is_active' => true,
             'is_verified' => true,
+            'is_primary' => true,
         ]);
 
         $service = app(StorefrontDomainProvisioningService::class);
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER');
-        $service->deactivate($domain);
+        try {
+            $service->deactivate($domain);
+            $this->fail('Expected UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER exception was not thrown');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER', $e->getMessage());
+        }
+
+        // Regression assertion: must not silently change is_primary/is_active/status beforehand
+        $domain->refresh();
+        $this->assertTrue($domain->is_active);
+        $this->assertTrue($domain->is_verified);
+        $this->assertTrue($domain->is_primary);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_ACTIVE, $domain->status);
     }
 
     public function test_cleanup_job_fails_closed_if_domain_provider_is_not_standard_cloudfront(): void
@@ -1968,5 +1979,253 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
 
         $res = $provider->provision($domain);
         $this->assertSame('ENEW123456', $res['provider_resource_id']);
+    }
+
+    public function test_re_promoting_active_alias_does_not_provision_aws_and_preserves_resources(): void
+    {
+        $domainA = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'primary.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'provider_resource_id' => 'EDIST111',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123:cert/111',
+            'dns_target' => 'd111.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $domainB = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'alias.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'provider_resource_id' => 'EDIST222',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123:cert/222',
+            'dns_target' => 'd222.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => false,
+        ]);
+
+        // When alias is re-provisioned, it should simply be re-promoted to primary without any AWS provisioning
+        $promoted = app(StorefrontDomainProvisioningService::class)->provision($this->business, 'alias.burgerqueen.com');
+
+        $domainA->refresh();
+        $domainB->refresh();
+
+        $this->assertFalse($domainA->is_primary);
+        $this->assertTrue($domainB->is_primary);
+        $this->assertTrue($promoted->is_primary);
+        $this->assertSame('alias.burgerqueen.com', $promoted->hostname);
+        $this->assertSame('standard_cloudfront', $promoted->provider);
+        $this->assertSame('EDIST222', $promoted->provider_resource_id);
+        $this->assertSame('arn:aws:acm:us-east-1:123:cert/222', $promoted->certificate_reference);
+        $this->assertSame('d222.cloudfront.net', $promoted->dns_target);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_ACTIVE, $promoted->status);
+        $this->assertTrue($promoted->is_active);
+        $this->assertTrue($promoted->is_verified);
+    }
+
+    public function test_cleanup_in_progress_rejects_reconnect_with_domain_cleanup_in_progress(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'provider_resource_id' => 'EDIST123',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123:cert/123',
+            'dns_target' => 'd123.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+            'is_active' => false,
+            'is_verified' => false,
+            'is_primary' => false,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+
+        // 1. Throws DOMAIN_CLEANUP_IN_PROGRESS for pending_deactivation
+        try {
+            $service->provision($this->business, 'order.burgerqueen.com');
+            $this->fail('Expected DOMAIN_CLEANUP_IN_PROGRESS exception was not thrown');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('DOMAIN_CLEANUP_IN_PROGRESS', $e->getMessage());
+        }
+
+        // Verify row unchanged
+        $domain->refresh();
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION, $domain->status);
+        $this->assertSame('standard_cloudfront', $domain->provider);
+        $this->assertSame('EDIST123', $domain->provider_resource_id);
+        $this->assertSame('arn:aws:acm:us-east-1:123:cert/123', $domain->certificate_reference);
+        $this->assertFalse($domain->is_active);
+
+        // 2. Throws DOMAIN_CLEANUP_IN_PROGRESS for pending_deletion
+        $domain->update(['status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION]);
+
+        try {
+            $service->provision($this->business, 'order.burgerqueen.com');
+            $this->fail('Expected DOMAIN_CLEANUP_IN_PROGRESS exception was not thrown');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('DOMAIN_CLEANUP_IN_PROGRESS', $e->getMessage());
+        }
+
+        $domain->refresh();
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DELETION, $domain->status);
+        $this->assertSame('standard_cloudfront', $domain->provider);
+        $this->assertSame('EDIST123', $domain->provider_resource_id);
+    }
+
+    public function test_pending_same_domain_save_preserves_persisted_standard_cloudfront_provider(): void
+    {
+        // Global config is configured_target
+        config(['storefront.provider' => 'configured_target']);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-pending',
+            'provider_resource_id' => null,
+            'dns_target' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+            'is_primary' => true,
+        ]);
+
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'PENDING_VALIDATION',
+                ],
+            ]);
+        // requestCertificate MUST NOT be called because certificate_reference already exists
+        $mockAcm->shouldNotReceive('requestCertificate');
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+        $this->app->instance(\App\Services\Storefront\StandardCloudFrontDomainProvider::class, $provider);
+
+        $saved = app(StorefrontDomainProvisioningService::class)->provision($this->business, 'order.burgerqueen.com');
+
+        $this->assertSame('standard_cloudfront', $saved->provider);
+        $this->assertSame('arn:aws:acm:us-east-1:123456789012:certificate/cert-pending', $saved->certificate_reference);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, $saved->status);
+        $this->assertNull($saved->dns_target);
+    }
+
+    public function test_pending_same_domain_save_preserves_persisted_configured_target_provider(): void
+    {
+        // Global config is standard_cloudfront
+        config([
+            'storefront.provider' => 'standard_cloudfront',
+            'storefront.custom_domain_target' => 'cname.orderpilot.pk',
+        ]);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'configured_target',
+            'dns_target' => 'cname.orderpilot.pk',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'is_active' => false,
+            'is_verified' => false,
+            'is_primary' => true,
+        ]);
+
+        $saved = app(StorefrontDomainProvisioningService::class)->provision($this->business, 'order.burgerqueen.com');
+
+        $this->assertSame('configured_target', $saved->provider);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DNS, $saved->status);
+        $this->assertSame('cname.orderpilot.pk', $saved->dns_target);
+    }
+
+    public function test_legacy_domain_with_null_provider_adopts_and_persists_configured_provider(): void
+    {
+        config(['storefront.provider' => 'configured_target']);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'legacy.burgerqueen.com',
+            'provider' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'is_active' => false,
+            'is_verified' => false,
+            'is_primary' => true,
+        ]);
+
+        $saved = app(StorefrontDomainProvisioningService::class)->provision($this->business, 'legacy.burgerqueen.com');
+
+        $this->assertSame('configured_target', $saved->provider);
+        $domain->refresh();
+        $this->assertSame('configured_target', $domain->provider);
+    }
+
+    public function test_standard_cloudfront_fails_fast_when_template_distribution_id_missing(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockAcm->shouldNotReceive('requestCertificate');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            null,
+            $mockAcm,
+            '', // missing template ID
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID must be configured', $res['error']);
+    }
+
+    public function test_standard_cloudfront_fails_closed_when_acm_region_is_not_us_east_1(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockAcm->shouldNotReceive('requestCertificate');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            null,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'ap-south-1' // invalid region for CloudFront viewer certificate
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('INVALID_ACM_REGION', $res['error']);
+        $this->assertStringContainsString('us-east-1', $res['error']);
     }
 }
