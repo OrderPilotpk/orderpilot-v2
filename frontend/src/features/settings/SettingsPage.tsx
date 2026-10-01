@@ -181,15 +181,20 @@ export function SettingsPage() {
     }
   };
 
+  const handleCopyText = async (text: string, label: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setDomainMessage(`${label} copied to clipboard.`);
+    } catch {
+      setDomainError(`Unable to copy ${label.toLowerCase()}.`);
+    }
+  };
+
   const handleCopyDnsTarget = async () => {
     const target = storefrontDomainData?.dns_target;
     if (!target) return;
-    try {
-      await navigator.clipboard.writeText(target);
-      setDomainMessage('DNS target copied to clipboard.');
-    } catch {
-      setDomainError('Unable to copy the DNS target.');
-    }
+    await handleCopyText(target, 'DNS target');
   };
 
   useEffect(() => {
@@ -1567,33 +1572,132 @@ export function SettingsPage() {
                     </div>
                   )}
 
-                  <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-700"><CheckCircle2 className="w-4 h-4 text-emerald-600" />Required DNS CNAME Record</div>
-                      <span className="text-[11px] text-slate-500 font-medium">TTL: Auto / default is fine</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.7fr_1.3fr_1.5fr_auto] sm:items-center">
-                      <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span><strong className="mt-1 block font-mono text-xs text-slate-800">CNAME</strong></div>
-                      <div>
-                        <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span>
-                        <strong className="mt-1 block break-all font-mono text-xs text-slate-800">
-                          {hostPrefix} <span className="text-[10px] text-slate-400 font-normal">({currentHost || 'order.pizza.com'})</span>
-                        </strong>
-                        <span className="mt-0.5 block text-[10px] text-slate-400">Enter host label &quot;{hostPrefix}&quot; in most DNS managers</span>
-                      </div>
-                      <div>
-                        <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span>
-                        <strong className="mt-1 block truncate font-mono text-xs text-emerald-700">{storefrontDomainData?.dns_target || '—'}</strong>
-                      </div>
-                      <button type="button" onClick={() => void handleCopyDnsTarget()} className="justify-self-start rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:justify-self-end" title="Copy DNS target"><Copy className="w-3.5 h-3.5" /></button>
-                    </div>
+                  {/* TWO-STEP DNS SETUP FLOW */}
+                  {currentHost && (() => {
+                    const certValidationRecord = storefrontDomainData?.certificate_validation_record || diagnostics?.certificate_validation_record;
+                    const isCertIssued = storefrontDomainData?.certificate_status === 'issued' || diagnostics?.certificate_status === 'issued';
+                    const hasDedicatedTarget = Boolean(storefrontDomainData?.dns_target);
 
-                    <p className="text-[11px] text-slate-500">
-                      <strong>Cloudflare note:</strong> If you use Cloudflare DNS, set the proxy status to <em>&quot;DNS only&quot;</em> (grey cloud) during setup so SSL validation and CDN routing can complete.
-                    </p>
+                    return (
+                      <div className="space-y-4">
+                        {/* STAGE 1: Verify Domain Ownership */}
+                        <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                              {isCertIssued ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              ) : (
+                                <RefreshCw className="w-4 h-4 text-blue-600 animate-spin" />
+                              )}
+                              Stage 1: Verify Domain Ownership (SSL Certificate)
+                            </div>
+                            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              isCertIssued ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
+                            }`}>
+                              {isCertIssued ? 'Ownership Verified (Issued)' : 'Validation Required'}
+                            </span>
+                          </div>
 
-                    <div className="pt-2 border-t border-slate-200/60 text-xs text-slate-500">Default URL: <code className="font-mono text-emerald-700">{storefrontDomainData?.default_url || '—'}</code></div>
-                  </div>
+                          {certValidationRecord ? (
+                            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.7fr_1.3fr_1.5fr_auto] sm:items-center">
+                              <div>
+                                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span>
+                                <strong className="mt-1 block font-mono text-xs text-slate-800">{certValidationRecord.type || 'CNAME'}</strong>
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span>
+                                  <button type="button" onClick={() => void handleCopyText(certValidationRecord.name, 'Validation Host')} className="text-slate-400 hover:text-slate-700" title="Copy validation host"><Copy className="w-3 h-3" /></button>
+                                </div>
+                                <strong className="mt-1 block break-all font-mono text-xs text-slate-800">{certValidationRecord.name}</strong>
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span>
+                                  <button type="button" onClick={() => void handleCopyText(certValidationRecord.value, 'Validation Target')} className="text-slate-400 hover:text-slate-700" title="Copy validation target"><Copy className="w-3 h-3" /></button>
+                                </div>
+                                <strong className="mt-1 block break-all font-mono text-xs text-blue-700">{certValidationRecord.value}</strong>
+                              </div>
+                              <div className="sm:text-right">
+                                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Status</span>
+                                <span className={`inline-block mt-1 text-[11px] font-medium capitalize ${
+                                  isCertIssued ? 'text-emerald-700' : 'text-blue-600'
+                                }`}>{certValidationRecord.status || (isCertIssued ? 'Issued' : 'Pending')}</span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="p-3 rounded-xl border border-blue-100 bg-blue-50/50 text-xs text-blue-800">
+                              Certificate request submitted. Click <strong>Verify DNS</strong> to check validation status and fetch your DNS ownership record.
+                            </div>
+                          )}
+
+                          <p className="text-[11px] text-slate-500">
+                            <strong>Note:</strong> Keep this validation record in DNS. AWS uses it to renew the certificate automatically.
+                          </p>
+                        </div>
+
+                        {/* STAGE 2: Route Your Storefront */}
+                        <div className={`rounded-[14px] border p-4 space-y-3 ${
+                          isCertIssued ? 'border-slate-200 bg-slate-50/70' : 'border-slate-200/60 bg-slate-50/30 opacity-75'
+                        }`}>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                              {currentStatus === 'active' ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              ) : (
+                                <Globe2 className="w-4 h-4 text-slate-500" />
+                              )}
+                              Stage 2: Route Your Storefront (Traffic CNAME)
+                            </div>
+                            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                              currentStatus === 'active'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : isCertIssued
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-slate-100 text-slate-500 border border-slate-200'
+                            }`}>
+                              {currentStatus === 'active' ? 'Routing Active' : isCertIssued ? 'Action Required' : 'Awaiting Stage 1'}
+                            </span>
+                          </div>
+
+                          {isCertIssued && hasDedicatedTarget ? (
+                            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.7fr_1.3fr_1.5fr_auto] sm:items-center">
+                              <div>
+                                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span>
+                                <strong className="mt-1 block font-mono text-xs text-slate-800">CNAME</strong>
+                              </div>
+                              <div>
+                                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span>
+                                <strong className="mt-1 block break-all font-mono text-xs text-slate-800">
+                                  {hostPrefix} <span className="text-[10px] text-slate-400 font-normal">({currentHost})</span>
+                                </strong>
+                                <span className="mt-0.5 block text-[10px] text-slate-400">Enter host label &quot;{hostPrefix}&quot; in most DNS managers</span>
+                              </div>
+                              <div>
+                                <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span>
+                                <strong className="mt-1 block truncate font-mono text-xs text-emerald-700">{storefrontDomainData?.dns_target}</strong>
+                              </div>
+                              <button type="button" onClick={() => void handleCopyDnsTarget()} className="justify-self-start rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:justify-self-end" title="Copy DNS target">
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="p-3 rounded-xl border border-slate-200 bg-white/70 text-xs text-slate-600">
+                              {isCertIssued
+                                ? 'SSL Certificate is issued. Dedicated edge distribution is deploying...'
+                                : 'Your dedicated CloudFront routing target will appear here once domain ownership is verified in Stage 1.'}
+                            </div>
+                          )}
+
+                          <p className="text-[11px] text-slate-500">
+                            <strong>Cloudflare note:</strong> If you use Cloudflare DNS, set the proxy status to <em>&quot;DNS only&quot;</em> (grey cloud) during setup so SSL validation and CDN routing can complete.
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="pt-2 border-t border-slate-200/60 text-xs text-slate-500">Default URL: <code className="font-mono text-emerald-700">{storefrontDomainData?.default_url || '—'}</code></div>
                 </div>
               );
             })()}

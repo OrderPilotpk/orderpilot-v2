@@ -835,6 +835,8 @@ class StorefrontController extends Controller
         $dnsTarget = $domain?->dns_target ?: \App\Services\StorefrontDomainProvisioningService::resolveConfiguredTarget();
 
         $status = !$configuredDomain ? 'not_configured' : ($domain->status ?: ($domain->is_active ? 'active' : 'pending_dns'));
+        $metadata = $domain?->provider_metadata ?? [];
+        $certValidationRecord = $diagnostics['certificate_validation_record'] ?? ($metadata['certificate_validation_record'] ?? null);
 
         return [
             'default_url' => $defaultUrl,
@@ -851,6 +853,8 @@ class StorefrontController extends Controller
             'domain_ownership_status' => $domain?->domain_ownership_status,
             'certificate_status' => $domain?->certificate_status,
             'deployment_status' => $domain?->deployment_status,
+            'certificate_validation_record' => $certValidationRecord,
+            'provider_metadata' => $metadata,
             'last_error' => $domain?->last_error,
             'diagnostics' => $diagnostics,
             'can_manage' => $this->canManageTableCredentials($request),

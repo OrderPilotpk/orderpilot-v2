@@ -19,6 +19,7 @@ interface StorefrontDomainProviderInterface
      *     domain_ownership_status?: ?string,
      *     certificate_status?: ?string,
      *     deployment_status?: ?string,
+     *     provider_metadata?: ?array,
      *     error?: ?string
      * }
      */
@@ -34,6 +35,7 @@ interface StorefrontDomainProviderInterface
      *     domain_ownership_status?: ?string,
      *     certificate_status?: ?string,
      *     deployment_status?: ?string,
+     *     provider_metadata?: ?array,
      *     https_ready: bool,
      *     error?: ?string
      * }
@@ -49,6 +51,7 @@ interface StorefrontDomainProviderInterface
      *     domain_ownership_status?: ?string,
      *     certificate_status?: ?string,
      *     deployment_status?: ?string,
+     *     provider_metadata?: ?array,
      *     error?: ?string
      * }
      */

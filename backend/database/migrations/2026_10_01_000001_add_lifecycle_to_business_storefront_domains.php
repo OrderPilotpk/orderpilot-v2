@@ -19,6 +19,7 @@ return new class extends Migration
             $table->string('domain_ownership_status', 32)->nullable()->after('certificate_reference');
             $table->string('certificate_status', 32)->nullable()->after('domain_ownership_status');
             $table->string('deployment_status', 32)->nullable()->after('certificate_status');
+            $table->json('provider_metadata')->nullable()->after('deployment_status');
             $table->timestamp('last_checked_at')->nullable()->after('verified_at');
             $table->text('last_error')->nullable()->after('last_checked_at');
 
@@ -34,7 +35,9 @@ return new class extends Migration
             ->where('is_verified', true)
             ->update([
                 'status' => 'pending_revalidation',
-                'domain_ownership_status' => 'verified',
+                'is_active' => false,
+                'is_verified' => false,
+                'domain_ownership_status' => 'pending',
                 'certificate_status' => 'pending',
                 'deployment_status' => 'pending',
             ]);
@@ -47,6 +50,8 @@ return new class extends Migration
             })
             ->update([
                 'status' => 'pending_dns',
+                'is_active' => false,
+                'is_verified' => false,
                 'domain_ownership_status' => 'pending',
                 'certificate_status' => 'pending',
                 'deployment_status' => 'pending',
@@ -67,6 +72,7 @@ return new class extends Migration
                 'domain_ownership_status',
                 'certificate_status',
                 'deployment_status',
+                'provider_metadata',
                 'last_checked_at',
                 'last_error',
             ]);

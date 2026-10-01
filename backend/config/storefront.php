@@ -5,10 +5,9 @@ return [
     'custom_domain_target' => env('STOREFRONT_CUSTOM_DOMAIN_TARGET'),
     'scheme' => env('STOREFRONT_SCHEME', 'https'),
     'provider' => env('STOREFRONT_DOMAIN_PROVIDER', 'configured_target'),
-    'cloudfront' => [
-        'distribution_id' => env('STOREFRONT_CLOUDFRONT_DISTRIBUTION_ID'),
-        'connection_group_id' => env('STOREFRONT_CLOUDFRONT_CONNECTION_GROUP_ID'),
-        'region' => env('STOREFRONT_CLOUDFRONT_REGION', 'us-east-1'),
+    'standard_cloudfront' => [
+        'template_distribution_id' => env('STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID'),
+        'acm_region' => env('STOREFRONT_ACM_REGION', 'us-east-1'),
     ],
     'limits' => [
         'max_configured_tables' => 100,

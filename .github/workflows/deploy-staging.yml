@@ -17,11 +17,10 @@ name: Deploy Backend to AWS ECS (Staging)
 #   - STAGING_ECS_EXECUTION_ROLE_ARN : ECS Execution Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole)
 #   - STAGING_ECS_TASK_ROLE_ARN      : ECS Task Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole)
 #
-# OPTIONAL REPOSITORY-LEVEL VARIABLES (For Custom Domain CloudFront SaaS Manager Infrastructure):
-#   - STAGING_STOREFRONT_DOMAIN_PROVIDER            : Provider name ('cloudfront_saas_manager')
-#   - STAGING_STOREFRONT_CLOUDFRONT_DISTRIBUTION_ID : Multi-tenant CloudFront Distribution ID
-#   - STAGING_STOREFRONT_CLOUDFRONT_CONNECTION_GROUP_ID : CloudFront Connection Group ID
-#   - STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET       : Target routing endpoint if using configured_target
+# OPTIONAL REPOSITORY-LEVEL VARIABLES (For Custom Domain Standard CloudFront Infrastructure):
+#   - STAGING_STOREFRONT_DOMAIN_PROVIDER                     : Provider name ('standard_cloudfront', 'configured_target', 'mock')
+#   - STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID : Template CloudFront Distribution ID (existing WebUI distribution)
+#   - STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET                : Target DNS hostname if using configured_target
 #
 on:
   push:
@@ -130,6 +129,9 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
+            --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
+            --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
+            --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -151,7 +153,11 @@ jobs:
               set_env("APP_DEBUG"; "false") |
               set_env("RUN_MIGRATIONS"; "false") |
               set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
-              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")
+              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") |
+              (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
+              (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
+              (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -186,6 +192,9 @@ jobs:
             --arg accountId "$AWS_ACCOUNT_ID" \
             --arg ecrRepo "$ECR_REPOSITORY" \
             --arg secretArn "$CLEAN_SECRET_ARN" \
+            --arg sfProvider "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER || '' }}" \
+            --arg sfTemplateId "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID || '' }}" \
+            --arg sfTarget "${{ vars.STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET || '' }}" \
             '
             def set_env($k; $v):
               if (any(.[]?; .name == $k)) then
@@ -207,7 +216,11 @@ jobs:
               set_env("APP_DEBUG"; "false") |
               set_env("RUN_MIGRATIONS"; "false") |
               set_env("APP_URL"; "https://staging-api.orderpilot.pk") |
-              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")
+              set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk") |
+              (if $sfProvider != "" then set_env("STOREFRONT_DOMAIN_PROVIDER"; $sfProvider) else . end) |
+              (if $sfTemplateId != "" then set_env("STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID"; $sfTemplateId) else . end) |
+              (if $sfTarget != "" then set_env("STOREFRONT_CUSTOM_DOMAIN_TARGET"; $sfTarget) else . end) |
+              set_env("STOREFRONT_ACM_REGION"; "us-east-1")
             ) |
 
             .containerDefinitions[0].secrets = (
@@ -330,6 +343,14 @@ jobs:
           if [ "$HAS_REDIS_CACHE_DB" != "REDIS_CACHE_DB" ]; then
             echo "::error::ASSERTION FAILED: REDIS_CACHE_DB secret mapping missing from transformed task definition."
             exit 1
+          fi
+
+          # 12. Assert Storefront Custom Domain Architecture Configuration
+          if [ "${{ vars.STAGING_STOREFRONT_DOMAIN_PROVIDER }}" = "standard_cloudfront" ]; then
+            if [ -z "${{ vars.STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID }}" ]; then
+              echo "::error::ASSERTION FAILED: STAGING_STOREFRONT_CLOUDFRONT_TEMPLATE_DISTRIBUTION_ID is required when STAGING_STOREFRONT_DOMAIN_PROVIDER=standard_cloudfront."
+              exit 1
+            fi
           fi
 
           echo "✅ ALL TASK DEFINITION PREFLIGHT ASSERTIONS PASSED SANELY."

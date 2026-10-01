@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Contracts\StorefrontDomainProviderInterface;
 use App\Models\Business;
 use App\Models\BusinessStorefrontDomain;
-use App\Services\Storefront\CloudFrontSaaSManagerProvider;
+use App\Services\Storefront\StandardCloudFrontDomainProvider;
 use App\Services\Storefront\ConfiguredTargetDomainProvider;
 use App\Services\Storefront\MockDomainProvider;
 use App\Support\StorefrontHostname;
@@ -53,8 +53,8 @@ class StorefrontDomainProvisioningService
         }
 
         $configuredProvider = config('storefront.provider', 'configured_target');
-        if ($configuredProvider === 'cloudfront_saas_manager') {
-            return new CloudFrontSaaSManagerProvider();
+        if ($configuredProvider === 'standard_cloudfront') {
+            return new StandardCloudFrontDomainProvider();
         }
 
         if ($configuredProvider === 'mock') {
@@ -65,7 +65,7 @@ class StorefrontDomainProvisioningService
             return new ConfiguredTargetDomainProvider();
         }
 
-        throw new InvalidArgumentException("Unsupported STOREFRONT_DOMAIN_PROVIDER: '{$configuredProvider}'. Supported values: cloudfront_saas_manager, configured_target, mock.");
+        throw new InvalidArgumentException("Unsupported STOREFRONT_DOMAIN_PROVIDER: '{$configuredProvider}'. Supported values: standard_cloudfront, configured_target, mock.");
     }
 
     public function provision(Business $business, string $hostname): BusinessStorefrontDomain
@@ -147,6 +147,7 @@ class StorefrontDomainProvisioningService
             $domain->domain_ownership_status = $providerResult['domain_ownership_status'] ?? 'pending';
             $domain->certificate_status = $providerResult['certificate_status'] ?? 'pending';
             $domain->deployment_status = $providerResult['deployment_status'] ?? 'pending';
+            $domain->provider_metadata = $providerResult['provider_metadata'] ?? $domain->provider_metadata;
             $domain->status = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
             $domain->last_error = $providerResult['error'] ?? null;
             $domain->last_checked_at = now();
@@ -158,9 +159,20 @@ class StorefrontDomainProvisioningService
 
     public function diagnose(BusinessStorefrontDomain $domain): array
     {
-        $expectedTarget = $domain->dns_target ?: self::resolveConfiguredTarget();
+        // 1. Consult provider first
+        $providerResult = $this->getProvider()->inspect($domain);
+        $providerStatus = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
+        $ownershipStatus = $providerResult['domain_ownership_status'] ?? 'pending';
+        $certStatus = $providerResult['certificate_status'] ?? 'pending';
+        $deployStatus = $providerResult['deployment_status'] ?? 'pending';
+        $httpsReady = (bool) ($providerResult['https_ready'] ?? false);
+        $providerError = $providerResult['error'] ?? null;
+        $providerMetadata = $providerResult['provider_metadata'] ?? $domain->provider_metadata ?? [];
+        $certValidationRecord = $providerMetadata['certificate_validation_record'] ?? null;
 
-        if (!$expectedTarget) {
+        $expectedTarget = $providerResult['dns_target'] ?? $domain->dns_target ?: self::resolveConfiguredTarget();
+
+        if (!$expectedTarget && $providerStatus === BusinessStorefrontDomain::STATUS_FAILED) {
             return [
                 'hostname' => $domain->hostname,
                 'status' => BusinessStorefrontDomain::STATUS_FAILED,
@@ -169,11 +181,34 @@ class StorefrontDomainProvisioningService
                 'dns_matches' => false,
                 'domain_ownership_status' => 'failed',
                 'certificate_status' => 'failed',
+                'deployment_status' => 'failed',
                 'provider_status' => 'failed',
                 'https_ready' => false,
+                'certificate_validation_record' => $certValidationRecord,
                 'last_checked_at' => now()->toISOString(),
-                'action_required' => 'Custom storefront domain target is not configured for this environment.',
+                'action_required' => $providerError ?: 'Custom storefront domain target is not configured for this environment.',
                 'diagnostic_code' => 'TARGET_NOT_CONFIGURED',
+            ];
+        }
+
+        if (!$expectedTarget) {
+            return [
+                'hostname' => $domain->hostname,
+                'status' => $providerStatus === BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE ? BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE : BusinessStorefrontDomain::STATUS_FAILED,
+                'expected_dns_target' => null,
+                'observed_dns_records' => [],
+                'dns_matches' => false,
+                'domain_ownership_status' => $ownershipStatus,
+                'certificate_status' => $certStatus,
+                'deployment_status' => $deployStatus,
+                'provider_status' => $providerStatus,
+                'https_ready' => false,
+                'certificate_validation_record' => $certValidationRecord,
+                'last_checked_at' => now()->toISOString(),
+                'action_required' => $providerStatus === BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE
+                    ? 'Add the ACM CNAME validation record in DNS to verify domain ownership with AWS.'
+                    : ($providerError ?: 'Custom storefront domain target is not configured for this environment.'),
+                'diagnostic_code' => $providerStatus === BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE ? 'CERTIFICATE_VALIDATION_PENDING' : 'TARGET_NOT_CONFIGURED',
             ];
         }
 
@@ -215,30 +250,25 @@ class StorefrontDomainProvisioningService
             $actionRequired = "No DNS record found for {$domain->hostname}. Add a CNAME record pointing to {$expectedTarget}.";
         }
 
-        // Consult provider
-        $providerResult = $this->getProvider()->inspect($domain);
-        $providerStatus = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
-        $ownershipStatus = $providerResult['domain_ownership_status'] ?? ($dnsMatches ? 'verified' : 'pending');
-        $certStatus = $providerResult['certificate_status'] ?? 'pending';
-        $deployStatus = $providerResult['deployment_status'] ?? 'pending';
-        $httpsReady = (bool) ($providerResult['https_ready'] ?? false);
-        $providerError = $providerResult['error'] ?? null;
-
         // Determine unified lifecycle status
         $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_DNS;
         if ($providerError && $providerStatus === BusinessStorefrontDomain::STATUS_FAILED) {
             $finalStatus = BusinessStorefrontDomain::STATUS_FAILED;
+            $diagnosticCode = 'PROVIDER_FAILED';
             $actionRequired = $actionRequired ?: $providerError;
+        } elseif ($certStatus !== 'issued' && ($providerStatus === BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE || $providerStatus === BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING)) {
+            $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE;
+            $diagnosticCode = 'CERTIFICATE_VALIDATION_PENDING';
+            $actionRequired = 'Add the ACM CNAME validation record in DNS to verify domain ownership with AWS.';
+        } elseif ($deployStatus !== 'deployed' && ($providerStatus === BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT)) {
+            $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT;
+            $diagnosticCode = 'DISTRIBUTION_DEPLOYING';
+            $actionRequired = 'SSL certificate issued. Dedicated CloudFront distribution is deploying.';
         } elseif (!$dnsMatches) {
             $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_DNS;
-        } elseif ($certStatus === 'pending' || $certStatus === 'pending_validation') {
-            $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE;
-            $actionRequired = $actionRequired ?: 'DNS is pointing to OrderPilot. SSL certificate is being provisioned.';
-        } elseif ($deployStatus === 'pending' || $deployStatus === 'in_progress') {
-            $finalStatus = BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT;
-            $actionRequired = $actionRequired ?: 'SSL certificate issued. CDN edge distribution is deploying.';
         } elseif ($httpsReady || $providerStatus === BusinessStorefrontDomain::STATUS_ACTIVE) {
             $finalStatus = BusinessStorefrontDomain::STATUS_ACTIVE;
+            $diagnosticCode = 'DNS_MATCH';
             $actionRequired = null;
         }
 
@@ -250,8 +280,10 @@ class StorefrontDomainProvisioningService
             'dns_matches' => $dnsMatches,
             'domain_ownership_status' => $ownershipStatus,
             'certificate_status' => $certStatus,
+            'deployment_status' => $deployStatus,
             'provider_status' => $providerStatus,
             'https_ready' => $httpsReady,
+            'certificate_validation_record' => $certValidationRecord,
             'last_checked_at' => now()->toISOString(),
             'action_required' => $actionRequired,
             'diagnostic_code' => $diagnosticCode,
@@ -260,41 +292,25 @@ class StorefrontDomainProvisioningService
 
     public function verify(BusinessStorefrontDomain $domain): array
     {
-        $expectedTarget = $domain->dns_target ?: self::resolveConfiguredTarget();
+        // 1. Trigger provider verification / progression
+        $providerResult = $this->getProvider()->verify($domain);
 
-        if (!$expectedTarget) {
-            $domain->update([
-                'status' => BusinessStorefrontDomain::STATUS_FAILED,
-                'is_active' => false,
-                'is_verified' => false,
-                'last_checked_at' => now(),
-                'last_error' => 'Custom storefront domain target is not configured for this environment.',
-            ]);
-
-            return $this->diagnose($domain);
-        }
+        // Update provider fields from verification attempt
+        $domain->update([
+            'dns_target' => $providerResult['dns_target'] ?? $domain->dns_target,
+            'provider_resource_id' => $providerResult['provider_resource_id'] ?? $domain->provider_resource_id,
+            'certificate_reference' => $providerResult['certificate_reference'] ?? $domain->certificate_reference,
+            'domain_ownership_status' => $providerResult['domain_ownership_status'] ?? $domain->domain_ownership_status,
+            'certificate_status' => $providerResult['certificate_status'] ?? $domain->certificate_status,
+            'deployment_status' => $providerResult['deployment_status'] ?? $domain->deployment_status,
+            'provider_metadata' => $providerResult['provider_metadata'] ?? $domain->provider_metadata,
+            'last_error' => $providerResult['error'] ?? null,
+            'last_checked_at' => now(),
+        ]);
 
         $diagnostics = $this->diagnose($domain);
 
-        if (!$diagnostics['dns_matches']) {
-            $domain->update([
-                'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
-                'is_active' => false,
-                'is_verified' => false,
-                'verified_at' => null,
-                'last_checked_at' => now(),
-                'last_error' => $diagnostics['action_required'],
-            ]);
-
-            return $diagnostics;
-        }
-
-        // DNS matches. Check provider / readiness.
-        $providerResult = $this->getProvider()->verify($domain);
-        $providerStatus = $providerResult['status'] ?? $diagnostics['status'];
-        $httpsReady = (bool) ($providerResult['https_ready'] ?? $diagnostics['https_ready']);
-
-        if ($providerStatus === BusinessStorefrontDomain::STATUS_ACTIVE && $httpsReady) {
+        if ($diagnostics['status'] === BusinessStorefrontDomain::STATUS_ACTIVE) {
             $domain->update([
                 'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
                 'is_active' => true,
@@ -310,33 +326,23 @@ class StorefrontDomainProvisioningService
             $diagnostics['status'] = BusinessStorefrontDomain::STATUS_ACTIVE;
             $diagnostics['https_ready'] = true;
             $diagnostics['action_required'] = null;
-        } elseif ($providerStatus === BusinessStorefrontDomain::STATUS_FAILED) {
+        } elseif ($diagnostics['status'] === BusinessStorefrontDomain::STATUS_FAILED) {
             $domain->update([
                 'status' => BusinessStorefrontDomain::STATUS_FAILED,
                 'is_active' => false,
                 'is_verified' => false,
                 'last_checked_at' => now(),
-                'last_error' => $providerResult['error'] ?? 'Provider verification failed',
+                'last_error' => $diagnostics['action_required'] ?? $providerResult['error'] ?? 'Provider verification failed',
             ]);
             $diagnostics['status'] = BusinessStorefrontDomain::STATUS_FAILED;
-            $diagnostics['action_required'] = $providerResult['error'] ?? 'Provider verification failed';
         } else {
-            // DNS verified but cert/CDN still in progress
-            $targetStatus = $providerStatus === BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT
-                ? BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT
-                : BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE;
-
             $domain->update([
-                'status' => $targetStatus,
+                'status' => $diagnostics['status'],
                 'is_active' => false,
                 'is_verified' => false,
-                'domain_ownership_status' => $providerResult['domain_ownership_status'] ?? 'verified',
-                'certificate_status' => $providerResult['certificate_status'] ?? 'pending',
-                'deployment_status' => $providerResult['deployment_status'] ?? 'pending',
                 'last_checked_at' => now(),
                 'last_error' => $diagnostics['action_required'],
             ]);
-            $diagnostics['status'] = $targetStatus;
         }
 
         return $diagnostics;
@@ -344,14 +350,15 @@ class StorefrontDomainProvisioningService
 
     public function deactivate(BusinessStorefrontDomain $domain): void
     {
-        $this->getProvider()->deactivate($domain);
         $domain->update([
             'is_active' => false,
             'is_verified' => false,
             'is_primary' => false,
-            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
             'last_checked_at' => now(),
         ]);
+
+        $this->getProvider()->deactivate($domain);
     }
 
     protected function fetchDnsRecords(string $hostname): array

@@ -25,6 +25,7 @@ class BusinessStorefrontDomain extends Model
         'domain_ownership_status',
         'certificate_status',
         'deployment_status',
+        'provider_metadata',
         'is_active',
         'is_verified',
         'is_primary',
@@ -38,6 +39,8 @@ class BusinessStorefrontDomain extends Model
     public const STATUS_PENDING_CERTIFICATE = 'pending_certificate';
     public const STATUS_PENDING_DEPLOYMENT = 'pending_deployment';
     public const STATUS_PENDING_REVALIDATION = 'pending_revalidation';
+    public const STATUS_PENDING_DEACTIVATION = 'pending_deactivation';
+    public const STATUS_PENDING_DELETION = 'pending_deletion';
     public const STATUS_ACTIVE = 'active';
     public const STATUS_FAILED = 'failed';
 
@@ -51,6 +54,7 @@ class BusinessStorefrontDomain extends Model
     protected function casts(): array
     {
         return [
+            'provider_metadata' => 'array',
             'is_active' => 'boolean',
             'is_verified' => 'boolean',
             'is_primary' => 'boolean',
