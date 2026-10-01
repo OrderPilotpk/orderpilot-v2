@@ -5,6 +5,8 @@ namespace Tests\PostgresConcurrency;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
+use App\Models\BusinessBillingStatement;
+use App\Models\BusinessBillingStatementItem;
 use App\Models\Customer;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
@@ -39,7 +41,7 @@ class PostgresCommercialAccountingConcurrencyTest extends TestCase
             'billing_model' => 'percentage', 'rate_basis_points' => 1000,
             'billable_sources' => ['web'], 'eligible_value_components' => ['items'],
             'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed',
-            'billing_cycle' => 'monthly', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
+            'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
         ]);
         $order = $this->order($business);
         app(\App\Domain\CommercialBilling\CommercialOrderBillingService::class)->process($order->id);
@@ -61,13 +63,53 @@ class PostgresCommercialAccountingConcurrencyTest extends TestCase
         $this->assertSame(600, (int) DB::table('commercial_billing_collections')->where('business_billing_statement_id', $statementId)->sum('amount_minor'));
     }
 
+    public function test_overlapping_statements_cannot_concurrently_claim_the_same_order_entry(): void
+    {
+        $constraint = DB::selectOne("SELECT conname, pg_get_constraintdef(oid) AS definition
+            FROM pg_constraint
+            WHERE conrelid = 'business_billing_statement_items'::regclass
+              AND contype = 'u'
+              AND pg_get_constraintdef(oid) = 'UNIQUE (order_billing_entry_id)'");
+        $this->assertNotNull($constraint, 'PostgreSQL statement membership unique constraint was not found.');
+
+        $business = $this->business();
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'billing_model' => 'percentage', 'rate_basis_points' => 1000,
+            'billable_sources' => ['web'], 'eligible_value_components' => ['items'],
+            'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed',
+            'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
+        ]);
+        $order = $this->order($business);
+        $entry = app(\App\Domain\CommercialBilling\CommercialOrderBillingService::class)->process($order->id);
+        $service = app(CommercialStatementService::class);
+        $first = $service->generateDraft($business->id, now()->subHours(2), now()->addHours(2));
+        $second = $service->generateDraft($business->id, now()->subHour(), now()->addHours(3));
+
+        $finalizations = $this->workers([
+            'action' => 'finalize',
+            'statement_ids' => [$first->id, $second->id],
+        ], 2);
+
+        $this->assertSame(1, collect($finalizations)->where('ok', true)->count(), json_encode($finalizations));
+        $this->assertSame(1, collect($finalizations)->where('ok', false)->count(), json_encode($finalizations));
+        $this->assertStringContainsString('COMMERCIAL_STATEMENT_ENTRY_ALREADY_CLAIMED', (string) collect($finalizations)->firstWhere('ok', false)['error']);
+        $this->assertSame(1, BusinessBillingStatementItem::withoutGlobalScopes()->where('order_billing_entry_id', $entry->id)->count());
+        $this->assertSame(1, BusinessBillingStatement::withoutGlobalScopes()->whereIn('id', [$first->id, $second->id])->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)->count());
+        $this->assertSame(1, BusinessBillingStatement::withoutGlobalScopes()->whereIn('id', [$first->id, $second->id])->where('statement_status', BusinessBillingStatement::STATUS_OPEN)->count());
+    }
+
     private function workers(array $payload, int $count): array
     {
         $barrier = 'accounting-'.str_replace('-', '', (string) Str::uuid());
         $processes = [];
         $pipesByProcess = [];
-        foreach (range(1, $count) as $_) {
-            $command = [PHP_BINARY, __DIR__.'/commercial_accounting_worker.php', base64_encode(json_encode($payload, JSON_THROW_ON_ERROR)), $barrier, (string) $count];
+        foreach (range(0, $count - 1) as $index) {
+            $workerPayload = $payload;
+            if (isset($payload['statement_ids'][$index])) {
+                $workerPayload['statement_id'] = $payload['statement_ids'][$index];
+            }
+            unset($workerPayload['statement_ids']);
+            $command = [PHP_BINARY, __DIR__.'/commercial_accounting_worker.php', base64_encode(json_encode($workerPayload, JSON_THROW_ON_ERROR)), $barrier, (string) $count];
             $process = proc_open($command, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, base_path());
             $this->assertIsResource($process);
             fclose($pipes[0]);

@@ -79,9 +79,15 @@ class CommercialBillingApiTest extends TestCase
         $start = now()->startOfDay();
         $statement = app(CommercialStatementService::class)->finalize(app(CommercialStatementService::class)->generateDraft($business->id, $start, $start->copy()->addDay()), $owner->id);
 
-        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements')->assertOk()->assertJsonPath('data.0.final_payable.minor', $statement->final_payable_minor);
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements')->assertOk()
+            ->assertJsonPath('data.0.final_payable.minor', $statement->final_payable_minor)
+            ->assertJsonPath('data.0.included_order_count', 1)
+            ->assertJsonPath('data.0.due_at', $statement->due_at->toIso8601String());
         $detail = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/billing/statements/'.$statement->id)->assertOk();
-        $detail->assertJsonPath('data.statement_status', 'finalized')->assertJsonPath('data.outstanding.minor', $statement->outstanding_minor);
+        $detail->assertJsonPath('data.statement_status', 'finalized')
+            ->assertJsonPath('data.outstanding.minor', $statement->outstanding_minor)
+            ->assertJsonPath('data.included_order_count', 1)
+            ->assertJsonPath('data.due_at', $statement->due_at->toIso8601String());
         $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->postJson('/api/v1/billing/overview')->assertStatus(405);
     }
 

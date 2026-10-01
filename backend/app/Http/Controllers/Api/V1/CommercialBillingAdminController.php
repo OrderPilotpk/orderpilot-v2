@@ -187,7 +187,7 @@ final class CommercialBillingAdminController
         $record = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->whereKey($statement)->firstOrFail();
         try {
             $final = $this->statements->finalize($record, (string) $request->user()->id, $data['reason']);
-            return ApiResponse::success(['id' => $final->id, 'status' => $final->statement_status, 'finalized_at' => $final->finalized_at?->toIso8601String()]);
+            return ApiResponse::success(['id' => $final->id, 'status' => $final->statement_status, 'finalized_at' => $final->finalized_at?->toIso8601String(), 'due_at' => $final->due_at?->toIso8601String()]);
         } catch (InvalidArgumentException|LogicException|CommercialAccountingException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }

@@ -192,9 +192,14 @@ class CommercialBillingAdminApiTest extends TestCase
             ->assertJsonPath('data.outstanding.minor', 1650);
 
         // 3. Finalize statement and collect payment
-        $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}/finalize", [
+        $finalized = $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}/finalize", [
             'reason' => 'Monthly billing cycle finalized',
         ])->assertOk();
+        $this->assertNotNull($finalized->json('data.due_at'));
+        $this->actingAs($admin)->getJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}")
+            ->assertOk()
+            ->assertJsonPath('data.included_order_count', 1)
+            ->assertJsonPath('data.due_at', $finalized->json('data.due_at'));
 
         $this->actingAs($admin)->postJson("/api/v1/superadmin/commercial-billing/businesses/{$business->id}/statements/{$statementId}/collections", [
             'amount_minor' => 1650, 'reference' => 'TXN-12345', 'currency' => 'PKR',

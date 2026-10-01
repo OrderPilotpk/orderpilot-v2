@@ -1,5 +1,14 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-STATEMENT-MEMBERSHIP-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
+- **Defect confirmed**: Commercial statements were unique only by `(business_id, period_start, period_end)`. Overlapping finalized periods could snapshot and charge the same `order_billing_entries` row more than once because `entry_snapshot` JSON had no relational ownership constraint.
+- **Resolution [SUCCESS]**: Added relational finalized statement items with a database-unique `order_billing_entry_id`, atomic business/statement/entry locking during finalization, immutable item/snapshot freezing from one canonical entry set, open-candidate exclusion, weekly closed-period generation, configurable deterministic `due_at`, and tenant/admin read fields.
+- **Attempt [FAILED]**: Initial focused test bootstrap stopped with `The use statement with non-compound name 'RuntimeException' has no effect` in migration `2026_10_01_000011`. Root cause was importing a global PHP class in a global-scope migration while test error conversion treats the warning as fatal.
+- **Fix [SUCCESS]**: Removed the ineffective import and used the global runtime exception directly; the focused accounting suite then passed.
+- **PostgreSQL environment blocker**: A full pending migration run on disposable `orderpilot_concurrency_test` stopped at the pre-existing pgvector migration with `SQLSTATE[42704]: type "vector" does not exist`. The new table was therefore absent on the first concurrency attempt.
+- **Distinct recovery [SUCCESS]**: Applied only the new additive migration to the already established disposable PostgreSQL schema, matching the repository's prior commercial concurrency convention, then reran the commercial concurrency suites successfully. No developer SQLite database was migrated.
+- **Validation [PASS]**: Commercial focused tests 45 / 331; PostgreSQL commercial concurrency 5 / 65; full backend 955 / 4,778; frontend 39 files / 263; frontend production build; scoped Pint; scheduler listing; and `git diff --check`.
+
 ### [2026-10-01] Entry ID: FINANCE-WORKSPACE-SIDEBAR-IMPORT-001 | Component: @w-superadmin / @w-frontend
 - **Symptom**: The initial Finance workspace build failed with `TS2304: Cannot find name 'WalletCards'` after adding the new sidebar item.
 - **Attempted fix [SUCCESS]**: Imported the existing Lucide `WalletCards` icon and positioned Finance before Commercial Billing in the PLATFORM navigation.

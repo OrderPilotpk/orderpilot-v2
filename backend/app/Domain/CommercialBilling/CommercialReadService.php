@@ -114,13 +114,20 @@ final class CommercialReadService
             ->where('business_id', $business->id)
             ->whereKey($statementId)
             ->firstOrFail();
-        $entryIds = array_values(array_filter($statement->entry_snapshot ?? [], 'is_string'));
+        $snapshotIds = array_values(array_filter($statement->entry_snapshot ?? [], 'is_string'));
+        $entryIds = $statement->statement_status === BusinessBillingStatement::STATUS_FINALIZED
+            ? $statement->items()->orderBy('created_at')->pluck('order_billing_entry_id')->all()
+            : $snapshotIds;
         $entries = $entryIds === [] ? collect() : OrderBillingEntry::withoutGlobalScopes()
             ->with(['order.customer'])
             ->where('business_id', $business->id)
             ->whereIn('id', $entryIds)
             ->get()
-            ->sortBy(fn (OrderBillingEntry $entry) => array_search($entry->id, $entryIds, true))
+            ->sortBy(function (OrderBillingEntry $entry) use ($entryIds, $snapshotIds): int {
+                $snapshotPosition = array_search($entry->id, $snapshotIds, true);
+
+                return $snapshotPosition === false ? (int) array_search($entry->id, $entryIds, true) : $snapshotPosition;
+            })
             ->values()
             ->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry));
 
@@ -230,6 +237,7 @@ final class CommercialReadService
             'statement_number' => $statement->statement_number,
             'period' => ['start' => $statement->period_start?->toIso8601String(), 'end' => $statement->period_end?->toIso8601String()],
             'billable_orders' => (int) $statement->billable_orders,
+            'included_order_count' => (int) $statement->billable_orders,
             'eligible_order_value' => $this->money((int) $statement->eligible_order_value_minor, $statement->currency),
             'gross_fee' => $this->money((int) $statement->gross_fee_minor, $statement->currency),
             'adjustments' => $this->money((int) $statement->adjustments_minor, $statement->currency),
@@ -239,6 +247,7 @@ final class CommercialReadService
             'statement_status' => $statement->statement_status,
             'collection_status' => $statement->collection_status,
             'finalized_at' => $statement->finalized_at?->toIso8601String(),
+            'due_at' => $statement->due_at?->toIso8601String(),
             'currency' => $statement->currency,
         ];
     }

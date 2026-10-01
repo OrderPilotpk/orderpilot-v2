@@ -10,7 +10,12 @@
 
 - Pricing changes supersede an effective version under a business lock; a referenced pricing version is immutable.
 - Order entries snapshot eligible order value, source, calculation, and pricing version. Invalid order totals are excluded/pending with persisted reconciliation diagnostics rather than fabricated fees.
-- Statements are period snapshots. Generation is idempotent; finalization, adjustments, collection, reversals and waivers are explicit audited SuperAdmin actions.
+- Fees remain calculated once per eligible completed order. Commercial settlement statements group those immutable order-ledger entries into closed weekly periods; per-order charging is not a settlement cadence.
+- Weekly statement periods use business-local Monday 00:00 through the next Monday 00:00 with `[start,end)` semantics, converted to UTC for storage and queries. Scheduled generation processes only the most recently completed week.
+- Finalized statement membership is immutable and relationally protected by `business_billing_statement_items`. Its database-unique `order_billing_entry_id` guarantees that one order billing entry cannot be billed through multiple finalized statements, including overlapping ranges.
+- `entry_snapshot` remains a frozen compatibility/audit snapshot. It is not the sole source of finalized statement ownership.
+- Open statements remain refreshable candidate views and exclude entries already claimed by a finalized statement. Finalization, adjustments, collection, reversals and waivers remain audited actions.
+- Finalized statements receive a deterministic `due_at` from the configurable platform payment-terms default; open statements have no due date.
 - Statement Detail Sheet fetches full breakdowns (`included_orders`, `collections`, `adjustment_history`, `finalized` details) via `commercialBillingAdminApi.statement(businessId, statementId)` with Skeleton states and error retry.
 - Owner/Manager access is read-only and tenant-scoped. Commercial list filters/search/pagination execute on the server.
 - The entire SuperAdmin Commercial Billing page and backend query services use a single consistent `[start, end)` contract: `period_start` is UTC 00:00:00Z and `period_end` is exclusive UTC 00:00:00Z (the beginning of the day following the chosen end date). Both overview KPI queries, business order summaries, and statement queries filter consistently.
@@ -33,7 +38,7 @@
 
 - One dedicated ECS scheduler service per environment runs `php artisan schedule:work`; API and workers do not run scheduler processes.
 - Shared Redis supports Laravel `onOneServer()` and overlap locks. ECS desired/min/max scheduler count is one.
-- Scheduled work: provider financialization and stale-reservation cleanup every five minutes, commercial reconciliation hourly, and prior-month commercial statement generation monthly. No scheduled AI customer-statement generation remains.
+- Scheduled work: provider financialization and stale-reservation cleanup every five minutes, commercial reconciliation hourly, and closed-week commercial statement generation every Monday. No scheduled AI customer-statement generation remains.
 
 ## Primary implementation locations
 

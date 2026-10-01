@@ -44,6 +44,7 @@ export interface CommercialStatementRow {
   statement_number: string;
   period: { start: string; end: string };
   billable_orders: number;
+  included_order_count: number;
   eligible_order_value: CommercialMoney;
   gross_fee: CommercialMoney;
   adjustments: CommercialMoney;
@@ -53,6 +54,7 @@ export interface CommercialStatementRow {
   statement_status: string;
   collection_status: string;
   finalized_at: string | null;
+  due_at: string | null;
   included_orders?: CommercialOrderRow[];
 }
 

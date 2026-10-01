@@ -7,6 +7,17 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-066: Weekly Commercial Statements and Relational Finalized Membership
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-01
+- **Scope**: Commercial statement lifecycle hardening only; no payment submission, verification, reminders, receiving accounts, limits, service restriction, or Finance aggregation.
+- **Decision**: Commercial fees remain immutable per eligible completed order. Settlement statements cover the most recently completed business-local Monday-to-Monday week using `[start,end)` boundaries and are finalized idempotently by the weekly scheduler.
+- **Ownership invariant**: `business_billing_statement_items.order_billing_entry_id` is database-unique. Membership rows are created only inside the statement finalization transaction, so one order billing entry can belong to at most one finalized payable statement even when statement periods overlap or finalization races.
+- **Compatibility**: `entry_snapshot` remains a frozen audit/API compatibility snapshot. Open statements are refreshable candidate views that exclude relationally claimed entries; finalized statement reads use relational membership. Existing period/status/collection fields are unchanged.
+- **Due dates**: Finalization sets `due_at` deterministically from the exclusive period end plus the configurable platform default `COMMERCIAL_BILLING_PAYMENT_TERMS_DAYS` (default 7). Open statements keep `due_at = null`.
+- **Migration rule**: The additive migration preflights and backfills existing finalized snapshots. It aborts rather than guessing if historical finalized snapshots duplicate, omit, or cross-reference an order billing entry.
+- **Validation**: Commercial focused tests passed 45 / 331; PostgreSQL commercial concurrency passed 5 / 65; full backend passed 955 / 4,778; frontend passed 39 files / 263 and production build passed.
+
 ### ADR-059: Business 360 Commercial Billing Hook Order Fix
 - **Status**: `FIXED_LOCALLY_PENDING_BROWSER_RETEST`
 - **Valid-From**: 2026-09-30

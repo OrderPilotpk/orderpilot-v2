@@ -165,6 +165,8 @@ final class CommercialAdminReadService
             'business' => ['id' => $statement->business?->id, 'name' => $statement->business?->name],
             'period' => ['start' => $statement->period_start?->toIso8601String(), 'end' => $statement->period_end?->toIso8601String()],
             'statement_status' => $statement->statement_status, 'collection_status' => $statement->collection_status,
+            'billable_orders' => (int) $statement->billable_orders, 'included_order_count' => (int) $statement->billable_orders,
+            'due_at' => $statement->due_at?->toIso8601String(),
             'final_payable' => $this->money((int) $statement->final_payable_minor, $statement->currency),
             'outstanding' => $this->money((int) $statement->outstanding_minor, $statement->currency),
         ]));
