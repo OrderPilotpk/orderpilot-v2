@@ -38,6 +38,10 @@ class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
             return;
         }
 
+        if ($domain->provider !== 'standard_cloudfront') {
+            throw new RuntimeException("INVALID_PROVIDER_FOR_CLEANUP: Domain {$domain->id} has provider '{$domain->provider}', expected 'standard_cloudfront'.");
+        }
+
         // Never reactivate a domain during cleanup
         $domain->update([
             'is_active' => false,

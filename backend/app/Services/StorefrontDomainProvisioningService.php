@@ -42,30 +42,72 @@ class StorefrontDomainProvisioningService
         return null;
     }
 
-    public function getProvider(): StorefrontDomainProviderInterface
+    public function getConfiguredProvider(): StorefrontDomainProviderInterface
     {
         if ($this->provider) {
             return $this->provider;
         }
 
-        if (app()->bound(StorefrontDomainProviderInterface::class)) {
-            return app(StorefrontDomainProviderInterface::class);
+        $configuredProvider = (string) config('storefront.provider', 'configured_target');
+
+        // If mock provider is bound in testing container without explicit config override
+        if ($configuredProvider === 'configured_target' && app()->bound(StorefrontDomainProviderInterface::class)) {
+            $bound = app(StorefrontDomainProviderInterface::class);
+            if ($bound instanceof MockDomainProvider) {
+                return $bound;
+            }
         }
 
-        $configuredProvider = config('storefront.provider', 'configured_target');
-        if ($configuredProvider === 'standard_cloudfront') {
-            return new StandardCloudFrontDomainProvider();
+        return $this->createProviderInstance($configuredProvider);
+    }
+
+    public function resolveProviderForDomain(BusinessStorefrontDomain $domain): StorefrontDomainProviderInterface
+    {
+        $providerKey = $domain->provider;
+        if (!empty($providerKey)) {
+            return $this->createProviderInstance((string) $providerKey);
         }
 
-        if ($configuredProvider === 'mock') {
-            return new MockDomainProvider();
+        // For legacy rows where provider is NULL, use the currently configured provider as migration/revalidation provider
+        $configuredProvider = (string) config('storefront.provider', 'configured_target');
+        $instance = $this->createProviderInstance($configuredProvider);
+
+        // Persist the selected provider onto the legacy row
+        $domain->update(['provider' => $configuredProvider]);
+
+        return $instance;
+    }
+
+    public function getProvider(?BusinessStorefrontDomain $domain = null): StorefrontDomainProviderInterface
+    {
+        if ($domain !== null) {
+            return $this->resolveProviderForDomain($domain);
         }
 
-        if ($configuredProvider === 'configured_target') {
-            return new ConfiguredTargetDomainProvider();
+        return $this->getConfiguredProvider();
+    }
+
+    public function createProviderInstance(string $providerKey): StorefrontDomainProviderInterface
+    {
+        if ($providerKey === 'standard_cloudfront') {
+            return app()->bound(StandardCloudFrontDomainProvider::class)
+                ? app(StandardCloudFrontDomainProvider::class)
+                : new StandardCloudFrontDomainProvider();
         }
 
-        throw new InvalidArgumentException("Unsupported STOREFRONT_DOMAIN_PROVIDER: '{$configuredProvider}'. Supported values: standard_cloudfront, configured_target, mock.");
+        if ($providerKey === 'mock') {
+            return app()->bound(MockDomainProvider::class)
+                ? app(MockDomainProvider::class)
+                : (app()->bound(StorefrontDomainProviderInterface::class) ? app(StorefrontDomainProviderInterface::class) : new MockDomainProvider());
+        }
+
+        if ($providerKey === 'configured_target') {
+            return app()->bound(ConfiguredTargetDomainProvider::class)
+                ? app(ConfiguredTargetDomainProvider::class)
+                : new ConfiguredTargetDomainProvider();
+        }
+
+        throw new RuntimeException("UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER: Provider '{$providerKey}' is not supported. Supported values: standard_cloudfront, configured_target, mock.");
     }
 
     public function provision(Business $business, string $hostname): BusinessStorefrontDomain
@@ -86,8 +128,18 @@ class StorefrontDomainProvisioningService
             throw new RuntimeException('DOMAIN_ALREADY_IN_USE');
         }
 
+        $provider = $this->getConfiguredProvider();
+        $providerKey = (string) config('storefront.provider', 'configured_target');
+        if ($provider instanceof MockDomainProvider) {
+            $providerKey = 'mock';
+        } elseif ($provider instanceof StandardCloudFrontDomainProvider) {
+            $providerKey = 'standard_cloudfront';
+        } elseif ($provider instanceof ConfiguredTargetDomainProvider) {
+            $providerKey = 'configured_target';
+        }
+
         // 1. Transaction 1: Create or update domain row in pending_provisioning status
-        $domain = DB::transaction(function () use ($business, $normalized) {
+        $domain = DB::transaction(function () use ($business, $normalized, $providerKey) {
             $currentPrimary = BusinessStorefrontDomain::query()
                 ->where('business_id', $business->id)
                 ->where('is_primary', true)
@@ -105,6 +157,7 @@ class StorefrontDomainProvisioningService
             $domain = BusinessStorefrontDomain::query()->firstOrNew(['hostname' => $normalized]);
             $domain->business_id = $business->id;
             $domain->hostname = $normalized;
+            $domain->provider = $providerKey;
             $domain->is_primary = true;
             $domain->status = BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING;
             $domain->is_active = false;
@@ -121,12 +174,11 @@ class StorefrontDomainProvisioningService
         }
 
         // 2. Provider operation OUTSIDE the database transaction
-        $provider = $this->getProvider();
         try {
             $providerResult = $provider->provision($domain);
         } catch (\Throwable $e) {
             $providerResult = [
-                'provider' => config('storefront.provider', 'configured_target'),
+                'provider' => $providerKey,
                 'dns_target' => null,
                 'status' => BusinessStorefrontDomain::STATUS_FAILED,
                 'domain_ownership_status' => 'failed',
@@ -137,10 +189,10 @@ class StorefrontDomainProvisioningService
         }
 
         // 3. Transaction 2: Update provider IDs and status in a short second transaction
-        DB::transaction(function () use ($domain, $providerResult) {
+        DB::transaction(function () use ($domain, $providerResult, $providerKey) {
             $domain->refresh();
             $domain->dns_target = $providerResult['dns_target'] ?? self::resolveConfiguredTarget();
-            $domain->provider = $providerResult['provider'] ?? config('storefront.provider', 'configured_target');
+            $domain->provider = $providerResult['provider'] ?? $providerKey;
             $domain->provider_resource_id = $providerResult['provider_resource_id'] ?? $domain->provider_resource_id;
             $domain->provider_connection_group_id = $providerResult['provider_connection_group_id'] ?? $domain->provider_connection_group_id;
             $domain->certificate_reference = $providerResult['certificate_reference'] ?? $domain->certificate_reference;
@@ -160,7 +212,7 @@ class StorefrontDomainProvisioningService
     public function diagnose(BusinessStorefrontDomain $domain): array
     {
         // 1. Consult provider first
-        $providerResult = $this->getProvider()->inspect($domain);
+        $providerResult = $this->resolveProviderForDomain($domain)->inspect($domain);
         $providerStatus = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
         $ownershipStatus = $providerResult['domain_ownership_status'] ?? 'pending';
         $certStatus = $providerResult['certificate_status'] ?? 'pending';
@@ -293,7 +345,7 @@ class StorefrontDomainProvisioningService
     public function verify(BusinessStorefrontDomain $domain): array
     {
         // 1. Trigger provider verification / progression
-        $providerResult = $this->getProvider()->verify($domain);
+        $providerResult = $this->resolveProviderForDomain($domain)->verify($domain);
 
         // Update provider fields from verification attempt
         $domain->update([
@@ -358,7 +410,7 @@ class StorefrontDomainProvisioningService
             'last_checked_at' => now(),
         ]);
 
-        $this->getProvider()->deactivate($domain);
+        $this->resolveProviderForDomain($domain)->deactivate($domain);
     }
 
     protected function fetchDnsRecords(string $hostname): array

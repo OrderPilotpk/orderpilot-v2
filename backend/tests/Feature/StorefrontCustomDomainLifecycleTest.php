@@ -823,6 +823,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
             'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
             'provider_resource_id' => 'EDIST123456',
             'dns_target' => 'd987654321.cloudfront.net',
@@ -1035,6 +1036,8 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
 
     public function test_hostname_released_only_after_cleanup_completes(): void
     {
+        \Illuminate\Support\Facades\Queue::fake();
+
         $businessB = Business::create([
             'name' => 'Burger King',
             'slug' => 'burger-king',
@@ -1046,6 +1049,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'menu.sharedbrand.com',
+            'provider' => 'standard_cloudfront',
             'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
             'is_active' => true,
             'is_verified' => true,
@@ -1087,6 +1091,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
             'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
             'provider_resource_id' => 'EDIST123456',
             'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
@@ -1133,6 +1138,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
             'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
             'provider_resource_id' => null,
             'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
@@ -1159,6 +1165,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
             'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
             'provider_resource_id' => null,
             'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
@@ -1203,6 +1210,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
             'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
             'provider_resource_id' => null,
             'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
@@ -1486,5 +1494,479 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         ]);
 
         $response->assertHeaderMissing('Access-Control-Allow-Origin');
+    }
+
+    public function test_case_a_persisted_standard_cloudfront_provider_uses_cleanup_path_when_config_is_configured_target(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        config(['storefront.provider' => 'configured_target']);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST123456',
+            'dns_target' => 'd987654321.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+        $service->deactivate($domain);
+
+        // Row MUST NOT simply be deleted (which ConfiguredTargetDomainProvider does)
+        $domain->refresh();
+        $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION, $domain->status);
+        $this->assertFalse($domain->is_active);
+
+        // MUST invoke StandardCloudFrontDomainProvider cleanup path (dispatching cleanup job)
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\CleanupStorefrontCustomDomainInfrastructure::class, function ($job) use ($domain) {
+            return $job->domainId === (string) $domain->id;
+        });
+    }
+
+    public function test_case_b_persisted_configured_target_uses_configured_target_provider_when_config_is_standard_cloudfront(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        config(['storefront.provider' => 'standard_cloudfront']);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'configured_target',
+            'dns_target' => 'storefront.orderpilot.pk',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+        $service->deactivate($domain);
+
+        // ConfiguredTargetDomainProvider deactivates by deleting the DB row immediately
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+
+        // Must NOT dispatch standard_cloudfront cleanup job
+        \Illuminate\Support\Facades\Bus::assertNotDispatched(\App\Jobs\CleanupStorefrontCustomDomainInfrastructure::class);
+    }
+
+    public function test_case_c_unknown_persisted_provider_verify_fails_closed(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'unknown_provider',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER');
+        $service->verify($domain);
+    }
+
+    public function test_case_c_unknown_persisted_provider_deactivate_fails_closed(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'unsupported_vendor',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
+            'is_verified' => true,
+        ]);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('UNSUPPORTED_STOREFRONT_DOMAIN_PROVIDER');
+        $service->deactivate($domain);
+    }
+
+    public function test_cleanup_job_fails_closed_if_domain_provider_is_not_standard_cloudfront(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'configured_target',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        // Neither client should be called
+        $mockCf->shouldNotReceive('getDistribution');
+        $mockCf->shouldNotReceive('updateDistribution');
+        $mockCf->shouldNotReceive('deleteDistribution');
+        $mockAcm->shouldNotReceive('deleteCertificate');
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('INVALID_PROVIDER_FOR_CLEANUP');
+        $job->handle();
+    }
+
+    public function test_legacy_pending_revalidation_verify_starts_provisioning_and_progresses_to_pending_certificate(): void
+    {
+        config(['storefront.provider' => 'standard_cloudfront']);
+        config(['storefront.standard_cloudfront.template_distribution_id' => 'E4VIOQFU5KE7F']);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => null,
+            'certificate_reference' => null,
+            'provider_resource_id' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_REVALIDATION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('requestCertificate')
+            ->once()
+            ->with(\Mockery::on(function ($args) {
+                return $args['DomainName'] === 'order.burgerqueen.com' && $args['ValidationMethod'] === 'DNS';
+            }))
+            ->andReturn([
+                'CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/legacy-cert-123',
+            ]);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->atLeast()->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/legacy-cert-123'])
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'PENDING_VALIDATION',
+                    'DomainValidationOptions' => [
+                        [
+                            'DomainName' => 'order.burgerqueen.com',
+                            'ValidationStatus' => 'PENDING_VALIDATION',
+                            'ResourceRecord' => [
+                                'Name' => '_cname.order.burgerqueen.com.',
+                                'Type' => 'CNAME',
+                                'Value' => '_acm.aws.',
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+        $this->app->instance(\App\Services\Storefront\StandardCloudFrontDomainProvider::class, $provider);
+
+        $service = app(StorefrontDomainProvisioningService::class);
+        $res = $service->verify($domain);
+
+        $domain->refresh();
+        $this->assertSame('standard_cloudfront', $domain->provider);
+        $this->assertSame('arn:aws:acm:us-east-1:123456789012:certificate/legacy-cert-123', $domain->certificate_reference);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, $domain->status);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, $res['status']);
+    }
+
+    public function test_list_distributions_failure_fails_closed_and_does_not_call_create_distribution(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'ISSUED',
+                ],
+            ]);
+
+        // listDistributions throws an AWS error (e.g. IAM, throttling, or 500)
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andThrow(new \Aws\Exception\AwsException(
+                'AccessDenied: User is not authorized to perform: cloudfront:ListDistributions',
+                new \Aws\Command('listDistributions')
+            ));
+
+        // createDistribution MUST NOT be called!
+        $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('getDistributionConfig');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('CLOUDFRONT_LIST_FAILED', $res['error']);
+    }
+
+    public function test_template_delivery_identity_matching_template_is_valid(): void
+    {
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider();
+
+        $templateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+                'CachePolicyId' => '658327ea-f89d-4fab-a63d-7e88639e58f6',
+                'OriginRequestPolicyId' => '88a5eaf4-2fd4-4709-b370-b4c650ea3fcf',
+                'ResponseHeadersPolicyId' => 'eaab4381-ed33-4a86-88ca-d955846393d3',
+            ],
+        ];
+
+        $candidateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+                'CachePolicyId' => '658327ea-f89d-4fab-a63d-7e88639e58f6',
+                'OriginRequestPolicyId' => '88a5eaf4-2fd4-4709-b370-b4c650ea3fcf',
+                'ResponseHeadersPolicyId' => 'eaab4381-ed33-4a86-88ca-d955846393d3',
+            ],
+        ];
+
+        $res = $provider->validateTemplateWebUiIdentity($candidateConfig, $templateConfig);
+        $this->assertTrue($res['valid']);
+    }
+
+    public function test_template_delivery_identity_wrong_s3_origin_fails(): void
+    {
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider();
+
+        $templateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+            ],
+        ];
+
+        $candidateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'attacker-malicious-bucket.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+            ],
+        ];
+
+        $res = $provider->validateTemplateWebUiIdentity($candidateConfig, $templateConfig);
+        $this->assertFalse($res['valid']);
+        $this->assertStringContainsString('Origin DomainName mismatch', $res['error']);
+    }
+
+    public function test_template_delivery_identity_wrong_oac_fails(): void
+    {
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider();
+
+        $templateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+            ],
+        ];
+
+        $candidateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'WRONG_OAC_ID',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+            ],
+        ];
+
+        $res = $provider->validateTemplateWebUiIdentity($candidateConfig, $templateConfig);
+        $this->assertFalse($res['valid']);
+        $this->assertStringContainsString('OriginAccessControlId mismatch', $res['error']);
+    }
+
+    public function test_template_delivery_identity_wrong_target_origin_fails(): void
+    {
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider();
+
+        $templateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'orderpilot-webui-s3',
+            ],
+        ];
+
+        $candidateConfig = [
+            'Origins' => [
+                'Quantity' => 1,
+                'Items' => [
+                    [
+                        'Id' => 'orderpilot-webui-s3',
+                        'DomainName' => 'orderpilot-webui-prod.s3.us-east-1.amazonaws.com',
+                        'OriginAccessControlId' => 'E123456789OAC',
+                    ],
+                ],
+            ],
+            'DefaultCacheBehavior' => [
+                'TargetOriginId' => 'unexpected-target-origin',
+            ],
+        ];
+
+        $res = $provider->validateTemplateWebUiIdentity($candidateConfig, $templateConfig);
+        $this->assertFalse($res['valid']);
+        $this->assertStringContainsString('DefaultCacheBehavior TargetOriginId mismatch', $res['error']);
+    }
+
+    public function test_template_with_older_tls_does_not_downgrade_restaurant_distribution(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'ISSUED',
+                ],
+            ]);
+
+        // listDistributions returns empty (clean scan)
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn(['DistributionList' => ['Items' => []]]);
+
+        // Template has an older, weaker TLS version (e.g. TLSv1.1_2016)
+        $mockCf->shouldReceive('getDistributionConfig')
+            ->once()
+            ->with(['Id' => 'E4VIOQFU5KE7F'])
+            ->andReturn([
+                'DistributionConfig' => [
+                    'DefaultRootObject' => 'index.html',
+                    'Origins' => ['Quantity' => 1, 'Items' => []],
+                    'DefaultCacheBehavior' => ['TargetOriginId' => 's3'],
+                    'ViewerCertificate' => [
+                        'MinimumProtocolVersion' => 'TLSv1.1_2016',
+                    ],
+                ],
+            ]);
+
+        // createDistribution MUST enforce TLSv1.2_2021 regardless of what template contains!
+        $mockCf->shouldReceive('createDistribution')
+            ->once()
+            ->with(\Mockery::on(function ($args) {
+                $viewerCert = $args['DistributionConfig']['ViewerCertificate'] ?? [];
+                return $viewerCert['MinimumProtocolVersion'] === 'TLSv1.2_2021';
+            }))
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'ENEW123456',
+                    'DomainName' => 'd123456789.cloudfront.net',
+                    'Status' => 'InProgress',
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame('ENEW123456', $res['provider_resource_id']);
     }
 }

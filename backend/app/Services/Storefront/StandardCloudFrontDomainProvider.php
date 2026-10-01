@@ -120,7 +120,22 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
         if (!$distId) {
             // Idempotency / Recovery check: Paginate listDistributions to see if distribution already exists
-            $existing = $this->findExistingDistributionForHostname($hostname);
+            try {
+                $existing = $this->findExistingDistributionForHostname($hostname);
+            } catch (\Throwable $e) {
+                return [
+                    'provider' => 'standard_cloudfront',
+                    'dns_target' => null,
+                    'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                    'certificate_reference' => $certArn,
+                    'domain_ownership_status' => 'failed',
+                    'certificate_status' => 'issued',
+                    'deployment_status' => 'failed',
+                    'provider_metadata' => $metadata,
+                    'error' => 'CLOUDFRONT_LIST_FAILED: Failed scanning CloudFront distributions: ' . $e->getMessage(),
+                ];
+            }
+
             if ($existing) {
                 $validation = $this->validateExistingDistribution($existing['Id'], $domain, $certArn);
                 if (!$validation['valid']) {
@@ -162,9 +177,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             }
 
             // No existing distribution found; create a new one from template
-            $templateId = $this->requireTemplateDistributionId();
-            $templateConfigRes = $this->cloudFrontClient->getDistributionConfig(['Id' => $templateId]);
-            $templateConfig = $templateConfigRes['DistributionConfig'];
+            $templateConfig = $this->getTemplateConfig();
 
             $distributionConfig = $this->buildDistributionConfig($domain, $templateConfig, $certArn);
 
@@ -365,6 +378,25 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             ];
         }
 
+        // Security assertion: Critical WebUI delivery identity must match template
+        if ($this->templateDistributionId && (isset($distConfig['Origins']) || isset($distConfig['DefaultCacheBehavior']))) {
+            $templateConfig = $this->getTemplateConfig();
+            $identityCheck = $this->validateTemplateWebUiIdentity($distConfig, $templateConfig);
+            if (!$identityCheck['valid']) {
+                return [
+                    'provider' => 'standard_cloudfront',
+                    'dns_target' => $dnsTarget,
+                    'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                    'domain_ownership_status' => 'failed',
+                    'certificate_status' => 'issued',
+                    'deployment_status' => 'failed',
+                    'provider_metadata' => $metadata,
+                    'https_ready' => false,
+                    'error' => 'Template delivery identity mismatch: ' . $identityCheck['error'],
+                ];
+            }
+        }
+
         $isDeployed = ($distStatus === 'Deployed');
         $metadata['distribution_domain_name'] = $dnsTarget;
 
@@ -384,6 +416,11 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
     public function verify(BusinessStorefrontDomain $domain): array
     {
+        // If certificate_reference is missing, start provisioning (request ACM cert)
+        if (empty($domain->certificate_reference)) {
+            return $this->provision($domain);
+        }
+
         // If certificate is issued and distribution is missing, trigger creation
         if ($domain->certificate_reference && !$domain->provider_resource_id) {
             $certDesc = $this->describeCertificateSafe($domain->certificate_reference);
@@ -412,11 +449,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 $params['Marker'] = $marker;
             }
 
-            try {
-                $res = $this->cloudFrontClient->listDistributions($params);
-            } catch (\Throwable $e) {
-                return null;
-            }
+            $res = $this->cloudFrontClient->listDistributions($params);
 
             $distList = $res['DistributionList'] ?? [];
             $items = $distList['Items'] ?? [];
@@ -458,10 +491,144 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 return ['valid' => false, 'error' => 'Distribution comment does not match OrderPilot environment marker.'];
             }
 
+            // Security assertion: Critical WebUI delivery identity must match template
+            if ($this->templateDistributionId && (isset($config['Origins']) || isset($config['DefaultCacheBehavior']))) {
+                $templateConfig = $this->getTemplateConfig();
+                $identityCheck = $this->validateTemplateWebUiIdentity($config, $templateConfig);
+                if (!$identityCheck['valid']) {
+                    return $identityCheck;
+                }
+            }
+
             return ['valid' => true];
         } catch (\Throwable $e) {
             return ['valid' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    private ?array $cachedTemplateConfig = null;
+
+    public function getTemplateConfig(): array
+    {
+        if ($this->cachedTemplateConfig !== null) {
+            return $this->cachedTemplateConfig;
+        }
+
+        $templateId = $this->requireTemplateDistributionId();
+        $templateConfigRes = $this->cloudFrontClient->getDistributionConfig(['Id' => $templateId]);
+        $this->cachedTemplateConfig = (array) ($templateConfigRes['DistributionConfig'] ?? []);
+
+        return $this->cachedTemplateConfig;
+    }
+
+    public function validateTemplateWebUiIdentity(array $candidateConfig, array $templateConfig): array
+    {
+        // 1. Validate Origins
+        $templateOrigins = $templateConfig['Origins']['Items'] ?? [];
+        $candidateOrigins = $candidateConfig['Origins']['Items'] ?? [];
+
+        if (count($templateOrigins) === 0) {
+            return ['valid' => false, 'error' => 'Template distribution has no origins configured.'];
+        }
+
+        if (count($candidateOrigins) !== count($templateOrigins)) {
+            return [
+                'valid' => false,
+                'error' => 'Origin count mismatch: candidate has ' . count($candidateOrigins) . ', expected ' . count($templateOrigins),
+            ];
+        }
+
+        $candidateOriginsById = [];
+        foreach ($candidateOrigins as $candOrigin) {
+            $id = (string) ($candOrigin['Id'] ?? '');
+            if ($id !== '') {
+                $candidateOriginsById[$id] = $candOrigin;
+            }
+        }
+
+        foreach ($templateOrigins as $tmplOrigin) {
+            $tmplId = (string) ($tmplOrigin['Id'] ?? '');
+            if (!isset($candidateOriginsById[$tmplId])) {
+                return [
+                    'valid' => false,
+                    'error' => "Missing expected origin ID '{$tmplId}'.",
+                ];
+            }
+
+            $candOrigin = $candidateOriginsById[$tmplId];
+
+            // Compare DomainName
+            $tmplDomain = (string) ($tmplOrigin['DomainName'] ?? '');
+            $candDomain = (string) ($candOrigin['DomainName'] ?? '');
+            if ($candDomain !== $tmplDomain) {
+                return [
+                    'valid' => false,
+                    'error' => "Origin DomainName mismatch for origin '{$tmplId}': expected '{$tmplDomain}', got '{$candDomain}'.",
+                ];
+            }
+
+            // Compare OriginAccessControlId where used
+            $tmplOac = (string) ($tmplOrigin['OriginAccessControlId'] ?? '');
+            $candOac = (string) ($candOrigin['OriginAccessControlId'] ?? '');
+            if ($tmplOac !== $candOac) {
+                return [
+                    'valid' => false,
+                    'error' => "OriginAccessControlId mismatch for origin '{$tmplId}': expected '{$tmplOac}', got '{$candOac}'.",
+                ];
+            }
+        }
+
+        // 2. Validate DefaultCacheBehavior
+        $tmplDcb = $templateConfig['DefaultCacheBehavior'] ?? [];
+        $candDcb = $candidateConfig['DefaultCacheBehavior'] ?? [];
+
+        // TargetOriginId
+        $tmplTargetOrigin = (string) ($tmplDcb['TargetOriginId'] ?? '');
+        $candTargetOrigin = (string) ($candDcb['TargetOriginId'] ?? '');
+        if ($candTargetOrigin !== $tmplTargetOrigin) {
+            return [
+                'valid' => false,
+                'error' => "DefaultCacheBehavior TargetOriginId mismatch: expected '{$tmplTargetOrigin}', got '{$candTargetOrigin}'.",
+            ];
+        }
+
+        // CachePolicyId where present
+        if (!empty($tmplDcb['CachePolicyId'])) {
+            $tmplCp = (string) $tmplDcb['CachePolicyId'];
+            $candCp = (string) ($candDcb['CachePolicyId'] ?? '');
+            if ($candCp !== $tmplCp) {
+                return [
+                    'valid' => false,
+                    'error' => "DefaultCacheBehavior CachePolicyId mismatch: expected '{$tmplCp}', got '{$candCp}'.",
+                ];
+            }
+        }
+
+        // OriginRequestPolicyId where present
+        if (!empty($tmplDcb['OriginRequestPolicyId'])) {
+            $tmplOrp = (string) $tmplDcb['OriginRequestPolicyId'];
+            $candOrp = (string) ($candDcb['OriginRequestPolicyId'] ?? '');
+            if ($candOrp !== $tmplOrp) {
+                return [
+                    'valid' => false,
+                    'error' => "DefaultCacheBehavior OriginRequestPolicyId mismatch: expected '{$tmplOrp}', got '{$candOrp}'.",
+                ];
+            }
+        }
+
+        // ResponseHeadersPolicyId where present
+        if (!empty($tmplDcb['ResponseHeadersPolicyId'])) {
+            $tmplRhp = (string) $tmplDcb['ResponseHeadersPolicyId'];
+            $candRhp = (string) ($candDcb['ResponseHeadersPolicyId'] ?? '');
+            if ($candRhp !== $tmplRhp) {
+                return [
+                    'valid' => false,
+                    'error' => "DefaultCacheBehavior ResponseHeadersPolicyId mismatch: expected '{$tmplRhp}', got '{$candRhp}'.",
+                ];
+            }
+        }
+
+        return ['valid' => true];
     }
 
     private function describeCertificateSafe(string $certArn): array
@@ -514,7 +681,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 'ACMCertificateArn' => $certArn,
                 'SSLSupportMethod' => 'sni-only',
                 'CloudFrontDefaultCertificate' => false,
-                'MinimumProtocolVersion' => $templateConfig['ViewerCertificate']['MinimumProtocolVersion'] ?? 'TLSv1.2_2021',
+                'MinimumProtocolVersion' => 'TLSv1.2_2021',
             ],
             'Restrictions' => $templateConfig['Restrictions'] ?? ['GeoRestriction' => ['RestrictionType' => 'none', 'Quantity' => 0]],
             'WebACLId' => $templateConfig['WebACLId'] ?? '',
