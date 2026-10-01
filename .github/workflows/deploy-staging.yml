@@ -16,7 +16,13 @@ name: Deploy Backend to AWS ECS (Staging)
 #   - STAGING_TASK_FAMILY_API        : ECS Task Family Name (orderpilot-backend-api-staging)
 #   - STAGING_ECS_EXECUTION_ROLE_ARN : ECS Execution Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingExecutionRole)
 #   - STAGING_ECS_TASK_ROLE_ARN      : ECS Task Role ARN (arn:aws:iam::074494041605:role/OrderPilotStagingTaskRole)
-
+#
+# OPTIONAL REPOSITORY-LEVEL VARIABLES (For Custom Domain CloudFront SaaS Manager Infrastructure):
+#   - STAGING_STOREFRONT_DOMAIN_PROVIDER            : Provider name ('cloudfront_saas_manager')
+#   - STAGING_STOREFRONT_CLOUDFRONT_DISTRIBUTION_ID : Multi-tenant CloudFront Distribution ID
+#   - STAGING_STOREFRONT_CLOUDFRONT_CONNECTION_GROUP_ID : CloudFront Connection Group ID
+#   - STAGING_STOREFRONT_CUSTOM_DOMAIN_TARGET       : Target routing endpoint if using configured_target
+#
 on:
   push:
     branches:

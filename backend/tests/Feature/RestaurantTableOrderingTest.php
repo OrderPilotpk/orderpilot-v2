@@ -120,6 +120,8 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'ORDER.Table-Test.Example.COM.',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
             'is_verified' => true,
             'is_primary' => true,
         ]);
@@ -140,6 +142,8 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.table-test.example.com',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
             'is_verified' => true,
             'is_primary' => true,
         ]);
@@ -196,6 +200,7 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'old.table-test.example.com',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
             'is_active' => true,
             'is_verified' => true,
             'is_primary' => true,
@@ -229,6 +234,7 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'unverified.table-test.example.com',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
             'is_active' => true,
             'is_verified' => false,
             'is_primary' => true,
@@ -243,6 +249,8 @@ class RestaurantTableOrderingTest extends TestCase
         $domain = BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.table-test.example.com',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
             'is_verified' => true,
             'is_primary' => true,
         ]);
@@ -265,6 +273,8 @@ class RestaurantTableOrderingTest extends TestCase
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'Order.Table-Test.Example.COM',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_active' => true,
             'is_verified' => true,
             'is_primary' => true,
         ]);

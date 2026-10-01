@@ -389,4 +389,372 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
 
         $preflight->assertHeaderMissing('Access-Control-Allow-Origin');
     }
+
+    public function test_legacy_active_and_verified_row_is_not_automatically_assumed_active_by_boot_hook(): void
+    {
+        $domain = new BusinessStorefrontDomain();
+        $domain->business_id = $this->business->id;
+        $domain->hostname = 'legacy.burgerqueen.com';
+        $domain->is_active = true;
+        $domain->is_verified = true;
+        $domain->status = BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING;
+        $domain->save();
+
+        // Must NOT be auto-promoted to active by booted saving hook
+        $fresh = $domain->fresh();
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING, $fresh->status);
+        $this->assertFalse($fresh->isActive());
+    }
+
+    public function test_configured_target_domain_provider_does_not_deadlock_and_cannot_fake_activate(): void
+    {
+        $provider = new \App\Services\Storefront\ConfiguredTargetDomainProvider('d3gzufv8y5h0h2.cloudfront.net');
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'dns_target' => 'd3gzufv8y5h0h2.cloudfront.net',
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $inspection = $provider->inspect($domain);
+        $this->assertSame('pending_dns', $inspection['status']);
+        $this->assertFalse($inspection['https_ready']);
+
+        $verification = $provider->verify($domain);
+        $this->assertFalse($verification['https_ready']);
+        $this->assertStringContainsString('requires CloudFront SaaS Manager', $verification['error']);
+    }
+
+    public function test_cloudfront_provider_creates_distribution_tenant_and_persists_routing_endpoint(): void
+    {
+        $mockClient = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        // 1. getConnectionGroup returns ConnectionGroup.RoutingEndpoint
+        $mockClient->shouldReceive('getConnectionGroup')
+            ->once()
+            ->with(['Identifier' => 'cg-test-123'])
+            ->andReturn([
+                'ConnectionGroup' => [
+                    'Id' => 'cg-test-123',
+                    'RoutingEndpoint' => 'd111222333.cloudfront.net',
+                ],
+            ]);
+
+        // 2. getDistributionTenantByDomain checks for existing tenant
+        $mockClient->shouldReceive('getDistributionTenantByDomain')
+            ->once()
+            ->with(['Domain' => 'order.burgerqueen.com'])
+            ->andThrow(new \Aws\Exception\AwsException(
+                'EntityNotFound',
+                new \Aws\Command('getDistributionTenantByDomain'),
+                ['code' => 'EntityNotFound']
+            ));
+
+        // 3. createDistributionTenant creates the distribution tenant
+        $mockClient->shouldReceive('createDistributionTenant')
+            ->once()
+            ->with(\Mockery::on(function ($args) {
+                return $args['DistributionId'] === 'E4VIOQFU5KE7F'
+                    && $args['ConnectionGroupId'] === 'cg-test-123'
+                    && $args['Domains'][0]['Domain'] === 'order.burgerqueen.com'
+                    && $args['Enabled'] === true
+                    && ($args['ManagedCertificateRequest']['ValidationTokenHost'] ?? '') === 'cloudfront';
+            }))
+            ->andReturn([
+                'DistributionTenant' => [
+                    'Id' => 'tenant-real-aws-id-456',
+                    'Status' => 'in_progress',
+                    'Customizations' => [
+                        'Certificate' => [
+                            'Arn' => 'arn:aws:cloudfront::123456789012:managed-certificate/mc-123',
+                        ],
+                    ],
+                ],
+            ]);
+
+        $cfProvider = new \App\Services\Storefront\CloudFrontSaaSManagerProvider(
+            $mockClient,
+            'E4VIOQFU5KE7F',
+            'cg-test-123'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $cfProvider->provision($domain);
+
+        $this->assertSame('cloudfront_saas_manager', $res['provider']);
+        $this->assertSame('d111222333.cloudfront.net', $res['dns_target']);
+        $this->assertSame('tenant-real-aws-id-456', $res['provider_resource_id']);
+        $this->assertSame('cg-test-123', $res['provider_connection_group_id']);
+        $this->assertSame('arn:aws:cloudfront::123456789012:managed-certificate/mc-123', $res['certificate_reference']);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, $res['status']);
+    }
+
+    public function test_cloudfront_provider_reuses_existing_tenant_idempotently(): void
+    {
+        $mockClient = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockClient->shouldReceive('getConnectionGroup')
+            ->once()
+            ->with(['Identifier' => 'cg-test-123'])
+            ->andReturn([
+                'ConnectionGroup' => [
+                    'RoutingEndpoint' => 'd111222333.cloudfront.net',
+                ],
+            ]);
+
+        $mockClient->shouldReceive('getDistributionTenantByDomain')
+            ->once()
+            ->with(['Domain' => 'order.burgerqueen.com'])
+            ->andReturn([
+                'DistributionTenant' => [
+                    'Id' => 'existing-tenant-id-789',
+                    'Status' => 'in_progress',
+                    'Customizations' => [
+                        'Certificate' => [
+                            'Arn' => 'arn:aws:cloudfront::123456789012:managed-certificate/mc-789',
+                        ],
+                    ],
+                ],
+            ]);
+
+        $cfProvider = new \App\Services\Storefront\CloudFrontSaaSManagerProvider(
+            $mockClient,
+            'E4VIOQFU5KE7F',
+            'cg-test-123'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $cfProvider->provision($domain);
+        $this->assertSame('existing-tenant-id-789', $res['provider_resource_id']);
+        $this->assertSame('d111222333.cloudfront.net', $res['dns_target']);
+    }
+
+    public function test_cloudfront_inspect_maps_pending_managed_certificate(): void
+    {
+        $mockClient = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockClient->shouldReceive('getDistributionTenant')
+            ->once()
+            ->with(['Identifier' => 'tenant-123'])
+            ->andReturn([
+                'DistributionTenant' => [
+                    'Id' => 'tenant-123',
+                    'Status' => 'in_progress',
+                    'Enabled' => true,
+                    'Domains' => [
+                        ['Domain' => 'order.burgerqueen.com', 'Status' => 'active'],
+                    ],
+                    'Customizations' => [
+                        'Certificate' => [
+                            'Arn' => 'arn:aws:cloudfront::123:managed-certificate/mc-123',
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockClient->shouldReceive('getManagedCertificateDetails')
+            ->once()
+            ->with(['Identifier' => 'arn:aws:cloudfront::123:managed-certificate/mc-123'])
+            ->andReturn([
+                'ManagedCertificateDetails' => [
+                    'CertificateStatus' => 'pending-validation',
+                ],
+            ]);
+
+        $cfProvider = new \App\Services\Storefront\CloudFrontSaaSManagerProvider(
+            $mockClient,
+            'E4VIOQFU5KE7F',
+            'cg-test-123'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'dns_target' => 'd111.cloudfront.net',
+            'provider_resource_id' => 'tenant-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $inspect = $cfProvider->inspect($domain);
+        $this->assertSame('pending_certificate', $inspect['status']);
+        $this->assertSame('pending-validation', $inspect['certificate_status']);
+        $this->assertFalse($inspect['https_ready']);
+    }
+
+    public function test_cloudfront_inspect_maps_issued_certificate_and_ready_tenant_to_active(): void
+    {
+        $mockClient = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockClient->shouldReceive('getDistributionTenant')
+            ->once()
+            ->with(['Identifier' => 'tenant-123'])
+            ->andReturn([
+                'DistributionTenant' => [
+                    'Id' => 'tenant-123',
+                    'Status' => 'deployed',
+                    'Enabled' => true,
+                    'Domains' => [
+                        ['Domain' => 'order.burgerqueen.com', 'Status' => 'active'],
+                    ],
+                    'Customizations' => [
+                        'Certificate' => [
+                            'Arn' => 'arn:aws:cloudfront::123:managed-certificate/mc-123',
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockClient->shouldReceive('getManagedCertificateDetails')
+            ->once()
+            ->with(['Identifier' => 'arn:aws:cloudfront::123:managed-certificate/mc-123'])
+            ->andReturn([
+                'ManagedCertificateDetails' => [
+                    'CertificateStatus' => 'issued',
+                ],
+            ]);
+
+        $cfProvider = new \App\Services\Storefront\CloudFrontSaaSManagerProvider(
+            $mockClient,
+            'E4VIOQFU5KE7F',
+            'cg-test-123'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'dns_target' => 'd111.cloudfront.net',
+            'provider_resource_id' => 'tenant-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $inspect = $cfProvider->inspect($domain);
+        $this->assertSame('active', $inspect['status']);
+        $this->assertSame('issued', $inspect['certificate_status']);
+        $this->assertTrue($inspect['https_ready']);
+    }
+
+    public function test_cloudfront_inspect_maps_failed_certificate_to_failed(): void
+    {
+        $mockClient = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockClient->shouldReceive('getDistributionTenant')
+            ->once()
+            ->with(['Identifier' => 'tenant-123'])
+            ->andReturn([
+                'DistributionTenant' => [
+                    'Id' => 'tenant-123',
+                    'Status' => 'in_progress',
+                    'Enabled' => true,
+                    'Domains' => [
+                        ['Domain' => 'order.burgerqueen.com', 'Status' => 'active'],
+                    ],
+                    'Customizations' => [
+                        'Certificate' => [
+                            'Arn' => 'arn:aws:cloudfront::123:managed-certificate/mc-123',
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockClient->shouldReceive('getManagedCertificateDetails')
+            ->once()
+            ->with(['Identifier' => 'arn:aws:cloudfront::123:managed-certificate/mc-123'])
+            ->andReturn([
+                'ManagedCertificateDetails' => [
+                    'CertificateStatus' => 'validation-timed-out',
+                ],
+            ]);
+
+        $cfProvider = new \App\Services\Storefront\CloudFrontSaaSManagerProvider(
+            $mockClient,
+            'E4VIOQFU5KE7F',
+            'cg-test-123'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'dns_target' => 'd111.cloudfront.net',
+            'provider_resource_id' => 'tenant-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $inspect = $cfProvider->inspect($domain);
+        $this->assertSame('failed', $inspect['status']);
+        $this->assertSame('validation-timed-out', $inspect['certificate_status']);
+        $this->assertFalse($inspect['https_ready']);
+        $this->assertNotNull($inspect['error']);
+    }
+
+    public function test_normal_storefront_domain_get_is_side_effect_free_and_does_not_call_diagnose(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'dns_target' => 'target.orderpilot.pk',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DNS,
+            'is_active' => false,
+            'is_verified' => false,
+            'is_primary' => true,
+        ]);
+
+        // If diagnose() were called, this dnsResolver would be invoked
+        $dnsCalled = false;
+        StorefrontDomainProvisioningService::$dnsResolver = function () use (&$dnsCalled) {
+            $dnsCalled = true;
+            return [];
+        };
+
+        $response = $this->actingAs($this->owner)
+            ->withSession(['business_id' => $this->business->id])
+            ->getJson('/api/v1/table-ordering/domain');
+
+        $response->assertOk()
+            ->assertJsonPath('data.hostname', 'order.burgerqueen.com')
+            ->assertJsonPath('data.status', 'pending_dns')
+            ->assertJsonPath('data.diagnostics', null);
+
+        $this->assertFalse($dnsCalled, 'GET /table-ordering/domain must not trigger DNS resolution');
+    }
+
+    public function test_custom_cors_origin_and_x_storefront_host_mismatch_is_denied(): void
+    {
+        BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'status' => 'active',
+            'is_active' => true,
+            'is_verified' => true,
+            'is_primary' => true,
+        ]);
+
+        $response = $this->call('GET', '/api/v1/storefront/burger-queen/menu', [], [], [], [
+            'HTTP_ORIGIN' => 'https://order.burgerqueen.com',
+            'HTTP_X_STOREFRONT_HOST' => 'different-host.attacker.com',
+        ]);
+
+        $response->assertHeaderMissing('Access-Control-Allow-Origin');
+    }
 }

@@ -738,9 +738,9 @@ class StorefrontController extends Controller
             ->where('is_primary', true)
             ->first();
 
-        $diagnostics = $domain ? $this->domainProvisioningService->diagnose($domain) : null;
-
-        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, $diagnostics));
+        // Normal Settings GET must be fast and side-effect free.
+        // It returns persisted state and does NOT perform outbound DNS or provider inspection.
+        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, null));
     }
 
     public function updateStorefrontDomain(Request $request): JsonResponse

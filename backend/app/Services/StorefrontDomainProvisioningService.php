@@ -33,12 +33,12 @@ class StorefrontDomainProvisioningService
             return rtrim(strtolower(trim($target)), '.');
         }
 
-        if (app()->environment('production') || app()->environment('testing')) {
+        if (app()->environment('testing')) {
             return 'storefront.orderpilot.pk';
         }
 
-        // Staging and other non-production environments must fail closed
-        // rather than silently falling back to the production target.
+        // Deployed environments (both staging AND production) must fail closed
+        // if custom domain target/provider is missing, rather than silently falling back.
         return null;
     }
 
@@ -52,8 +52,8 @@ class StorefrontDomainProvisioningService
             return app(StorefrontDomainProviderInterface::class);
         }
 
-        $configuredProvider = config('storefront.provider', 'auto');
-        if ($configuredProvider === 'cloudfront') {
+        $configuredProvider = config('storefront.provider', 'configured_target');
+        if ($configuredProvider === 'cloudfront_saas_manager') {
             return new CloudFrontSaaSManagerProvider();
         }
 
@@ -61,12 +61,11 @@ class StorefrontDomainProvisioningService
             return new MockDomainProvider();
         }
 
-        $cfDistId = config('storefront.cloudfront.distribution_id');
-        if ($cfDistId) {
-            return new CloudFrontSaaSManagerProvider();
+        if ($configuredProvider === 'configured_target') {
+            return new ConfiguredTargetDomainProvider();
         }
 
-        return new ConfiguredTargetDomainProvider();
+        throw new InvalidArgumentException("Unsupported STOREFRONT_DOMAIN_PROVIDER: '{$configuredProvider}'. Supported values: cloudfront_saas_manager, configured_target, mock.");
     }
 
     public function provision(Business $business, string $hostname): BusinessStorefrontDomain
@@ -87,7 +86,8 @@ class StorefrontDomainProvisioningService
             throw new RuntimeException('DOMAIN_ALREADY_IN_USE');
         }
 
-        return DB::transaction(function () use ($business, $normalized) {
+        // 1. Transaction 1: Create or update domain row in pending_provisioning status
+        $domain = DB::transaction(function () use ($business, $normalized) {
             $currentPrimary = BusinessStorefrontDomain::query()
                 ->where('business_id', $business->id)
                 ->where('is_primary', true)
@@ -98,8 +98,7 @@ class StorefrontDomainProvisioningService
             }
 
             if ($currentPrimary) {
-                // Keep the old verified hostname as an alias so printed
-                // QR codes continue to resolve after a domain change.
+                // Demote old primary to alias
                 $currentPrimary->update(['is_primary' => false]);
             }
 
@@ -107,29 +106,54 @@ class StorefrontDomainProvisioningService
             $domain->business_id = $business->id;
             $domain->hostname = $normalized;
             $domain->is_primary = true;
+            $domain->status = BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING;
+            $domain->is_active = false;
+            $domain->is_verified = false;
+            $domain->verified_at = null;
+            $domain->last_checked_at = now();
+            $domain->save();
 
-            $providerResult = $this->getProvider()->provision($domain);
+            return $domain;
+        });
 
+        if ($domain->isActive()) {
+            return $domain;
+        }
+
+        // 2. Provider operation OUTSIDE the database transaction
+        $provider = $this->getProvider();
+        try {
+            $providerResult = $provider->provision($domain);
+        } catch (\Throwable $e) {
+            $providerResult = [
+                'provider' => config('storefront.provider', 'configured_target'),
+                'dns_target' => null,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'failed',
+                'deployment_status' => 'failed',
+                'error' => $e->getMessage(),
+            ];
+        }
+
+        // 3. Transaction 2: Update provider IDs and status in a short second transaction
+        DB::transaction(function () use ($domain, $providerResult) {
+            $domain->refresh();
             $domain->dns_target = $providerResult['dns_target'] ?? self::resolveConfiguredTarget();
-            $domain->provider = $providerResult['provider'] ?? 'configured_target';
-            $domain->provider_resource_id = $providerResult['provider_resource_id'] ?? null;
-            $domain->provider_connection_group_id = $providerResult['provider_connection_group_id'] ?? null;
-            $domain->certificate_reference = $providerResult['certificate_reference'] ?? null;
+            $domain->provider = $providerResult['provider'] ?? config('storefront.provider', 'configured_target');
+            $domain->provider_resource_id = $providerResult['provider_resource_id'] ?? $domain->provider_resource_id;
+            $domain->provider_connection_group_id = $providerResult['provider_connection_group_id'] ?? $domain->provider_connection_group_id;
+            $domain->certificate_reference = $providerResult['certificate_reference'] ?? $domain->certificate_reference;
             $domain->domain_ownership_status = $providerResult['domain_ownership_status'] ?? 'pending';
             $domain->certificate_status = $providerResult['certificate_status'] ?? 'pending';
             $domain->deployment_status = $providerResult['deployment_status'] ?? 'pending';
             $domain->status = $providerResult['status'] ?? BusinessStorefrontDomain::STATUS_PENDING_DNS;
             $domain->last_error = $providerResult['error'] ?? null;
             $domain->last_checked_at = now();
-
-            // Conservative: remain inactive/unverified until verify() confirms ready
-            $domain->is_active = false;
-            $domain->is_verified = false;
-            $domain->verified_at = null;
-
             $domain->save();
-            return $domain;
         });
+
+        return $domain->fresh();
     }
 
     public function diagnose(BusinessStorefrontDomain $domain): array

@@ -37,6 +37,7 @@ class BusinessStorefrontDomain extends Model
     public const STATUS_PENDING_DNS = 'pending_dns';
     public const STATUS_PENDING_CERTIFICATE = 'pending_certificate';
     public const STATUS_PENDING_DEPLOYMENT = 'pending_deployment';
+    public const STATUS_PENDING_REVALIDATION = 'pending_revalidation';
     public const STATUS_ACTIVE = 'active';
     public const STATUS_FAILED = 'failed';
 
@@ -44,10 +45,6 @@ class BusinessStorefrontDomain extends Model
     {
         static::saving(function (self $domain): void {
             $domain->hostname = StorefrontHostname::normalize((string) $domain->hostname);
-            if ($domain->is_verified && ($domain->is_active ?? true) && ($domain->status === null || $domain->status === self::STATUS_PENDING_PROVISIONING)) {
-                $domain->status = self::STATUS_ACTIVE;
-                $domain->is_active = true;
-            }
         });
     }
 

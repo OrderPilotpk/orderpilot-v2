@@ -46,21 +46,24 @@ class ConfiguredTargetDomainProvider implements StorefrontDomainProviderInterfac
     public function inspect(BusinessStorefrontDomain $domain): array
     {
         $target = $this->forcedTarget ?: $domain->dns_target ?: StorefrontDomainProvisioningService::resolveConfiguredTarget();
-        $isHttpsReady = $this->checkHttpsHandshake($domain->hostname);
 
+        // ConfiguredTargetDomainProvider is strictly diagnostic/manual.
+        // A generic CNAME target does not prove CloudFront TLS/distribution readiness
+        // without an authoritative provider (such as CloudFront SaaS Manager).
+        // It cannot automatically activate domains.
         $status = $domain->status ?: BusinessStorefrontDomain::STATUS_PENDING_DNS;
-        if ($isHttpsReady && $domain->is_verified) {
-            $status = BusinessStorefrontDomain::STATUS_ACTIVE;
+        if ($status === BusinessStorefrontDomain::STATUS_ACTIVE && (!$domain->is_active || !$domain->is_verified)) {
+            $status = BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT;
         }
 
         return [
             'provider' => 'configured_target',
             'dns_target' => $target,
             'status' => $status,
-            'domain_ownership_status' => $domain->domain_ownership_status ?: ($domain->is_verified ? 'verified' : 'pending'),
-            'certificate_status' => $isHttpsReady ? 'issued' : ($domain->certificate_status ?: 'pending'),
-            'deployment_status' => $isHttpsReady ? 'deployed' : ($domain->deployment_status ?: 'pending'),
-            'https_ready' => $isHttpsReady,
+            'domain_ownership_status' => $domain->domain_ownership_status ?: 'pending',
+            'certificate_status' => $domain->certificate_status ?: 'pending',
+            'deployment_status' => $domain->deployment_status ?: 'pending',
+            'https_ready' => ($status === BusinessStorefrontDomain::STATUS_ACTIVE && $domain->is_verified),
             'error' => $domain->last_error,
         ];
     }
@@ -68,54 +71,19 @@ class ConfiguredTargetDomainProvider implements StorefrontDomainProviderInterfac
     public function verify(BusinessStorefrontDomain $domain): array
     {
         $inspection = $this->inspect($domain);
+
         return [
             'status' => $inspection['status'],
             'https_ready' => $inspection['https_ready'],
             'domain_ownership_status' => $inspection['domain_ownership_status'],
             'certificate_status' => $inspection['certificate_status'],
             'deployment_status' => $inspection['deployment_status'],
-            'error' => $inspection['error'],
+            'error' => $inspection['error'] ?: 'Configured-target provider requires CloudFront SaaS Manager or authoritative management for automated SSL and edge activation.',
         ];
     }
 
     public function deactivate(BusinessStorefrontDomain $domain): bool
     {
         return true;
-    }
-
-    /**
-     * Test whether the domain actively completes an SSL handshake.
-     * When testing, we skip live network handshakes.
-     */
-    protected function checkHttpsHandshake(string $hostname): bool
-    {
-        if (app()->environment('testing')) {
-            return true;
-        }
-
-        $context = stream_context_create([
-            'ssl' => [
-                'verify_peer' => true,
-                'verify_peer_name' => true,
-                'peer_name' => $hostname,
-                'SNI_enabled' => true,
-            ],
-        ]);
-
-        $socket = @stream_socket_client(
-            "ssl://{$hostname}:443",
-            $errno,
-            $errstr,
-            3,
-            STREAM_CLIENT_CONNECT,
-            $context
-        );
-
-        if ($socket) {
-            fclose($socket);
-            return true;
-        }
-
-        return false;
     }
 }

@@ -26,15 +26,17 @@ return new class extends Migration
         });
 
         // Backfill existing domains:
-        // Any domain that was already verified and active becomes 'active'.
+        // Legacy records were only verified by basic CNAME string check.
+        // We do NOT invent provider/certificate/deployment readiness.
+        // Legacy verified+active rows are conservatively placed into 'pending_revalidation'.
         DB::table('business_storefront_domains')
             ->where('is_active', true)
             ->where('is_verified', true)
             ->update([
-                'status' => 'active',
+                'status' => 'pending_revalidation',
                 'domain_ownership_status' => 'verified',
-                'certificate_status' => 'issued',
-                'deployment_status' => 'deployed',
+                'certificate_status' => 'pending',
+                'deployment_status' => 'pending',
             ]);
 
         // Any domain that was not verified becomes 'pending_dns'.

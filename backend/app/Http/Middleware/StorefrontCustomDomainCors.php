@@ -19,7 +19,20 @@ class StorefrontCustomDomainCors
             return $next($request);
         }
 
+        $scheme = parse_url($origin, PHP_URL_SCHEME);
         $host = parse_url($origin, PHP_URL_HOST);
+        $port = parse_url($origin, PHP_URL_PORT);
+
+        // In deployed environments (non-local, non-testing), Origin must be HTTPS and have no non-standard port
+        if (!app()->environment('local', 'testing')) {
+            if ($scheme !== 'https') {
+                return $next($request);
+            }
+            if ($port !== null && $port !== 443) {
+                return $next($request);
+            }
+        }
+
         if (!is_string($host) || $host === '') {
             return $next($request);
         }
@@ -28,6 +41,20 @@ class StorefrontCustomDomainCors
             $normalizedHost = StorefrontHostname::normalize($host);
         } catch (\InvalidArgumentException) {
             return $next($request);
+        }
+
+        // For browser requests transmitting both Origin and X-Storefront-Host, ensure they agree
+        $storefrontHostHeader = $request->header('X-Storefront-Host');
+        if ($storefrontHostHeader) {
+            try {
+                $normalizedHeaderHost = StorefrontHostname::normalize($storefrontHostHeader);
+                if ($normalizedHeaderHost !== $normalizedHost) {
+                    // Origin and X-Storefront-Host disagree; reject custom CORS
+                    return $next($request);
+                }
+            } catch (\InvalidArgumentException) {
+                return $next($request);
+            }
         }
 
         // Domain must be authoritative, active, and verified
@@ -40,12 +67,6 @@ class StorefrontCustomDomainCors
 
         if (!$isActiveStorefrontDomain) {
             return $next($request);
-        }
-
-        // Dynamically add the exact origin to Laravel CORS config so Fruitcake/HandleCors recognises it
-        $currentAllowed = (array) config('cors.allowed_origins', []);
-        if (!in_array($origin, $currentAllowed, true)) {
-            config(['cors.allowed_origins' => array_merge($currentAllowed, [$origin])]);
         }
 
         if ($request->isMethod('OPTIONS')) {
