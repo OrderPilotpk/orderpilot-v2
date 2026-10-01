@@ -33,6 +33,7 @@ class StorefrontController extends Controller
         private readonly StorefrontUrlResolver $storefrontUrlResolver,
         private readonly TableOrderingAvailabilityService $tableOrderingAvailability,
         private readonly StorefrontTenantResolver $storefrontTenantResolver,
+        private readonly \App\Services\StorefrontDomainProvisioningService $domainProvisioningService,
     )
     {
     }
@@ -737,7 +738,9 @@ class StorefrontController extends Controller
             ->where('is_primary', true)
             ->first();
 
-        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request));
+        $diagnostics = $domain ? $this->domainProvisioningService->diagnose($domain) : null;
+
+        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, $diagnostics));
     }
 
     public function updateStorefrontDomain(Request $request): JsonResponse
@@ -756,69 +759,34 @@ class StorefrontController extends Controller
 
         $hostname = trim((string) ($validator->validated()['hostname'] ?? ''));
         if ($hostname === '') {
-            BusinessStorefrontDomain::query()
+            $currentPrimary = BusinessStorefrontDomain::query()
                 ->where('business_id', $business->id)
                 ->where('is_primary', true)
-                ->update(['is_primary' => false]);
+                ->first();
+            if ($currentPrimary) {
+                $this->domainProvisioningService->deactivate($currentPrimary);
+            }
             return ApiResponse::success($this->storefrontDomainPayload($business, null, $request));
         }
 
         try {
-            $hostname = StorefrontHostname::normalize($hostname);
-            $baseDomain = StorefrontHostname::normalize((string) config('storefront.base_domain', 'orderpilot.pk'));
+            $domain = $this->domainProvisioningService->provision($business, $hostname);
         } catch (\InvalidArgumentException $e) {
             return ApiResponse::error('INVALID_STOREFRONT_DOMAIN', $e->getMessage(), 422);
-        }
-
-        if ($hostname === $baseDomain || str_ends_with($hostname, '.' . $baseDomain)) {
-            return ApiResponse::error('INVALID_STOREFRONT_DOMAIN', 'Use a custom domain owned by your restaurant, not an OrderPilot domain.', 422);
-        }
-
-        $ownedByAnotherBusiness = BusinessStorefrontDomain::query()
-            ->where('hostname', $hostname)
-            ->where('business_id', '!=', $business->id)
-            ->exists();
-        if ($ownedByAnotherBusiness) {
-            return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
-        }
-
-        try {
-            $domain = DB::transaction(function () use ($business, $hostname) {
-                $currentPrimary = BusinessStorefrontDomain::query()
-                    ->where('business_id', $business->id)
-                    ->where('is_primary', true)
-                    ->first();
-
-                if ($currentPrimary && $currentPrimary->hostname === $hostname && $currentPrimary->is_active && $currentPrimary->is_verified) {
-                    return $currentPrimary;
-                }
-
-                if ($currentPrimary) {
-                    // Keep the old verified hostname as an alias so printed
-                    // QR codes continue to resolve after a domain change.
-                    $currentPrimary->update(['is_primary' => false]);
-                }
-
-                $domain = BusinessStorefrontDomain::query()->firstOrNew(['hostname' => $hostname]);
-                $domain->business_id = $business->id;
-                $domain->hostname = $hostname;
-                $domain->is_primary = true;
-                if (!$domain->exists || !$domain->is_verified) {
-                    $domain->is_active = false;
-                    $domain->is_verified = false;
-                    $domain->verified_at = null;
-                }
-                $domain->save();
-                return $domain;
-            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'DOMAIN_ALREADY_IN_USE') {
+                return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
+            }
+            throw $e;
         } catch (\Illuminate\Database\QueryException $e) {
-            if ((int) $e->errorInfo[1] === 1062 || str_contains(strtolower($e->getMessage()), 'unique')) {
+            if ((int) ($e->errorInfo[1] ?? 0) === 1062 || str_contains(strtolower($e->getMessage()), 'unique')) {
                 return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
             }
             throw $e;
         }
 
-        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request));
+        $diagnostics = $this->domainProvisioningService->diagnose($domain);
+        return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, $diagnostics));
     }
 
     public function verifyStorefrontDomain(Request $request): JsonResponse
@@ -836,25 +804,27 @@ class StorefrontController extends Controller
             return ApiResponse::error('DOMAIN_NOT_CONFIGURED', 'Add a custom domain before verifying it.', 422);
         }
 
-        $target = rtrim(strtolower((string) config('storefront.custom_domain_target', 'storefront.orderpilot.pk')), '.');
-        $records = @dns_get_record($domain->hostname, DNS_CNAME) ?: [];
-        $verified = collect($records)->contains(function (array $record) use ($target): bool {
-            return rtrim(strtolower((string) ($record['target'] ?? '')), '.') === $target;
-        });
+        $diagnostics = $this->domainProvisioningService->verify($domain);
+        $freshDomain = $domain->fresh();
 
-        if (!$verified) {
-            $domain->update(['is_active' => false, 'is_verified' => false, 'verified_at' => null]);
-            return ApiResponse::error('DOMAIN_NOT_VERIFIED', 'CNAME record was not found. Point this hostname to the OrderPilot target and try again.', 422, [
-                'hostname' => $domain->hostname,
-                'target' => $target,
-            ]);
+        if ($diagnostics['status'] === BusinessStorefrontDomain::STATUS_ACTIVE) {
+            return ApiResponse::success($this->storefrontDomainPayload($business, $freshDomain, $request, $diagnostics));
         }
 
-        $domain->update(['is_active' => true, 'is_verified' => true, 'is_primary' => true, 'verified_at' => now()]);
-        return ApiResponse::success($this->storefrontDomainPayload($business, $domain->fresh(), $request));
+        if (in_array($diagnostics['status'], [BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT], true)) {
+            // DNS verified! Cloud provisioning in progress
+            return ApiResponse::success($this->storefrontDomainPayload($business, $freshDomain, $request, $diagnostics));
+        }
+
+        return ApiResponse::error(
+            'DOMAIN_NOT_VERIFIED',
+            $diagnostics['action_required'] ?: 'Domain verification pending. Point this hostname to the OrderPilot target and try again.',
+            422,
+            $diagnostics
+        );
     }
 
-    private function storefrontDomainPayload(Business $business, ?BusinessStorefrontDomain $domain, Request $request): array
+    private function storefrontDomainPayload(Business $business, ?BusinessStorefrontDomain $domain, Request $request, ?array $diagnostics = null): array
     {
         $slug = strtolower(trim((string) $business->slug));
         $baseDomain = strtolower(trim((string) config('storefront.base_domain', 'orderpilot.pk')));
@@ -862,17 +832,27 @@ class StorefrontController extends Controller
         $defaultUrl = "{$scheme}://{$slug}.{$baseDomain}";
         $canonicalUrl = $this->storefrontUrlResolver->baseUrl($business);
         $configuredDomain = $domain?->hostname;
+        $dnsTarget = $domain?->dns_target ?: \App\Services\StorefrontDomainProvisioningService::resolveConfiguredTarget();
+
+        $status = !$configuredDomain ? 'not_configured' : ($domain->status ?: ($domain->is_active ? 'active' : 'pending_dns'));
 
         return [
             'default_url' => $defaultUrl,
             'canonical_url' => $canonicalUrl,
             'hostname' => $configuredDomain,
-            'status' => !$configuredDomain ? 'not_configured' : ($domain->is_active ? 'active' : 'dns_required'),
+            'status' => $status,
             'is_verified' => (bool) ($domain?->is_verified ?? false),
             'is_active' => (bool) ($domain?->is_active ?? false),
             'is_primary' => (bool) ($domain?->is_primary ?? false),
             'verified_at' => $domain?->verified_at?->toISOString(),
-            'dns_target' => config('storefront.custom_domain_target', 'storefront.orderpilot.pk'),
+            'last_checked_at' => $domain?->last_checked_at?->toISOString(),
+            'dns_target' => $dnsTarget,
+            'expected_dns_target' => $dnsTarget,
+            'domain_ownership_status' => $domain?->domain_ownership_status,
+            'certificate_status' => $domain?->certificate_status,
+            'deployment_status' => $domain?->deployment_status,
+            'last_error' => $domain?->last_error,
+            'diagnostics' => $diagnostics,
             'can_manage' => $this->canManageTableCredentials($request),
         ];
     }

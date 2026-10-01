@@ -2,8 +2,14 @@
 
 return [
     'base_domain' => env('STOREFRONT_BASE_DOMAIN', 'orderpilot.pk'),
-    'custom_domain_target' => env('STOREFRONT_CUSTOM_DOMAIN_TARGET', 'storefront.orderpilot.pk'),
+    'custom_domain_target' => env('STOREFRONT_CUSTOM_DOMAIN_TARGET'),
     'scheme' => env('STOREFRONT_SCHEME', 'https'),
+    'provider' => env('STOREFRONT_DOMAIN_PROVIDER', 'auto'),
+    'cloudfront' => [
+        'distribution_id' => env('STOREFRONT_CLOUDFRONT_DISTRIBUTION_ID'),
+        'connection_group_id' => env('STOREFRONT_CLOUDFRONT_CONNECTION_GROUP_ID'),
+        'region' => env('STOREFRONT_CLOUDFRONT_REGION', 'us-east-1'),
+    ],
     'limits' => [
         'max_configured_tables' => 100,
         'max_order_lines' => 50,

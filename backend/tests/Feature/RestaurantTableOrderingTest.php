@@ -170,7 +170,7 @@ class RestaurantTableOrderingTest extends TestCase
             ->putJson('/api/v1/table-ordering/domain', ['hostname' => 'order.custom-example.com'])
             ->assertOk()
             ->assertJsonPath('data.hostname', 'order.custom-example.com')
-            ->assertJsonPath('data.status', 'dns_required')
+            ->assertJsonPath('data.status', 'pending_dns')
             ->assertJsonPath('data.is_active', false);
 
         $settings = $this->actingAsMember($this->owner)

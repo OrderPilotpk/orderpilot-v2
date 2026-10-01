@@ -1,0 +1,73 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('business_storefront_domains', function (Blueprint $table) {
+            $table->string('status', 32)->default('pending_provisioning')->after('hostname');
+            $table->string('dns_target', 253)->nullable()->after('status');
+            $table->string('provider', 64)->nullable()->after('dns_target');
+            $table->string('provider_resource_id', 253)->nullable()->after('provider');
+            $table->string('provider_connection_group_id', 253)->nullable()->after('provider_resource_id');
+            $table->string('certificate_reference', 253)->nullable()->after('provider_connection_group_id');
+            $table->string('domain_ownership_status', 32)->nullable()->after('certificate_reference');
+            $table->string('certificate_status', 32)->nullable()->after('domain_ownership_status');
+            $table->string('deployment_status', 32)->nullable()->after('certificate_status');
+            $table->timestamp('last_checked_at')->nullable()->after('verified_at');
+            $table->text('last_error')->nullable()->after('last_checked_at');
+
+            $table->index(['status', 'is_active', 'is_verified'], 'bsd_lifecycle_idx');
+        });
+
+        // Backfill existing domains:
+        // Any domain that was already verified and active becomes 'active'.
+        DB::table('business_storefront_domains')
+            ->where('is_active', true)
+            ->where('is_verified', true)
+            ->update([
+                'status' => 'active',
+                'domain_ownership_status' => 'verified',
+                'certificate_status' => 'issued',
+                'deployment_status' => 'deployed',
+            ]);
+
+        // Any domain that was not verified becomes 'pending_dns'.
+        DB::table('business_storefront_domains')
+            ->where(function ($query) {
+                $query->where('is_active', false)
+                    ->orWhere('is_verified', false);
+            })
+            ->update([
+                'status' => 'pending_dns',
+                'domain_ownership_status' => 'pending',
+                'certificate_status' => 'pending',
+                'deployment_status' => 'pending',
+            ]);
+    }
+
+    public function down(): void
+    {
+        Schema::table('business_storefront_domains', function (Blueprint $table) {
+            $table->dropIndex('bsd_lifecycle_idx');
+            $table->dropColumn([
+                'status',
+                'dns_target',
+                'provider',
+                'provider_resource_id',
+                'provider_connection_group_id',
+                'certificate_reference',
+                'domain_ownership_status',
+                'certificate_status',
+                'deployment_status',
+                'last_checked_at',
+                'last_error',
+            ]);
+        });
+    }
+};

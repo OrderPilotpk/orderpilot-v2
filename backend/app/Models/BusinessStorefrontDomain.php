@@ -13,18 +13,63 @@ class BusinessStorefrontDomain extends Model
     use HasFactory, HasUuid;
 
     protected $table = 'business_storefront_domains';
-    protected $fillable = ['business_id', 'hostname', 'is_active', 'is_verified', 'is_primary', 'verified_at'];
+    protected $fillable = [
+        'business_id',
+        'hostname',
+        'status',
+        'dns_target',
+        'provider',
+        'provider_resource_id',
+        'provider_connection_group_id',
+        'certificate_reference',
+        'domain_ownership_status',
+        'certificate_status',
+        'deployment_status',
+        'is_active',
+        'is_verified',
+        'is_primary',
+        'verified_at',
+        'last_checked_at',
+        'last_error',
+    ];
+
+    public const STATUS_PENDING_PROVISIONING = 'pending_provisioning';
+    public const STATUS_PENDING_DNS = 'pending_dns';
+    public const STATUS_PENDING_CERTIFICATE = 'pending_certificate';
+    public const STATUS_PENDING_DEPLOYMENT = 'pending_deployment';
+    public const STATUS_ACTIVE = 'active';
+    public const STATUS_FAILED = 'failed';
 
     protected static function booted(): void
     {
         static::saving(function (self $domain): void {
             $domain->hostname = StorefrontHostname::normalize((string) $domain->hostname);
+            if ($domain->is_verified && ($domain->is_active ?? true) && ($domain->status === null || $domain->status === self::STATUS_PENDING_PROVISIONING)) {
+                $domain->status = self::STATUS_ACTIVE;
+                $domain->is_active = true;
+            }
         });
     }
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'is_verified' => 'boolean', 'is_primary' => 'boolean', 'verified_at' => 'datetime'];
+        return [
+            'is_active' => 'boolean',
+            'is_verified' => 'boolean',
+            'is_primary' => 'boolean',
+            'verified_at' => 'datetime',
+            'last_checked_at' => 'datetime',
+        ];
+    }
+
+    public function isActive(): bool
+    {
+        return $this->status === self::STATUS_ACTIVE && $this->is_active && $this->is_verified;
+    }
+
+    public function isReadyForTraffic(): bool
+    {
+        return $this->isActive();
     }
 
     public function business(): BelongsTo

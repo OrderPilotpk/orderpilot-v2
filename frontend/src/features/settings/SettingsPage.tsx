@@ -118,10 +118,14 @@ export function SettingsPage() {
   const [isSavingCustomDomain, setIsSavingCustomDomain] = useState(false);
   const [domainMessage, setDomainMessage] = useState<string | null>(null);
   const [domainError, setDomainError] = useState<string | null>(null);
+  const [domainDiagnostics, setDomainDiagnostics] = useState<any>(null);
 
   useEffect(() => {
     if (storefrontDomainData) {
       setCustomDomain(storefrontDomainData.hostname || '');
+      if (storefrontDomainData.diagnostics) {
+        setDomainDiagnostics(storefrontDomainData.diagnostics);
+      }
     }
   }, [storefrontDomainData]);
 
@@ -135,11 +139,12 @@ export function SettingsPage() {
     setIsSavingCustomDomain(true);
     setDomainMessage(null);
     setDomainError(null);
+    setDomainDiagnostics(null);
     try {
       await workspaceApi.updateStorefrontDomain(customDomain.trim() || null);
       await refetchStorefrontDomain();
       await refetchTableSettings();
-      setDomainMessage(customDomain.trim() ? 'Domain saved. Add the CNAME record, then verify it.' : 'Custom domain removed. New QR codes will use the default URL.');
+      setDomainMessage(customDomain.trim() ? 'Domain saved. Configure your DNS CNAME record, then verify it.' : 'Custom domain removed. New QR codes will use the default URL.');
     } catch (err: any) {
       setDomainError(err.message || 'Unable to save the custom domain.');
     } finally {
@@ -152,12 +157,25 @@ export function SettingsPage() {
     setDomainMessage(null);
     setDomainError(null);
     try {
-      await workspaceApi.verifyStorefrontDomain();
+      const res = await workspaceApi.verifyStorefrontDomain();
       await refetchStorefrontDomain();
       await refetchTableSettings();
-      setDomainMessage('Domain verified and activated. New QR codes will use it.');
+      if (res?.diagnostics) {
+        setDomainDiagnostics(res.diagnostics);
+      }
+      if (res?.status === 'active') {
+        setDomainMessage('Domain verified and activated. New QR codes will embed it.');
+      } else if (res?.status === 'pending_certificate' || res?.status === 'pending_deployment') {
+        setDomainMessage('DNS verified! SSL certificate and edge provisioning in progress. Check back shortly.');
+      } else {
+        setDomainMessage(res?.action_required || 'Verification updated.');
+      }
     } catch (err: any) {
-      setDomainError(err.message || 'DNS record was not found yet.');
+      if (err.details && typeof err.details === 'object') {
+        setDomainDiagnostics(err.details);
+      }
+      setDomainError(err.message || 'DNS verification incomplete.');
+      await refetchStorefrontDomain();
     } finally {
       setIsSavingCustomDomain(false);
     }
@@ -1407,64 +1425,178 @@ export function SettingsPage() {
             )}
 
             {/* 4. Storefront domain used by new Table QR codes */}
-            {storefrontDomainData?.can_manage && (
-              <div className="space-y-5 pt-7 border-t border-slate-100">
-                <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                    <Globe2 className="w-4.5 h-4.5" />
+            {storefrontDomainData?.can_manage && (() => {
+              const currentHost = storefrontDomainData?.hostname || '';
+              const hostParts = currentHost.split('.').filter(Boolean);
+              const hostPrefix = hostParts.length > 2 ? hostParts[0] : (currentHost || 'order');
+              const isApex = currentHost.length > 0 && hostParts.length <= 2;
+              const currentStatus = storefrontDomainData?.status || (storefrontDomainData?.is_active ? 'active' : 'pending_dns');
+              const diagnostics = domainDiagnostics || storefrontDomainData?.diagnostics;
+
+              return (
+                <div className="space-y-5 pt-7 border-t border-slate-100">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+                        <Globe2 className="w-4.5 h-4.5" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-bold tracking-wide text-slate-900 uppercase">Storefront & QR Domain</h4>
+                          {currentHost && (
+                            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              currentStatus === 'active'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                  : currentStatus === 'failed'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}>
+                              {currentStatus === 'active' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                              {(currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment') && <RefreshCw className="w-3 h-3 text-blue-600 animate-spin" />}
+                              {currentStatus === 'pending_dns' && <AlertCircle className="w-3 h-3 text-amber-600" />}
+                              {currentStatus === 'failed' && <AlertCircle className="w-3 h-3 text-rose-600" />}
+                              {currentStatus === 'active' ? 'Active & Secured (HTTPS Ready)'
+                                : currentStatus === 'pending_certificate' ? 'Validating SSL Certificate'
+                                : currentStatus === 'pending_deployment' ? 'Deploying Edge Distribution'
+                                : currentStatus === 'failed' ? 'Setup Failed'
+                                : 'DNS Setup Required'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500">Newly generated table QR codes will embed this verified custom domain. Existing printed QR codes will remain intact.</p>
+                      </div>
+                    </div>
                   </div>
+
+                  {currentHost && !storefrontDomainData?.is_active && (
+                    <div className={`flex flex-col gap-3 rounded-2xl border px-4 py-3.5 ${
+                      currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                        ? 'border-blue-200 bg-blue-50/70 text-blue-800'
+                        : currentStatus === 'failed'
+                          ? 'border-rose-200 bg-rose-50/70 text-rose-800'
+                          : 'border-amber-200 bg-amber-50/70 text-amber-800'
+                    }`}>
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                            currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                              ? 'bg-blue-100 text-blue-600'
+                              : currentStatus === 'failed'
+                                ? 'bg-rose-100 text-rose-600'
+                                : 'bg-amber-100 text-amber-600'
+                          }`}>
+                            <AlertCircle className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0 text-xs">
+                            <p className="font-bold">
+                              {currentStatus === 'pending_certificate'
+                                ? `SSL Certificate Pending for ${currentHost}`
+                                : currentStatus === 'pending_deployment'
+                                  ? `Edge Distribution Deploying for ${currentHost}`
+                                  : currentStatus === 'failed'
+                                    ? `Setup Issue Detected for ${currentHost}`
+                                    : `DNS Verification Pending for ${currentHost}`}
+                            </p>
+                            <p className="mt-1 text-slate-700">
+                              {diagnostics?.action_required || domainError || storefrontDomainData?.last_error || 'CNAME record was not found yet. Point this hostname to the OrderPilot target and try again.'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleVerifyCustomDomain}
+                          disabled={isSavingCustomDomain}
+                          className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
+                        >
+                          {isSavingCustomDomain ? 'Checking...' : 'Run Diagnostics'}
+                        </button>
+                      </div>
+
+                      {/* Structured Diagnostics Data */}
+                      {diagnostics && (
+                        <div className="mt-1 grid grid-cols-2 gap-2 rounded-xl border border-slate-200/80 bg-white/90 p-3 text-[11px] text-slate-600 sm:grid-cols-4">
+                          <div>
+                            <span className="block text-[9px] uppercase tracking-wide text-slate-400">DNS Target</span>
+                            <span className="font-mono font-medium text-slate-800">{diagnostics.expected_dns_target || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] uppercase tracking-wide text-slate-400">DNS Matches</span>
+                            <span className={`font-semibold ${diagnostics.dns_matches ? 'text-emerald-700' : 'text-rose-600'}`}>
+                              {diagnostics.dns_matches ? 'Yes (Verified)' : 'No'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] uppercase tracking-wide text-slate-400">SSL Certificate</span>
+                            <span className="capitalize text-slate-800">{diagnostics.certificate_status || 'Pending'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] uppercase tracking-wide text-slate-400">HTTPS Ready</span>
+                            <span className={`font-semibold ${diagnostics.https_ready ? 'text-emerald-700' : 'text-amber-600'}`}>
+                              {diagnostics.https_ready ? 'Ready' : 'Pending'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {domainMessage && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-700">{domainMessage}</div>}
                   <div>
-                    <h4 className="text-sm font-bold tracking-wide text-slate-900 uppercase">Storefront & QR Domain</h4>
-                    <p className="mt-1 text-xs text-slate-500">Newly generated table QR codes will embed this verified custom domain. Existing printed QR codes will remain intact.</p>
-                  </div>
-                </div>
-
-                {storefrontDomainData?.hostname && !storefrontDomainData?.is_active && (
-                  <div className="flex items-center justify-between gap-4 rounded-2xl border border-rose-200 bg-rose-50/70 px-4 py-3.5">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600">
-                        <AlertCircle className="w-4 h-4" />
+                    <label className="text-xs font-semibold text-slate-700">Custom Domain Hostname</label>
+                    <div className="mt-2 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto] items-start">
+                      <div className="flex h-11 min-w-0 overflow-hidden rounded-[13px] border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+                        <span className="inline-flex items-center px-4 text-sm text-slate-400 bg-slate-50/70 border-r border-slate-200 font-mono">https://</span>
+                        <Input value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="order.pizza.com" className="h-full min-w-0 border-0 rounded-none px-3 text-sm font-medium text-slate-800 focus:ring-0" disabled={isSavingCustomDomain} />
                       </div>
-                      <div className="min-w-0 text-xs text-rose-700">
-                        <p className="font-bold text-rose-800">DNS Propagation Incomplete for <code className="rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-rose-800">{storefrontDomainData.hostname}</code></p>
-                        <p className="mt-1">{domainError || 'The CNAME record has not yet pointed to the host server. Table scans may fall back to default URL.'}</p>
+                      <div className="flex h-11 gap-2">
+                        <Button type="button" onClick={handleSaveCustomDomain} disabled={isSavingCustomDomain} className="h-11 rounded-[13px] bg-slate-950 px-5 text-xs font-semibold text-white hover:bg-slate-800">{isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}</Button>
+                        <Button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain || !storefrontDomainData?.hostname} className="h-11 rounded-[13px] bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700"><CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />Verify DNS</Button>
                       </div>
                     </div>
-                    <button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain} className="shrink-0 text-xs font-semibold text-rose-700 underline decoration-rose-300 underline-offset-2 hover:text-rose-900 disabled:opacity-50">Run Diagnostics</button>
+                    <p className="mt-2 text-[11px] text-slate-400">Enter pure hostname only — omit prefixes like <code className="font-mono text-slate-500">https://</code> or trailing slashes.</p>
                   </div>
-                )}
 
-                {domainMessage && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-700">{domainMessage}</div>}
-                <div>
-                  <label className="text-xs font-semibold text-slate-700">Custom Domain Hostname</label>
-                  <div className="mt-2 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto] items-start">
-                    <div className="flex h-11 min-w-0 overflow-hidden rounded-[13px] border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
-                      <span className="inline-flex items-center px-4 text-sm text-slate-400 bg-slate-50/70 border-r border-slate-200 font-mono">https://</span>
-                      <Input value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="order.pizza.com" className="h-full min-w-0 border-0 rounded-none px-3 text-sm font-medium text-slate-800 focus:ring-0" disabled={isSavingCustomDomain} />
+                  {isApex && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-800">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                      <div>
+                        <strong>Apex / Root Domain Notice:</strong> Apex hostnames (e.g. <code>{currentHost}</code>) do not support standard CNAME records in most DNS providers without special ALIAS/ANAME support. We strongly recommend configuring a subdomain such as <code>menu.{currentHost}</code> or <code>order.{currentHost}</code>.
+                      </div>
                     </div>
-                    <div className="flex h-11 gap-2">
-                      <Button type="button" onClick={handleSaveCustomDomain} disabled={isSavingCustomDomain} className="h-11 rounded-[13px] bg-slate-950 px-5 text-xs font-semibold text-white hover:bg-slate-800">{isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}</Button>
-                      <Button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain || !storefrontDomainData?.hostname} className="h-11 rounded-[13px] bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700"><CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />Verify DNS</Button>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-[11px] text-slate-400">Enter pure hostname only — omit prefixes like <code className="font-mono text-slate-500">https://</code> or trailing slashes.</p>
-                </div>
+                  )}
 
-                <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs font-bold text-slate-700"><CheckCircle2 className="w-4 h-4 text-emerald-600" />Required DNS CNAME Record</div>
-                    <span className="text-[11px] text-slate-400">TTL: 3600 (Automatic)</span>
+                  <div className="rounded-[14px] border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-700"><CheckCircle2 className="w-4 h-4 text-emerald-600" />Required DNS CNAME Record</div>
+                      <span className="text-[11px] text-slate-500 font-medium">TTL: Auto / default is fine</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.7fr_1.3fr_1.5fr_auto] sm:items-center">
+                      <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span><strong className="mt-1 block font-mono text-xs text-slate-800">CNAME</strong></div>
+                      <div>
+                        <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span>
+                        <strong className="mt-1 block break-all font-mono text-xs text-slate-800">
+                          {hostPrefix} <span className="text-[10px] text-slate-400 font-normal">({currentHost || 'order.pizza.com'})</span>
+                        </strong>
+                        <span className="mt-0.5 block text-[10px] text-slate-400">Enter host label &quot;{hostPrefix}&quot; in most DNS managers</span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span>
+                        <strong className="mt-1 block truncate font-mono text-xs text-emerald-700">{storefrontDomainData?.dns_target || '—'}</strong>
+                      </div>
+                      <button type="button" onClick={() => void handleCopyDnsTarget()} className="justify-self-start rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:justify-self-end" title="Copy DNS target"><Copy className="w-3.5 h-3.5" /></button>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500">
+                      <strong>Cloudflare note:</strong> If you use Cloudflare DNS, set the proxy status to <em>&quot;DNS only&quot;</em> (grey cloud) during setup so SSL validation and CDN routing can complete.
+                    </p>
+
+                    <div className="pt-2 border-t border-slate-200/60 text-xs text-slate-500">Default URL: <code className="font-mono text-emerald-700">{storefrontDomainData?.default_url || '—'}</code></div>
                   </div>
-                  <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[0.8fr_1.2fr_1.5fr_auto] sm:items-center">
-                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Record Type</span><strong className="mt-1 block font-mono text-xs text-slate-800">CNAME</strong></div>
-                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Name / Host</span><strong className="mt-1 block break-all font-mono text-xs text-slate-800">{storefrontDomainData?.hostname || 'order.pizza.com'}</strong></div>
-                    <div><span className="block text-[9px] font-semibold uppercase tracking-wide text-slate-400">Value / Target</span><strong className="mt-1 block truncate font-mono text-xs text-emerald-700">{storefrontDomainData?.dns_target || 'storefront.orderpilot.pk'}</strong></div>
-                    <button type="button" onClick={() => void handleCopyDnsTarget()} className="justify-self-start rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:justify-self-end" title="Copy DNS target"><Copy className="w-3.5 h-3.5" /></button>
-                  </div>
-                  <div className="mt-3 text-xs text-slate-500">Default URL: <code className="font-mono text-emerald-700">{storefrontDomainData?.default_url || '—'}</code></div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </Card>
         </TabsContent>
 

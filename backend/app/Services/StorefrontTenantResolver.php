@@ -43,6 +43,7 @@ class StorefrontTenantResolver
         } else {
             $business = BusinessStorefrontDomain::query()
                 ->where('hostname', $host)
+                ->where('status', BusinessStorefrontDomain::STATUS_ACTIVE)
                 ->where('is_active', true)
                 ->where('is_verified', true)
                 ->with('business')
