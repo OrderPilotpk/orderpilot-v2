@@ -67,13 +67,21 @@ final class CommercialStatementService
         });
     }
 
-    public function finalize(BusinessBillingStatement|string $statement, ?string $actorId = null, ?string $reason = null): BusinessBillingStatement
+    public function finalize(BusinessBillingStatement|string $statement, ?string $actorId = null, ?string $reason = null, string $actorType = 'user'): BusinessBillingStatement
     {
+        if (! in_array($actorType, ['system', 'user'], true)) {
+            throw new InvalidArgumentException('COMMERCIAL_STATEMENT_ACTOR_TYPE_INVALID: actor_type must be system or user.');
+        }
+
+        if ($actorType === 'system') {
+            $actorId = null;
+        }
+
         $statementId = $statement instanceof BusinessBillingStatement ? $statement->id : $statement;
         $businessId = (string) BusinessBillingStatement::withoutGlobalScopes()->findOrFail($statementId)->business_id;
 
         try {
-            return DB::transaction(function () use ($statementId, $businessId, $actorId, $reason): BusinessBillingStatement {
+            return DB::transaction(function () use ($statementId, $businessId, $actorId, $reason, $actorType): BusinessBillingStatement {
                 Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
                 $current = BusinessBillingStatement::withoutGlobalScopes()->lockForUpdate()->findOrFail($statementId);
                 if ($current->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
@@ -114,10 +122,10 @@ final class CommercialStatementService
                     'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
                     'finalized_at' => $timestamp,
                     'due_at' => $current->period_end->copy()->addDays($this->paymentTermsDays()),
-                    'finalized_by_type' => 'user',
+                    'finalized_by_type' => $actorType,
                     'finalized_by_id' => $actorId,
                 ]);
-                $this->audit->record($current->business_id, 'statement_finalized', $current, 'user', $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot', 'due_at']));
+                $this->audit->record($current->business_id, 'statement_finalized', $current, $actorType, $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot', 'due_at']));
 
                 return $current->fresh();
             });

@@ -76,10 +76,21 @@ return new class extends Migration
                 $snapshot = is_string($statement->entry_snapshot)
                     ? json_decode($statement->entry_snapshot, true)
                     : $statement->entry_snapshot;
+                if (! is_array($snapshot)) {
+                    throw new RuntimeException("Finalized commercial statement {$statement->id} must contain an entry snapshot array.");
+                }
 
-                foreach (is_array($snapshot) ? $snapshot : [] as $entryId) {
-                    if (! is_string($entryId) || $entryId === '') {
+                $entryIds = [];
+                $eligibleValueMinor = 0;
+                $grossFeeMinor = 0;
+                $statementCurrency = strtoupper((string) $statement->currency);
+
+                foreach ($snapshot as $entryId) {
+                    if (! is_string($entryId) || ! Str::isUuid($entryId)) {
                         throw new RuntimeException("Finalized commercial statement {$statement->id} contains an invalid entry snapshot.");
+                    }
+                    if (isset($entryIds[$entryId])) {
+                        throw new RuntimeException("Finalized commercial statement {$statement->id} contains a duplicate order billing entry {$entryId}.");
                     }
                     if (isset($claims[$entryId])) {
                         throw new RuntimeException("Order billing entry {$entryId} is already present in finalized statement {$claims[$entryId]} and cannot also belong to {$statement->id}.");
@@ -89,8 +100,14 @@ return new class extends Migration
                     if (! $entry || $entry->business_id !== $statement->business_id) {
                         throw new RuntimeException("Finalized commercial statement {$statement->id} references a missing or cross-business order billing entry {$entryId}.");
                     }
+                    if (strtoupper((string) $entry->currency) !== $statementCurrency) {
+                        throw new RuntimeException("Finalized commercial statement {$statement->id} has a currency mismatch for order billing entry {$entryId}.");
+                    }
 
+                    $entryIds[$entryId] = true;
                     $claims[$entryId] = $statement->id;
+                    $eligibleValueMinor += (int) $entry->eligible_value_minor;
+                    $grossFeeMinor += (int) $entry->fee_amount_minor;
                     $items[] = [
                         'id' => (string) Str::uuid(),
                         'business_billing_statement_id' => $statement->id,
@@ -104,6 +121,16 @@ return new class extends Migration
                         'created_at' => $statement->finalized_at ?? $now,
                         'updated_at' => $statement->finalized_at ?? $now,
                     ];
+                }
+
+                if (count($entryIds) !== (int) $statement->billable_orders) {
+                    throw new RuntimeException("Finalized commercial statement {$statement->id} billable order count does not match its entry snapshot.");
+                }
+                if ($eligibleValueMinor !== (int) $statement->eligible_order_value_minor) {
+                    throw new RuntimeException("Finalized commercial statement {$statement->id} eligible order value does not match its entry snapshot.");
+                }
+                if ($grossFeeMinor !== (int) $statement->gross_fee_minor) {
+                    throw new RuntimeException("Finalized commercial statement {$statement->id} gross fee does not match its entry snapshot.");
                 }
             }, 100, 'id', 'id');
 

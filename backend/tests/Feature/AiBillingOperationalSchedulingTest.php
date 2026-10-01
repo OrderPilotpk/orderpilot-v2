@@ -37,7 +37,7 @@ class AiBillingOperationalSchedulingTest extends TestCase
 
         $statementEvent = $events->first(fn ($event) => str_contains($event->command, 'commercial:generate-statements'));
         $this->assertStringNotContainsString('--finalize', $statementEvent->command);
-        $this->assertSame('15 0 * * 1', $statementEvent->expression);
+        $this->assertSame('15 0 * * *', $statementEvent->expression);
         $this->assertSame(1, $events->filter(fn ($event) => str_contains($event->command, 'commercial:generate-statements'))->count());
         $this->assertNull($events->first(fn ($event) => str_contains($event->command, 'ai:generate-billing-statements')), 'Legacy AI customer statement generation must remain unscheduled.');
         foreach (['fx:record-rate', 'ai:sync-pricing-catalog', 'ai:pricing-readiness', 'ai:list-incomplete-provider-calls', 'ai:billing-readiness'] as $manual) {

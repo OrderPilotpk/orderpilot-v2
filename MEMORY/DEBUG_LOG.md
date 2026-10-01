@@ -1,5 +1,11 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-BATCH-ISOLATION-TEST-001 | Component: @w-backend / @w-commercial-billing
+- **Symptom**: The new per-business weekly command isolation test initially failed to observe a failed business, then failed to observe a successful business.
+- **Attempt [FAILED]**: Used an overlapping finalized-statement fixture to force the first business failure. The command returned success because that setup did not produce the intended command-path conflict.
+- **Attempt [FAILED]**: Replaced it with an invalid timezone fixture; the command correctly returned failure, but the test reused `Artisan::output()` after it had been consumed and then used the still-open explicit week `2026-10-05` under the frozen `2026-10-07` clock. Raw output: `Skipped ...: the requested week is still open in UTC.`, `Failed ...: Unknown or bad timezone (Invalid/Timezone)`, and `Weekly commercial statements: success=0, reused=0, skipped=1, failed=1.`
+- **Root cause & correction**: The production command correctly refuses open weeks. The test must use the completed Monday-to-Monday period beginning `2026-09-28` and capture the console output once before assertions. This is a test-fixture correction only; no financial conflict is fabricated or repaired.
+
 ### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-STATEMENT-MEMBERSHIP-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
 - **Defect confirmed**: Commercial statements were unique only by `(business_id, period_start, period_end)`. Overlapping finalized periods could snapshot and charge the same `order_billing_entries` row more than once because `entry_snapshot` JSON had no relational ownership constraint.
 - **Resolution [SUCCESS]**: Added relational finalized statement items with a database-unique `order_billing_entry_id`, atomic business/statement/entry locking during finalization, immutable item/snapshot freezing from one canonical entry set, open-candidate exclusion, weekly closed-period generation, configurable deterministic `due_at`, and tenant/admin read fields.

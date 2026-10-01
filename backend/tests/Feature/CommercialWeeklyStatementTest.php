@@ -9,6 +9,7 @@ use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
+use App\Models\CommercialAuditRecord;
 use App\Models\Customer;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
@@ -46,6 +47,10 @@ class CommercialWeeklyStatementTest extends TestCase
         $statement = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->sole();
 
         $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, $statement->statement_status);
+        $this->assertSame('system', $statement->finalized_by_type);
+        $this->assertNull($statement->finalized_by_id);
+        $this->assertSame('system', CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->where('action', 'statement_finalized')->value('actor_type'));
+        $this->assertNull(CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->where('action', 'statement_finalized')->value('actor_id'));
         $this->assertTrue($statement->period_start->equalTo($periodStart));
         $this->assertTrue($statement->period_end->equalTo($periodEnd));
         $this->assertTrue($statement->due_at->equalTo($periodEnd->copy()->addDays(5)));
@@ -126,6 +131,51 @@ class CommercialWeeklyStatementTest extends TestCase
 
         $this->assertSame(1, BusinessBillingStatementItem::withoutGlobalScopes()->where('order_billing_entry_id', $entry->id)->count());
         $this->assertSame($first->id, BusinessBillingStatementItem::withoutGlobalScopes()->where('order_billing_entry_id', $entry->id)->value('business_billing_statement_id'));
+    }
+
+    public function test_weekly_command_continues_after_one_business_fails_and_returns_failure(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        $periodStart = Carbon::parse('2026-09-28 00:00:00 UTC');
+        $periodEnd = $periodStart->copy()->addWeek();
+        $failingBusiness = $this->business('UTC');
+        $successfulBusiness = $this->business('UTC');
+        $this->pricing($failingBusiness, $periodStart->copy()->subWeek());
+        $this->pricing($successfulBusiness, $periodStart->copy()->subWeek());
+        $this->chargedOrder($failingBusiness, $periodStart->copy()->addDay(), 'conflict');
+        $this->chargedOrder($successfulBusiness, $periodStart->copy()->addDay(), 'success');
+
+        $failingBusiness->update(['timezone' => 'Invalid/Timezone']);
+
+        $this->assertSame(1, Artisan::call('commercial:generate-statements', ['--period' => '2026-09-28']));
+        $output = Artisan::output();
+        $this->assertStringContainsString("Failed {$failingBusiness->id}", $output);
+        $this->assertStringContainsString('success=1', $output);
+        $this->assertStringContainsString('failed=1', $output);
+        $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $successfulBusiness->id)
+            ->where('period_start', $periodStart)
+            ->where('period_end', $periodEnd)
+            ->value('statement_status'));
+    }
+
+    public function test_manual_finalization_records_the_actual_user_actor(): void
+    {
+        $business = $this->business('UTC');
+        $this->pricing($business, now()->subWeek());
+        $this->chargedOrder($business, now(), 'manual-actor');
+
+        $final = app(CommercialStatementService::class)->finalize(
+            app(CommercialStatementService::class)->generateDraft($business->id, now()->subHour(), now()->addHour()),
+            'superadmin-1',
+            'Manual close',
+        );
+
+        $this->assertSame('user', $final->finalized_by_type);
+        $this->assertSame('superadmin-1', $final->finalized_by_id);
+        $audit = CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->where('action', 'statement_finalized')->sole();
+        $this->assertSame('user', $audit->actor_type);
+        $this->assertSame('superadmin-1', $audit->actor_id);
     }
 
     private function business(string $timezone): Business
