@@ -1,5 +1,11 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-01] Entry ID: FINANCE-WORKSPACE-SIDEBAR-IMPORT-001 | Component: @w-superadmin / @w-frontend
+- **Symptom**: The initial Finance workspace build failed with `TS2304: Cannot find name 'WalletCards'` after adding the new sidebar item.
+- **Attempted fix [SUCCESS]**: Imported the existing Lucide `WalletCards` icon and positioned Finance before Commercial Billing in the PLATFORM navigation.
+- **Root cause & anti-pattern**: A newly referenced UI icon was not added to the component import list. Confirm imports whenever adding a navigation icon.
+- **Validation**: Focused Finance surface test passed 3 / 3; full frontend Vitest passed 39 files / 263 tests; production build passed.
+
 ### [2026-09-30] Entry ID: VOICE-NOTE-PAYMENT-INTERCEPTOR-FIX-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-voice
 - **Defect Description**: WhatsApp audio messages were misclassified as manual payment receipts because the interceptor relied only on `metadata.media_path`.
 - **Authoritative Fix**: Audio/voice types are excluded from the payment interceptor, and the AI engine supports `media_path`/`file_path` fallbacks for voice files.
