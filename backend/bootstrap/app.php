@@ -14,6 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(at: '*');
         $middleware->redirectGuestsTo(fn (\Illuminate\Http\Request $request) => null);
+        $middleware->prepend(\App\Http\Middleware\StorefrontCustomDomainCors::class);
         $middleware->prepend(\App\Http\Middleware\SetTokenFromCookie::class);
         $middleware->prependToGroup('api', \App\Http\Middleware\SetTokenFromCookie::class);
 

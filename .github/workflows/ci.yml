@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
+      - develop
       - 'deployment/*'
   pull_request:
     branches:
       - main
+      - develop
       - 'deployment/*'
 
 jobs:

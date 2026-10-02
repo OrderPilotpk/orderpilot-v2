@@ -27,6 +27,7 @@ class StorefrontUrlResolver
 
         $customDomain = BusinessStorefrontDomain::query()
             ->where('business_id', $business->id)
+            ->where('status', BusinessStorefrontDomain::STATUS_ACTIVE)
             ->where('is_active', true)
             ->where('is_verified', true)
             ->where('is_primary', true)
