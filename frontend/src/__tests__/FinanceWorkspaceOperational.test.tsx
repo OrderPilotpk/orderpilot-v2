@@ -1,0 +1,374 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FinanceOverview } from '../features/superadmin/finance/FinanceOverview';
+import { FinanceRestaurantBilling } from '../features/superadmin/finance/FinanceRestaurantBilling';
+import { FinancePage } from '../features/superadmin/pages/FinancePage';
+import { commercialBillingAdminApi } from '../features/superadmin/api/commercialBillingAdminApi';
+
+vi.mock('../features/superadmin/api/commercialBillingAdminApi', () => ({
+  commercialBillingAdminApi: {
+    overview: vi.fn(),
+    businesses: vi.fn(),
+    business: vi.fn(),
+    orders: vi.fn(),
+    statements: vi.fn(),
+    statement: vi.fn(),
+    payments: vi.fn(),
+    createPricing: vi.fn(),
+    supersedePricing: vi.fn(),
+    updateStatus: vi.fn(),
+  },
+}));
+
+const mockedApi = vi.mocked(commercialBillingAdminApi);
+
+const money = (minor: number, formatted: string) => ({ minor, formatted, currency: 'PKR' });
+
+describe('Finance Workspace Operational UI', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let queryClient: QueryClient;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, gcTime: 0 },
+      },
+    });
+
+    // Provide default successful mock responses
+    mockedApi.overview.mockResolvedValue({
+      period: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z', semantics: '[start,end)' },
+      active_billed_businesses: 4,
+      billable_orders: 45,
+      eligible_order_value: money(450000, 'Rs. 4,500.00'),
+      accrued_gross_fee: money(45000, 'Rs. 450.00'),
+      gross_revenue: money(45000, 'Rs. 450.00'),
+      net_revenue: money(45000, 'Rs. 450.00'),
+      collected: money(30000, 'Rs. 300.00'),
+      outstanding: money(15000, 'Rs. 150.00'),
+      adjustments: money(0, 'Rs. 0.00'),
+      finalized_payable: money(45000, 'Rs. 450.00'),
+      currency: 'PKR',
+      receivables: {
+        amount_due: money(80000, 'Rs. 800.00'),
+        overdue: money(20000, 'Rs. 200.00'),
+        outstanding_statement_count: 3,
+        overdue_statement_count: 1,
+      },
+    });
+
+    mockedApi.payments.mockResolvedValue({
+      data: [],
+      meta: { current_page: 1, last_page: 1, per_page: 1, total: 3 },
+    });
+
+    mockedApi.businesses.mockResolvedValue({
+      data: [
+        {
+          id: 'biz-1',
+          name: 'The Burger Lab',
+          slug: 'burger-lab',
+          billing_status: 'active',
+          current_rate: { version: 1, basis_points: 1000, percent: '10.00%' },
+          billable_orders: 25,
+          eligible_order_value: money(250000, 'Rs. 2,500.00'),
+          accrued_gross_fee: money(25000, 'Rs. 250.00'),
+          estimated_open_charges: money(0, 'Rs. 0.00'),
+          finalized_payable: money(25000, 'Rs. 250.00'),
+          collected: money(20000, 'Rs. 200.00'),
+          outstanding: money(5000, 'Rs. 50.00'),
+          receivables: {
+            amount_due: money(50000, 'Rs. 500.00'),
+            overdue: money(20000, 'Rs. 200.00'),
+            outstanding_statement_count: 2,
+            overdue_statement_count: 1,
+          },
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+    });
+
+    mockedApi.business.mockResolvedValue({
+      business: { id: 'biz-1', name: 'The Burger Lab', slug: 'burger-lab', currency: 'PKR' },
+      billing_status: 'active',
+      overview: {
+        period: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z', label: 'October 2026' },
+        orders_handled: 25,
+        eligible_order_value: money(250000, 'Rs. 2,500.00'),
+        current_fee_rate: { configured: true, basis_points: 1000, percent: '10.00%', effective_from: '2026-09-01T00:00:00Z' },
+        estimated_charges: money(25000, 'Rs. 250.00'),
+        pricing_explanation: 'Standard Pay As You Go',
+        current_week: {
+          period: { start: '2026-10-05T00:00:00Z', end: '2026-10-12T00:00:00Z', semantics: '[start,end)' },
+          billable_orders: 8,
+          billable_sales: money(80000, 'Rs. 800.00'),
+          gross_fee: money(8000, 'Rs. 80.00'),
+          adjustments: money(0, 'Rs. 0.00'),
+          estimated_fee: money(8000, 'Rs. 80.00'),
+        },
+        receivables: {
+          amount_due: money(50000, 'Rs. 500.00'),
+          overdue: money(20000, 'Rs. 200.00'),
+          outstanding_statement_count: 2,
+          overdue_statement_count: 1,
+          next_due_at: '2026-10-18T00:00:00Z',
+        },
+      },
+      pricing_versions: [
+        {
+          id: 'pv-1',
+          version: 1,
+          billing_model: 'percentage',
+          rate_basis_points: 1000,
+          percent: '10.00%',
+          minimum_fee_minor: null,
+          maximum_fee_minor: null,
+          billable_sources: ['web'],
+          eligible_value_components: ['items'],
+          discount_treatment: 'after_discount',
+          charge_trigger: 'completed',
+          billing_cycle: 'per_order',
+          currency: 'PKR',
+          effective_from: '2026-09-01T00:00:00Z',
+          effective_until: null,
+          created_by: 'admin-1',
+          created_at: '2026-09-01T00:00:00Z',
+          used: true,
+        },
+      ],
+    });
+
+    mockedApi.orders.mockResolvedValue({
+      data: [
+        {
+          id: 'ord-entry-1',
+          order_number: 'ORD-991',
+          date: '2026-10-06T10:00:00Z',
+          source: 'web',
+          source_label: 'Web Order',
+          eligible_value: money(12000, 'Rs. 120.00'),
+          applied_rate: { basis_points: 1000, percent: '10.00%' },
+          fee: money(1200, 'Rs. 12.00'),
+          billing_status: 'charged',
+          exclusion_reason: null,
+          currency: 'PKR',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+    });
+
+    mockedApi.statements.mockResolvedValue({
+      data: [
+        {
+          id: 'st-1',
+          statement_number: 'ST-2026-W40-001',
+          period: { start: '2026-09-28T00:00:00Z', end: '2026-10-05T00:00:00Z' },
+          billable_orders: 14,
+          included_order_count: 14,
+          eligible_order_value: money(140000, 'Rs. 1,400.00'),
+          gross_fee: money(14000, 'Rs. 140.00'),
+          adjustments: money(0, 'Rs. 0.00'),
+          final_payable: money(14000, 'Rs. 140.00'),
+          settled: money(0, 'Rs. 0.00'),
+          outstanding: money(14000, 'Rs. 140.00'),
+          statement_status: 'finalized',
+          collection_status: 'unpaid',
+          finalized_at: '2026-10-05T00:00:00Z',
+          due_at: '2026-10-12T00:00:00Z',
+          currency: 'PKR',
+        },
+      ],
+      meta: { current_page: 1, last_page: 1, per_page: 15, total: 1 },
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  const renderComponent = async (initialUrl = '/admin/finance?section=overview') => {
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[initialUrl]}>
+            <Routes>
+              <Route path="/admin/finance" element={<FinancePage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+    });
+    // Wait for queries to resolve and re-render
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+  };
+
+  it('1. Finance Overview no longer renders foundation placeholder and displays real primary metrics', async () => {
+    await renderComponent('/admin/finance?section=overview');
+
+    // Confirm foundation placeholder is absent
+    expect(document.body.textContent).not.toContain('Finance overview is being consolidated from restaurant billing');
+
+    // 2. OrderPilot Fees uses accrued_gross_fee
+    const feesKpi = document.querySelector('[data-testid="kpi-accrued-fees"]');
+    expect(feesKpi?.textContent).toContain('Rs. 450.00');
+
+    // 3. Amount Due uses all-time receivables.amount_due
+    const dueKpi = document.querySelector('[data-testid="kpi-amount-due"]');
+    expect(dueKpi?.textContent).toContain('Rs. 800.00');
+
+    // 4. Overdue uses receivables.overdue
+    const overdueKpi = document.querySelector('[data-testid="kpi-overdue"]');
+    expect(overdueKpi?.textContent).toContain('Rs. 200.00');
+
+    // Received uses period collected
+    const collectedKpi = document.querySelector('[data-testid="kpi-collected"]');
+    expect(collectedKpi?.textContent).toContain('Rs. 300.00');
+
+    // 6. Needs Attention uses real overdue count and pending payment review count
+    expect(document.body.textContent).toContain('1 Overdue Bill');
+    expect(document.body.textContent).toContain('3 Pending Payment Claims');
+  });
+
+  it('5. Switching activity period in Overview updates period query while keeping all-time receivables distinct', async () => {
+    await renderComponent('/admin/finance?section=overview');
+
+    // Click "Previous Month"
+    const prevButton = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Previous Month')
+    );
+    expect(prevButton).toBeDefined();
+
+    await act(async () => {
+      prevButton?.click();
+    });
+
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+
+    // Overview query called again with previous month range
+    expect(mockedApi.overview).toHaveBeenCalledTimes(2);
+
+    // Receivables KPIs still show all-time values
+    const dueKpi = document.querySelector('[data-testid="kpi-amount-due"]');
+    expect(dueKpi?.textContent).toContain('Rs. 800.00');
+  });
+
+  it('7. Restaurant Billing renders operational table, search/filter/sort, and calls backend contract', async () => {
+    await renderComponent('/admin/finance?section=restaurants');
+
+    // Confirm foundation placeholder is absent
+    expect(document.body.textContent).not.toContain('Weekly restaurant charges, bills, balances, and payment status will live here');
+
+    const table = document.querySelector('[data-testid="restaurant-billing-table"]');
+    expect(table).toBeDefined();
+
+    // Contains row for The Burger Lab
+    expect(document.body.textContent).toContain('The Burger Lab');
+    expect(document.body.textContent).toContain('10.00%');
+    expect(document.body.textContent).toContain('Rs. 250.00'); // OrderPilot Fees (accrued)
+    expect(document.body.textContent).toContain('Rs. 500.00'); // Amount Due (all-time)
+    expect(document.body.textContent).toContain('Rs. 200.00'); // Overdue (all-time)
+
+    // Verify backend call was made
+    expect(mockedApi.businesses).toHaveBeenCalled();
+  });
+
+  it('8. Selecting a restaurant opens the Finance-native detail sheet with all 5 tabs', async () => {
+    await renderComponent('/admin/finance?section=restaurants');
+
+    const row = document.querySelector('[data-testid="restaurant-row-biz-1"]');
+    expect(row).toBeDefined();
+
+    await act(async () => {
+      (row as HTMLElement).click();
+    });
+
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+
+    // Detail sheet is rendered in portal (document.body)
+    expect(mockedApi.business).toHaveBeenCalledWith('biz-1');
+    expect(document.body.textContent).toContain('Restaurant Billing');
+    expect(document.body.textContent).toContain('burger-lab');
+    expect(document.body.textContent).toContain('The Burger Lab');
+
+    // 10. Overview detail uses current_week + receivables
+    const weekFee = document.querySelector('[data-testid="detail-current-week-fee"]');
+    expect(weekFee?.textContent).toContain('Rs. 80.00');
+
+    const amountDue = document.querySelector('[data-testid="detail-amount-due"]');
+    expect(amountDue?.textContent).toContain('Rs. 500.00');
+
+    const overdue = document.querySelector('[data-testid="detail-overdue"]');
+    expect(overdue?.textContent).toContain('Rs. 200.00');
+  });
+
+  it('11. Detail Orders tab renders server-backed data', async () => {
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=orders');
+
+    expect(mockedApi.orders).toHaveBeenCalledWith('biz-1', expect.anything());
+    expect(document.body.textContent).toContain('ORD-991');
+    expect(document.body.textContent).toContain('Rs. 120.00'); // Billable Sales
+    expect(document.body.textContent).toContain('Rs. 12.00');  // OrderPilot Fee
+  });
+
+  it('12. Detail Weekly Bills tab renders server-backed bills and correct terminology', async () => {
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=bills');
+
+    expect(mockedApi.statements).toHaveBeenCalledWith('biz-1', expect.anything());
+    expect(document.body.textContent).toContain('ST-2026-W40-001');
+    expect(document.body.textContent).toContain('Rs. 140.00'); // Amount Due
+  });
+
+  it('13. Detail Payments tab renders history and provides "Review in Payments" action', async () => {
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=payments');
+
+    expect(mockedApi.payments).toHaveBeenCalledWith(expect.objectContaining({ business_id: 'biz-1' }));
+    expect(document.body.textContent).toContain('Review in Payments');
+  });
+
+  it('14. Detail Settings tab shows Fee Rate History and supports supersede rate change', async () => {
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-1&detail_tab=settings');
+
+    expect(document.body.textContent).toContain('Fee Rate History');
+    expect(document.body.textContent).toContain('v1');
+    expect(document.body.textContent).toContain('10.00%');
+
+    // Click "Change Fee Rate"
+    const changeRateBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Change Fee Rate')
+    );
+    expect(changeRateBtn).toBeDefined();
+
+    await act(async () => {
+      changeRateBtn?.click();
+    });
+
+    // Confirmation note is visible
+    expect(document.body.textContent).toContain(
+      'Existing orders keep their historical rate. The new rate applies according to the selected effective date.'
+    );
+  });
+});

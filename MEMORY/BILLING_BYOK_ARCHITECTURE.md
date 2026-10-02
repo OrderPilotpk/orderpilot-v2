@@ -70,3 +70,29 @@
   - Proof is optional evidence only. If payment creation succeeds but proof upload fails, recovery offers proof-only retry targeting `POST /billing/payments/{id}/proof` without resubmitting the payment claim.
   - Separate `Settings -> Payments` (customer payment methods) remains strictly distinct from `Settings -> OrderPilot Billing` (commercial fee settlement).
 - Scheduler task: `infra/aws/ecs/backend-scheduler-task-definition.json`.
+
+## SuperAdmin Finance Overview and Restaurant Billing Workspace (Task 4)
+
+- **Finance Overview Period Activity vs. Current Receivables Distinction**:
+  - *Selected-period activity*: `OrderPilot Fees` (`accrued_gross_fee` charged-only entries in period), `Received` (`collected` settlement against bills in period), `Billable Orders`, `Billable Sales`, and `finalized_payable`.
+  - *Current receivables*: `Amount Due` (`overview.receivables.amount_due` all-time truth, summing positive outstanding minor from finalized statements across ALL periods), `Overdue` (`overview.receivables.overdue` all-time subset where `due_at IS NOT NULL`, `due_at < now`, and `outstanding_minor > 0`), and statement counts (`outstanding_statement_count`, `overdue_statement_count`).
+  - *Decoupling invariant*: Changing the selected activity period filter updates period activity metrics but NEVER changes all-time current receivables.
+  - *Operational Attention Queue*: Compact section showing real overdue bills (from `overview.receivables.overdue_statement_count`) linking to Restaurant Billing with overdue filter, and pending payment claims (from `commercialBillingAdminApi.payments({ status: 'pending_verification', per_page: 1 }).meta.total`) linking to Finance Payments.
+- **Restaurant Billing Table**:
+  - Authoritative columns: Billable Orders (selected-period `business.billable_orders`), Billable Sales (selected-period `business.eligible_order_value`), OrderPilot Fees (selected-period `business.accrued_gross_fee`), Amount Due (all-time `business.receivables.amount_due`), Overdue (all-time `business.receivables.overdue`).
+  - Server-backed search, billing status, pricing configured/missing, balance filter (`all`, `amount_due`, `overdue`), sort (`name`, `accrued_fee`, `outstanding`, `overdue`, `billable_orders`, `eligible_value`), and pagination.
+  - `overdue_only=true` server filter requires at least one finalized statement where `outstanding_minor > 0` and `due_at < now`.
+- **Finance-Native Restaurant Detail Sheet**:
+  - 5-tab operational surface: Overview, Orders, Weekly Bills, Payments, Settings.
+  - Deep-linkable via `business_id` and `detail_tab` URL search params without disturbing `section=restaurants`.
+  - *Overview*: Displays `current_week` fee estimate, all-time `receivables.amount_due` and `receivables.overdue`, billable orders/sales, current fee rate, and billing status.
+  - *Orders*: Server-backed, read-only order ledger with status filters and search.
+  - *Weekly Bills*: Server-backed statements with bill details drawer showing included orders, verified payment allocations, and separate reversed allocation audit history.
+  - *Payments*: Read-only restaurant payment history with status badges, proof indicator, and "Review in Payments" navigation.
+  - *Settings*: Commercial configuration managing billing status (active/paused with required reason) and fee rate management.
+- **Fee Rate Versioning Behavior**:
+  - Fee rates are displayed as clean percentages (e.g. 10.00%) and converted exactly to basis points (e.g. 1000).
+  - Historical pricing versions are immutable and NEVER mutated in place once used.
+  - Changing fee rate supersedes via `POST /superadmin/commercial-billing/businesses/{id}/pricing-versions/supersede` (or creates via `POST .../pricing-versions` if missing), requiring an effective date and audit reason, while preserving all existing pricing configuration fields (billable sources, discount treatment, eligible components, charge trigger, currency).
+- **Legacy Retention**:
+  - Legacy `/admin/commercial-billing` route and components remain available and fully intact; removal is deferred to a future parity cleanup task.

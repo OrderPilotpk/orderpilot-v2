@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, Loader2, Search, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -83,7 +84,13 @@ export async function loadOutstandingStatements(businessId: string): Promise<Sta
   return [...firstPage.data, ...remainingPages.flatMap(page => page.data)];
 }
 
-export function FinancePayments() {
+function FinancePaymentsContent({
+  businessIdParam,
+  clearBusinessFilter,
+}: {
+  businessIdParam?: string;
+  clearBusinessFilter?: () => void;
+} = {}) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<CommercialPaymentStatus | ''>('pending_verification');
@@ -130,9 +137,9 @@ export function FinancePayments() {
   }, []);
 
   useEffect(() => () => clearProof(), [clearProof]);
-  useEffect(() => { setPage(1); }, [search, status, method, from, to]);
+  useEffect(() => { setPage(1); }, [search, status, method, from, to, businessIdParam]);
 
-  const filters = { page, per_page: 20, search: search || undefined, status: status || undefined, payment_method: method || undefined, submitted_from: from || undefined, submitted_to: to || undefined };
+  const filters = { page, per_page: 20, business_id: businessIdParam, search: search || undefined, status: status || undefined, payment_method: method || undefined, submitted_from: from || undefined, submitted_to: to || undefined };
   const list = useQuery({ queryKey: ['finance-payments', filters], queryFn: () => commercialBillingAdminApi.payments(filters) });
   const selected = useQuery({ queryKey: ['finance-payment', selectedId], queryFn: () => commercialBillingAdminApi.payment(selectedId!), enabled: !!selectedId });
   const payment = selected.data;
@@ -197,6 +204,25 @@ export function FinancePayments() {
       <p className="mt-1 text-sm text-slate-500">Restaurant payments submitted to OrderPilot for manual verification.</p>
       <p className="mt-3 flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><ShieldCheck className="h-4 w-4 shrink-0" />Submitted proof is evidence only. Verify only after confirming the money in OrderPilot&apos;s receiving account.</p>
     </header>
+    {businessIdParam && (
+      <div className="flex items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold">Filtered for Restaurant ID:</span>
+          <code className="rounded bg-blue-100 px-1.5 py-0.5 font-mono">{businessIdParam}</code>
+        </div>
+        {clearBusinessFilter && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={clearBusinessFilter}
+            className="h-6 text-xs text-blue-700 hover:bg-blue-100"
+          >
+            Clear filter
+          </Button>
+        )}
+      </div>
+    )}
     <div className="flex flex-wrap gap-2 rounded-2xl border bg-white p-3">
       <div className="relative min-w-52 flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" /><Input aria-label="Search payments" value={search} onChange={event => setSearch(event.target.value)} className="pl-9" placeholder="Restaurant, reference or payment ID" /></div>
       <select aria-label="Filter payment status" value={status} onChange={event => setStatus(event.target.value as CommercialPaymentStatus | '')} className="rounded-xl border px-3 text-sm"><option value="">All statuses</option>{statuses.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
@@ -222,6 +248,29 @@ export function FinancePayments() {
     <Dialog open={verifyOpen} onOpenChange={setVerifyOpen}><DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto"><DialogHeader><DialogTitle>Apply payment to bills</DialogTitle><DialogDescription>Allocate the entire payment before verifying it.</DialogDescription></DialogHeader>{payment && <><div className="rounded-xl bg-slate-50 p-3 text-sm"><div>Payment {money(payment.amount)}</div><div>Applied {validation.totalMinor} minor units</div><div className={remaining === 0 ? 'text-emerald-700' : 'text-amber-700'}>Remaining {remaining} minor units</div>{!validation.isValid && <p className="mt-2 text-xs text-amber-700">Payment must be fully applied before verification.</p>}</div>{statements.isLoading ? <Loader2 className="animate-spin" /> : statements.isError ? <p className="text-sm text-rose-600">Outstanding bills could not be loaded. Verification is unavailable.</p> : statements.data?.length ? statements.data.map(statement => <Allocation key={statement.id} statement={statement} value={allocations[statement.id] || ''} error={validation.errors[statement.id]} onChange={value => setAllocations(current => ({ ...current, [statement.id]: value }))} />) : <p className="text-sm text-slate-500">No outstanding finalized bills are available for this restaurant.</p>}<DialogFooter><Button variant="outline" onClick={() => setVerifyOpen(false)}>Cancel</Button><Button disabled={!validation.isValid || statements.isLoading || statements.isError || verify.isPending} onClick={() => verify.mutate()}>Verify Payment</Button></DialogFooter></>}</DialogContent></Dialog>
     <Dialog open={!!reasonMode} onOpenChange={open => !open && closeReason()}><DialogContent><DialogHeader><DialogTitle>{reasonMode === 'reject' ? 'Reject payment' : 'Reverse verification'}</DialogTitle><DialogDescription>{reasonMode === 'reject' ? 'Rejecting does not mark the bill paid. The restaurant will need to submit a new payment claim if necessary.' : 'Reversal removes this payment’s settlement effect but preserves audit history and original allocations.'}</DialogDescription></DialogHeader><label className="text-sm font-medium">Reason<Input value={reason} onChange={event => setReason(event.target.value)} aria-label="Reason" /></label><DialogFooter><Button variant="outline" onClick={closeReason}>Cancel</Button><Button variant="destructive" disabled={!reason.trim() || rejectReverse.isPending} onClick={() => rejectReverse.mutate()}>{reasonMode === 'reject' ? 'Reject payment' : 'Reverse verification'}</Button></DialogFooter></DialogContent></Dialog>
   </div>;
+}
+
+function FinancePaymentsWithRouter() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const businessIdParam = searchParams.get('business_id') || undefined;
+  const clearBusinessFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('business_id');
+    setSearchParams(next);
+  };
+  return <FinancePaymentsContent businessIdParam={businessIdParam} clearBusinessFilter={clearBusinessFilter} />;
+}
+
+function FinancePaymentsStandalone() {
+  return <FinancePaymentsContent />;
+}
+
+export function FinancePayments() {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <FinancePaymentsWithRouter />;
+  }
+  return <FinancePaymentsStandalone />;
 }
 
 function Status({ value }: { value: CommercialPaymentStatus }) { return <Badge variant={value === 'verified' ? 'success' : value === 'pending_verification' ? 'warning' : value === 'reversed' ? 'secondary' : 'danger'}>{statusLabel(value)}</Badge>; }

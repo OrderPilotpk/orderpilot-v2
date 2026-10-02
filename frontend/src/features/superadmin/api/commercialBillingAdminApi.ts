@@ -2,8 +2,43 @@ import { apiBlob, apiClient } from '../../../api/http';
 
 export interface Money { minor: number; formatted: string; currency: string }
 export interface Page<T> { data: T[]; meta: { current_page: number; last_page: number; per_page: number; total: number } }
-export interface CommercialKpis { period: { start: string; end: string; semantics: string }; active_billed_businesses: number; billable_orders: number; eligible_order_value: Money; accrued_gross_fee?: Money; gross_revenue: Money; statemented_payable?: Money; finalized_payable?: Money; adjustments: Money; net_revenue: Money; collected: Money; outstanding: Money; currency: string }
-export interface CommercialBusiness { id: string; name: string; slug: string; billing_status: 'active' | 'paused'; current_rate: { version: number; basis_points: number; percent: string } | null; billable_orders: number; eligible_order_value: Money; estimated_open_charges: Money; finalized_payable: Money; collected: Money; outstanding: Money }
+export interface CommercialReceivables {
+  amount_due: Money;
+  overdue: Money;
+  outstanding_statement_count: number;
+  overdue_statement_count: number;
+}
+export interface CommercialKpis {
+  period: { start: string; end: string; semantics: string };
+  active_billed_businesses: number;
+  billable_orders: number;
+  eligible_order_value: Money;
+  accrued_gross_fee?: Money;
+  gross_revenue: Money;
+  statemented_payable?: Money;
+  finalized_payable?: Money;
+  adjustments: Money;
+  net_revenue: Money;
+  collected: Money;
+  outstanding: Money;
+  currency: string;
+  receivables?: CommercialReceivables;
+}
+export interface CommercialBusiness {
+  id: string;
+  name: string;
+  slug: string;
+  billing_status: 'active' | 'paused';
+  current_rate: { version: number; basis_points: number; percent: string } | null;
+  billable_orders: number;
+  eligible_order_value: Money;
+  accrued_gross_fee?: Money;
+  estimated_open_charges: Money;
+  finalized_payable: Money;
+  collected: Money;
+  outstanding: Money;
+  receivables?: CommercialReceivables;
+}
 export interface PricingVersion { id: string; version: number; billing_model: string; rate_basis_points: number; percent: string; minimum_fee_minor: number | null; maximum_fee_minor: number | null; billable_sources: string[]; eligible_value_components: string[]; discount_treatment: string; charge_trigger: string; billing_cycle: string; currency: string; effective_from: string; effective_until: string | null; created_by: string | null; created_at: string | null; used: boolean }
 export interface Statement { id: string; statement_number: string; business?: { id: string; name: string }; period: { start: string; end: string }; billable_orders: number; included_order_count: number; eligible_order_value: Money; gross_fee: Money; adjustments: Money; final_payable: Money; settled: Money; outstanding: Money; statement_status: string; collection_status: string; finalized_at: string | null; due_at: string | null; currency: string; collections?: Array<{ id: string; amount: Money; status: string; reference: string | null; notes: string | null; collected_at: string; recorded_by_id: string | null; reversal_of_id: string | null }>; adjustment_history?: Array<{ id: string; type: string; amount: Money; reason: string; reference: string | null; created_at: string; reversal_of_id: string | null }>; included_orders?: OrderEntry[] }
 export type CommercialPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
@@ -27,7 +62,44 @@ export interface CommercialAuditLog {
   after?: unknown;
 }
 
-export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
+export interface BusinessDetailOverview {
+  [key: string]: unknown;
+  period: { start: string; end: string; label: string };
+  orders_handled: number;
+  eligible_order_value: Money;
+  current_fee_rate: {
+    configured: boolean;
+    basis_points: number | null;
+    percent: string | null;
+    effective_from: string | null;
+  };
+  estimated_charges: Money;
+  pricing_explanation: string;
+  current_week?: {
+    period: { start: string; end: string; semantics: string };
+    billable_orders: number;
+    billable_sales: Money;
+    gross_fee: Money;
+    adjustments: Money;
+    estimated_fee: Money;
+  };
+  receivables?: {
+    amount_due: Money;
+    overdue: Money;
+    outstanding_statement_count: number;
+    overdue_statement_count: number;
+    next_due_at: string | null;
+  };
+}
+
+export interface BusinessDetailResponse {
+  business: { id: string; name: string; slug: string; currency?: string };
+  billing_status: 'active' | 'paused';
+  overview: BusinessDetailOverview;
+  pricing_versions: PricingVersion[];
+}
+
+export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; overdue_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
@@ -43,7 +115,7 @@ export const commercialBillingAdminApi = {
   verifyPayment: async (id: string, allocations: Array<{ statement_id: string; amount_minor: number }>) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/verify`, { method: 'POST', body: JSON.stringify({ allocations }) })).data,
   rejectPayment: async (id: string, reason: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   reversePayment: async (id: string, reason: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
-  business: async (id: string) => (await apiClient<{ data: { business: { id: string; name: string; slug: string }; billing_status: string; overview: Record<string, unknown>; pricing_versions: PricingVersion[] } }>(`/superadmin/commercial-billing/businesses/${id}`)).data,
+  business: async (id: string) => (await apiClient<{ data: BusinessDetailResponse }>(`/superadmin/commercial-billing/businesses/${id}`)).data,
   pricing: async (id: string) => (await apiClient<{ data: PricingVersion[] }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions`)).data,
   createPricing: async (id: string, body: Record<string, unknown>) => (await apiClient<{ data: PricingVersion }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions`, { method: 'POST', body: JSON.stringify(body) })).data,
   supersedePricing: async (id: string, body: Record<string, unknown>) => (await apiClient<{ data: PricingVersion }>(`/superadmin/commercial-billing/businesses/${id}/pricing-versions/supersede`, { method: 'POST', body: JSON.stringify(body) })).data,
