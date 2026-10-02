@@ -189,4 +189,33 @@ describe('commercial admin receivables and overview API', () => {
       expect(percentToBasisPoints('   ')).toBeNull();
     });
   });
+
+  describe('parseDecimalToMinor exact string parser', () => {
+    it('accurately parses standard decimal money to minor units without floating point errors', async () => {
+      const { parseDecimalToMinor } = await import('../features/superadmin/api/commercialBillingAdminApi');
+      expect(parseDecimalToMinor('10')).toBe(1000);
+      expect(parseDecimalToMinor('10.5')).toBe(1050);
+      expect(parseDecimalToMinor('10.05')).toBe(1005);
+      expect(parseDecimalToMinor('0')).toBe(0);
+      expect(parseDecimalToMinor('0.0')).toBe(0);
+      expect(parseDecimalToMinor('0.00')).toBe(0);
+      expect(parseDecimalToMinor('0.5')).toBe(50);
+      expect(parseDecimalToMinor('0.05')).toBe(5);
+      expect(parseDecimalToMinor('100')).toBe(10000);
+      expect(parseDecimalToMinor('100.50')).toBe(10050);
+    });
+
+    it('rejects invalid inputs, negative numbers, scientific notation, and >2 decimals, mapping empty to null', async () => {
+      const { parseDecimalToMinor } = await import('../features/superadmin/api/commercialBillingAdminApi');
+      expect(parseDecimalToMinor('-5')).toBeNull();
+      expect(parseDecimalToMinor('-0.5')).toBeNull();
+      expect(parseDecimalToMinor('10.555')).toBeNull();
+      expect(parseDecimalToMinor('1e2')).toBeNull();
+      expect(parseDecimalToMinor('2e-1')).toBeNull();
+      expect(parseDecimalToMinor('NaN')).toBeNull();
+      expect(parseDecimalToMinor('abc')).toBeNull();
+      expect(parseDecimalToMinor('')).toBeNull();
+      expect(parseDecimalToMinor('   ')).toBeNull();
+    });
+  });
 });

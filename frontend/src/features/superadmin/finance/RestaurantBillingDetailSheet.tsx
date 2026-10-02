@@ -46,6 +46,7 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import {
   commercialBillingAdminApi,
   percentToBasisPoints,
+  parseDecimalToMinor,
   type CommercialBusiness,
   type BusinessDetailResponse,
   type OrderEntry,
@@ -831,8 +832,8 @@ function DetailSettingsTab({
 
   // Initial policy form states (explicitly collected when no pricing exists)
   const [billableSources, setBillableSources] = useState<string[]>([]);
-  const [valueComponentsOption, setValueComponentsOption] = useState<'items' | 'items_delivery' | 'total'>('items_delivery');
-  const [discountTreatment, setDiscountTreatment] = useState<'after_discount' | 'before_discount'>('after_discount');
+  const [valueComponentsOption, setValueComponentsOption] = useState<'' | 'items' | 'items_delivery' | 'total'>('');
+  const [discountTreatment, setDiscountTreatment] = useState<'' | 'after_discount' | 'before_discount'>('');
   const [minFeeInput, setMinFeeInput] = useState('');
   const [maxFeeInput, setMaxFeeInput] = useState('');
 
@@ -843,8 +844,8 @@ function DetailSettingsTab({
     setRateError(null);
     if (!currentPricing) {
       setBillableSources([]);
-      setValueComponentsOption('items_delivery');
-      setDiscountTreatment('after_discount');
+      setValueComponentsOption('');
+      setDiscountTreatment('');
       setMinFeeInput('');
       setMaxFeeInput('');
     }
@@ -880,8 +881,17 @@ function DetailSettingsTab({
           billing_model: currentPricing.billing_model || 'percentage',
         });
       } else {
+        if (scheduledVersion) {
+          throw new Error('A future scheduled version already exists. Remove or wait for the scheduled version before setting pricing.');
+        }
         if (billableSources.length === 0) {
           throw new Error('Please select at least one billable order source.');
+        }
+        if (!valueComponentsOption) {
+          throw new Error('Please select eligible value components.');
+        }
+        if (!discountTreatment) {
+          throw new Error('Please select discount treatment.');
         }
         let eligibleComponents: string[] = [];
         if (valueComponentsOption === 'items') {
@@ -892,15 +902,22 @@ function DetailSettingsTab({
           eligibleComponents = ['total'];
         }
 
-        const minFeeMinor = minFeeInput.trim() ? Math.round(Number(minFeeInput) * 100) : null;
-        const maxFeeMinor = maxFeeInput.trim() ? Math.round(Number(maxFeeInput) * 100) : null;
+        let minFeeMinor: number | null = null;
+        if (minFeeInput.trim()) {
+          minFeeMinor = parseDecimalToMinor(minFeeInput);
+          if (minFeeMinor === null) {
+            throw new Error('Minimum fee must be a valid non-negative amount with at most 2 decimal places.');
+          }
+        }
 
-        if (minFeeMinor !== null && (isNaN(minFeeMinor) || minFeeMinor < 0)) {
-          throw new Error('Minimum fee must be a valid non-negative number.');
+        let maxFeeMinor: number | null = null;
+        if (maxFeeInput.trim()) {
+          maxFeeMinor = parseDecimalToMinor(maxFeeInput);
+          if (maxFeeMinor === null) {
+            throw new Error('Maximum fee must be a valid non-negative amount with at most 2 decimal places.');
+          }
         }
-        if (maxFeeMinor !== null && (isNaN(maxFeeMinor) || maxFeeMinor < 0)) {
-          throw new Error('Maximum fee must be a valid non-negative number.');
-        }
+
         if (minFeeMinor !== null && maxFeeMinor !== null && maxFeeMinor < minFeeMinor) {
           throw new Error('Maximum fee cannot be less than minimum fee.');
         }
@@ -940,7 +957,7 @@ function DetailSettingsTab({
             <p className="font-semibold">Future Scheduled Pricing Active</p>
             <p className="mt-0.5 text-blue-700">
               Version v{scheduledVersion.version} ({scheduledVersion.percent}) is scheduled to take effect on{' '}
-              {new Date(scheduledVersion.effective_from).toLocaleString()}. Additional fee changes cannot be scheduled until this version becomes active.
+              {new Date(scheduledVersion.effective_from).toLocaleString()}. Additional fee changes cannot be created or superseded from this surface until the scheduled version becomes active or is otherwise rescheduled/removed by supported workflow.
             </p>
           </div>
         </div>
@@ -984,8 +1001,8 @@ function DetailSettingsTab({
             type="button"
             size="sm"
             onClick={openRateDialog}
-            disabled={Boolean(currentPricing && scheduledVersion)}
-            title={scheduledVersion ? 'Cannot supersede: a future pricing version is already scheduled' : undefined}
+            disabled={Boolean(scheduledVersion)}
+            title={scheduledVersion ? 'A future pricing version is already scheduled' : undefined}
             className="text-xs font-medium"
           >
             {currentPricing ? 'Change Fee Rate' : 'Set Fee Rate'}
@@ -1237,9 +1254,10 @@ function DetailSettingsTab({
                   <select
                     aria-label="Eligible Value Components"
                     value={valueComponentsOption}
-                    onChange={(e) => setValueComponentsOption(e.target.value as 'items' | 'items_delivery' | 'total')}
+                    onChange={(e) => setValueComponentsOption(e.target.value as '' | 'items' | 'items_delivery' | 'total')}
                     className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
                   >
+                    <option value="" disabled>Select value components…</option>
                     <option value="items_delivery">Items & Delivery (items, delivery)</option>
                     <option value="items">Items Only (items)</option>
                     <option value="total">Total Order Value (total)</option>
@@ -1254,9 +1272,10 @@ function DetailSettingsTab({
                   <select
                     aria-label="Discount Treatment"
                     value={discountTreatment}
-                    onChange={(e) => setDiscountTreatment(e.target.value as 'after_discount' | 'before_discount')}
+                    onChange={(e) => setDiscountTreatment(e.target.value as '' | 'after_discount' | 'before_discount')}
                     className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
                   >
+                    <option value="" disabled>Select discount treatment…</option>
                     <option value="after_discount">After Discount (Commission on net discounted order value)</option>
                     <option value="before_discount">Before Discount (Commission on gross pre-discount value)</option>
                   </select>
@@ -1269,9 +1288,8 @@ function DetailSettingsTab({
                       Min Fee ({data.business.currency || 'PKR'}) (Optional)
                     </label>
                     <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                      type="text"
+                      inputMode="decimal"
                       value={minFeeInput}
                       onChange={(e) => setMinFeeInput(e.target.value)}
                       placeholder="e.g. 10.00"
@@ -1283,9 +1301,8 @@ function DetailSettingsTab({
                       Max Fee ({data.business.currency || 'PKR'}) (Optional)
                     </label>
                     <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                      type="text"
+                      inputMode="decimal"
                       value={maxFeeInput}
                       onChange={(e) => setMaxFeeInput(e.target.value)}
                       placeholder="e.g. 500.00"
@@ -1319,9 +1336,8 @@ function DetailSettingsTab({
               size="sm"
               disabled={
                 percentToBasisPoints(feeRatePercent) === null ||
-                (currentPricing && !rateReason.trim()) ||
-                (currentPricing && Boolean(scheduledVersion)) ||
-                (!currentPricing && billableSources.length === 0) ||
+                Boolean(scheduledVersion) ||
+                (currentPricing ? !rateReason.trim() : (billableSources.length === 0 || !valueComponentsOption || !discountTreatment)) ||
                 rateMutation.isPending
               }
               onClick={() => rateMutation.mutate()}

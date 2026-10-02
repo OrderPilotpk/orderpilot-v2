@@ -130,6 +130,27 @@ export function percentToBasisPoints(value: string): number | null {
   return basisPoints;
 }
 
+export function parseDecimalToMinor(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!/^(0|[1-9]\d*)(\.\d{1,2})?$/.test(trimmed)) {
+    return null;
+  }
+  const parts = trimmed.split('.');
+  const wholePart = parseInt(parts[0], 10);
+  const decimalPart = (parts[1] || '').padEnd(2, '0');
+  const minor = wholePart * 100 + parseInt(decimalPart, 10);
+
+  if (minor < 0) {
+    return null;
+  }
+
+  return minor;
+}
+
+
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 

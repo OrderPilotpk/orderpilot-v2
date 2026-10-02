@@ -533,7 +533,7 @@ describe('Finance Workspace Operational UI', () => {
     expect(document.body.textContent).toContain('Future Scheduled Pricing Active');
   });
 
-  it('17. Detail Settings: when no pricing exists, initial fee rate starts empty and policy is explicitly chosen', async () => {
+  it('17. Detail Settings: initial Set Fee Rate dialog starts completely unselected and keeps Save disabled until all required policies are chosen', async () => {
     mockedApi.business.mockResolvedValueOnce({
       business: { id: 'biz-unconfigured', name: 'Fresh Cafe', slug: 'fresh-cafe', currency: 'PKR' },
       billing_status: 'active',
@@ -563,23 +563,51 @@ describe('Finance Workspace Operational UI', () => {
       setRateBtn?.click();
     });
 
-    // Check fee rate input starts blank (no fabricated 10%!)
+    // Check rate starts blank
     const rateInput = document.querySelector('input[placeholder="e.g. 10 or 2.75"]') as HTMLInputElement;
     expect(rateInput).toBeDefined();
     expect(rateInput.value).toBe('');
 
-    // Check commercial policy choices are present
-    expect(document.body.textContent).toContain('Commercial Policy Configuration');
-    expect(document.body.textContent).toContain('Web Storefront (web)');
-    expect(document.body.textContent).toContain('WhatsApp AI (whatsapp_ai)');
-    expect(document.body.textContent).toContain('Table QR (table_qr)');
+    // Check sources start empty / unchecked
+    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    expect(checkboxes.length).toBeGreaterThan(0);
+    checkboxes.forEach((cb) => expect(cb.checked).toBe(false));
 
-    // Save Rate button should be disabled when empty and no sources selected
+    // Check value components and discount treatment start unselected (empty string)
+    const compSelect = document.querySelector('select[aria-label="Eligible Value Components"]') as HTMLSelectElement;
+    expect(compSelect.value).toBe('');
+
+    const discountSelect = document.querySelector('select[aria-label="Discount Treatment"]') as HTMLSelectElement;
+    expect(discountSelect.value).toBe('');
+
+    // Save Rate button should be disabled initially
     const saveBtn = Array.from(document.querySelectorAll('button')).find(
       (b) => b.textContent?.includes('Save Rate')
     );
     expect(saveBtn).toBeDefined();
     expect(saveBtn?.hasAttribute('disabled')).toBe(true);
+
+    const setNativeValue = (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+      const proto = element instanceof HTMLInputElement ? window.HTMLInputElement.prototype : window.HTMLSelectElement.prototype;
+      const valueSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      valueSetter?.call(element, value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    // B. Selecting rate + source only: Save still disabled
+    await act(async () => {
+      setNativeValue(rateInput, '5.0');
+      checkboxes[0].click();
+    });
+    expect(saveBtn?.hasAttribute('disabled')).toBe(true);
+
+    // C. Selecting all required policies: Save becomes enabled
+    await act(async () => {
+      setNativeValue(compSelect, 'items_delivery');
+      setNativeValue(discountSelect, 'after_discount');
+    });
+    expect(saveBtn?.hasAttribute('disabled')).toBe(false);
   });
 
   it('18. Detail Settings: superseding preserves current active configuration and sends exact basis points', async () => {
@@ -664,7 +692,7 @@ describe('Finance Workspace Operational UI', () => {
     );
   });
 
-  it('19. Detail Settings: creating initial pricing sends canonical eligible_value_components array and never items_delivery string', async () => {
+  it('19. Detail Settings: creating initial pricing with Items + Delivery sends canonical eligible_value_components array [items, delivery] and never items_delivery string', async () => {
     mockedApi.business.mockResolvedValueOnce({
       business: { id: 'biz-unconfigured', name: 'Fresh Cafe', slug: 'fresh-cafe', currency: 'PKR' },
       billing_status: 'active',
@@ -734,6 +762,16 @@ describe('Finance Workspace Operational UI', () => {
     await act(async () => {
       webCheck?.click();
       waCheck?.click();
+    });
+
+    const compSelect = document.querySelector('select[aria-label="Eligible Value Components"]') as HTMLSelectElement;
+    await act(async () => {
+      setNativeValue(compSelect, 'items_delivery');
+    });
+
+    const discountSelect = document.querySelector('select[aria-label="Discount Treatment"]') as HTMLSelectElement;
+    await act(async () => {
+      setNativeValue(discountSelect, 'after_discount');
     });
 
     const saveBtn = Array.from(document.querySelectorAll('button')).find(
@@ -839,6 +877,11 @@ describe('Finance Workspace Operational UI', () => {
       setNativeValue(compSelect, 'total');
     });
 
+    const discountSelect = document.querySelector('select[aria-label="Discount Treatment"]') as HTMLSelectElement;
+    await act(async () => {
+      setNativeValue(discountSelect, 'after_discount');
+    });
+
     const saveBtn = Array.from(document.querySelectorAll('button')).find(
       (b) => b.textContent?.includes('Save Rate')
     );
@@ -859,6 +902,171 @@ describe('Finance Workspace Operational UI', () => {
         rate_basis_points: 300,
         billable_sources: ['web'],
         eligible_value_components: ['total'],
+        discount_treatment: 'after_discount',
+      })
+    );
+  });
+
+  it('21. Detail Settings: future-only scheduled pricing (current_pricing_version=null) disables Set Fee Rate and shows scheduled warning', async () => {
+    mockedApi.business.mockResolvedValueOnce({
+      business: { id: 'biz-future-only', name: 'Future Cafe', slug: 'future-cafe', currency: 'PKR' },
+      billing_status: 'active',
+      overview: {
+        period: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z', label: 'October 2026' },
+        orders_handled: 0,
+        eligible_order_value: money(0, 'Rs. 0.00'),
+        current_fee_rate: { configured: false, basis_points: null, percent: null, effective_from: null },
+        estimated_charges: money(0, 'Rs. 0.00'),
+        pricing_explanation: 'Not configured',
+      },
+      current_pricing_version: null,
+      pricing_versions: [
+        {
+          id: 'pv-future-1',
+          version: 1,
+          billing_model: 'percentage',
+          rate_basis_points: 750,
+          percent: '7.50%',
+          minimum_fee_minor: null,
+          maximum_fee_minor: null,
+          billable_sources: ['web'],
+          eligible_value_components: ['items'],
+          discount_treatment: 'after_discount',
+          charge_trigger: 'completed',
+          billing_cycle: 'per_order',
+          currency: 'PKR',
+          effective_from: '2099-01-01T00:00:00Z',
+          effective_until: null,
+          created_by: 'admin-1',
+          created_at: '2026-10-01T00:00:00Z',
+          used: false,
+        },
+      ],
+    });
+
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-future-only&detail_tab=settings');
+
+    // Warning is visible
+    expect(document.body.textContent).toContain('Future Scheduled Pricing Active');
+    expect(document.body.textContent).toContain('v1 (7.50%)');
+
+    // Set Fee Rate button is disabled
+    const setRateBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Set Fee Rate')
+    );
+    expect(setRateBtn).toBeDefined();
+    expect(setRateBtn?.hasAttribute('disabled')).toBe(true);
+
+    // createPricing should never have been called
+    expect(mockedApi.createPricing).not.toHaveBeenCalled();
+  });
+
+  it('22. Detail Settings: exact optional money parser converts valid decimals to minor units and creates pricing', async () => {
+    mockedApi.business.mockResolvedValueOnce({
+      business: { id: 'biz-unconfigured', name: 'Fresh Cafe', slug: 'fresh-cafe', currency: 'PKR' },
+      billing_status: 'active',
+      overview: {
+        period: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z', label: 'October 2026' },
+        orders_handled: 0,
+        eligible_order_value: money(0, 'Rs. 0.00'),
+        current_fee_rate: { configured: false, basis_points: null, percent: null, effective_from: null },
+        estimated_charges: money(0, 'Rs. 0.00'),
+        pricing_explanation: 'Not configured',
+      },
+      current_pricing_version: null,
+      pricing_versions: [],
+    });
+
+    mockedApi.createPricing.mockResolvedValueOnce({
+      id: 'pv-1',
+      version: 1,
+      billing_model: 'percentage',
+      rate_basis_points: 500,
+      percent: '5.00%',
+      minimum_fee_minor: 1050,
+      maximum_fee_minor: 5005,
+      billable_sources: ['web'],
+      eligible_value_components: ['items'],
+      discount_treatment: 'after_discount',
+      charge_trigger: 'completed',
+      billing_cycle: 'per_order',
+      currency: 'PKR',
+      effective_from: '2026-10-15T00:00:00Z',
+      effective_until: null,
+      created_by: 'admin-1',
+      created_at: '2026-10-15T00:00:00Z',
+      used: false,
+    });
+
+    await renderComponent('/admin/finance?section=restaurants&business_id=biz-unconfigured&detail_tab=settings');
+
+    const setRateBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Set Fee Rate')
+    );
+    await act(async () => {
+      setRateBtn?.click();
+    });
+
+    const setNativeValue = (element: HTMLInputElement | HTMLSelectElement, value: string) => {
+      const proto = element instanceof HTMLInputElement ? window.HTMLInputElement.prototype : window.HTMLSelectElement.prototype;
+      const valueSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      valueSetter?.call(element, value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const rateInput = document.querySelector('input[placeholder="e.g. 10 or 2.75"]') as HTMLInputElement;
+    await act(async () => {
+      setNativeValue(rateInput, '5.0');
+    });
+
+    const checkboxes = Array.from(document.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    const webCheck = checkboxes.find((c) => c.parentElement?.textContent?.includes('Web Storefront'));
+    await act(async () => {
+      webCheck?.click();
+    });
+
+    const compSelect = document.querySelector('select[aria-label="Eligible Value Components"]') as HTMLSelectElement;
+    await act(async () => {
+      setNativeValue(compSelect, 'items');
+    });
+
+    const discountSelect = document.querySelector('select[aria-label="Discount Treatment"]') as HTMLSelectElement;
+    await act(async () => {
+      setNativeValue(discountSelect, 'after_discount');
+    });
+
+    const minFeeInput = document.querySelector('input[placeholder="e.g. 10.00"]') as HTMLInputElement;
+    const maxFeeInput = document.querySelector('input[placeholder="e.g. 500.00"]') as HTMLInputElement;
+
+    await act(async () => {
+      setNativeValue(minFeeInput, '10.5');
+      setNativeValue(maxFeeInput, '50.05');
+    });
+
+    const saveBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.includes('Save Rate')
+    );
+
+    await act(async () => {
+      saveBtn?.click();
+    });
+
+    for (let i = 0; i < 4; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+
+    expect(mockedApi.createPricing).toHaveBeenCalledWith(
+      'biz-unconfigured',
+      expect.objectContaining({
+        rate_basis_points: 500,
+        billable_sources: ['web'],
+        eligible_value_components: ['items'],
+        discount_treatment: 'after_discount',
+        minimum_fee_minor: 1050,
+        maximum_fee_minor: 5005,
       })
     );
   });
