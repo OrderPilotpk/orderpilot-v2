@@ -39,6 +39,14 @@ describe('commercial payment administration API', () => {
     expect(binaryRequest).toHaveBeenCalledWith('/superadmin/commercial-billing/payments/payment-1/proof');
   });
 
+  it('respects a caller-provided statement page size for allocation candidates', async () => {
+    request.mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 100, total: 0 } });
+
+    await commercialBillingAdminApi.statements('business-1', { status: 'finalized', outstanding_only: true, per_page: 100 });
+
+    expect(request).toHaveBeenCalledWith('/superadmin/commercial-billing/businesses/business-1/statements?status=finalized&outstanding_only=true&per_page=100');
+  });
+
   it('sends exact minor-unit allocations when verifying a payment', async () => {
     request.mockResolvedValueOnce({ data: { id: 'payment-1' } });
     const allocations = [{ statement_id: 'statement-1', amount_minor: 12500 }];

@@ -2997,6 +2997,14 @@
 - **Validation**: PostgreSQL commercial concurrency test passed 3 / 39; `CommercialBillingCoreTest` passed 6 / 40. No production code or money logic changed. No uncaught unique violation, duplicate entry, duplicate fee, or operational completion rollback was observed.
 - **Next**: Phase 4 remains pending. No commit, push, deployment, historical backfill, or developer DB mutation performed.
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-RENDERED-TEST-HARNESS | Component: @w-frontend
+- **Symptom**: Initial rendered FinancePayments Vitest run failed because React Query list data had not committed before DOM assertions, causing empty table/button lookups. The first harness adjustment used a zero-delay `act` flush but the rerun still showed the uncommitted list plus `Invalid Chai property: hasProperty` and an ambiguous portal-button lookup.
+- **Attempts [FAILED]**: (1) microtask-only React Query flush; (2) zero-delay `act` flush and wrapped root unmount. Neither changes production code.
+- **Further diagnosis**: Using `vi.waitFor` correctly committed the list and resolved the list/filter test. The remaining interaction failures are specific to clicking `View Proof`, `Verify Payment`, or `Reject` immediately after `Review`; the selected-payment React Query request has not yet rendered the Radix Sheet portal. Assertion syntax was corrected separately.
+- **Root cause / next hypothesis**: Wait for each named detail-sheet action/input to exist after selection before dispatching its event. Do not alter payment production behavior to satisfy the harness.
+- **Final harness distinction**: After portal/input fixes, 5/6 rendered tests pass. The remaining test selected the enabled Sheet opener rather than the allocation-dialog submit button because both are labelled `Verify Payment`; assertions must target the latter button. Production verification enablement remains correct.
+- **Resolution [SUCCESS]**: Added the minimal `jsdom` development dependency and a real React DOM/Vitest interaction suite. Tests now wait for selected Sheet/Dialog content, use the element-local controlled-input setter, and scope duplicate button labels to the allocation dialog. The focused payment suite and the complete frontend suite pass; this is test-only hardening and does not change backend/accounting behavior.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-FINANCE-UI | Component: @w-superadmin / @w-frontend
 - **Request**: Deliver the narrow SuperAdmin Finance Payments operational workspace using the existing commercial-payment lifecycle and private-proof APIs only.
 - **Resolution [SUCCESS]**: Replaced the Payments placeholder with a paginated, filterable payment-claim review queue, detail sheet, authenticated binary proof preview, explicit full-payment minor-unit allocations, and reason-required verify/reject/reverse workflows. The UI uses the existing verified allocation and immutable history model; proof remains evidence only.
