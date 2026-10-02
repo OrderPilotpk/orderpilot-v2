@@ -62,4 +62,11 @@
 - Commercial: `backend/app/Domain/CommercialBilling/`, `CommercialBillingController`, `CommercialBillingAdminController`, `CommercialAdminReadService`.
 - AI policy: `backend/app/Domain/AI/Runtime/BusinessAiRuntimePolicyResolver.php`, `GlobalAiModelService.php`, `ManagedGeminiCredentialService.php`, `GeminiModelDiscoveryService.php`, `BusinessAiCredentialVerificationService.php`.
 - Admin UI: `frontend/src/features/superadmin/pages/CommercialBillingPage.tsx`, `finance/FinancePayments.tsx`, `AiUsageMonitoringPage.tsx`, `AiDiagnostics.tsx`, `AiBusinessUsage.tsx`, and `BusinessUsageApiPanel.tsx`.
+- Owner/Manager UI: `frontend/src/features/settings/SettingsPage.tsx` (visible label: "OrderPilot Billing", value: `billing_usage`), `components/BillingUsageSettings.tsx`, `api/commercialBillingApi.ts`.
+- Owner UI Invariants:
+  - Owner Billing 5-second hierarchy uses authoritative `current_week.estimated_fee`, `receivables.amount_due`, and `receivables.overdue` (never legacy monthly `estimated_charges` as weekly).
+  - Four dedicated sub-tabs: Overview, Orders, Weekly Bills, Payments.
+  - Payment claims submit to `POST /billing/payments` and remain `pending_verification` (labeled "Pending review") until verified by SuperAdmin. Submissions are never displayed as Paid/Settled and do not optimistically reduce Amount Due.
+  - Proof is optional evidence only. If payment creation succeeds but proof upload fails, recovery offers proof-only retry targeting `POST /billing/payments/{id}/proof` without resubmitting the payment claim.
+  - Separate `Settings -> Payments` (customer payment methods) remains strictly distinct from `Settings -> OrderPilot Billing` (commercial fee settlement).
 - Scheduler task: `infra/aws/ecs/backend-scheduler-task-definition.json`.

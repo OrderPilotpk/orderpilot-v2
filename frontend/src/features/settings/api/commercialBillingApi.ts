@@ -1,4 +1,4 @@
-import { apiClient } from '../../../api/http';
+import { apiClient, apiBlob } from '../../../api/http';
 
 export interface CommercialMoney {
   minor: number;
@@ -13,6 +13,25 @@ export interface CommercialOverview {
   current_fee_rate: { configured: boolean; basis_points: number | null; percent: string | null; effective_from: string | null };
   estimated_charges: CommercialMoney;
   pricing_explanation: string;
+  current_week: {
+    period: {
+      start: string;
+      end: string;
+      semantics: string;
+    };
+    billable_orders: number;
+    billable_sales: CommercialMoney;
+    gross_fee: CommercialMoney;
+    adjustments: CommercialMoney;
+    estimated_fee: CommercialMoney;
+  };
+  receivables: {
+    amount_due: CommercialMoney;
+    overdue: CommercialMoney;
+    outstanding_bill_count: number;
+    overdue_bill_count: number;
+    next_due_at: string | null;
+  };
 }
 
 export interface CommercialOrderRow {
@@ -39,6 +58,17 @@ export interface CommercialOrderRow {
   calculation?: Record<string, unknown> | null;
 }
 
+export interface StatementPaymentAllocation {
+  id: string;
+  payment_id: string;
+  amount: CommercialMoney;
+  payment_status: string | null;
+  payment_method: string | null;
+  external_reference: string | null;
+  verified_at: string | null;
+  created_at: string | null;
+}
+
 export interface CommercialStatementRow {
   id: string;
   statement_number: string;
@@ -55,10 +85,59 @@ export interface CommercialStatementRow {
   collection_status: string;
   finalized_at: string | null;
   due_at: string | null;
+  currency?: string;
   included_orders?: CommercialOrderRow[];
+  payment_allocations?: StatementPaymentAllocation[];
 }
 
-interface Page<T> {
+export type CommercialPaymentStatus = 'pending_verification' | 'verified' | 'rejected' | 'reversed';
+export type CommercialPaymentMethod = 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'raast' | 'cash' | 'other';
+
+export interface CommercialPaymentAllocation {
+  id: string;
+  statement_id: string;
+  statement_number: string | null;
+  amount: CommercialMoney;
+  created_at: string | null;
+}
+
+export interface CommercialPaymentProofMeta {
+  id: string;
+  mime_type: string;
+  file_size_bytes: number;
+  uploaded_at: string | null;
+  original_name: string;
+}
+
+export interface CommercialPayment {
+  id: string;
+  amount: CommercialMoney;
+  currency: string;
+  payment_method: CommercialPaymentMethod;
+  external_reference: string | null;
+  status: CommercialPaymentStatus;
+  submitted_at: string | null;
+  verified_at: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  notes: string | null;
+  has_proof: boolean;
+  proof?: CommercialPaymentProofMeta | null;
+  allocations: CommercialPaymentAllocation[];
+}
+
+export interface SubmitPaymentPayload {
+  amount_minor: number;
+  currency: string;
+  payment_method: CommercialPaymentMethod;
+  external_reference?: string | null;
+  notes?: string | null;
+  idempotency_key?: string | null;
+}
+
+export interface Page<T> {
   data: T[];
   meta: { current_page: number; last_page: number; per_page: number; total: number };
 }
@@ -66,6 +145,17 @@ interface Page<T> {
 interface ApiResponse<T> {
   data: T;
   meta?: Page<T>['meta'];
+}
+
+/** Converts a positive decimal currency string to an exact integer minor units (rejects <= 0, >2 decimals, exponentials). */
+export function decimalToMinor(value: string): number | null {
+  const normalized = value.trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const [whole, fraction = ''] = normalized.split('.');
+  const minor = `${whole}${fraction.padEnd(2, '0')}`;
+  const result = Number(minor);
+  if (!Number.isSafeInteger(result) || result <= 0) return null;
+  return result;
 }
 
 export const commercialBillingApi = {
@@ -84,4 +174,30 @@ export const commercialBillingApi = {
     return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 12, total: response.data.length } };
   },
   getStatement: async (id: string): Promise<CommercialStatementRow> => (await apiClient<ApiResponse<CommercialStatementRow>>(`/billing/statements/${id}`)).data,
+  getPayments: async (page = 1, filters: { status?: string; payment_method?: string } = {}): Promise<Page<CommercialPayment>> => {
+    const params = new URLSearchParams({ page: String(page), per_page: '12' });
+    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    const response = await apiClient<ApiResponse<CommercialPayment[]>>(`/billing/payments?${params}`);
+    return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 12, total: response.data.length } };
+  },
+  getPayment: async (id: string): Promise<CommercialPayment> => (await apiClient<ApiResponse<CommercialPayment>>(`/billing/payments/${id}`)).data,
+  submitPayment: async (payload: SubmitPaymentPayload): Promise<CommercialPayment> => {
+    const response = await apiClient<ApiResponse<CommercialPayment>>('/billing/payments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return response.data;
+  },
+  uploadPaymentProof: async (paymentId: string, file: File): Promise<CommercialPaymentProofMeta> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await apiClient<ApiResponse<CommercialPaymentProofMeta>>(`/billing/payments/${paymentId}/proof`, {
+      method: 'POST',
+      body: formData,
+    });
+    return response.data;
+  },
+  getPaymentProofBlob: async (paymentId: string): Promise<Blob> => {
+    return apiBlob(`/billing/payments/${paymentId}/proof`);
+  },
 };

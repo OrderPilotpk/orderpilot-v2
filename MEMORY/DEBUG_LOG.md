@@ -1,5 +1,19 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: OWNER-BILLING-UI-HARDENING-001 | Component: @w-frontend / @w-commercial-billing
+- **Task**: Task 3 / 3B.2B: Redesign Owner/Manager OrderPilot Commercial Billing UI with 5-second clarity, authoritative weekly estimates, receivables hierarchy, four sub-tabs (Overview, Orders, Weekly Bills, Payments), and resilient payment claims + evidence flow.
+- **Resolution [SUCCESS]**:
+  - Renamed visible Settings tab to "OrderPilot Billing" while strictly preserving internal key `billing_usage` and gating to Owner/Manager roles. Customer-facing `Settings -> Payments` remains completely untouched and isolated.
+  - Implemented 5-second Overview hierarchy using authoritative backend `current_week.estimated_fee` (never legacy monthly `estimated_charges`), `receivables.amount_due`, and `receivables.overdue`.
+  - Added full tenant Payments workspace with backend pagination, status filtering, and "I Have Paid" dialog/modal supporting integer minor-unit conversion (`decimalToMinor`), stable idempotency keys, and state machine isolating payment creation from proof upload.
+  - Failure recovery: if payment creation succeeds but proof upload fails, UI enters `proof_failed` state providing "Retry Proof Upload" targeting only `POST /billing/payments/{id}/proof` without resubmitting the payment claim.
+  - Hardened Payment Detail drawer with authenticated private blob streaming, safe object URL lifecycle revocation on switch/close/unmount, and in-place proof upload for pending payments lacking proof.
+  - Renamed Statements tab to "Weekly Bills", exposing billable orders, sales, fee, amount due, and verified payment allocations.
+- **Validation [PASS]**:
+  - Full frontend suite: 43 test files, 292 tests passed (including new `commercialBillingApi.test.ts` and `OrderPilotBilling.interaction.test.tsx`).
+  - Production build: `npm run build` succeeded cleanly in 17.17s.
+  - Zero backend files modified.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-ADJUSTMENT-FINALIZED-MEMBERSHIP-FREEZE-001 | Component: @w-backend / @w-commercial-billing / @w-postgresql
 - **Task**: Freeze entry-linked adjustment creation against OrderBillingEntry claimed by a finalized statement item and harden concurrency invariants.
 - **Vulnerability confirmed**: `CommercialAdjustmentService::add()` rejected adjustments against finalized statements when `business_billing_statement_id` was supplied, but the entry-only path (`order_billing_entry_id`) did not check `business_billing_statement_items` membership, allowing late adjustments against already finalized entries without updating the frozen snapshot/totals.

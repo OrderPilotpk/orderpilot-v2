@@ -178,12 +178,12 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
     });
   });
 
-  describe('Owner/Restaurant → Billing & Usage', () => {
+  describe('Owner/Restaurant → OrderPilot Billing', () => {
     it('is strictly commercial and does not expose internal AI runtime or BYOK controls', () => {
-      expect(ownerBilling).toContain('Commercially evaluated orders');
-      expect(ownerBilling).toContain('Eligible Order Value');
-      expect(ownerBilling).toContain('Statements');
       expect(ownerBilling).toContain('Order Billing History');
+      expect(ownerBilling).toContain('Weekly Bills');
+      expect(ownerBilling).toContain('Billable Sales');
+      expect(ownerBilling).toContain('OrderPilot Fee');
       expect(ownerBilling).not.toContain('BYOK');
       expect(ownerBilling).not.toContain('Gemini API Key');
       expect(ownerBilling).not.toContain('Provider Cost');
