@@ -32,7 +32,7 @@
 - Verification locks the payment and target statements in deterministic order. This prevents duplicate verification and prevents concurrent payments from consuming more than the statement's authoritative remaining balance.
 - `commercial_billing_collections` remains the legacy/manual settled-receipt ledger during migration. Statement settlement is the sum of valid legacy collection events plus allocations from verified commercial payments, without double counting.
 - A pending commercial payment may have one immutable private proof record (structurally valid JPEG, PNG, WebP, or signed PDF; 10 MB maximum). It is evidence only: upload never verifies, allocates, settles, or changes statement totals. Owner/Manager and SuperAdmin retrieval streams the trusted stored object after authorization; no permanent public URL or storage internals are exposed. The proof disk uses an explicit private override when configured, otherwise the platform `FILESYSTEM_DISK`; public disks fail closed.
-- OCR, automatic bank/Easypaisa/JazzCash/Raast verification, receiving-account configuration, reminders, overdue enforcement, limits, service restriction, and Finance UI are deferred.
+- OCR, automatic bank/Easypaisa/JazzCash/Raast verification, receiving-account configuration, reminders, overdue enforcement, limits, and service restriction are deferred. The SuperAdmin Finance Payments workspace is an operational manual-review surface only; it does not alter those boundaries.
 
 ## AI runtime and credentials
 
@@ -57,5 +57,5 @@
 
 - Commercial: `backend/app/Domain/CommercialBilling/`, `CommercialBillingController`, `CommercialBillingAdminController`, `CommercialAdminReadService`.
 - AI policy: `backend/app/Domain/AI/Runtime/BusinessAiRuntimePolicyResolver.php`, `GlobalAiModelService.php`, `ManagedGeminiCredentialService.php`, `GeminiModelDiscoveryService.php`, `BusinessAiCredentialVerificationService.php`.
-- Admin UI: `frontend/src/features/superadmin/pages/CommercialBillingPage.tsx`, `AiUsageMonitoringPage.tsx`, `AiDiagnostics.tsx`, `AiBusinessUsage.tsx`, and `BusinessUsageApiPanel.tsx`.
+- Admin UI: `frontend/src/features/superadmin/pages/CommercialBillingPage.tsx`, `finance/FinancePayments.tsx`, `AiUsageMonitoringPage.tsx`, `AiDiagnostics.tsx`, `AiBusinessUsage.tsx`, and `BusinessUsageApiPanel.tsx`.
 - Scheduler task: `infra/aws/ecs/backend-scheduler-task-definition.json`.

@@ -2997,6 +2997,12 @@
 - **Validation**: PostgreSQL commercial concurrency test passed 3 / 39; `CommercialBillingCoreTest` passed 6 / 40. No production code or money logic changed. No uncaught unique violation, duplicate entry, duplicate fee, or operational completion rollback was observed.
 - **Next**: Phase 4 remains pending. No commit, push, deployment, historical backfill, or developer DB mutation performed.
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-FINANCE-UI | Component: @w-superadmin / @w-frontend
+- **Request**: Deliver the narrow SuperAdmin Finance Payments operational workspace using the existing commercial-payment lifecycle and private-proof APIs only.
+- **Resolution [SUCCESS]**: Replaced the Payments placeholder with a paginated, filterable payment-claim review queue, detail sheet, authenticated binary proof preview, explicit full-payment minor-unit allocations, and reason-required verify/reject/reverse workflows. The UI uses the existing verified allocation and immutable history model; proof remains evidence only.
+- **Safety**: No backend production, accounting, cadence, payment-term, owner-billing, provider, reminder, limit, or receiving-account configuration changed. Private proofs are fetched through the shared authenticated blob client with the same base URL, credentials, session-failure handling, and no public URLs.
+- **Validation [PASS]**: Focused payment/finance/commercial frontend tests: 28 tests. Full frontend suite: 40 files / 267 tests. Production build and `git diff --check` passed (existing large-chunk warning only). No commit, push, deployment, or developer database mutation is authorized by this entry.
+
 ### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-6 | Component: @w-commercial-billing / @w-superadmin
 - **Request**: Implement Phase 6 SuperAdmin Commercial Billing and AI & Platform Costs only.
 - **Resolution [SUCCESS]**: Added SuperAdmin-only commercial read/mutation routes backed by Phase 3/4 services; global commercial KPIs; Business 360 Commercial Billing panel; versioned pricing creation; active/paused commercial billing status with audit; statement finalization; collection/reversal APIs; order, adjustment, and audit views. Added separate Commercial Billing navigation and renamed internal AI area to AI & Platform Costs.
