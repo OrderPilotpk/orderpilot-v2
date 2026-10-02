@@ -10,6 +10,7 @@ import {
   CreditCard,
   Eye,
   FileText,
+  History,
   Loader2,
   Plus,
   Receipt,
@@ -1353,6 +1354,13 @@ function StatementDetail({
   onBack: () => void;
   onSelectOrder: (id: string) => void;
 }) {
+  const verifiedAllocations = (statement.payment_allocations || []).filter(
+    (alloc) => alloc.payment_status === 'verified',
+  );
+  const reversedAllocations = (statement.payment_allocations || []).filter(
+    (alloc) => alloc.payment_status === 'reversed',
+  );
+
   const metrics = [
     ['Billable Orders', String(statement.billable_orders)],
     ['Billable Sales', statement.eligible_order_value.formatted],
@@ -1387,15 +1395,15 @@ function StatementDetail({
         ))}
       </div>
 
-      {/* Payments Received for this Statement */}
-      {statement.payment_allocations && statement.payment_allocations.length > 0 && (
+      {/* Verified Payments Received */}
+      {verifiedAllocations.length > 0 && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
           <h3 className="font-bold text-sm text-emerald-900 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-700" />
             <span>Payments received</span>
           </h3>
           <div className="space-y-2">
-            {statement.payment_allocations.map((alloc) => (
+            {verifiedAllocations.map((alloc) => (
               <div
                 key={alloc.id}
                 className="flex items-center justify-between p-3 rounded-lg border border-emerald-100 bg-white text-xs"
@@ -1414,6 +1422,42 @@ function StatementDetail({
                   </div>
                 </div>
                 <div className="font-bold text-slate-900 text-sm">{alloc.amount.formatted}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Payment History / Reversed Allocations */}
+      {reversedAllocations.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3">
+          <h3 className="font-bold text-sm text-slate-800 flex items-center gap-2">
+            <History className="w-4 h-4 text-slate-500" />
+            <span>Payment history</span>
+          </h3>
+          <div className="space-y-2">
+            {reversedAllocations.map((alloc) => (
+              <div
+                key={alloc.id}
+                className="flex items-center justify-between p-3 rounded-lg border border-slate-200 bg-white text-xs"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-900">
+                      Payment allocation · {alloc.payment_method ? alloc.payment_method.replace('_', ' ') : 'Payment'}
+                    </span>
+                    <Badge variant="outline" className="text-[10px] uppercase font-semibold bg-slate-100 text-slate-700 border-slate-300">
+                      Reversed
+                    </Badge>
+                  </div>
+                  <div className="text-slate-500 text-[11px] mt-0.5">
+                    {alloc.created_at
+                      ? `Recorded ${new Date(alloc.created_at).toLocaleDateString()}`
+                      : '—'}
+                    {alloc.external_reference ? ` · Ref: ${alloc.external_reference}` : ''}
+                  </div>
+                </div>
+                <div className="font-bold text-slate-700 text-sm">{alloc.amount.formatted}</div>
               </div>
             ))}
           </div>

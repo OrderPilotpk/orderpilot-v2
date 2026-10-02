@@ -442,7 +442,7 @@ describe('OrderPilot Billing UI rendered interactions', () => {
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:test-proof-url');
   });
 
-  it('renders weekly bill detail with "Payments received" allocations', async () => {
+  it('renders weekly bill detail with "Payments received" for verified allocations only', async () => {
     renderComponent();
     await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('OrderPilot Billing'));
 
@@ -458,5 +458,125 @@ describe('OrderPilot Billing UI rendered interactions', () => {
     expect(document.body.textContent).toContain('Payments received');
     expect(document.body.textContent).toContain('Payment allocation · raast');
     expect(document.body.textContent).toContain('Rs. 50.00');
+    expect(document.body.textContent).not.toContain('Payment history');
+  });
+
+  it('renders statement with only reversed allocation under neutral "Payment history" without implying money was received', async () => {
+    const mockStatementWithReversedOnly: CommercialStatementRow = {
+      ...mockStatementWithAllocations,
+      id: 'st-rev',
+      statement_number: 'ST-2026-W38',
+      settled: money(0, 'Rs. 0.00'),
+      outstanding: money(5000, 'Rs. 50.00'),
+      collection_status: 'unpaid',
+      payment_allocations: [
+        {
+          id: 'alloc-rev-1',
+          payment_id: 'pay-rev',
+          amount: money(5000, 'Rs. 50.00'),
+          payment_status: 'reversed',
+          payment_method: 'bank_transfer',
+          external_reference: 'REF-REV-123',
+          verified_at: null,
+          created_at: '2026-09-30T10:00:00Z',
+        },
+      ],
+    };
+
+    vi.mocked(commercialBillingApi.getStatements).mockResolvedValueOnce({
+      data: [mockStatementWithReversedOnly],
+      meta: { current_page: 1, last_page: 1, per_page: 12, total: 1 },
+    });
+    vi.mocked(commercialBillingApi.getStatement).mockResolvedValueOnce(mockStatementWithReversedOnly);
+
+    renderComponent();
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('OrderPilot Billing'));
+
+    const billsTab = [...document.querySelectorAll('button[role="tab"]')].find((t) => t.textContent?.includes('Weekly Bills'));
+    await click(billsTab!);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ST-2026-W38'));
+
+    const billRow = document.querySelector('button.grid') as HTMLElement;
+    await click(billRow);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Weekly Bill ST-2026-W38'));
+
+    // Verified "Payments received" container MUST NOT be rendered
+    expect(document.body.textContent).not.toContain('Payments received');
+
+    // Neutral "Payment history" section MUST be rendered with "Reversed" badge and details
+    expect(document.body.textContent).toContain('Payment history');
+    expect(document.body.textContent).toContain('Payment allocation · bank transfer');
+    expect(document.body.textContent).toContain('Reversed');
+    expect(document.body.textContent).toContain('REF-REV-123');
+    expect(document.body.textContent).toContain('Rs. 50.00');
+  });
+
+  it('renders mixed verified and reversed allocations into separate sections without conflating statuses or amounts', async () => {
+    const mockStatementWithMixedAllocations: CommercialStatementRow = {
+      ...mockStatementWithAllocations,
+      id: 'st-mixed',
+      statement_number: 'ST-2026-W37',
+      settled: money(3000, 'Rs. 30.00'),
+      outstanding: money(2000, 'Rs. 20.00'),
+      collection_status: 'partially_paid',
+      payment_allocations: [
+        {
+          id: 'alloc-ver-1',
+          payment_id: 'pay-ver',
+          amount: money(3000, 'Rs. 30.00'),
+          payment_status: 'verified',
+          payment_method: 'easypaisa',
+          external_reference: 'REF-EP-999',
+          verified_at: '2026-09-25T11:00:00Z',
+          created_at: '2026-09-25T10:00:00Z',
+        },
+        {
+          id: 'alloc-rev-2',
+          payment_id: 'pay-rev-2',
+          amount: money(2000, 'Rs. 20.00'),
+          payment_status: 'reversed',
+          payment_method: 'jazzcash',
+          external_reference: 'REF-JC-888',
+          verified_at: null,
+          created_at: '2026-09-26T10:00:00Z',
+        },
+      ],
+    };
+
+    vi.mocked(commercialBillingApi.getStatements).mockResolvedValueOnce({
+      data: [mockStatementWithMixedAllocations],
+      meta: { current_page: 1, last_page: 1, per_page: 12, total: 1 },
+    });
+    vi.mocked(commercialBillingApi.getStatement).mockResolvedValueOnce(mockStatementWithMixedAllocations);
+
+    renderComponent();
+    await vi.waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('OrderPilot Billing'));
+
+    const billsTab = [...document.querySelectorAll('button[role="tab"]')].find((t) => t.textContent?.includes('Weekly Bills'));
+    await click(billsTab!);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ST-2026-W37'));
+
+    const billRow = document.querySelector('button.grid') as HTMLElement;
+    await click(billRow);
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Weekly Bill ST-2026-W37'));
+
+    // Both sections rendered
+    expect(document.body.textContent).toContain('Payments received');
+    expect(document.body.textContent).toContain('Payment history');
+
+    // Verified allocation under Payments received
+    expect(document.body.textContent).toContain('Payment allocation · easypaisa');
+    expect(document.body.textContent).toContain('REF-EP-999');
+    expect(document.body.textContent).toContain('Rs. 30.00');
+
+    // Reversed allocation under Payment history
+    expect(document.body.textContent).toContain('Payment allocation · jazzcash');
+    expect(document.body.textContent).toContain('REF-JC-888');
+    expect(document.body.textContent).toContain('Rs. 20.00');
+    expect(document.body.textContent).toContain('Reversed');
   });
 });
