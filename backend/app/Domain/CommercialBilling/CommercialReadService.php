@@ -64,10 +64,12 @@ final class CommercialReadService
         $startUtc = $start->copy()->utc();
         $endUtc = $end->copy()->utc();
 
+        $chargedEntryIds = $charged->pluck('id')->all();
+
         $adjustments = (int) BillingAdjustment::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->where(function ($query) use ($entries, $startUtc, $endUtc) {
-                $query->whereIn('order_billing_entry_id', $entries->pluck('id')->all());
+            ->where(function ($query) use ($chargedEntryIds, $startUtc, $endUtc) {
+                $query->whereIn('order_billing_entry_id', $chargedEntryIds);
                 $query->orWhereHas('statement', fn ($statement) => $statement
                     ->where('statement_status', BusinessBillingStatement::STATUS_OPEN)
                     ->where('period_start', '>=', $startUtc)

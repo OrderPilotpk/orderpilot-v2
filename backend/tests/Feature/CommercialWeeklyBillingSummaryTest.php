@@ -232,6 +232,99 @@ class CommercialWeeklyBillingSummaryTest extends TestCase
             ->assertJsonPath('data.current_week.estimated_fee.minor', 0);
     }
 
+    public function test_weekly_adjustment_attribution_strictly_includes_charged_and_excludes_non_billable_entry(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        [$owner, $business] = $this->businessWithMember('UTC');
+        $this->pricing($business);
+
+        // A. Charged weekly entry (gross fee 1000 minor)
+        $chargedOrder = $this->createOrderWithFee($business, Carbon::parse('2026-10-06 10:00:00 UTC'), 10000, 1000);
+
+        // B. Excluded weekly entry (fee 0 minor, manual source)
+        $excludedOrder = $this->createExcludedOrder($business, Carbon::parse('2026-10-06 11:00:00 UTC'));
+
+        // C. Mix:
+        // Adjustment on charged entry = -300 minor
+        BillingAdjustment::create([
+            'business_id' => $business->id,
+            'order_billing_entry_id' => $chargedOrder->billingEntry->id,
+            'adjustment_type' => BillingAdjustment::TYPE_REFUND,
+            'currency' => 'PKR',
+            'amount_minor' => -300,
+            'reason' => 'Charged entry promotional adjustment',
+        ]);
+
+        // Adjustment on excluded entry = -700 minor (must NOT be included in current_week)
+        BillingAdjustment::create([
+            'business_id' => $business->id,
+            'order_billing_entry_id' => $excludedOrder->billingEntry->id,
+            'adjustment_type' => BillingAdjustment::TYPE_REFUND,
+            'currency' => 'PKR',
+            'amount_minor' => -700,
+            'reason' => 'Excluded entry manual gesture',
+        ]);
+
+        $response = $this->actingAs($owner)
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/billing/overview')
+            ->assertOk();
+
+        // D. Weekly adjustments must be exactly -300 (not -1000), and estimated_fee must be 700 (1000 - 300)
+        $response->assertJsonPath('data.current_week.billable_orders', 1)
+            ->assertJsonPath('data.current_week.gross_fee.minor', 1000)
+            ->assertJsonPath('data.current_week.adjustments.minor', -300)
+            ->assertJsonPath('data.current_week.estimated_fee.minor', 700);
+    }
+
+    public function test_valid_adjustment_attached_directly_to_open_weekly_statement_is_included(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        [$owner, $business] = $this->businessWithMember('UTC');
+        $this->pricing($business);
+
+        $this->createOrderWithFee($business, Carbon::parse('2026-10-06 10:00:00 UTC'), 10000, 1000);
+
+        // Open statement covering this week (Monday 2026-10-05 to Monday 2026-10-12)
+        $openStatement = BusinessBillingStatement::create([
+            'business_id' => $business->id,
+            'statement_number' => 'STMT-OPEN-WEEK',
+            'statement_status' => BusinessBillingStatement::STATUS_OPEN,
+            'collection_status' => 'unpaid',
+            'period_start' => Carbon::parse('2026-10-05 00:00:00 UTC'),
+            'period_end' => Carbon::parse('2026-10-12 00:00:00 UTC'),
+            'due_at' => null,
+            'outstanding_minor' => 1000,
+            'final_payable_minor' => 1000,
+            'settled_minor' => 0,
+            'gross_fee_minor' => 1000,
+            'adjustments_minor' => 0,
+            'eligible_order_value_minor' => 10000,
+            'billable_orders' => 1,
+            'currency' => 'PKR',
+        ]);
+
+        // E. Valid adjustment attached directly to an open weekly statement
+        BillingAdjustment::create([
+            'business_id' => $business->id,
+            'business_billing_statement_id' => $openStatement->id,
+            'order_billing_entry_id' => null,
+            'adjustment_type' => BillingAdjustment::TYPE_MANUAL,
+            'currency' => 'PKR',
+            'amount_minor' => -250,
+            'reason' => 'Statement-level courtesy discount',
+        ]);
+
+        $response = $this->actingAs($owner)
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/billing/overview')
+            ->assertOk();
+
+        $response->assertJsonPath('data.current_week.gross_fee.minor', 1000)
+            ->assertJsonPath('data.current_week.adjustments.minor', -250)
+            ->assertJsonPath('data.current_week.estimated_fee.minor', 750);
+    }
+
     public function test_receivables_only_counts_finalized_outstanding_statements_and_ignores_open(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-15 12:00:00 UTC'));
