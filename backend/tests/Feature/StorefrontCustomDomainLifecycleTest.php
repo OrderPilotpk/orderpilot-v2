@@ -2228,4 +2228,203 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $this->assertStringContainsString('INVALID_ACM_REGION', $res['error']);
         $this->assertStringContainsString('us-east-1', $res['error']);
     }
+
+    public function test_create_distribution_does_not_inherit_template_web_acl(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'ISSUED',
+                ],
+            ]);
+
+        // listDistributions returns empty (clean scan)
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn(['DistributionList' => ['Items' => []]]);
+
+        // Template distribution config contains a flat-rate plan WAF Web ACL
+        $templateWafArn = 'arn:aws:wafv2:us-east-1:074494041605:global/webacl/CreatedByCloudFront-a7479f71/bb73d700-f175-41f9-9c03-e17e27b1a943';
+        $mockCf->shouldReceive('getDistributionConfig')
+            ->once()
+            ->with(['Id' => 'E4VIOQFU5KE7F'])
+            ->andReturn([
+                'DistributionConfig' => [
+                    'DefaultRootObject' => 'index.html',
+                    'Origins' => ['Quantity' => 1, 'Items' => []],
+                    'DefaultCacheBehavior' => ['TargetOriginId' => 's3'],
+                    'WebACLId' => $templateWafArn,
+                ],
+            ]);
+
+        // createDistribution MUST have WebACLId = '' and MUST NOT inherit the template WAF ARN
+        $mockCf->shouldReceive('createDistribution')
+            ->once()
+            ->with(\Mockery::on(function ($args) use ($templateWafArn) {
+                $config = $args['DistributionConfig'] ?? [];
+                $webAclId = $config['WebACLId'] ?? null;
+                return $webAclId === '' && $webAclId !== $templateWafArn;
+            }))
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'ENEW123456',
+                    'DomainName' => 'd123456789.cloudfront.net',
+                    'Status' => 'InProgress',
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame('ENEW123456', $res['provider_resource_id']);
+    }
+
+    public function test_recovered_distribution_with_empty_web_acl_is_accepted(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'RECOVERED_EMPTY_WAF',
+                            'DomainName' => 'd_recovered.cloudfront.net',
+                            'Status' => 'Deployed',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'RECOVERED_EMPTY_WAF'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'RECOVERED_EMPTY_WAF',
+                    'DomainName' => 'd_recovered.cloudfront.net',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                        'WebACLId' => '',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame('RECOVERED_EMPTY_WAF', $res['provider_resource_id']);
+        $this->assertNotSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+    }
+
+    public function test_recovered_distribution_with_unexpected_web_acl_fails_closed(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'RECOVERED_UNEXPECTED_WAF',
+                            'DomainName' => 'd_recovered.cloudfront.net',
+                            'Status' => 'Deployed',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'RECOVERED_UNEXPECTED_WAF'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'RECOVERED_UNEXPECTED_WAF',
+                    'DomainName' => 'd_recovered.cloudfront.net',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                        'WebACLId' => 'arn:aws:wafv2:us-east-1:074494041605:global/webacl/CreatedByCloudFront-a7479f71/bb73d700-f175-41f9-9c03-e17e27b1a943',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $res = $provider->provision($domain);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('UNEXPECTED_WEB_ACL', $res['error']);
+    }
 }

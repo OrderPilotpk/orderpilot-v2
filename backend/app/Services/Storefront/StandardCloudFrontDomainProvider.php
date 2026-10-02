@@ -427,6 +427,22 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             }
         }
 
+        // Security assertion: Dedicated custom domain distributions must not have an unexpected WebACL
+        $webAclId = trim((string) ($distConfig['WebACLId'] ?? ''));
+        if ($webAclId !== '') {
+            return [
+                'provider' => 'standard_cloudfront',
+                'dns_target' => $dnsTarget,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'issued',
+                'deployment_status' => 'failed',
+                'provider_metadata' => $metadata,
+                'https_ready' => false,
+                'error' => "UNEXPECTED_WEB_ACL: Dedicated distribution has unexpected WebACL '{$webAclId}' attached.",
+            ];
+        }
+
         $isDeployed = ($distStatus === 'Deployed');
         $metadata['distribution_domain_name'] = $dnsTarget;
 
@@ -528,6 +544,15 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 if (!$identityCheck['valid']) {
                     return $identityCheck;
                 }
+            }
+
+            // Security assertion: Dedicated custom domain distributions must not have a WebACL
+            $webAclId = trim((string) ($config['WebACLId'] ?? ''));
+            if ($webAclId !== '') {
+                return [
+                    'valid' => false,
+                    'error' => "UNEXPECTED_WEB_ACL: Dedicated distribution has unexpected WebACL '{$webAclId}' attached.",
+                ];
             }
 
             return ['valid' => true];
@@ -714,7 +739,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 'MinimumProtocolVersion' => 'TLSv1.2_2021',
             ],
             'Restrictions' => $templateConfig['Restrictions'] ?? ['GeoRestriction' => ['RestrictionType' => 'none', 'Quantity' => 0]],
-            'WebACLId' => $templateConfig['WebACLId'] ?? '',
+            'WebACLId' => '',
             'HttpVersion' => $templateConfig['HttpVersion'] ?? 'http2and3',
             'IsIPV6Enabled' => (bool) ($templateConfig['IsIPV6Enabled'] ?? true),
         ];
