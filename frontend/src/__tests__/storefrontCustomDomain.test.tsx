@@ -4,14 +4,44 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-libra
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { StorefrontCustomDomainSection } from '../features/settings/StorefrontCustomDomainSection';
+import { SettingsPage } from '../features/settings/SettingsPage';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { useWorkspaceStore } from '../store/workspace.store';
 import { workspaceApi } from '../api/workspace.api';
 
 vi.mock('../api/workspace.api', () => ({
   workspaceApi: {
+    getWorkspace: vi.fn(),
+    getTableOrderingSettings: vi.fn(),
     getStorefrontDomain: vi.fn(),
     updateStorefrontDomain: vi.fn(),
     verifyStorefrontDomain: vi.fn(),
+    getWhatsAppConnection: vi.fn().mockResolvedValue({}),
   },
+}));
+
+vi.mock('../hooks/useWhatsAppConnection', () => ({
+  useWhatsAppConnection: () => ({
+    connection: { features: {} },
+    connect: vi.fn(),
+    reconnect: vi.fn(),
+    disconnect: vi.fn(),
+    isConnecting: false,
+    isReconnecting: false,
+    isDisconnecting: false,
+    errorMessage: null,
+  }),
+}));
+
+vi.mock('../hooks/useMetaEmbeddedSignup', () => ({
+  useMetaEmbeddedSignup: () => ({
+    isConnecting: false,
+    error: null,
+    launchSignup: vi.fn(),
+    switchToBaileys: vi.fn(),
+    revokeMetaSession: vi.fn(),
+  }),
 }));
 
 const settingsSource = readFileSync(
@@ -362,5 +392,79 @@ describe('Storefront Custom Domain Real Component Interaction Integration Tests'
     // Disconnect button is disabled
     const disconnectBtn = screen.getByRole('button', { name: /disconnect domain/i }) as HTMLButtonElement;
     expect(disconnectBtn.disabled).toBe(true);
+  });
+});
+
+describe('SettingsPage End-to-End Component Integration Tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useWorkspaceStore.setState({
+      currentWorkspace: { id: 'biz_test', slug: 'test-biz', features: {} } as any,
+      currentUser: { id: 'user_1', role: 'owner' } as any,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders SettingsPage on Table Ordering tab and executes Disconnect Domain flow through real page component', async () => {
+    vi.mocked(workspaceApi.getWorkspace).mockResolvedValue({ id: 'biz_test', features: {} } as any);
+    vi.mocked(workspaceApi.getTableOrderingSettings).mockResolvedValue({
+      table_ordering_enabled: true,
+      table_ordering_mode: 'view_menu_and_order',
+      auto_confirm_orders: false,
+      require_customer_name: true,
+      require_customer_phone: true,
+      tables: ['1'],
+    });
+    vi.mocked(workspaceApi.getStorefrontDomain).mockResolvedValue({
+      hostname: 'menu.uqaabguide.com',
+      status: 'active',
+      is_active: true,
+      is_verified: true,
+      can_manage: true,
+      dns_target: 'd111111abcdef8.cloudfront.net',
+      default_url: 'https://test-biz.staging.orderpilot.pk',
+    });
+    vi.mocked(workspaceApi.updateStorefrontDomain).mockResolvedValue({
+      success: true,
+      data: { hostname: null, status: 'not_configured' },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/settings?tab=table_ordering']}>
+          <SettingsPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Wait for storefront domain query to load and render the disconnect button in SettingsPage
+    await waitFor(() => {
+      const disconnectBtn = screen.getByRole('button', { name: /disconnect domain/i });
+      expect(disconnectBtn).toBeTruthy();
+    });
+
+    // 1. Click disconnect button in SettingsPage
+    const disconnectBtn = screen.getByRole('button', { name: /disconnect domain/i });
+    fireEvent.click(disconnectBtn);
+
+    // 2. Confirmation modal opens
+    expect(screen.getByText('Disconnect custom domain?')).toBeTruthy();
+    expect(screen.getByText(/menu\.uqaabguide\.com/)).toBeTruthy();
+
+    // 3. Confirm disconnect
+    const confirmButtons = screen.getAllByRole('button', { name: /disconnect domain/i });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    // 4. Assert updateStorefrontDomain is called with empty string
+    await waitFor(() => {
+      expect(workspaceApi.updateStorefrontDomain).toHaveBeenCalledWith('');
+    });
   });
 });
