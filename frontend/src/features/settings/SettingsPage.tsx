@@ -42,7 +42,9 @@ import {
   Lock,
   Sparkles,
   Globe2,
+  Unlink,
 } from 'lucide-react';
+import { ConfirmModal } from '../../components/ui/confirm-modal';
 import { authApi } from '../../api/auth.api';
 import { useWhatsAppConnection } from '../../hooks/useWhatsAppConnection';
 import { useMetaEmbeddedSignup } from '../../hooks/useMetaEmbeddedSignup';
@@ -116,6 +118,8 @@ export function SettingsPage() {
   const [rotatingTable, setRotatingTable] = useState<string | null>(null);
   const [customDomain, setCustomDomain] = useState('');
   const [isSavingCustomDomain, setIsSavingCustomDomain] = useState(false);
+  const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
+  const [isDisconnectingDomain, setIsDisconnectingDomain] = useState(false);
   const [domainMessage, setDomainMessage] = useState<string | null>(null);
   const [domainError, setDomainError] = useState<string | null>(null);
   const [domainDiagnostics, setDomainDiagnostics] = useState<any>(null);
@@ -135,6 +139,12 @@ export function SettingsPage() {
     return () => window.clearTimeout(timeout);
   }, [domainMessage]);
 
+  useEffect(() => {
+    if (!domainError) return;
+    const timeout = window.setTimeout(() => setDomainError(null), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [domainError]);
+
   const handleSaveCustomDomain = async () => {
     setIsSavingCustomDomain(true);
     setDomainMessage(null);
@@ -149,6 +159,26 @@ export function SettingsPage() {
       setDomainError(err.message || 'Unable to save the custom domain.');
     } finally {
       setIsSavingCustomDomain(false);
+    }
+  };
+
+  const handleDisconnectCustomDomain = async () => {
+    setIsDisconnectingDomain(true);
+    setDomainMessage(null);
+    setDomainError(null);
+    setDomainDiagnostics(null);
+    try {
+      await workspaceApi.updateStorefrontDomain('');
+      await refetchStorefrontDomain();
+      await refetchTableSettings();
+      setIsDisconnectModalOpen(false);
+      setCustomDomain('');
+      setDomainMessage('Custom domain disconnected. OrderPilot is safely cleaning up its dedicated infrastructure in the background. You can now remove the old custom-domain CNAME records from your DNS provider.');
+    } catch (err: any) {
+      setDomainError(err.message || 'Unable to disconnect the custom domain.');
+      setIsDisconnectModalOpen(false);
+    } finally {
+      setIsDisconnectingDomain(false);
     }
   };
 
@@ -1437,6 +1467,7 @@ export function SettingsPage() {
               const isApex = currentHost.length > 0 && hostParts.length <= 2;
               const currentStatus = storefrontDomainData?.status || (storefrontDomainData?.is_active ? 'active' : 'pending_dns');
               const diagnostics = domainDiagnostics || storefrontDomainData?.diagnostics;
+              const isCleanupInProgress = currentStatus === 'pending_deactivation' || currentStatus === 'pending_deletion';
 
               return (
                 <div className="space-y-5 pt-7 border-t border-slate-100">
@@ -1452,17 +1483,20 @@ export function SettingsPage() {
                             <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                               currentStatus === 'active'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
-                                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                  : currentStatus === 'failed'
-                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : isCleanupInProgress
+                                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                  : currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    : currentStatus === 'failed'
+                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                      : 'bg-amber-50 text-amber-700 border border-amber-200'
                             }`}>
                               {currentStatus === 'active' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-                              {(currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment') && <RefreshCw className="w-3 h-3 text-blue-600 animate-spin" />}
+                              {(isCleanupInProgress || currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment') && <RefreshCw className="w-3 h-3 text-blue-600 animate-spin" />}
                               {currentStatus === 'pending_dns' && <AlertCircle className="w-3 h-3 text-amber-600" />}
                               {currentStatus === 'failed' && <AlertCircle className="w-3 h-3 text-rose-600" />}
                               {currentStatus === 'active' ? 'Active & Secured (HTTPS Ready)'
+                                : isCleanupInProgress ? 'Disconnecting / Cleanup in progress'
                                 : currentStatus === 'pending_certificate' ? 'Validating SSL Certificate'
                                 : currentStatus === 'pending_deployment' ? 'Deploying Edge Distribution'
                                 : currentStatus === 'failed' ? 'Setup Failed'
@@ -1477,46 +1511,56 @@ export function SettingsPage() {
 
                   {currentHost && !storefrontDomainData?.is_active && (
                     <div className={`flex flex-col gap-3 rounded-2xl border px-4 py-3.5 ${
-                      currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
-                        ? 'border-blue-200 bg-blue-50/70 text-blue-800'
-                        : currentStatus === 'failed'
-                          ? 'border-rose-200 bg-rose-50/70 text-rose-800'
-                          : 'border-amber-200 bg-amber-50/70 text-amber-800'
+                      isCleanupInProgress
+                        ? 'border-amber-200 bg-amber-50/70 text-amber-800'
+                        : currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                          ? 'border-blue-200 bg-blue-50/70 text-blue-800'
+                          : currentStatus === 'failed'
+                            ? 'border-rose-200 bg-rose-50/70 text-rose-800'
+                            : 'border-amber-200 bg-amber-50/70 text-amber-800'
                     }`}>
                       <div className="flex items-start justify-between gap-4">
                         <div className="flex min-w-0 items-start gap-3">
                           <div className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                            currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
-                              ? 'bg-blue-100 text-blue-600'
-                              : currentStatus === 'failed'
-                                ? 'bg-rose-100 text-rose-600'
-                                : 'bg-amber-100 text-amber-600'
+                            isCleanupInProgress
+                              ? 'bg-amber-100 text-amber-600'
+                              : currentStatus === 'pending_certificate' || currentStatus === 'pending_deployment'
+                                ? 'bg-blue-100 text-blue-600'
+                                : currentStatus === 'failed'
+                                  ? 'bg-rose-100 text-rose-600'
+                                  : 'bg-amber-100 text-amber-600'
                           }`}>
-                            <AlertCircle className="w-4 h-4" />
+                            {isCleanupInProgress ? <RefreshCw className="w-4 h-4 animate-spin text-amber-600" /> : <AlertCircle className="w-4 h-4" />}
                           </div>
                           <div className="min-w-0 text-xs">
                             <p className="font-bold">
-                              {currentStatus === 'pending_certificate'
-                                ? `SSL Certificate Pending for ${currentHost}`
-                                : currentStatus === 'pending_deployment'
-                                  ? `Edge Distribution Deploying for ${currentHost}`
-                                  : currentStatus === 'failed'
-                                    ? `Setup Issue Detected for ${currentHost}`
-                                    : `DNS Verification Pending for ${currentHost}`}
+                              {isCleanupInProgress
+                                ? `Disconnecting & Infrastructure Cleanup in Progress for ${currentHost}`
+                                : currentStatus === 'pending_certificate'
+                                  ? `SSL Certificate Pending for ${currentHost}`
+                                  : currentStatus === 'pending_deployment'
+                                    ? `Edge Distribution Deploying for ${currentHost}`
+                                    : currentStatus === 'failed'
+                                      ? `Setup Issue Detected for ${currentHost}`
+                                      : `DNS Verification Pending for ${currentHost}`}
                             </p>
                             <p className="mt-1 text-slate-700">
-                              {diagnostics?.action_required || domainError || storefrontDomainData?.last_error || 'CNAME record was not found yet. Point this hostname to the OrderPilot target and try again.'}
+                              {isCleanupInProgress
+                                ? 'OrderPilot is safely disabling and cleaning up the dedicated CloudFront distribution and SSL certificate in the background. Your default OrderPilot storefront URL remains active.'
+                                : diagnostics?.action_required || domainError || storefrontDomainData?.last_error || 'CNAME record was not found yet. Point this hostname to the OrderPilot target and try again.'}
                             </p>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleVerifyCustomDomain}
-                          disabled={isSavingCustomDomain}
-                          className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
-                        >
-                          {isSavingCustomDomain ? 'Checking...' : 'Run Diagnostics'}
-                        </button>
+                        {!isCleanupInProgress && (
+                          <button
+                            type="button"
+                            onClick={handleVerifyCustomDomain}
+                            disabled={isSavingCustomDomain || isDisconnectingDomain}
+                            className="shrink-0 text-xs font-semibold underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
+                          >
+                            {isSavingCustomDomain ? 'Checking...' : 'Run Diagnostics'}
+                          </button>
+                        )}
                       </div>
 
                       {/* Structured Diagnostics Data */}
@@ -1548,20 +1592,57 @@ export function SettingsPage() {
                   )}
 
                   {domainMessage && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-700">{domainMessage}</div>}
+                  {domainError && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700">{domainError}</div>}
                   <div>
                     <label className="text-xs font-semibold text-slate-700">Custom Domain Hostname</label>
                     <div className="mt-2 grid gap-2.5 lg:grid-cols-[minmax(0,1fr)_auto] items-start">
                       <div className="flex h-11 min-w-0 overflow-hidden rounded-[13px] border border-slate-300 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
                         <span className="inline-flex items-center px-4 text-sm text-slate-400 bg-slate-50/70 border-r border-slate-200 font-mono">https://</span>
-                        <Input value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="order.pizza.com" className="h-full min-w-0 border-0 rounded-none px-3 text-sm font-medium text-slate-800 focus:ring-0" disabled={isSavingCustomDomain} />
+                        <Input value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="order.pizza.com" className="h-full min-w-0 border-0 rounded-none px-3 text-sm font-medium text-slate-800 focus:ring-0" disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress} />
                       </div>
-                      <div className="flex h-11 gap-2">
-                        <Button type="button" onClick={handleSaveCustomDomain} disabled={isSavingCustomDomain} className="h-11 rounded-[13px] bg-slate-950 px-5 text-xs font-semibold text-white hover:bg-slate-800">{isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}</Button>
-                        <Button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain || !storefrontDomainData?.hostname} className="h-11 rounded-[13px] bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700"><CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />Verify DNS</Button>
+                      <div className="flex h-11 gap-2 flex-wrap sm:flex-nowrap">
+                        <Button type="button" onClick={handleSaveCustomDomain} disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress} className="h-11 rounded-[13px] bg-slate-950 px-5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{isSavingCustomDomain ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Domain'}</Button>
+                        <Button type="button" onClick={handleVerifyCustomDomain} disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress || !storefrontDomainData?.hostname} className="h-11 rounded-[13px] bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"><CheckCircle2 className="mr-1.5 w-3.5 h-3.5" />Verify DNS</Button>
+                        {Boolean(currentHost && storefrontDomainData?.can_manage) && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setIsDisconnectModalOpen(true)}
+                            disabled={isSavingCustomDomain || isDisconnectingDomain || isCleanupInProgress}
+                            className="h-11 rounded-[13px] border-rose-200 px-4 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 transition-colors disabled:opacity-50"
+                          >
+                            {isDisconnectingDomain ? (
+                              <>
+                                <Loader2 className="mr-1.5 w-3.5 h-3.5 animate-spin" />
+                                Disconnecting...
+                              </>
+                            ) : (
+                              <>
+                                <Unlink className="mr-1.5 w-3.5 h-3.5" />
+                                Disconnect Domain
+                              </>
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </div>
                     <p className="mt-2 text-[11px] text-slate-400">Enter pure hostname only — omit prefixes like <code className="font-mono text-slate-500">https://</code> or trailing slashes.</p>
                   </div>
+
+                  {Boolean(currentHost && storefrontDomainData?.can_manage) && (
+                    <ConfirmModal
+                      isOpen={isDisconnectModalOpen}
+                      onClose={() => !isDisconnectingDomain && setIsDisconnectModalOpen(false)}
+                      onConfirm={handleDisconnectCustomDomain}
+                      title="Disconnect custom domain?"
+                      description={`This will stop using ${currentHost} as the restaurant storefront domain. OrderPilot will safely remove the associated custom-domain infrastructure in the background. Your default OrderPilot storefront URL will remain available.`}
+                      confirmText="Disconnect Domain"
+                      cancelText="Cancel"
+                      variant="danger"
+                      isLoading={isDisconnectingDomain}
+                      loadingText="Disconnecting..."
+                    />
+                  )}
 
                   {isApex && (
                     <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-800">
