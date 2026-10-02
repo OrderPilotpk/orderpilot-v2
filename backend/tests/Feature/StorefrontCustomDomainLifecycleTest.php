@@ -3139,4 +3139,114 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
         $this->assertStringContainsString('CERTIFICATE_OWNERSHIP_MISMATCH', $domain->last_error);
     }
+
+    public function test_put_empty_hostname_triggers_deactivate_dispatches_cleanup_job_and_returns_default_storefront(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+
+        config(['storefront.base_domain' => 'orderpilot.pk']);
+
+        // Create an active primary domain for this business
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'menu.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-xyz',
+            'provider_resource_id' => 'EDIST_XYZ',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_primary' => true,
+            'is_active' => true,
+            'is_verified' => true,
+        ]);
+
+        // Unrelated business domain
+        $otherBusiness = \App\Models\Business::create([
+            'name' => 'Pizza Palace',
+            'slug' => 'pizza-palace',
+            'is_active' => true,
+        ]);
+        $otherDomain = BusinessStorefrontDomain::create([
+            'business_id' => $otherBusiness->id,
+            'hostname' => 'order.pizzapalace.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-other',
+            'provider_resource_id' => 'EDIST_OTHER',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_primary' => true,
+            'is_active' => true,
+            'is_verified' => true,
+        ]);
+
+        $response = $this->actingAsOwner()
+            ->putJson('/api/v1/table-ordering/domain', [
+                'hostname' => '',
+            ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.hostname', null)
+            ->assertJsonPath('data.default_url', 'https://burger-queen.orderpilot.pk')
+            ->assertJsonPath('data.canonical_url', 'https://burger-queen.orderpilot.pk');
+
+        // Target domain is transitioned to pending_deactivation / pending_deletion and is no longer primary
+        $domain->refresh();
+        $this->assertFalse((bool) $domain->is_primary);
+        $this->assertFalse((bool) $domain->is_active);
+        $this->assertFalse((bool) $domain->is_verified);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION, $domain->status);
+
+        // Cleanup job was dispatched with exact string UUID
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\CleanupStorefrontCustomDomainInfrastructure::class, function ($job) use ($domain) {
+            return $job->domainId === (string) $domain->id;
+        });
+
+        // Unrelated domain remains completely untouched
+        $otherDomain->refresh();
+        $this->assertTrue((bool) $otherDomain->is_primary);
+        $this->assertTrue((bool) $otherDomain->is_active);
+        $this->assertTrue((bool) $otherDomain->is_verified);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_ACTIVE, $otherDomain->status);
+
+        // Subsequent GET /table-ordering/domain returns default URL and no primary custom domain
+        $getRes = $this->actingAsOwner()->getJson('/api/v1/table-ordering/domain');
+        $getRes->assertOk()
+            ->assertJsonPath('data.hostname', null)
+            ->assertJsonPath('data.default_url', 'https://burger-queen.orderpilot.pk');
+    }
+
+    public function test_unauthorized_user_cannot_disconnect_storefront_domain(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'menu.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'status' => BusinessStorefrontDomain::STATUS_ACTIVE,
+            'is_primary' => true,
+            'is_active' => true,
+            'is_verified' => true,
+        ]);
+
+        $operator = \App\Models\User::factory()->create();
+        \App\Models\BusinessMember::create([
+            'business_id' => $this->business->id,
+            'user_id' => $operator->id,
+            'role' => 'operator',
+        ]);
+
+        $response = $this->actingAs($operator)
+            ->withHeader('X-Business-Id', (string) $this->business->id)
+            ->putJson('/api/v1/table-ordering/domain', [
+                'hostname' => '',
+            ]);
+
+        $response->assertForbidden();
+
+        // Domain must not have changed
+        $domain->refresh();
+        $this->assertTrue((bool) $domain->is_primary);
+        $this->assertTrue((bool) $domain->is_active);
+        $this->assertTrue((bool) $domain->is_verified);
+        \Illuminate\Support\Facades\Bus::assertNotDispatched(\App\Jobs\CleanupStorefrontCustomDomainInfrastructure::class);
+    }
 }

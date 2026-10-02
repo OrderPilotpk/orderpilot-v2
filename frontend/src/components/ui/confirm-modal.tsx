@@ -19,6 +19,7 @@ interface ConfirmModalProps {
   cancelText?: string;
   variant?: 'danger' | 'warning' | 'primary';
   isLoading?: boolean;
+  loadingText?: string;
 }
 
 export function ConfirmModal({
@@ -31,6 +32,7 @@ export function ConfirmModal({
   cancelText = 'Cancel',
   variant = 'danger',
   isLoading = false,
+  loadingText = 'Processing...',
 }: ConfirmModalProps) {
   const handleConfirm = async () => {
     await onConfirm();
@@ -86,7 +88,7 @@ export function ConfirmModal({
             {isLoading ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Processing...</span>
+                <span>{loadingText}</span>
               </>
             ) : (
               <>
