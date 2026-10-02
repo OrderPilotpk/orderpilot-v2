@@ -71,6 +71,7 @@ class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
                 try {
                     $distRes = $cfClient->getDistribution(['Id' => $distId]);
                     $dist = $distRes['Distribution'];
+                    $distArn = (string) ($dist['ARN'] ?? '');
                     $distConfig = $dist['DistributionConfig'];
 
                     // Ownership validation before any mutation
@@ -85,6 +86,38 @@ class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
                         || !str_contains($comment, $domain->hostname)
                     ) {
                         throw new RuntimeException("DISTRIBUTION_OWNERSHIP_MISMATCH: CloudFront distribution {$distId} does not match domain {$domain->hostname} ownership requirements.");
+                    }
+
+                    // Security assertion: Ownership tags validation before any mutation
+                    if (trim($distArn) === '') {
+                        throw new RuntimeException("DISTRIBUTION_TAG_OWNERSHIP_MISMATCH: CloudFront distribution {$distId} ARN is missing.");
+                    }
+
+                    $tagsRes = $cfClient->listTagsForResource([
+                        'Resource' => $distArn,
+                    ]);
+                    $tagItems = $tagsRes['Tags']['Items'] ?? [];
+                    $cfTags = [];
+                    foreach ($tagItems as $item) {
+                        if (isset($item['Key'])) {
+                            $cfTags[$item['Key']] = (string) ($item['Value'] ?? '');
+                        }
+                    }
+
+                    $expectedTags = [
+                        'ManagedBy' => 'OrderPilot',
+                        'Purpose' => 'StorefrontCustomDomain',
+                        'Environment' => $env,
+                        'StorefrontDomainId' => (string) $domain->id,
+                        'BusinessId' => (string) $domain->business_id,
+                        'Hostname' => (string) $domain->hostname,
+                    ];
+
+                    foreach ($expectedTags as $k => $expectedVal) {
+                        if (!isset($cfTags[$k]) || $cfTags[$k] !== $expectedVal) {
+                            $actualVal = $cfTags[$k] ?? '<missing>';
+                            throw new RuntimeException("DISTRIBUTION_TAG_OWNERSHIP_MISMATCH: CloudFront distribution {$distId} tag '{$k}' expected '{$expectedVal}', got '{$actualVal}'.");
+                        }
                     }
 
                     $distConfigRes = $cfClient->getDistributionConfig(['Id' => $distId]);
@@ -181,7 +214,10 @@ class CleanupStorefrontCustomDomainInfrastructure implements ShouldQueue
                         $tags[$t['Key']] = $t['Value'];
                     }
 
+                    $expectedEnv = (string) app()->environment();
                     if (($tags['ManagedBy'] ?? '') !== 'OrderPilot'
+                        || ($tags['Purpose'] ?? '') !== 'StorefrontCustomDomain'
+                        || ($tags['Environment'] ?? '') !== $expectedEnv
                         || ($tags['StorefrontDomainId'] ?? '') !== (string) $domain->id
                         || ($tags['BusinessId'] ?? '') !== (string) $domain->business_id
                         || ($tags['Hostname'] ?? '') !== (string) $domain->hostname

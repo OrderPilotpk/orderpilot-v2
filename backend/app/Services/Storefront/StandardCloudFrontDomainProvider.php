@@ -87,6 +87,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             $idempotencyToken = substr(md5('cert-' . $domain->id . '-' . $hostname), 0, 32);
             $tags = [
                 ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
                 ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
                 ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
                 ['Key' => 'Hostname', 'Value' => (string) $hostname],
@@ -177,7 +178,9 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                         'certificate_status' => 'issued',
                         'deployment_status' => 'failed',
                         'provider_metadata' => $metadata,
-                        'error' => 'DOMAIN_ALIAS_CONFLICT: ' . $validation['error'],
+                        'error' => str_starts_with($validation['error'], 'DISTRIBUTION_TAG_OWNERSHIP_MISMATCH')
+                            ? $validation['error']
+                            : 'DOMAIN_ALIAS_CONFLICT: ' . $validation['error'],
                     ];
                 }
 
@@ -211,9 +214,23 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
             $distributionConfig = $this->buildDistributionConfig($domain, $templateConfig, $certArn);
 
+            $tags = [
+                'Items' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                    ['Key' => 'Environment', 'Value' => (string) app()->environment()],
+                    ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                    ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                    ['Key' => 'Hostname', 'Value' => (string) $domain->hostname],
+                ],
+            ];
+
             try {
-                $createRes = $this->cloudFrontClient->createDistribution([
-                    'DistributionConfig' => $distributionConfig,
+                $createRes = $this->cloudFrontClient->createDistributionWithTags([
+                    'DistributionConfigWithTags' => [
+                        'DistributionConfig' => $distributionConfig,
+                        'Tags' => $tags,
+                    ],
                 ]);
 
                 $dist = $createRes['Distribution'];
@@ -238,7 +255,9 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                             'certificate_status' => 'issued',
                             'deployment_status' => 'failed',
                             'provider_metadata' => $metadata,
-                            'error' => 'DOMAIN_ALIAS_CONFLICT: The custom domain is already associated with an incompatible CloudFront distribution.',
+                            'error' => str_starts_with($validation['error'], 'DISTRIBUTION_TAG_OWNERSHIP_MISMATCH')
+                                ? $validation['error']
+                                : 'DOMAIN_ALIAS_CONFLICT: ' . $validation['error'],
                         ];
                     }
                 } else {
@@ -340,6 +359,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
 
         $distRes = $this->cloudFrontClient->getDistribution(['Id' => $distId]);
         $dist = $distRes['Distribution'];
+        $distArn = (string) ($dist['ARN'] ?? '');
         $distStatus = (string) ($dist['Status'] ?? 'InProgress');
         $distConfig = $dist['DistributionConfig'] ?? [];
         $dnsTarget = (string) ($dist['DomainName'] ?? $domain->dns_target);
@@ -443,6 +463,22 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
             ];
         }
 
+        // Security assertion: Strict ownership tags validation
+        $tagCheck = $this->validateDistributionOwnershipTags($distArn, $domain);
+        if (!$tagCheck['valid']) {
+            return [
+                'provider' => 'standard_cloudfront',
+                'dns_target' => $dnsTarget,
+                'status' => BusinessStorefrontDomain::STATUS_FAILED,
+                'domain_ownership_status' => 'failed',
+                'certificate_status' => 'issued',
+                'deployment_status' => 'failed',
+                'provider_metadata' => $metadata,
+                'https_ready' => false,
+                'error' => $tagCheck['error'],
+            ];
+        }
+
         $isDeployed = ($distStatus === 'Deployed');
         $metadata['distribution_domain_name'] = $dnsTarget;
 
@@ -519,6 +555,7 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
         try {
             $distRes = $this->cloudFrontClient->getDistribution(['Id' => $distId]);
             $dist = $distRes['Distribution'];
+            $distArn = (string) ($dist['ARN'] ?? '');
             $config = $dist['DistributionConfig'];
 
             $aliases = $config['Aliases']['Items'] ?? [];
@@ -555,9 +592,65 @@ class StandardCloudFrontDomainProvider implements StorefrontDomainProviderInterf
                 ];
             }
 
+            // Security assertion: Strict ownership tags validation
+            $tagValidation = $this->validateDistributionOwnershipTags($distArn, $domain);
+            if (!$tagValidation['valid']) {
+                return $tagValidation;
+            }
+
             return ['valid' => true];
         } catch (\Throwable $e) {
             return ['valid' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    public function validateDistributionOwnershipTags(string $distArn, BusinessStorefrontDomain $domain): array
+    {
+        if (trim($distArn) === '') {
+            return [
+                'valid' => false,
+                'error' => 'DISTRIBUTION_TAG_OWNERSHIP_MISMATCH: Distribution ARN is missing.',
+            ];
+        }
+
+        try {
+            $tagsRes = $this->cloudFrontClient->listTagsForResource([
+                'Resource' => $distArn,
+            ]);
+
+            $tagItems = $tagsRes['Tags']['Items'] ?? [];
+            $tags = [];
+            foreach ($tagItems as $item) {
+                if (isset($item['Key'])) {
+                    $tags[$item['Key']] = (string) ($item['Value'] ?? '');
+                }
+            }
+
+            $expected = [
+                'ManagedBy' => 'OrderPilot',
+                'Purpose' => 'StorefrontCustomDomain',
+                'Environment' => (string) app()->environment(),
+                'StorefrontDomainId' => (string) $domain->id,
+                'BusinessId' => (string) $domain->business_id,
+                'Hostname' => (string) $domain->hostname,
+            ];
+
+            foreach ($expected as $key => $expectedValue) {
+                if (!isset($tags[$key]) || $tags[$key] !== $expectedValue) {
+                    $actual = $tags[$key] ?? '<missing>';
+                    return [
+                        'valid' => false,
+                        'error' => "DISTRIBUTION_TAG_OWNERSHIP_MISMATCH: Tag '{$key}' expected '{$expectedValue}', got '{$actual}'.",
+                    ];
+                }
+            }
+
+            return ['valid' => true];
+        } catch (\Throwable $e) {
+            return [
+                'valid' => false,
+                'error' => 'DISTRIBUTION_TAG_OWNERSHIP_MISMATCH: Failed retrieving tags for distribution: ' . $e->getMessage(),
+            ];
         }
     }
 

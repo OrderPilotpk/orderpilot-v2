@@ -657,16 +657,29 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ]);
 
         // CreateDistribution receives whitelisted config with custom alias and custom cert
-        $mockCf->shouldReceive('createDistribution')
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $mockCf->shouldReceive('createDistributionWithTags')
             ->once()
             ->with(\Mockery::on(function ($args) {
-                $config = $args['DistributionConfig'];
+                $payload = $args['DistributionConfigWithTags'] ?? [];
+                $config = $payload['DistributionConfig'] ?? [];
+                $tagItems = $payload['Tags']['Items'] ?? [];
+                $tags = [];
+                foreach ($tagItems as $t) {
+                    $tags[$t['Key']] = $t['Value'];
+                }
+
                 return $config['Aliases']['Items'] === ['order.burgerqueen.com']
                     && $config['ViewerCertificate']['ACMCertificateArn'] === 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'
                     && $config['ViewerCertificate']['SSLSupportMethod'] === 'sni-only'
                     && $config['ViewerCertificate']['CloudFrontDefaultCertificate'] === false
                     && $config['Enabled'] === true
-                    && $config['Origins']['Items'][0]['Id'] === 'S3-origin';
+                    && $config['Origins']['Items'][0]['Id'] === 'S3-origin'
+                    && $tags['ManagedBy'] === 'OrderPilot'
+                    && $tags['Purpose'] === 'StorefrontCustomDomain'
+                    && $tags['Environment'] === 'testing'
+                    && $tags['Hostname'] === 'order.burgerqueen.com';
             }))
             ->andReturn([
                 'Distribution' => [
@@ -712,12 +725,24 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST123456',
+            'dns_target' => 'd987654321.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
         $mockCf->shouldReceive('getDistribution')
             ->once()
             ->with(['Id' => 'EDIST123456'])
             ->andReturn([
                 'Distribution' => [
                     'Id' => 'EDIST123456',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456',
                     'DomainName' => 'd987654321.cloudfront.net',
                     'Status' => 'Deployed',
                     'DistributionConfig' => [
@@ -734,23 +759,28 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
         $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
             $mockCf,
             $mockAcm,
             'E4VIOQFU5KE7F',
             'us-east-1'
         );
-
-        $domain = BusinessStorefrontDomain::create([
-            'business_id' => $this->business->id,
-            'hostname' => 'order.burgerqueen.com',
-            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
-            'provider_resource_id' => 'EDIST123456',
-            'dns_target' => 'd987654321.cloudfront.net',
-            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT,
-            'is_active' => false,
-            'is_verified' => false,
-        ]);
 
         $res = $provider->inspect($domain);
         $this->assertSame(BusinessStorefrontDomain::STATUS_ACTIVE, $res['status']);
@@ -838,10 +868,27 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->with(['Id' => 'EDIST123456'])
             ->andReturn([
                 'Distribution' => [
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456',
                     'DistributionConfig' => [
                         'Aliases' => ['Items' => ['order.burgerqueen.com']],
                         'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
                         'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
                     ],
                 ],
             ]);
@@ -880,11 +927,28 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->with(['Id' => 'EDIST123456'])
             ->andReturn([
                 'Distribution' => [
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456',
                     'Status' => 'Deployed',
                     'DistributionConfig' => [
                         'Aliases' => ['Items' => ['order.burgerqueen.com']],
                         'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
                         'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        $mockCf2->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/EDIST123456'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
                     ],
                 ],
             ]);
@@ -928,6 +992,8 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->andReturn([
                 'Tags' => [
                     ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                    ['Key' => 'Environment', 'Value' => 'testing'],
                     ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
                     ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
                     ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
@@ -1117,6 +1183,8 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->andReturn([
                 'Tags' => [
                     ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                    ['Key' => 'Environment', 'Value' => 'testing'],
                     ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
                     ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
                     ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
@@ -1245,7 +1313,15 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->once()
             ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
 
-        // listDistributions finds candidate
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
         $mockCf->shouldReceive('listDistributions')
             ->once()
             ->andReturn([
@@ -1269,6 +1345,7 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             ->andReturn([
                 'Distribution' => [
                     'Id' => 'RECOVERED_ID_1',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_ID_1',
                     'DomainName' => 'd_recovered.cloudfront.net',
                     'Status' => 'Deployed',
                     'DistributionConfig' => [
@@ -1279,8 +1356,25 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_ID_1'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
         // createDistribution must NOT be called
         $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('createDistributionWithTags');
 
         $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
             $mockCf,
@@ -1288,15 +1382,6 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             'E4VIOQFU5KE7F',
             'us-east-1'
         );
-
-        $domain = BusinessStorefrontDomain::create([
-            'business_id' => $this->business->id,
-            'hostname' => 'order.burgerqueen.com',
-            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
-            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
-            'is_active' => false,
-            'is_verified' => false,
-        ]);
 
         $res = $provider->provision($domain);
         $this->assertSame('RECOVERED_ID_1', $res['provider_resource_id']);
@@ -1348,12 +1433,22 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
         $mockCf->shouldReceive('getDistribution')
             ->once()
             ->with(['Id' => 'RECOVERED_ID_PAGE_2'])
             ->andReturn([
                 'Distribution' => [
                     'Id' => 'RECOVERED_ID_PAGE_2',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_ID_PAGE_2',
                     'DomainName' => 'd_page2.cloudfront.net',
                     'Status' => 'InProgress',
                     'DistributionConfig' => [
@@ -1364,21 +1459,31 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_ID_PAGE_2'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('createDistributionWithTags');
+
         $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
             $mockCf,
             $mockAcm,
             'E4VIOQFU5KE7F',
             'us-east-1'
         );
-
-        $domain = BusinessStorefrontDomain::create([
-            'business_id' => $this->business->id,
-            'hostname' => 'order.burgerqueen.com',
-            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
-            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
-            'is_active' => false,
-            'is_verified' => false,
-        ]);
 
         $res = $provider->provision($domain);
         $this->assertSame('RECOVERED_ID_PAGE_2', $res['provider_resource_id']);
@@ -1945,11 +2050,13 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
-        // createDistribution MUST enforce TLSv1.2_2021 regardless of what template contains!
-        $mockCf->shouldReceive('createDistribution')
+        // createDistributionWithTags MUST enforce TLSv1.2_2021 regardless of what template contains!
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $mockCf->shouldReceive('createDistributionWithTags')
             ->once()
             ->with(\Mockery::on(function ($args) {
-                $viewerCert = $args['DistributionConfig']['ViewerCertificate'] ?? [];
+                $viewerCert = $args['DistributionConfigWithTags']['DistributionConfig']['ViewerCertificate'] ?? [];
                 return $viewerCert['MinimumProtocolVersion'] === 'TLSv1.2_2021';
             }))
             ->andReturn([
@@ -2261,11 +2368,13 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
-        // createDistribution MUST have WebACLId = '' and MUST NOT inherit the template WAF ARN
-        $mockCf->shouldReceive('createDistribution')
+        // createDistributionWithTags MUST have WebACLId = '' and MUST NOT inherit the template WAF ARN
+        $mockCf->shouldNotReceive('createDistribution');
+
+        $mockCf->shouldReceive('createDistributionWithTags')
             ->once()
             ->with(\Mockery::on(function ($args) use ($templateWafArn) {
-                $config = $args['DistributionConfig'] ?? [];
+                $config = $args['DistributionConfigWithTags']['DistributionConfig'] ?? [];
                 $webAclId = $config['WebACLId'] ?? null;
                 return $webAclId === '' && $webAclId !== $templateWafArn;
             }))
@@ -2323,12 +2432,22 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
         $mockCf->shouldReceive('getDistribution')
             ->once()
             ->with(['Id' => 'RECOVERED_EMPTY_WAF'])
             ->andReturn([
                 'Distribution' => [
                     'Id' => 'RECOVERED_EMPTY_WAF',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_EMPTY_WAF',
                     'DomainName' => 'd_recovered.cloudfront.net',
                     'Status' => 'Deployed',
                     'DistributionConfig' => [
@@ -2340,7 +2459,24 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
                 ],
             ]);
 
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_EMPTY_WAF'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
         $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('createDistributionWithTags');
 
         $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
             $mockCf,
@@ -2348,15 +2484,6 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
             'E4VIOQFU5KE7F',
             'us-east-1'
         );
-
-        $domain = BusinessStorefrontDomain::create([
-            'business_id' => $this->business->id,
-            'hostname' => 'order.burgerqueen.com',
-            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
-            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
-            'is_active' => false,
-            'is_verified' => false,
-        ]);
 
         $res = $provider->provision($domain);
         $this->assertSame('RECOVERED_EMPTY_WAF', $res['provider_resource_id']);
@@ -2426,5 +2553,590 @@ class StorefrontCustomDomainLifecycleTest extends TestCase
         $res = $provider->provision($domain);
         $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
         $this->assertStringContainsString('UNEXPECTED_WEB_ACL', $res['error']);
+    }
+
+    public function test_create_distribution_with_tags_called_with_exact_ownership_tags_and_empty_web_acl(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn(['DistributionList' => ['IsTruncated' => false, 'Items' => []]]);
+
+        $mockCf->shouldReceive('getDistributionConfig')
+            ->once()
+            ->with(['Id' => 'E4VIOQFU5KE7F'])
+            ->andReturn([
+                'DistributionConfig' => [
+                    'DefaultRootObject' => 'index.html',
+                    'Origins' => ['Quantity' => 1, 'Items' => [['Id' => 's3-origin', 'DomainName' => 'bucket.s3.amazonaws.com']]],
+                    'DefaultCacheBehavior' => ['TargetOriginId' => 's3-origin'],
+                    'WebACLId' => 'arn:aws:wafv2:us-east-1:074494041605:global/webacl/TemplateWebAcl/12345',
+                ],
+            ]);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        // 1. createDistribution is NOT called
+        $mockCf->shouldNotReceive('createDistribution');
+
+        // 2. createDistributionWithTags is called with exact 6 ownership tags and empty WebACLId
+        $mockCf->shouldReceive('createDistributionWithTags')
+            ->once()
+            ->with(\Mockery::on(function ($args) use ($domain) {
+                $payload = $args['DistributionConfigWithTags'] ?? [];
+                $config = $payload['DistributionConfig'] ?? [];
+                $tags = $payload['Tags']['Items'] ?? [];
+
+                $tagMap = [];
+                foreach ($tags as $t) {
+                    $tagMap[$t['Key']] = $t['Value'];
+                }
+
+                $expectedTags = [
+                    'ManagedBy' => 'OrderPilot',
+                    'Purpose' => 'StorefrontCustomDomain',
+                    'Environment' => (string) app()->environment(),
+                    'StorefrontDomainId' => (string) $domain->id,
+                    'BusinessId' => (string) $domain->business_id,
+                    'Hostname' => 'order.burgerqueen.com',
+                ];
+
+                return count($tags) === 6
+                    && $tagMap === $expectedTags
+                    && $config['WebACLId'] === '';
+            }))
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'EDIST_TAGGED_123',
+                    'DomainName' => 'd_tagged.cloudfront.net',
+                    'Status' => 'InProgress',
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $res = $provider->provision($domain);
+        $this->assertSame('EDIST_TAGGED_123', $res['provider_resource_id']);
+        $this->assertSame('d_tagged.cloudfront.net', $res['dns_target']);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_DEPLOYMENT, $res['status']);
+    }
+
+    public function test_correctly_tagged_recovered_distribution_is_accepted(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'RECOVERED_TAGGED_OK',
+                            'DomainName' => 'd_recovered.cloudfront.net',
+                            'Status' => 'Deployed',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'RECOVERED_TAGGED_OK'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'RECOVERED_TAGGED_OK',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_TAGGED_OK',
+                    'DomainName' => 'd_recovered.cloudfront.net',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                        'WebACLId' => '',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/RECOVERED_TAGGED_OK'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('createDistributionWithTags');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $res = $provider->provision($domain);
+        $this->assertSame('RECOVERED_TAGGED_OK', $res['provider_resource_id']);
+        $this->assertNotSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+    }
+
+    private function assertTagValidationFailsClosed(callable $tagsFactory, string $expectedMissingOrWrong): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['Status' => 'ISSUED']]);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf->shouldReceive('listDistributions')
+            ->once()
+            ->andReturn([
+                'DistributionList' => [
+                    'IsTruncated' => false,
+                    'Items' => [
+                        [
+                            'Id' => 'CANDIDATE_DIST_ID',
+                            'DomainName' => 'd_cand.cloudfront.net',
+                            'Status' => 'Deployed',
+                            'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'CANDIDATE_DIST_ID'])
+            ->andReturn([
+                'Distribution' => [
+                    'Id' => 'CANDIDATE_DIST_ID',
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/CANDIDATE_DIST_ID',
+                    'DomainName' => 'd_cand.cloudfront.net',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                        'WebACLId' => '',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/CANDIDATE_DIST_ID'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => $tagsFactory($domain),
+                ],
+            ]);
+
+        $mockCf->shouldNotReceive('createDistribution');
+        $mockCf->shouldNotReceive('createDistributionWithTags');
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $res = $provider->provision($domain);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_FAILED, $res['status']);
+        $this->assertStringContainsString('DISTRIBUTION_TAG_OWNERSHIP_MISMATCH', $res['error']);
+        $this->assertStringContainsString($expectedMissingOrWrong, $res['error']);
+    }
+
+    public function test_recovered_distribution_missing_managed_by_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+            ['Key' => 'Environment', 'Value' => 'testing'],
+            ['Key' => 'StorefrontDomainId', 'Value' => (string) $d->id],
+            ['Key' => 'BusinessId', 'Value' => (string) $d->business_id],
+            ['Key' => 'Hostname', 'Value' => (string) $d->hostname],
+        ], 'ManagedBy');
+    }
+
+    public function test_recovered_distribution_wrong_purpose_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+            ['Key' => 'Purpose', 'Value' => 'MarketingLandingPage'],
+            ['Key' => 'Environment', 'Value' => 'testing'],
+            ['Key' => 'StorefrontDomainId', 'Value' => (string) $d->id],
+            ['Key' => 'BusinessId', 'Value' => (string) $d->business_id],
+            ['Key' => 'Hostname', 'Value' => (string) $d->hostname],
+        ], 'Purpose');
+    }
+
+    public function test_recovered_distribution_wrong_environment_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+            ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+            ['Key' => 'Environment', 'Value' => 'production'],
+            ['Key' => 'StorefrontDomainId', 'Value' => (string) $d->id],
+            ['Key' => 'BusinessId', 'Value' => (string) $d->business_id],
+            ['Key' => 'Hostname', 'Value' => (string) $d->hostname],
+        ], 'Environment');
+    }
+
+    public function test_recovered_distribution_wrong_storefront_domain_id_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+            ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+            ['Key' => 'Environment', 'Value' => 'testing'],
+            ['Key' => 'StorefrontDomainId', 'Value' => '00000000-0000-0000-0000-000000000000'],
+            ['Key' => 'BusinessId', 'Value' => (string) $d->business_id],
+            ['Key' => 'Hostname', 'Value' => (string) $d->hostname],
+        ], 'StorefrontDomainId');
+    }
+
+    public function test_recovered_distribution_wrong_business_id_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+            ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+            ['Key' => 'Environment', 'Value' => 'testing'],
+            ['Key' => 'StorefrontDomainId', 'Value' => (string) $d->id],
+            ['Key' => 'BusinessId', 'Value' => '999999'],
+            ['Key' => 'Hostname', 'Value' => (string) $d->hostname],
+        ], 'BusinessId');
+    }
+
+    public function test_recovered_distribution_wrong_hostname_fails_closed(): void
+    {
+        $this->assertTagValidationFailsClosed(fn ($d) => [
+            ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+            ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+            ['Key' => 'Environment', 'Value' => 'testing'],
+            ['Key' => 'StorefrontDomainId', 'Value' => (string) $d->id],
+            ['Key' => 'BusinessId', 'Value' => (string) $d->business_id],
+            ['Key' => 'Hostname', 'Value' => 'other.burgerqueen.com'],
+        ], 'Hostname');
+    }
+
+    public function test_cleanup_refuses_to_update_or_delete_distribution_with_wrong_or_missing_ownership_tags(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST_WRONG_TAGS',
+            'dns_target' => 'd987654321.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'EDIST_WRONG_TAGS'])
+            ->andReturn([
+                'Distribution' => [
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/EDIST_WRONG_TAGS',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        // Wrong tags on distribution (e.g. wrong Purpose)
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/EDIST_WRONG_TAGS'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'UnrelatedInfrastructure'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
+        // MUST NOT call updateDistribution or deleteDistribution!
+        $mockCf->shouldNotReceive('updateDistribution');
+        $mockCf->shouldNotReceive('deleteDistribution');
+        $mockAcm->shouldNotReceive('deleteCertificate');
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+
+        try {
+            $job->handle();
+            $this->fail('Expected DISTRIBUTION_TAG_OWNERSHIP_MISMATCH');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('DISTRIBUTION_TAG_OWNERSHIP_MISMATCH', $e->getMessage());
+        }
+
+        $domain->refresh();
+        $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
+        $this->assertStringContainsString('DISTRIBUTION_TAG_OWNERSHIP_MISMATCH', $domain->last_error);
+    }
+
+    public function test_cleanup_with_all_exact_tags_follows_existing_normal_cleanup_flow(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => 'EDIST_CLEANUP_OK',
+            'dns_target' => 'd987654321.cloudfront.net',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DEACTIVATION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        // Distribution is already disabled and Deployed
+        $mockCf->shouldReceive('getDistribution')
+            ->once()
+            ->with(['Id' => 'EDIST_CLEANUP_OK'])
+            ->andReturn([
+                'Distribution' => [
+                    'ARN' => 'arn:aws:cloudfront::123456789012:distribution/EDIST_CLEANUP_OK',
+                    'Status' => 'Deployed',
+                    'DistributionConfig' => [
+                        'Aliases' => ['Items' => ['order.burgerqueen.com']],
+                        'ViewerCertificate' => ['ACMCertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'],
+                        'Comment' => 'OrderPilot Storefront [testing] - order.burgerqueen.com',
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('listTagsForResource')
+            ->once()
+            ->with(['Resource' => 'arn:aws:cloudfront::123456789012:distribution/EDIST_CLEANUP_OK'])
+            ->andReturn([
+                'Tags' => [
+                    'Items' => [
+                        ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                        ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                        ['Key' => 'Environment', 'Value' => 'testing'],
+                        ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                        ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                        ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                    ],
+                ],
+            ]);
+
+        $mockCf->shouldReceive('getDistributionConfig')
+            ->twice()
+            ->with(['Id' => 'EDIST_CLEANUP_OK'])
+            ->andReturn([
+                'ETag' => 'CLEANUP_ETAG',
+                'DistributionConfig' => [
+                    'Enabled' => false,
+                ],
+            ]);
+
+        $mockCf->shouldReceive('deleteDistribution')
+            ->once()
+            ->with([
+                'Id' => 'EDIST_CLEANUP_OK',
+                'IfMatch' => 'CLEANUP_ETAG',
+            ]);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'])
+            ->andReturn([
+                'Certificate' => [
+                    'InUseBy' => [],
+                ],
+            ]);
+
+        $mockAcm->shouldReceive('listTagsForCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123'])
+            ->andReturn([
+                'Tags' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'Purpose', 'Value' => 'StorefrontCustomDomain'],
+                    ['Key' => 'Environment', 'Value' => 'testing'],
+                    ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                    ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                    ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                ],
+            ]);
+
+        $mockAcm->shouldReceive('deleteCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123']);
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+        $job->handle();
+
+        $this->assertNull(BusinessStorefrontDomain::find($domain->id));
+    }
+
+    public function test_acm_certificate_request_includes_purpose_storefront_custom_domain(): void
+    {
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_PROVISIONING,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockAcm->shouldReceive('requestCertificate')
+            ->once()
+            ->with(\Mockery::on(function ($args) use ($domain) {
+                $tags = $args['Tags'] ?? [];
+                $tagMap = [];
+                foreach ($tags as $t) {
+                    $tagMap[$t['Key']] = $t['Value'];
+                }
+
+                return $args['DomainName'] === 'order.burgerqueen.com'
+                    && $args['ValidationMethod'] === 'DNS'
+                    && ($tagMap['ManagedBy'] ?? null) === 'OrderPilot'
+                    && ($tagMap['Purpose'] ?? null) === 'StorefrontCustomDomain'
+                    && ($tagMap['Environment'] ?? null) === (string) app()->environment()
+                    && ($tagMap['StorefrontDomainId'] ?? null) === (string) $domain->id
+                    && ($tagMap['BusinessId'] ?? null) === (string) $domain->business_id
+                    && ($tagMap['Hostname'] ?? null) === 'order.burgerqueen.com';
+            }))
+            ->andReturn([
+                'CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/new-acm-cert',
+            ]);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->with(['CertificateArn' => 'arn:aws:acm:us-east-1:123456789012:certificate/new-acm-cert'])
+            ->andReturn([
+                'Certificate' => [
+                    'Status' => 'PENDING_VALIDATION',
+                ],
+            ]);
+
+        $provider = new \App\Services\Storefront\StandardCloudFrontDomainProvider(
+            $mockCf,
+            $mockAcm,
+            'E4VIOQFU5KE7F',
+            'us-east-1'
+        );
+
+        $res = $provider->provision($domain);
+        $this->assertSame('arn:aws:acm:us-east-1:123456789012:certificate/new-acm-cert', $domain->fresh()->certificate_reference);
+        $this->assertSame(BusinessStorefrontDomain::STATUS_PENDING_CERTIFICATE, $res['status']);
+    }
+
+    public function test_acm_cleanup_requires_exact_purpose_and_environment_tags(): void
+    {
+        $domain = BusinessStorefrontDomain::create([
+            'business_id' => $this->business->id,
+            'hostname' => 'order.burgerqueen.com',
+            'provider' => 'standard_cloudfront',
+            'certificate_reference' => 'arn:aws:acm:us-east-1:123456789012:certificate/cert-123',
+            'provider_resource_id' => null,
+            'status' => BusinessStorefrontDomain::STATUS_PENDING_DELETION,
+            'is_active' => false,
+            'is_verified' => false,
+        ]);
+
+        $mockCf = \Mockery::mock(\Aws\CloudFront\CloudFrontClient::class);
+        $mockAcm = \Mockery::mock(\Aws\Acm\AcmClient::class);
+
+        $mockAcm->shouldReceive('describeCertificate')
+            ->once()
+            ->andReturn(['Certificate' => ['InUseBy' => []]]);
+
+        // Missing Purpose and Environment
+        $mockAcm->shouldReceive('listTagsForCertificate')
+            ->once()
+            ->andReturn([
+                'Tags' => [
+                    ['Key' => 'ManagedBy', 'Value' => 'OrderPilot'],
+                    ['Key' => 'StorefrontDomainId', 'Value' => (string) $domain->id],
+                    ['Key' => 'BusinessId', 'Value' => (string) $domain->business_id],
+                    ['Key' => 'Hostname', 'Value' => 'order.burgerqueen.com'],
+                ],
+            ]);
+
+        $mockAcm->shouldNotReceive('deleteCertificate');
+
+        $job = new \App\Jobs\CleanupStorefrontCustomDomainInfrastructure($domain->id, $mockCf, $mockAcm);
+
+        try {
+            $job->handle();
+            $this->fail('Expected CERTIFICATE_OWNERSHIP_MISMATCH');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('CERTIFICATE_OWNERSHIP_MISMATCH', $e->getMessage());
+        }
+
+        $domain->refresh();
+        $this->assertNotNull(BusinessStorefrontDomain::find($domain->id));
+        $this->assertStringContainsString('CERTIFICATE_OWNERSHIP_MISMATCH', $domain->last_error);
     }
 }
