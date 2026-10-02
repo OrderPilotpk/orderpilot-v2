@@ -1,5 +1,11 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: COMMERCIAL-STATEMENT-MIGRATION-INTEGRATION-001 | Component: @w-backend / @w-commercial-billing / @w-db
+- **Gap confirmed**: The original membership migration tests reflected into `validatedLegacyFinalizedItems()`, proving preflight rules but not the migration's actual DDL/backfill path.
+- **Attempt [FAILED]**: `DatabaseMigrations` was used to isolate the legacy schema. Its global SQLite rollback failed on unrelated existing migration index metadata: `SQLSTATE[HY000]: General error: 1 no such index: ai_models_ai_models_provider_approval_status_status_index_index`.
+- **Resolution [SUCCESS]**: Kept the repository-standard `RefreshDatabase` path and, within the test database only, called migration 000011 `down()` to establish the pre-migration schema, seeded a real finalized statement, then invoked its actual `up()`. The invalid-data path confirms preflight aborts before DDL; the test restores valid totals and runs `up()` before exit to preserve the shared test schema.
+- **Validation**: `CommercialStatementMembershipMigrationTest` passed 9 tests / 27 assertions. No production accounting, scheduler, command, API, or frontend code changed.
+
 ### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-BATCH-ISOLATION-TEST-001 | Component: @w-backend / @w-commercial-billing
 - **Symptom**: The new per-business weekly command isolation test initially failed to observe a failed business, then failed to observe a successful business.
 - **Attempt [FAILED]**: Used an overlapping finalized-statement fixture to force the first business failure. The command returned success because that setup did not produce the intended command-path conflict.

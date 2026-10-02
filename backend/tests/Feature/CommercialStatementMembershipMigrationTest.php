@@ -9,8 +9,10 @@ use App\Models\Business;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use ReflectionMethod;
 use RuntimeException;
@@ -19,6 +21,61 @@ use Tests\TestCase;
 class CommercialStatementMembershipMigrationTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_actual_migration_up_backfills_legacy_membership_due_date_and_preserves_financial_totals(): void
+    {
+        config()->set('commercial_billing.payment_terms_days', 5);
+        [, $statement, $entry] = $this->finalizedStatement();
+        $before = $statement->only([
+            'billable_orders', 'eligible_order_value_minor', 'gross_fee_minor', 'final_payable_minor', 'entry_snapshot',
+        ]);
+
+        $migration = $this->statementMembershipMigration();
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('business_billing_statements', 'due_at'));
+        $this->assertFalse(Schema::hasTable('business_billing_statement_items'));
+
+        $migration->up();
+
+        $this->assertTrue(Schema::hasColumn('business_billing_statements', 'due_at'));
+        $this->assertTrue(Schema::hasTable('business_billing_statement_items'));
+        $item = DB::table('business_billing_statement_items')->sole();
+        $this->assertSame($statement->id, $item->business_billing_statement_id);
+        $this->assertSame($entry->id, $item->order_billing_entry_id);
+        $this->assertSame($entry->eligible_value_minor, $item->eligible_value_minor);
+        $this->assertSame($entry->fee_amount_minor, $item->fee_amount_minor);
+        $this->assertSame($entry->currency, $item->currency);
+
+        $after = DB::table('business_billing_statements')->where('id', $statement->id)->first();
+        $this->assertSame($statement->period_end->copy()->addDays(5)->format('Y-m-d H:i:s'), Carbon::parse($after->due_at)->format('Y-m-d H:i:s'));
+        $this->assertSame($before['billable_orders'], (int) $after->billable_orders);
+        $this->assertSame($before['eligible_order_value_minor'], (int) $after->eligible_order_value_minor);
+        $this->assertSame($before['gross_fee_minor'], (int) $after->gross_fee_minor);
+        $this->assertSame($before['final_payable_minor'], (int) $after->final_payable_minor);
+        $this->assertSame($before['entry_snapshot'], json_decode($after->entry_snapshot, true));
+    }
+
+    public function test_actual_migration_up_aborts_before_ddl_or_historical_total_rewrites_for_invalid_legacy_statement(): void
+    {
+        [, $statement] = $this->finalizedStatement();
+        $migration = $this->statementMembershipMigration();
+        $migration->down();
+        DB::table('business_billing_statements')->where('id', $statement->id)->update(['gross_fee_minor' => 1]);
+
+        try {
+            $migration->up();
+            $this->fail('Expected the real migration path to abort.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('gross fee', $exception->getMessage());
+        }
+
+        $this->assertFalse(Schema::hasColumn('business_billing_statements', 'due_at'));
+        $this->assertFalse(Schema::hasTable('business_billing_statement_items'));
+        $this->assertSame(1, (int) DB::table('business_billing_statements')->where('id', $statement->id)->value('gross_fee_minor'));
+
+        DB::table('business_billing_statements')->where('id', $statement->id)->update(['gross_fee_minor' => $statement->gross_fee_minor]);
+        $migration->up();
+    }
 
     public function test_preflight_accepts_a_healthy_finalized_statement(): void
     {
@@ -146,10 +203,15 @@ class CommercialStatementMembershipMigrationTest extends TestCase
     /** @return array<int, array<string, mixed>> */
     private function validatedLegacyItems(): array
     {
-        $migration = require database_path('migrations/2026_10_01_000011_add_commercial_statement_membership_and_due_date.php');
+        $migration = $this->statementMembershipMigration();
         $method = new ReflectionMethod($migration, 'validatedLegacyFinalizedItems');
 
         return $method->invoke($migration);
+    }
+
+    private function statementMembershipMigration(): object
+    {
+        return require database_path('migrations/2026_10_01_000011_add_commercial_statement_membership_and_due_date.php');
     }
 
     private function assertPreflightFails(string $message): void
