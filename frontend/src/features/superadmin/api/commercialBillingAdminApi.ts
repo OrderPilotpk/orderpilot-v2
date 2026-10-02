@@ -30,13 +30,14 @@ export interface CommercialAuditLog {
 export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
-const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, String(value)); }); return params.toString(); };
+const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
+const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 
 export const commercialBillingAdminApi = {
   overview: async (filters: { period_start?: string; period_end?: string } = {}) => (await apiClient<{ data: CommercialKpis }>(`/superadmin/commercial-billing/overview?${query(filters)}`)).data,
   businesses: async (filters: BusinessFilters = {}) => apiClient<{ data: CommercialBusiness[]; meta: Page<CommercialBusiness>['meta'] }>(`/superadmin/commercial-billing/businesses?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   allStatements: async (filters: StatementFilters = {}) => apiClient<{ data: Statement[]; meta: Page<Statement>['meta'] }>(`/superadmin/commercial-billing/statements?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
-  payments: async (filters: PaymentFilters = {}) => apiClient<{ data: CommercialPayment[]; meta: Page<CommercialPayment>['meta'] }>(`/superadmin/commercial-billing/payments?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
+  payments: async (filters: PaymentFilters = {}) => apiClient<{ data: CommercialPayment[]; meta: Page<CommercialPayment>['meta'] }>(`/superadmin/commercial-billing/payments?${query({ ...filters, submitted_from: paymentDateBoundary(filters.submitted_from, 'start'), submitted_to: paymentDateBoundary(filters.submitted_to, 'end'), per_page: filters.per_page ?? 20 })}`),
   payment: async (id: string) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}`)).data,
   paymentProof: (id: string) => apiBlob(`/superadmin/commercial-billing/payments/${id}/proof`),
   verifyPayment: async (id: string, allocations: Array<{ statement_id: string; amount_minor: number }>) => (await apiClient<{ data: CommercialPayment }>(`/superadmin/commercial-billing/payments/${id}/verify`, { method: 'POST', body: JSON.stringify({ allocations }) })).data,

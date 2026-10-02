@@ -2997,6 +2997,11 @@
 - **Validation**: PostgreSQL commercial concurrency test passed 3 / 39; `CommercialBillingCoreTest` passed 6 / 40. No production code or money logic changed. No uncaught unique violation, duplicate entry, duplicate fee, or operational completion rollback was observed.
 - **Next**: Phase 4 remains pending. No commit, push, deployment, historical backfill, or developer DB mutation performed.
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-QUERY-CONTRACT | Component: @w-frontend
+- **Symptom**: The shared commercial query serializer emitted `outstanding_only=true`, which Laravel boolean validation does not accept; date-only payment end filters could exclude submissions later on the selected calendar day.
+- **Resolution [SUCCESS]**: The shared serializer now emits `true` as `1` and continues omitting `false`. Payment-only date values in `YYYY-MM-DD` form are serialized as UTC `00:00:00.000Z` for `submitted_from` and `23:59:59.999Z` for `submitted_to`; already non-date-only values remain unchanged. Contract tests assert the complete serialized URLs, including page size/page number and unchanged search/status/method filters.
+- **Validation [PASS]**: Focused commercial/Finance tests: 36 passed. Full frontend suite: 41 files / 275 tests. Production build and `git diff --check` pass. No backend or accounting behavior changed.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-RENDERED-TEST-HARNESS | Component: @w-frontend
 - **Symptom**: Initial rendered FinancePayments Vitest run failed because React Query list data had not committed before DOM assertions, causing empty table/button lookups. The first harness adjustment used a zero-delay `act` flush but the rerun still showed the uncommitted list plus `Invalid Chai property: hasProperty` and an ambiguous portal-button lookup.
 - **Attempts [FAILED]**: (1) microtask-only React Query flush; (2) zero-delay `act` flush and wrapped root unmount. Neither changes production code.
