@@ -31,7 +31,7 @@
 - A verified-payment retry must provide the same allocation set as stored; statement/allocation ordering is ignored, but every statement ID and minor-unit amount must match exactly.
 - Verification locks the payment and target statements in deterministic order. This prevents duplicate verification and prevents concurrent payments from consuming more than the statement's authoritative remaining balance.
 - `commercial_billing_collections` remains the legacy/manual settled-receipt ledger during migration. Statement settlement is the sum of valid legacy collection events plus allocations from verified commercial payments, without double counting.
-- A pending commercial payment may have one immutable private proof record (JPEG, PNG, WebP, or PDF; 10 MB maximum). It is evidence only: upload never verifies, allocates, settles, or changes statement totals. Owner/Manager and SuperAdmin retrieval streams the trusted stored object after authorization; no permanent public URL or storage internals are exposed.
+- A pending commercial payment may have one immutable private proof record (structurally valid JPEG, PNG, WebP, or signed PDF; 10 MB maximum). It is evidence only: upload never verifies, allocates, settles, or changes statement totals. Owner/Manager and SuperAdmin retrieval streams the trusted stored object after authorization; no permanent public URL or storage internals are exposed. The proof disk uses an explicit private override when configured, otherwise the platform `FILESYSTEM_DISK`; public disks fail closed.
 - OCR, automatic bank/Easypaisa/JazzCash/Raast verification, receiving-account configuration, reminders, overdue enforcement, limits, service restriction, and Finance UI are deferred.
 
 ## AI runtime and credentials

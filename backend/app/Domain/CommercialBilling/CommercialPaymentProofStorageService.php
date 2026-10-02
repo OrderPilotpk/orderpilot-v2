@@ -94,7 +94,10 @@ final class CommercialPaymentProofStorageService
 
     private function disk(): string
     {
-        $disk = (string) config('commercial_billing.payment_proof_disk', 'local');
+        $disk = trim((string) config('commercial_billing.payment_proof_disk'));
+        if ($disk === '') {
+            $disk = (string) config('filesystems.default');
+        }
         $settings = (array) config('filesystems.disks.'.$disk, []);
         if ($disk === 'public' || ($settings['visibility'] ?? null) === 'public') {
             throw new RuntimeException('COMMERCIAL_PAYMENT_PROOF_PUBLIC_DISK_FORBIDDEN: Commercial payment proofs require a private storage disk.');
@@ -109,16 +112,23 @@ final class CommercialPaymentProofStorageService
             return 'application/pdf';
         }
         if (str_starts_with($bytes, "\xFF\xD8\xFF")) {
-            return 'image/jpeg';
+            return $this->structuralImageMime($bytes, 'image/jpeg');
         }
         if (str_starts_with($bytes, "\x89PNG\r\n\x1a\n")) {
-            return 'image/png';
+            return $this->structuralImageMime($bytes, 'image/png');
         }
         if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
-            return 'image/webp';
+            return $this->structuralImageMime($bytes, 'image/webp');
         }
 
         return null;
+    }
+
+    private function structuralImageMime(string $bytes, string $expectedMime): ?string
+    {
+        $image = @getimagesizefromstring($bytes);
+
+        return ($image !== false && ($image['mime'] ?? null) === $expectedMime) ? $expectedMime : null;
     }
 
     private function extension(string $mime): string

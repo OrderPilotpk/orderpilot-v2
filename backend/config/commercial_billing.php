@@ -17,5 +17,5 @@ return [
     | Commercial payment proofs are private evidence only. The configured disk
     | must not be the public disk or declare public visibility.
     */
-    'payment_proof_disk' => env('COMMERCIAL_BILLING_PAYMENT_PROOF_DISK', 'local'),
+    'payment_proof_disk' => env('COMMERCIAL_BILLING_PAYMENT_PROOF_DISK'),
 ];

@@ -1,5 +1,11 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-PROOF-PRODUCTION-STORAGE-001 | Component: @w-backend / @w-commercial-billing / @w-deployment
+- **Deployment gap confirmed**: Proof configuration defaulted to `local` while production ECS uses `FILESYSTEM_DISK=s3` and does not inject a dedicated proof-disk variable. An omitted override would have placed evidence on Fargate ephemeral storage.
+- **Resolution [SUCCESS]**: `COMMERCIAL_BILLING_PAYMENT_PROOF_DISK` is now optional. Proof storage resolves an explicit private override first, otherwise `filesystems.default`; production therefore follows `FILESYSTEM_DISK=s3` without a new secret. Default and explicit public disks remain rejected.
+- **Validation [SUCCESS]**: Replaced synthetic accepted image bytes with valid tiny JPEG/PNG/WebP fixtures. After magic-byte identification, `getimagesizefromstring()` must structurally recognize the image and report the matching MIME; malformed JPEG/PNG/WebP prefixes now fail. PDF remains signature-only by design.
+- **Validation [PASS]**: Proof suite 7 / 66; focused payment/commercial suite 55 / 348; PostgreSQL commercial concurrency 5 / 48; full backend 992 / 4,991; scoped Pint and `git diff --check` passed. No accounting, frontend, Task 3B.2, provider, or deployment-secret changes were added.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-PROOF-EVIDENCE-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
 - **Task**: Added Task 3B.1 private payment-proof evidence for the existing Restaurant-to-OrderPilot commercial payment lifecycle.
 - **Resolution [SUCCESS]**: Added an additive one-proof-per-payment immutable evidence table/model, signature-verified JPEG/PNG/WebP/PDF private filesystem storage (10 MB maximum), tenant Owner/Manager upload, tenant/SuperAdmin authenticated streaming retrieval, safe payment read metadata, and a single `payment_proof_uploaded` audit record. Upload remains evidence only and does not verify, allocate, or change settlement.

@@ -32,6 +32,7 @@ class CommercialPaymentProofTest extends TestCase
     {
         parent::setUp();
         Storage::fake('local');
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'local']);
     }
 
     public function test_owner_and_manager_can_upload_private_pending_payment_proofs_without_settlement(): void
@@ -73,6 +74,19 @@ class CommercialPaymentProofTest extends TestCase
         ] as [$extension, $bytes, $mime]) {
             $proof = $this->proofs()->upload($business, $this->payment($business, 100)->id, $this->file('evidence.'.$extension, $bytes), 'owner-1');
             $this->assertSame($mime, $proof->mime_type);
+        }
+
+        foreach ([
+            $this->file('malformed.jpg', "\xFF\xD8\xFF\xE0not-a-jpeg"),
+            $this->file('malformed.png', "\x89PNG\r\n\x1a\nnot-a-png"),
+            $this->file('malformed.webp', 'RIFF'.pack('V', 20).'WEBPnot-a-webp'),
+        ] as $malformedImage) {
+            try {
+                $this->proofs()->upload($business, $this->payment($business, 100)->id, $malformedImage, 'owner-1');
+                $this->fail('Malformed image content should be rejected.');
+            } catch (InvalidArgumentException $exception) {
+                $this->assertStringContainsString('INVALID_TYPE', $exception->getMessage());
+            }
         }
 
         foreach ([
@@ -177,18 +191,46 @@ class CommercialPaymentProofTest extends TestCase
             ->get('/api/v1/billing/payments/'.$verified->id.'/proof')->assertOk();
     }
 
-    public function test_public_disk_configuration_fails_before_proof_is_stored(): void
+    public function test_proof_storage_falls_back_to_private_default_and_explicit_disk_overrides_it(): void
+    {
+        [, $business] = $this->businessWithMember('disk-resolution');
+        Storage::fake('s3');
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 's3']);
+
+        $defaultPayment = $this->payment($business, 100);
+        $defaultProof = $this->proofs()->upload($business, $defaultPayment->id, $this->file('default.jpg', $this->jpeg()), 'owner-1');
+        Storage::disk('s3')->assertExists($defaultProof->file_path);
+        Storage::disk('local')->assertMissing($defaultProof->file_path);
+        $this->assertSame('s3', $defaultProof->storage_disk);
+
+        config(['commercial_billing.payment_proof_disk' => 'local']);
+        $explicitPayment = $this->payment($business, 100);
+        $explicitProof = $this->proofs()->upload($business, $explicitPayment->id, $this->file('explicit.png', $this->png()), 'owner-1');
+        Storage::disk('local')->assertExists($explicitProof->file_path);
+        Storage::disk('s3')->assertMissing($explicitProof->file_path);
+        $this->assertSame('local', $explicitProof->storage_disk);
+    }
+
+    public function test_default_or_explicit_public_disk_configuration_fails_before_proof_is_stored(): void
     {
         [, $business] = $this->businessWithMember('public-disk');
+        config(['commercial_billing.payment_proof_disk' => null, 'filesystems.default' => 'public']);
+
+        $this->assertPublicDiskRejected($business);
         config(['commercial_billing.payment_proof_disk' => 'public']);
 
+        $this->assertPublicDiskRejected($business);
+        $this->assertDatabaseCount('commercial_payment_proofs', 0);
+    }
+
+    private function assertPublicDiskRejected(Business $business): void
+    {
         try {
             $this->proofs()->upload($business, $this->payment($business, 100)->id, $this->file('proof.jpg', $this->jpeg()), 'owner-1');
             $this->fail('Public storage disk must be refused for commercial proof evidence.');
         } catch (RuntimeException $exception) {
             $this->assertStringContainsString('PUBLIC_DISK_FORBIDDEN', $exception->getMessage());
         }
-        $this->assertDatabaseCount('commercial_payment_proofs', 0);
     }
 
     private function businessWithMember(string $suffix): array
@@ -234,17 +276,17 @@ class CommercialPaymentProofTest extends TestCase
 
     private function jpeg(): string
     {
-        return "\xFF\xD8\xFF\xE0JFIF\x00".str_repeat('A', 64)."\xFF\xD9";
+        return base64_decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAH/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAqf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/Aaf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/Aaf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAY/Ap//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/IV//2gAMAwEAAgADAAAAEP/EABQRAQAAAAAAAAAAAAAAAAAAABD/2gAIAQMBAT8QH//EABQRAQAAAAAAAAAAAAAAAAAAABD/2gAIAQIBAT8QH//EABQQAQAAAAAAAAAAAAAAAAAAABD/2gAIAQEAAT8QH//Z', true) ?: '';
     }
 
     private function png(): string
     {
-        return "\x89PNG\r\n\x1a\n".str_repeat('A', 64);
+        return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL9xQAAAABJRU5ErkJggg==', true) ?: '';
     }
 
     private function webp(): string
     {
-        return 'RIFF'.pack('V', 32).'WEBPVP8 '.str_repeat('A', 32);
+        return base64_decode('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vuUAAA=', true) ?: '';
     }
 
     private function pdf(): string
