@@ -1,6 +1,7 @@
 <?php
 
 use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Console\Kernel;
@@ -34,15 +35,27 @@ try {
     $result = match ($payload['action']) {
         'draft' => (function () use ($payload) {
             $statement = app(CommercialStatementService::class)->generateDraft($payload['business_id'], Carbon::parse($payload['start']), Carbon::parse($payload['end']));
+
             return ['statement_id' => $statement->id, 'statement_number' => $statement->statement_number];
         })(),
         'finalize' => (function () use ($payload) {
             $statement = app(CommercialStatementService::class)->finalize($payload['statement_id']);
+
             return ['statement_id' => $statement->id, 'status' => $statement->statement_status];
         })(),
         'collect' => (function () use ($payload) {
             $collection = app(CommercialCollectionService::class)->record($payload['business_id'], $payload['statement_id'], (int) $payload['amount_minor'], ['idempotency_key' => 'pg-collection-'.Str::uuid()]);
+
             return ['collection_id' => $collection->id, 'amount_minor' => $collection->amount_minor];
+        })(),
+        'verify_payment' => (function () use ($payload) {
+            $payment = app(CommercialPaymentService::class)->verify(
+                $payload['payment_id'],
+                [['statement_id' => $payload['statement_id'], 'amount_minor' => (int) $payload['amount_minor']]],
+                'pg-admin-'.$payload['payment_id'],
+            );
+
+            return ['payment_id' => $payment->id, 'status' => $payment->status];
         })(),
         default => throw new InvalidArgumentException('Unknown commercial accounting worker action.'),
     };

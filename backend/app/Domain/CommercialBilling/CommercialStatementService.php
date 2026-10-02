@@ -7,6 +7,8 @@ use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
 use App\Models\CommercialBillingCollection;
+use App\Models\CommercialPayment;
+use App\Models\CommercialPaymentAllocation;
 use App\Models\OrderBillingEntry;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
@@ -181,9 +183,14 @@ final class CommercialStatementService
 
     public function recalculateCollectionTotals(BusinessBillingStatement $statement): BusinessBillingStatement
     {
-        $settled = (int) CommercialBillingCollection::withoutGlobalScopes()
+        $legacySettled = (int) CommercialBillingCollection::withoutGlobalScopes()
             ->where('business_billing_statement_id', $statement->id)
             ->sum('amount_minor');
+        $verifiedPaymentSettled = (int) CommercialPaymentAllocation::withoutGlobalScopes()
+            ->where('business_billing_statement_id', $statement->id)
+            ->whereHas('payment', fn ($payment) => $payment->where('status', CommercialPayment::STATUS_VERIFIED))
+            ->sum('amount_minor');
+        $settled = $legacySettled + $verifiedPaymentSettled;
         $outstanding = max(0, (int) $statement->final_payable_minor - $settled);
         $status = $settled <= 0
             ? BusinessBillingStatement::COLLECTION_UNPAID

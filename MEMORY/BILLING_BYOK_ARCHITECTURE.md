@@ -21,6 +21,16 @@
 - The entire SuperAdmin Commercial Billing page and backend query services use a single consistent `[start, end)` contract: `period_start` is UTC 00:00:00Z and `period_end` is exclusive UTC 00:00:00Z (the beginning of the day following the chosen end date). Both overview KPI queries, business order summaries, and statement queries filter consistently.
 - Business-local commercial periods are converted to UTC before timestamp filtering, preserving orders at month boundaries across SQLite/PostgreSQL and business timezones.
 
+## Commercial payment lifecycle
+
+- Restaurant payment submission is evidence of a claimed payment, not verification. Owner/Manager submissions create `commercial_payments` in `pending_verification`; no statement balance changes and no allocation exists at submission time.
+- A SuperAdmin must verify against OrderPilot's actual receiving account and explicitly allocate the entire payment across one or more finalized, same-business, same-currency statements. No payment gateway or provider API verification exists yet.
+- Only `commercial_payment_allocations` belonging to a `verified` payment contribute to statement settlement. Pending, rejected, and reversed payments contribute zero.
+- Payment allocations are immutable accounting history. Reversal changes the payment state and recalculates affected statements without deleting allocation records.
+- Verification locks the payment and target statements in deterministic order. This prevents duplicate verification and prevents concurrent payments from consuming more than the statement's authoritative remaining balance.
+- `commercial_billing_collections` remains the legacy/manual settled-receipt ledger during migration. Statement settlement is the sum of valid legacy collection events plus allocations from verified commercial payments, without double counting.
+- Payment proof uploads, OCR, automatic bank/Easypaisa/JazzCash/Raast verification, receiving-account configuration, reminders, overdue enforcement, limits, service restriction, and Finance UI are deferred.
+
 ## AI runtime and credentials
 
 - Restaurant owner provider/model/BYOK mutations are disabled (`410 FEATURE_DISABLED`).
@@ -38,7 +48,7 @@
 
 - One dedicated ECS scheduler service per environment runs `php artisan schedule:work`; API and workers do not run scheduler processes.
 - Shared Redis supports Laravel `onOneServer()` and overlap locks. ECS desired/min/max scheduler count is one.
-- Scheduled work: provider financialization and stale-reservation cleanup every five minutes, commercial reconciliation hourly, and closed-week commercial statement generation every Monday. No scheduled AI customer-statement generation remains.
+- Scheduled work: provider financialization and stale-reservation cleanup every five minutes, commercial reconciliation hourly, and idempotent closed-week commercial statement recovery daily while statement periods remain Monday-to-Monday. No scheduled AI customer-statement generation remains.
 
 ## Primary implementation locations
 

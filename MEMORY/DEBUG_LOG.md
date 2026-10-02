@@ -1,5 +1,12 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-LIFECYCLE-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
+- **Task**: Added the restaurant-to-OrderPilot commercial payment lifecycle without conflating submission evidence with verification.
+- **Resolution [SUCCESS]**: Added tenant-idempotent pending submissions, SuperAdmin verification/rejection/reversal, immutable multi-statement allocation records, verified-only settlement contribution, tenant/admin read APIs, audit attribution, and legacy collection compatibility.
+- **Concurrency [PASS]**: Payment verification locks the payment and deterministically ordered statement rows. PostgreSQL proves concurrent verification of one payment creates one effective allocation set and competing payments cannot over-consume one statement.
+- **Compatibility [PASS]**: Statement settlement is the signed legacy `commercial_billing_collections` total plus allocations from currently verified commercial payments. Pending, rejected, and reversed payments contribute zero; allocation history remains present after reversal.
+- **Validation [PASS]**: Focused commercial/payment tests 43 / 311; PostgreSQL commercial concurrency 8 / 87; full backend 981 / 4,904. No frontend, proof upload, automated provider verification, receiving-account, reminder, limit, enforcement, or Finance UI work was added.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-STATEMENT-MIGRATION-INTEGRATION-001 | Component: @w-backend / @w-commercial-billing / @w-db
 - **Gap confirmed**: The original membership migration tests reflected into `validatedLegacyFinalizedItems()`, proving preflight rules but not the migration's actual DDL/backfill path.
 - **Attempt [FAILED]**: `DatabaseMigrations` was used to isolate the legacy schema. Its global SQLite rollback failed on unrelated existing migration index metadata: `SQLSTATE[HY000]: General error: 1 no such index: ai_models_ai_models_provider_approval_status_status_index_index`.

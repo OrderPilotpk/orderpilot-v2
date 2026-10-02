@@ -58,6 +58,11 @@ class BusinessBillingStatement extends Model
         return $this->hasMany(BusinessBillingStatementItem::class, 'business_billing_statement_id');
     }
 
+    public function paymentAllocations(): HasMany
+    {
+        return $this->hasMany(CommercialPaymentAllocation::class, 'business_billing_statement_id');
+    }
+
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);

@@ -4,9 +4,8 @@ namespace App\Domain\CommercialBilling;
 
 use App\Models\BillingAdjustment;
 use App\Models\Business;
-use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessBillingStatement;
-use App\Models\CommercialBillingCollection;
+use App\Models\CommercialPaymentAllocation;
 use App\Models\OrderBillingEntry;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -58,16 +57,16 @@ final class CommercialReadService
         $start = $this->date($filters['period_start'] ?? null, $defaultStart);
         $end = $this->date($filters['period_end'] ?? null, $defaultEnd);
         $query = $this->periodEntries($business->id, $start, $end)->with(['order.customer', 'order.items']);
-        if (!empty($filters['billing_status'])) {
+        if (! empty($filters['billing_status'])) {
             $query->where('billing_status', $filters['billing_status']);
         }
-        if (!empty($filters['source'])) {
+        if (! empty($filters['source'])) {
             $query->where('source_snapshot', $filters['source']);
         }
-        if (!empty($filters['pricing_version_id'])) {
+        if (! empty($filters['pricing_version_id'])) {
             $query->where('pricing_version_id', $filters['pricing_version_id']);
         }
-        if (!empty($filters['search'])) {
+        if (! empty($filters['search'])) {
             $term = '%'.strtolower($filters['search']).'%';
             $query->where(function ($q) use ($term) {
                 $q->whereRaw('LOWER(order_number_snapshot) LIKE ?', [$term])
@@ -77,6 +76,7 @@ final class CommercialReadService
 
         $paginator = $query->orderByDesc('created_at')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry)));
+
         return $paginator;
     }
 
@@ -96,14 +96,27 @@ final class CommercialReadService
     public function statements(Business $business, array $filters = []): LengthAwarePaginator
     {
         $query = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id);
-        if (!empty($filters['search'])) $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
-        if (!empty($filters['status'])) $query->where('statement_status', $filters['status']);
-        if (!empty($filters['collection_status'])) $query->where('collection_status', $filters['collection_status']);
-        if (!empty($filters['period_start'])) $query->where('period_start', '>=', $filters['period_start']);
-        if (!empty($filters['period_end'])) $query->where('period_end', '<=', $filters['period_end']);
-        if (!empty($filters['outstanding_only'])) $query->where('outstanding_minor', '>', 0);
+        if (! empty($filters['search'])) {
+            $query->whereRaw('LOWER(statement_number) LIKE ?', ['%'.strtolower($filters['search']).'%']);
+        }
+        if (! empty($filters['status'])) {
+            $query->where('statement_status', $filters['status']);
+        }
+        if (! empty($filters['collection_status'])) {
+            $query->where('collection_status', $filters['collection_status']);
+        }
+        if (! empty($filters['period_start'])) {
+            $query->where('period_start', '>=', $filters['period_start']);
+        }
+        if (! empty($filters['period_end'])) {
+            $query->where('period_end', '<=', $filters['period_end']);
+        }
+        if (! empty($filters['outstanding_only'])) {
+            $query->where('outstanding_minor', '>', 0);
+        }
         $paginator = $query->orderByDesc('period_start')->paginate(min(100, max(1, (int) ($filters['per_page'] ?? 20))));
         $paginator->setCollection($paginator->getCollection()->map(fn (BusinessBillingStatement $statement) => $this->statementRow($statement)));
+
         return $paginator;
     }
 
@@ -131,13 +144,32 @@ final class CommercialReadService
             ->values()
             ->map(fn (OrderBillingEntry $entry) => $this->orderRow($entry));
 
-        return array_merge($this->statementRow($statement), ['included_orders' => $entries]);
+        $paymentAllocations = CommercialPaymentAllocation::withoutGlobalScopes()
+            ->with('payment')
+            ->where('business_id', $business->id)
+            ->where('business_billing_statement_id', $statement->id)
+            ->orderBy('created_at')
+            ->get()
+            ->map(fn (CommercialPaymentAllocation $allocation): array => [
+                'id' => $allocation->id,
+                'payment_id' => $allocation->commercial_payment_id,
+                'amount' => $this->money((int) $allocation->amount_minor, $statement->currency),
+                'payment_status' => $allocation->payment?->status,
+                'payment_method' => $allocation->payment?->payment_method,
+                'external_reference' => $allocation->payment?->external_reference,
+                'verified_at' => $allocation->payment?->verified_at?->toIso8601String(),
+                'created_at' => $allocation->created_at?->toIso8601String(),
+            ])
+            ->values();
+
+        return array_merge($this->statementRow($statement), ['included_orders' => $entries, 'payment_allocations' => $paymentAllocations]);
     }
 
     /** @return array{0: CarbonInterface, 1: CarbonInterface} */
     public function currentPeriod(Business $business): array
     {
         $now = Carbon::now($business->timezone ?: config('app.timezone', 'UTC'));
+
         return [$now->copy()->startOfMonth(), $now->copy()->startOfMonth()->addMonth()];
     }
 
@@ -148,6 +180,7 @@ final class CommercialReadService
         // strip the offset and exclude orders created around a month boundary.
         $startUtc = $start->copy()->utc();
         $endUtc = $end->copy()->utc();
+
         return OrderBillingEntry::withoutGlobalScopes()
             ->where('business_id', $businessId)
             ->whereHas('order', function ($query) use ($businessId, $startUtc, $endUtc) {
@@ -177,7 +210,7 @@ final class CommercialReadService
             'exclusion_reason' => $entry->exclusion_reason,
             'currency' => $entry->currency,
         ];
-        if (!$detail) {
+        if (! $detail) {
             return $row;
         }
         $row['order'] = [
@@ -226,6 +259,7 @@ final class CommercialReadService
             'calculated_at' => $entry->calculated_at?->toIso8601String(),
             'finalized_at' => $entry->finalized_at?->toIso8601String(),
         ];
+
         return $row;
     }
 
@@ -260,6 +294,7 @@ final class CommercialReadService
         $absolute = abs($minor);
         $formatted = CommercialMoney::decimal($absolute);
         $formatted = ($negative ? '-' : '').($currency === 'PKR' ? 'Rs. ' : $currency.' ').$formatted;
+
         return ['minor' => $minor, 'formatted' => $formatted, 'currency' => $currency];
     }
 

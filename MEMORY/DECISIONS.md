@@ -7,6 +7,17 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-067: Restaurant-to-OrderPilot Commercial Payment Lifecycle
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-02
+- **Scope**: Task 3A backend payment submission, verification, allocation, rejection, reversal, reads, APIs, and concurrency only. No proof upload, automated provider verification, receiving accounts, reminders, limits, enforcement, Finance UI, or Task 3B behavior.
+- **Submission boundary**: Owner/Manager submission creates a tenant-scoped `commercial_payments` record in `pending_verification`. External references and notes are evidence only; submission creates no allocation and changes no statement balance.
+- **Verification boundary**: A SuperAdmin verifies a pending payment with explicit positive allocations whose sum exactly equals the payment. Target statements must be finalized, same-business, same-currency, and have sufficient locked outstanding balance. No unallocated credit exists in V1.
+- **Settlement rule**: Statement settled value equals the signed legacy `commercial_billing_collections` total plus allocation amounts whose parent payment is currently `verified`. Pending, rejected, and reversed payments contribute zero.
+- **History and reversal**: Allocation rows are immutable and unique per payment/statement. Reversal preserves them, marks the payment `reversed`, and recalculates affected statements. Rejected payments cannot later be verified; a new submission is required.
+- **Concurrency rule**: Verification locks the payment, then locks all target statements in deterministic UUID order inside one transaction. Concurrent verification of the same payment produces one allocation set; competing payments cannot over-consume the same statement balance.
+- **Compatibility**: `commercial_billing_collections` and `CommercialCollectionService` remain supported as the legacy/manual receipt ledger. The new restaurant-submitted lifecycle uses `commercial_payments` and `commercial_payment_allocations`.
+
 ### ADR-066: Weekly Commercial Statements and Relational Finalized Membership
 - **Status**: `ACTIVE`
 - **Valid-From**: 2026-10-01
