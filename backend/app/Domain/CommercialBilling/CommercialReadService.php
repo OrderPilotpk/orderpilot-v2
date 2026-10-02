@@ -21,14 +21,16 @@ final class CommercialReadService
         [$start, $end] = $this->currentPeriod($business);
         $entries = $this->periodEntries($business->id, $start, $end)->get();
         $charged = $entries->where('billing_status', OrderBillingEntry::STATUS_CHARGED);
+        $startUtc = $start->copy()->utc();
+        $endUtc = $end->copy()->utc();
         $adjustments = (int) BillingAdjustment::withoutGlobalScopes()
             ->where('business_id', $business->id)
-            ->where(function ($query) use ($entries, $start, $end) {
+            ->where(function ($query) use ($entries, $startUtc, $endUtc) {
                 $query->whereIn('order_billing_entry_id', $entries->pluck('id')->all());
                 $query->orWhereHas('statement', fn ($statement) => $statement
                     ->where('statement_status', BusinessBillingStatement::STATUS_OPEN)
-                    ->where('period_start', '>=', $start)
-                    ->where('period_end', '<=', $end));
+                    ->where('period_start', '>=', $startUtc)
+                    ->where('period_end', '<=', $endUtc));
             })->sum('amount_minor');
         $gross = (int) $charged->sum(fn (OrderBillingEntry $entry): int => (int) $entry->fee_amount_minor);
         $estimated = max(0, $gross + $adjustments);
@@ -48,6 +50,79 @@ final class CommercialReadService
             'pricing_explanation' => $currentPricing
                 ? 'Pay As You Go — your current OrderPilot fee is '.$this->percent((int) $currentPricing->rate_basis_points).' of eligible completed order value. OrderPilot-managed automation and platform services are included; no separate technical usage charge is added.'
                 : 'Pay As You Go pricing is not configured yet. No fee rate or estimated charge is fabricated.',
+            'current_week' => $this->currentWeekSummary($business),
+            'receivables' => $this->receivablesSummary($business),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function currentWeekSummary(Business $business): array
+    {
+        [$start, $end] = $this->currentWeekPeriod($business);
+        $entries = $this->periodEntries($business->id, $start, $end)->get();
+        $charged = $entries->where('billing_status', OrderBillingEntry::STATUS_CHARGED);
+        $startUtc = $start->copy()->utc();
+        $endUtc = $end->copy()->utc();
+
+        $adjustments = (int) BillingAdjustment::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->where(function ($query) use ($entries, $startUtc, $endUtc) {
+                $query->whereIn('order_billing_entry_id', $entries->pluck('id')->all());
+                $query->orWhereHas('statement', fn ($statement) => $statement
+                    ->where('statement_status', BusinessBillingStatement::STATUS_OPEN)
+                    ->where('period_start', '>=', $startUtc)
+                    ->where('period_end', '<=', $endUtc));
+            })->sum('amount_minor');
+
+        $billableOrders = $charged->count();
+        $billableSalesMinor = (int) $charged->sum(fn (OrderBillingEntry $entry): int => (int) $entry->eligible_value_minor);
+        $grossFeeMinor = (int) $charged->sum(fn (OrderBillingEntry $entry): int => (int) $entry->fee_amount_minor);
+        $estimatedFeeMinor = max(0, $grossFeeMinor + $adjustments);
+
+        return [
+            'period' => [
+                'start' => $start->toIso8601String(),
+                'end' => $end->toIso8601String(),
+                'semantics' => '[start,end)',
+            ],
+            'billable_orders' => $billableOrders,
+            'billable_sales' => $this->money($billableSalesMinor, $business->currency),
+            'gross_fee' => $this->money($grossFeeMinor, $business->currency),
+            'adjustments' => $this->money($adjustments, $business->currency),
+            'estimated_fee' => $this->money($estimatedFeeMinor, $business->currency),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function receivablesSummary(Business $business): array
+    {
+        $finalizedOutstanding = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+            ->where('outstanding_minor', '>', 0)
+            ->get();
+
+        $now = Carbon::now();
+        $amountDueMinor = (int) $finalizedOutstanding->sum('outstanding_minor');
+        $outstandingBillCount = $finalizedOutstanding->count();
+
+        $overdueStatements = $finalizedOutstanding->filter(function (BusinessBillingStatement $statement) use ($now): bool {
+            return $statement->due_at !== null && $statement->due_at->lessThan($now);
+        });
+        $overdueMinor = (int) $overdueStatements->sum('outstanding_minor');
+        $overdueBillCount = $overdueStatements->count();
+
+        $nonOverdueStatements = $finalizedOutstanding->filter(function (BusinessBillingStatement $statement) use ($now): bool {
+            return $statement->due_at !== null && $statement->due_at->greaterThanOrEqualTo($now);
+        });
+        $nextDueAt = $nonOverdueStatements->sortBy('due_at')->first()?->due_at?->toIso8601String();
+
+        return [
+            'amount_due' => $this->money($amountDueMinor, $business->currency),
+            'overdue' => $this->money($overdueMinor, $business->currency),
+            'outstanding_bill_count' => $outstandingBillCount,
+            'overdue_bill_count' => $overdueBillCount,
+            'next_due_at' => $nextDueAt,
         ];
     }
 
@@ -171,6 +246,16 @@ final class CommercialReadService
         $now = Carbon::now($business->timezone ?: config('app.timezone', 'UTC'));
 
         return [$now->copy()->startOfMonth(), $now->copy()->startOfMonth()->addMonth()];
+    }
+
+    /** @return array{0: CarbonInterface, 1: CarbonInterface} */
+    public function currentWeekPeriod(Business $business): array
+    {
+        $now = Carbon::now($business->timezone ?: config('app.timezone', 'UTC'));
+        $start = $now->copy()->startOfWeek(CarbonInterface::MONDAY);
+        $end = $start->copy()->addWeek();
+
+        return [$start, $end];
     }
 
     private function periodEntries(string $businessId, CarbonInterface $start, CarbonInterface $end)

@@ -1,5 +1,10 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: COMMERCIAL-TENANT-WEEKLY-OVERVIEW-CONTRACT-001 | Component: @w-backend / @w-commercial-billing
+- **Task**: Added Task 3B.2B.0 Tenant Weekly Billing Summary Contract to `GET /api/v1/billing/overview`.
+- **Resolution [SUCCESS]**: Preserved historical monthly overview fields (`period`, `orders_handled`, `eligible_order_value`, `current_fee_rate`, `estimated_charges`, `pricing_explanation`). Added additive `current_week` summary using business-local Monday 00:00 to next Monday 00:00 `[start,end)` semantics, converted to UTC for database queries, returning charged-only `billable_orders`, `billable_sales`, `gross_fee`, attributable adjustments, and `estimated_fee`. Added `receivables` summary returning `amount_due` (sum of `outstanding_minor` from finalized statements with `outstanding_minor > 0`), `overdue` (subset where `due_at < now`), statement counts, and earliest non-overdue `next_due_at`. Open statements and pending payment submissions do not reduce or contribute to receivables.
+- **Validation [PASS]**: Focused weekly billing summary feature suite passed 10 tests / 116 assertions; commercial suite passed 90 tests / 651 assertions; PostgreSQL commercial concurrency passed 8 tests / 87 assertions; Pint passed; `git diff --check` passed. No frontend UI, migrations, or accounting mutation changes were added.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-PROOF-PRODUCTION-STORAGE-001 | Component: @w-backend / @w-commercial-billing / @w-deployment
 - **Deployment gap confirmed**: Proof configuration defaulted to `local` while production ECS uses `FILESYSTEM_DISK=s3` and does not inject a dedicated proof-disk variable. An omitted override would have placed evidence on Fargate ephemeral storage.
 - **Resolution [SUCCESS]**: `COMMERCIAL_BILLING_PAYMENT_PROOF_DISK` is now optional. Proof storage resolves an explicit private override first, otherwise `filesystems.default`; production therefore follows `FILESYSTEM_DISK=s3` without a new secret. Default and explicit public disks remain rejected.

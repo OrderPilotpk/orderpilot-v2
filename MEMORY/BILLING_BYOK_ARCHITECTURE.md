@@ -20,6 +20,7 @@
 - Owner/Manager access is read-only and tenant-scoped. Commercial list filters/search/pagination execute on the server.
 - The entire SuperAdmin Commercial Billing page and backend query services use a single consistent `[start, end)` contract: `period_start` is UTC 00:00:00Z and `period_end` is exclusive UTC 00:00:00Z (the beginning of the day following the chosen end date). Both overview KPI queries, business order summaries, and statement queries filter consistently.
 - Business-local commercial periods are converted to UTC before timestamp filtering, preserving orders at month boundaries across SQLite/PostgreSQL and business timezones.
+- Tenant `GET /api/v1/billing/overview` preserves historical monthly period fields (`period`, `orders_handled`, `eligible_order_value`, `current_fee_rate`, `estimated_charges`, `pricing_explanation`) while providing additive `current_week` (Monday 00:00 to next Monday 00:00 business-local `[start,end)` with charged-only `billable_orders`, `billable_sales`, `gross_fee`, attributable adjustments, and `estimated_fee`) and `receivables` (`amount_due` summing positive outstanding minor from finalized statements, `overdue` subset where `due_at < now`, statement counts, and earliest non-overdue `next_due_at`). Open statements and pending payment claims never affect receivables.
 
 ## Commercial payment lifecycle
 
