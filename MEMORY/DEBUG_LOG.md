@@ -1,5 +1,11 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-INTEGRITY-HARDENING-001 | Component: @w-backend / @w-commercial-billing / @w-postgresql
+- **Gap confirmed**: Payment submission accepted a reused tenant idempotency key without proving the request matched the original payment intent; verified-payment retries accepted any allocation payload; allocation models permitted normal Eloquent mutation/deletion.
+- **Resolution [SUCCESS]**: A tenant payment key now binds normalized `amount_minor`, uppercase `currency`, lowercase `payment_method`, and trimmed nullable `external_reference` (blank becomes `null`). Notes remain descriptive submission context and are deliberately excluded from immutable payment intent. Existing verified payments accept only an order-independent exact match of the stored statement/amount allocation set. Allocation model writes after creation and deletion now throw explicit append-only accounting errors; payment reversal preserves allocations.
+- **Production-path review [PASS]**: No existing production update or delete path for `commercial_payment_allocations` exists; verification remains its only creation path.
+- **Validation [PASS]**: Payment/commercial focused tests 49 / 289; dedicated PostgreSQL commercial concurrency 5 / 48; full backend 985 / 4,925; scoped Pint and `git diff --check` passed. No migration, frontend, proof upload, receiving account, reminder, limit, provider integration, or Task 3B work was added.
+
 ### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-LIFECYCLE-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
 - **Task**: Added the restaurant-to-OrderPilot commercial payment lifecycle without conflating submission evidence with verification.
 - **Resolution [SUCCESS]**: Added tenant-idempotent pending submissions, SuperAdmin verification/rejection/reversal, immutable multi-statement allocation records, verified-only settlement contribution, tenant/admin read APIs, audit attribution, and legacy collection compatibility.

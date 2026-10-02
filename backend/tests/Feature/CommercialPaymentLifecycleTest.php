@@ -9,10 +9,12 @@ use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
+use App\Models\CommercialAuditRecord;
 use App\Models\CommercialPayment;
 use App\Models\CommercialPaymentAllocation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use InvalidArgumentException;
+use LogicException;
 use Tests\TestCase;
 
 class CommercialPaymentLifecycleTest extends TestCase
@@ -51,6 +53,59 @@ class CommercialPaymentLifecycleTest extends TestCase
         ]);
     }
 
+    public function test_submission_idempotency_key_is_bound_to_normalized_payment_intent(): void
+    {
+        $business = $this->business();
+        $attributes = [
+            'amount_minor' => 400,
+            'currency' => 'pkr',
+            'payment_method' => 'BANK_TRANSFER',
+            'external_reference' => '  BANK-100  ',
+            'idempotency_key' => 'payment-intent-1',
+        ];
+        $payment = $this->payments()->submit($business->id, $attributes, 'owner-1');
+
+        $same = $this->payments()->submit($business->id, array_merge($attributes, [
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+            'external_reference' => 'BANK-100',
+            'notes' => 'Retry metadata is descriptive only',
+        ]), 'owner-2');
+        $this->assertSame($payment->id, $same->id);
+
+        foreach ([
+            ['amount_minor' => 401],
+            ['currency' => 'USD'],
+            ['payment_method' => 'cash'],
+            ['external_reference' => 'BANK-101'],
+        ] as $differentIntent) {
+            $this->assertDomainFailure(
+                fn () => $this->payments()->submit($business->id, array_merge($attributes, $differentIntent), 'owner-1'),
+                'IDEMPOTENCY_CONFLICT',
+            );
+        }
+        $this->assertDatabaseCount('commercial_payments', 1);
+    }
+
+    public function test_second_business_can_reuse_payment_idempotency_key(): void
+    {
+        $firstBusiness = $this->business();
+        $secondBusiness = $this->business();
+        $attributes = [
+            'amount_minor' => 400,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+            'external_reference' => 'BANK-100',
+            'idempotency_key' => 'shared-payment-key',
+        ];
+
+        $first = $this->payments()->submit($firstBusiness->id, $attributes, 'owner-1');
+        $second = $this->payments()->submit($secondBusiness->id, $attributes, 'owner-2');
+
+        $this->assertNotSame($first->id, $second->id);
+        $this->assertDatabaseCount('commercial_payments', 2);
+    }
+
     public function test_verified_partial_payment_reduces_outstanding_and_retry_cannot_duplicate_allocation(): void
     {
         $business = $this->business();
@@ -68,6 +123,41 @@ class CommercialPaymentLifecycleTest extends TestCase
         $this->assertSame(600, $statement->fresh()->outstanding_minor);
         $this->assertSame(BusinessBillingStatement::COLLECTION_PARTIAL, $statement->fresh()->collection_status);
         $this->assertDatabaseHas('commercial_audit_records', ['action' => 'payment_verified', 'actor_id' => 'admin-1']);
+    }
+
+    public function test_verified_payment_replay_requires_the_original_allocation_set(): void
+    {
+        $business = $this->business();
+        $first = $this->finalizedStatement($business, 500);
+        $second = $this->finalizedStatement($business, 400);
+        $third = $this->finalizedStatement($business, 700);
+        $payment = $this->submit($business, 700);
+        $original = [
+            ['statement_id' => $first->id, 'amount_minor' => 500],
+            ['statement_id' => $second->id, 'amount_minor' => 200],
+        ];
+
+        $verified = $this->payments()->verify($payment->id, $original, 'admin-1');
+        $replayed = $this->payments()->verify($payment->id, array_reverse($original), 'admin-2');
+
+        $this->assertSame($verified->id, $replayed->id);
+        $this->assertSame(2, CommercialPaymentAllocation::withoutGlobalScopes()->where('commercial_payment_id', $payment->id)->count());
+        $this->assertSame(1, $this->auditCount('payment_verified', $payment->id));
+        $this->assertDomainFailure(
+            fn () => $this->payments()->verify($payment->id, [
+                ['statement_id' => $first->id, 'amount_minor' => 400],
+                ['statement_id' => $second->id, 'amount_minor' => 300],
+            ], 'admin-3'),
+            'VERIFICATION_CONFLICT',
+        );
+        $this->assertDomainFailure(
+            fn () => $this->payments()->verify($payment->id, [
+                ['statement_id' => $third->id, 'amount_minor' => 700],
+            ], 'admin-4'),
+            'VERIFICATION_CONFLICT',
+        );
+        $this->assertSame(2, CommercialPaymentAllocation::withoutGlobalScopes()->where('commercial_payment_id', $payment->id)->count());
+        $this->assertSame(1, $this->auditCount('payment_verified', $payment->id));
     }
 
     public function test_one_payment_can_be_allocated_across_multiple_finalized_statements(): void
@@ -206,6 +296,39 @@ class CommercialPaymentLifecycleTest extends TestCase
         $this->assertDomainFailure(fn () => $this->payments()->reverse($pending->id, 'Invalid', 'admin-1'), 'NOT_VERIFIED');
     }
 
+    public function test_payment_allocations_are_append_only_and_reversal_preserves_them(): void
+    {
+        $business = $this->business();
+        $statement = $this->finalizedStatement($business, 500);
+        $otherBusiness = $this->business();
+        $otherStatement = $this->finalizedStatement($business, 100);
+        $payment = $this->submit($business, 500);
+        $otherPayment = $this->submit($otherBusiness, 100);
+        $this->payments()->verify($payment->id, [['statement_id' => $statement->id, 'amount_minor' => 500]], 'admin-1');
+        $allocation = CommercialPaymentAllocation::withoutGlobalScopes()->where('commercial_payment_id', $payment->id)->firstOrFail();
+
+        $this->assertAllocationImmutable(function () use ($allocation): void {
+            $allocation->amount_minor = 499;
+            $allocation->save();
+        });
+        $this->assertAllocationImmutable(function () use ($allocation, $otherStatement): void {
+            $allocation->business_billing_statement_id = $otherStatement->id;
+            $allocation->save();
+        });
+        $this->assertAllocationImmutable(function () use ($allocation, $otherPayment): void {
+            $allocation->commercial_payment_id = $otherPayment->id;
+            $allocation->save();
+        });
+        $this->assertAllocationImmutable(function () use ($allocation, $otherBusiness): void {
+            $allocation->business_id = $otherBusiness->id;
+            $allocation->save();
+        });
+        $this->assertAllocationImmutable(fn () => $allocation->delete());
+
+        $this->payments()->reverse($payment->id, 'Verification mistake', 'admin-2');
+        $this->assertSame(1, CommercialPaymentAllocation::withoutGlobalScopes()->where('commercial_payment_id', $payment->id)->count());
+    }
+
     public function test_legacy_collection_and_verified_payment_are_combined_without_double_counting(): void
     {
         $business = $this->business();
@@ -280,5 +403,24 @@ class CommercialPaymentLifecycleTest extends TestCase
         } catch (CommercialAccountingException $exception) {
             $this->assertStringContainsString($message, $exception->getMessage());
         }
+    }
+
+    private function assertAllocationImmutable(callable $callback): void
+    {
+        try {
+            $callback();
+            $this->fail('Expected allocation mutation to fail.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('ALLOCATION_IMMUTABLE', $exception->getMessage());
+        }
+    }
+
+    private function auditCount(string $action, string $paymentId): int
+    {
+        return CommercialAuditRecord::withoutGlobalScopes()
+            ->where('action', $action)
+            ->where('auditable_type', CommercialPayment::class)
+            ->where('auditable_id', $paymentId)
+            ->count();
     }
 }

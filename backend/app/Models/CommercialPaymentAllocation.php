@@ -7,6 +7,7 @@ use App\Domain\MultiTenancy\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
 
 class CommercialPaymentAllocation extends Model
 {
@@ -21,6 +22,19 @@ class CommercialPaymentAllocation extends Model
     protected function casts(): array
     {
         return ['amount_minor' => 'integer', 'created_at' => 'datetime'];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $allocation): void {
+            if ($allocation->exists) {
+                throw new LogicException('COMMERCIAL_PAYMENT_ALLOCATION_IMMUTABLE: Payment allocations are append-only accounting history.');
+            }
+        });
+
+        static::deleting(function (): void {
+            throw new LogicException('COMMERCIAL_PAYMENT_ALLOCATION_IMMUTABLE: Payment allocations are append-only accounting history.');
+        });
     }
 
     public function payment(): BelongsTo

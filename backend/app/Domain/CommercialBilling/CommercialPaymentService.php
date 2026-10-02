@@ -33,27 +33,28 @@ final class CommercialPaymentService
         if (! in_array($method, CommercialPayment::METHODS, true)) {
             throw new InvalidArgumentException('COMMERCIAL_PAYMENT_METHOD_INVALID: Unsupported commercial payment method.');
         }
-        $key = $attributes['idempotency_key'] ?? null;
+        $key = $this->normalizedNullableString($attributes['idempotency_key'] ?? null);
+        $externalReference = $this->normalizedNullableString($attributes['external_reference'] ?? null);
 
-        return DB::transaction(function () use ($businessId, $attributes, $actorId, $amountMinor, $currency, $method, $key): CommercialPayment {
-            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
-            if ($key) {
-                $existing = CommercialPayment::withoutGlobalScopes()
-                    ->where('business_id', $businessId)
-                    ->where('idempotency_key', $key)
-                    ->first();
-                if ($existing) {
-                    return $existing;
+        try {
+            return DB::transaction(function () use ($businessId, $attributes, $actorId, $amountMinor, $currency, $method, $key, $externalReference): CommercialPayment {
+                Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
+                if ($key) {
+                    $existing = CommercialPayment::withoutGlobalScopes()
+                        ->where('business_id', $businessId)
+                        ->where('idempotency_key', $key)
+                        ->first();
+                    if ($existing) {
+                        return $this->assertSameSubmissionIntent($existing, $amountMinor, $currency, $method, $externalReference);
+                    }
                 }
-            }
 
-            try {
                 $payment = CommercialPayment::withoutGlobalScopes()->create([
                     'business_id' => $businessId,
                     'amount_minor' => $amountMinor,
                     'currency' => $currency,
                     'payment_method' => $method,
-                    'external_reference' => $attributes['external_reference'] ?? null,
+                    'external_reference' => $externalReference,
                     'status' => CommercialPayment::STATUS_PENDING,
                     'submitted_at' => now(),
                     'submitted_by_type' => 'user',
@@ -61,32 +62,34 @@ final class CommercialPaymentService
                     'idempotency_key' => $key,
                     'notes' => $attributes['notes'] ?? null,
                 ]);
-            } catch (QueryException $exception) {
-                if (! $key || ! $this->isUniqueViolation($exception)) {
-                    throw $exception;
-                }
 
-                return CommercialPayment::withoutGlobalScopes()
-                    ->where('business_id', $businessId)
-                    ->where('idempotency_key', $key)
-                    ->firstOrFail();
+                $this->audit->record(
+                    $businessId,
+                    'payment_submitted',
+                    $payment,
+                    'user',
+                    $actorId,
+                    $payment->notes,
+                    $payment->external_reference,
+                    null,
+                    ['amount_minor' => $amountMinor, 'currency' => $currency, 'payment_method' => $method, 'status' => $payment->status],
+                    $key,
+                );
+
+                return $payment;
+            });
+        } catch (QueryException $exception) {
+            if (! $key || ! $this->isUniqueViolation($exception)) {
+                throw $exception;
             }
 
-            $this->audit->record(
-                $businessId,
-                'payment_submitted',
-                $payment,
-                'user',
-                $actorId,
-                $payment->notes,
-                $payment->external_reference,
-                null,
-                ['amount_minor' => $amountMinor, 'currency' => $currency, 'payment_method' => $method, 'status' => $payment->status],
-                $key,
-            );
+            $existing = CommercialPayment::withoutGlobalScopes()
+                ->where('business_id', $businessId)
+                ->where('idempotency_key', $key)
+                ->firstOrFail();
 
-            return $payment;
-        });
+            return $this->assertSameSubmissionIntent($existing, $amountMinor, $currency, $method, $externalReference);
+        }
     }
 
     /** @param array<int, array{statement_id: string, amount_minor: int}> $allocations */
@@ -97,6 +100,17 @@ final class CommercialPaymentService
         return DB::transaction(function () use ($paymentId, $normalized, $actorId): CommercialPayment {
             $payment = CommercialPayment::withoutGlobalScopes()->lockForUpdate()->findOrFail($paymentId);
             if ($payment->status === CommercialPayment::STATUS_VERIFIED) {
+                $stored = CommercialPaymentAllocation::withoutGlobalScopes()
+                    ->where('commercial_payment_id', $payment->id)
+                    ->get(['business_billing_statement_id', 'amount_minor'])
+                    ->map(fn (CommercialPaymentAllocation $allocation): array => [
+                        'statement_id' => $allocation->business_billing_statement_id,
+                        'amount_minor' => (int) $allocation->amount_minor,
+                    ]);
+                if ($this->canonicalAllocations($normalized)->all() !== $this->canonicalAllocations($stored)->all()) {
+                    throw new CommercialAccountingException('COMMERCIAL_PAYMENT_VERIFICATION_CONFLICT: Verified payment allocations do not match the original verification intent.');
+                }
+
                 return $payment->fresh(['allocations.statement']);
             }
             if ($payment->status !== CommercialPayment::STATUS_PENDING) {
@@ -257,6 +271,46 @@ final class CommercialPaymentService
         }
 
         return $normalized;
+    }
+
+    private function assertSameSubmissionIntent(CommercialPayment $payment, int $amountMinor, string $currency, string $method, ?string $externalReference): CommercialPayment
+    {
+        $existingIntent = [
+            'amount_minor' => (int) $payment->amount_minor,
+            'currency' => strtoupper(trim((string) $payment->currency)),
+            'payment_method' => strtolower(trim((string) $payment->payment_method)),
+            'external_reference' => $this->normalizedNullableString($payment->external_reference),
+        ];
+        $requestedIntent = [
+            'amount_minor' => $amountMinor,
+            'currency' => $currency,
+            'payment_method' => $method,
+            'external_reference' => $externalReference,
+        ];
+        if ($existingIntent !== $requestedIntent) {
+            throw new CommercialAccountingException('COMMERCIAL_PAYMENT_IDEMPOTENCY_CONFLICT: Idempotency key has already been used for a different payment intent.');
+        }
+
+        return $payment;
+    }
+
+    /** @param Collection<int, array{statement_id: string, amount_minor: int}> $allocations */
+    private function canonicalAllocations(Collection $allocations): Collection
+    {
+        return $allocations
+            ->map(fn (array $allocation): array => [
+                'statement_id' => (string) $allocation['statement_id'],
+                'amount_minor' => (int) $allocation['amount_minor'],
+            ])
+            ->sortBy('statement_id')
+            ->values();
+    }
+
+    private function normalizedNullableString(mixed $value): ?string
+    {
+        $normalized = trim((string) $value);
+
+        return $normalized === '' ? null : $normalized;
     }
 
     private function isUniqueViolation(QueryException $exception): bool
