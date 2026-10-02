@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { AiModelCatalogPanel } from '../ai/AiModelCatalogPanel';
 import {
   KeyRound,
   RefreshCw,
@@ -54,6 +56,10 @@ interface PlatformSettings {
 
 export function PlatformSettingsPage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawSection = searchParams.get('section');
+  const activeSection = ['general', 'ai-runtime', 'whatsapp'].includes(rawSection as string) ? rawSection : 'general';
+  const setSection = (section: string) => setSearchParams({ section });
   const [form, setForm] = useState<PlatformSettings | null>(null);
   const [modelReason, setModelReason] = useState<string>('');
   const [selectedModel, setSelectedModel] = useState<string>('');
@@ -180,7 +186,43 @@ export function PlatformSettingsPage() {
         }
       />
 
+
+      {/* Navigation tabs */}
+      <div className="overflow-x-auto mb-6">
+        <div className="flex min-w-max items-center gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setSection('general')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'general' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            General Defaults
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('ai-runtime')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'ai-runtime' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            AI Runtime
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('whatsapp')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              activeSection === 'whatsapp' ? 'bg-[#16A34A] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            WhatsApp Gateway
+          </button>
+        </div>
+      </div>
+
       {/* 1. General Platform Settings */}
+      {activeSection === 'general' && (
+      <div className="space-y-6">
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
         <h2 className="text-sm font-bold text-slate-900">General Platform Defaults</h2>
         <div className="grid gap-4 md:grid-cols-2 text-xs">
@@ -309,7 +351,12 @@ export function PlatformSettingsPage() {
         </div>
       </section>
 
+            </div>
+      )}
+
       {/* 3. AI Runtime & Global Model Policy */}
+      {activeSection === 'ai-runtime' && (
+      <div className="space-y-6">
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
         <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-[#16A34A]">
@@ -448,7 +495,13 @@ export function PlatformSettingsPage() {
         </p>
       </section>
 
+            <AiModelCatalogPanel />
+      </div>
+      )}
+
       {/* 5. WhatsApp Infrastructure */}
+      {activeSection === 'whatsapp' && (
+      <div className="space-y-6">
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
         <h2 className="text-sm font-bold text-slate-900">WhatsApp Gateway Infrastructure</h2>
         <div className="grid gap-4 md:grid-cols-2 text-xs">
@@ -496,6 +549,8 @@ export function PlatformSettingsPage() {
           . Secrets cannot be edited here.
         </p>
       </section>
+      </div>
+      )}
     </div>
   );
 }

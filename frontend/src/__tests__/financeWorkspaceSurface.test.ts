@@ -15,7 +15,7 @@ describe('Finance workspace foundation', () => {
   it('places Finance before the existing financial navigation items', () => {
     expect(sidebar).toContain("to: '/admin/finance', label: 'Finance'");
     expect(sidebar.indexOf("to: '/admin/finance'")).toBeLessThan(sidebar.indexOf("to: '/admin/commercial-billing'"));
-    expect(sidebar).toContain('AI & Platform Costs');
+    expect(sidebar).toContain('AI Monitoring');
   });
 
   it('has five URL-controlled sections with a safe overview fallback', () => {

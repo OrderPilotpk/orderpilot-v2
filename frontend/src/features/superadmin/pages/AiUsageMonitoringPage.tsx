@@ -6,17 +6,13 @@ import { toast } from 'sonner';
 import { AdminHeader } from '../components/AdminHeader';
 import { AiDiagnostics } from '../ai/AiDiagnostics';
 import { AiBusinessUsage } from '../ai/AiBusinessUsage';
-import { AiModelsPricing } from '../ai/AiModelsPricing';
-import { AiUsageOverview } from '../ai/AiUsageOverview';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
 
-type AiUsageSection = 'overview' | 'businesses' | 'models' | 'diagnostics';
+type AiUsageSection = 'businesses' | 'diagnostics';
 
 const sections: Array<{ key: AiUsageSection; label: string; icon: typeof BarChart3 }> = [
-  { key: 'overview', label: 'Overview', icon: BarChart3 },
   { key: 'businesses', label: 'Businesses', icon: Building2 },
-  { key: 'models', label: 'Models & Pricing', icon: Settings2 },
   { key: 'diagnostics', label: 'Diagnostics', icon: Stethoscope },
 ];
 
@@ -28,7 +24,7 @@ export function AiUsageMonitoringPage() {
   const rawSection = searchParams.get('section') as AiUsageSection | null;
   const activeSection: AiUsageSection = sections.some((section) => section.key === rawSection)
     ? rawSection!
-    : 'overview';
+    : 'businesses';
 
   const setSection = (section: AiUsageSection) => {
     setSearchParams({ section });
@@ -37,13 +33,8 @@ export function AiUsageMonitoringPage() {
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      if (activeSection === 'overview') {
-        await queryClient.invalidateQueries({ queryKey: ['admin-ai-overview'] });
-      } else if (activeSection === 'businesses') {
+      if (activeSection === 'businesses') {
         await queryClient.invalidateQueries({ queryKey: ['admin-ai-businesses'] });
-      } else if (activeSection === 'models') {
-        await queryClient.invalidateQueries({ queryKey: ['admin-ai-models'] });
-        await queryClient.invalidateQueries({ queryKey: ['admin-ai-managed-fee'] });
       } else if (activeSection === 'diagnostics') {
         await queryClient.invalidateQueries({ queryKey: ['admin-ai-diagnostics'] });
       }
@@ -58,8 +49,8 @@ export function AiUsageMonitoringPage() {
   return (
     <div className="space-y-6">
       <AdminHeader
-        title="AI & Platform Costs"
-        subtitle="Internal provider usage, cost, and runtime health telemetry."
+        title="AI Monitoring"
+        subtitle="Runtime health, provider activity, failures, and diagnostic telemetry."
         primaryAction={
           <div className="flex items-center gap-2">
             <Badge variant="outline" className="border-emerald-300 bg-emerald-50/50 text-[#16A34A] text-xs font-semibold py-1">
@@ -102,9 +93,7 @@ export function AiUsageMonitoringPage() {
       </div>
 
       {/* Content Panes */}
-      {activeSection === 'overview' && <AiUsageOverview />}
       {activeSection === 'businesses' && <AiBusinessUsage />}
-      {activeSection === 'models' && <AiModelsPricing />}
       {activeSection === 'diagnostics' && <AiDiagnostics />}
     </div>
   );

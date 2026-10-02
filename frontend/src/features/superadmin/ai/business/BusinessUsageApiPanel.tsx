@@ -176,7 +176,12 @@ export function BusinessUsageApiPanel({
   const activeModelId =
     selectedModelId === undefined ? provider.selected_model?.id ?? '' : selectedModelId ?? '';
 
+
   const isOverride = Boolean(activeModelId);
+
+  const isUsableCredential = provider.credential.configured && provider.credential.status !== 'invalid' && provider.credential.status !== 'revoked';
+  const isSavedModeBYOK = provider.provider_mode === 'business_api';
+
 
   return (
     <div className="space-y-6">
@@ -282,14 +287,22 @@ export function BusinessUsageApiPanel({
           />
         </div>
 
+
+        {activeMode === 'business_api' && !isUsableCredential && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+            <AlertCircle className="mb-1 h-4 w-4 text-amber-600" />
+            <strong>Usable credential required.</strong> Please add a valid Gemini API Key before saving BYOK runtime policy.
+          </div>
+        )}
         <Button
           type="button"
-          disabled={!reason.trim() || updateProviderMutation.isPending}
+          disabled={!reason.trim() || updateProviderMutation.isPending || (activeMode === 'business_api' && !isUsableCredential)}
           onClick={() => updateProviderMutation.mutate()}
           className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs font-semibold h-9 px-4"
         >
           {updateProviderMutation.isPending ? 'Saving Policy…' : 'Save Runtime Policy'}
         </Button>
+
       </section>
 
       {/* Section 2: Credential & BYOK State */}
@@ -308,7 +321,7 @@ export function BusinessUsageApiPanel({
           </div>
         </div>
 
-        {activeMode === 'managed' ? (
+        {activeMode === 'managed' && (
           <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-xs space-y-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4.5 w-4.5 text-[#16A34A]" />
@@ -321,7 +334,8 @@ export function BusinessUsageApiPanel({
               This business routes AI requests through OrderPilot’s managed infrastructure. Provider API keys are never stored in the database or exposed to tenant workspaces.
             </p>
           </div>
-        ) : (
+        )}
+        {(activeMode === 'business_api' || provider.credential.configured) && (
           <div className="space-y-4 text-xs">
             {/* BYOK Status Card */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
@@ -398,14 +412,24 @@ export function BusinessUsageApiPanel({
                     {testKeyMutation.isPending ? 'Testing…' : 'Test Connection'}
                   </Button>
 
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setShowRemoveConfirm(true)}
-                    className="rounded-xl border-rose-200 text-xs h-9 px-3.5 font-semibold text-rose-600 hover:bg-rose-50"
-                  >
-                    <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove Key
-                  </Button>
+
+                  <div className="flex flex-col gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isSavedModeBYOK}
+                      onClick={() => setShowRemoveConfirm(true)}
+                      className="rounded-xl border-rose-200 text-xs h-9 px-3.5 font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove Key
+                    </Button>
+                    {isSavedModeBYOK && (
+                      <span className="text-[11px] text-amber-700 font-medium">
+                        Switch to Managed before removing this key.
+                      </span>
+                    )}
+                  </div>
+
                 </>
               )}
             </div>
@@ -421,9 +445,16 @@ export function BusinessUsageApiPanel({
               <DialogTitle className="text-base font-bold text-slate-900">
                 {provider.credential.configured ? 'Replace Gemini API Key' : 'Configure Gemini API Key'}
               </DialogTitle>
+
               <DialogDescription className="text-xs text-slate-500">
                 The API key is encrypted at rest using OrderPilot application encryption and is never returned after saving.
+                {isSavedModeBYOK && provider.credential.configured && (
+                  <span className="block mt-2 text-amber-600 font-semibold">
+                    Warning: Replacing this key while BYOK is actively handling traffic may temporarily leave an unverified credential handling runtime execution.
+                  </span>
+                )}
               </DialogDescription>
+
             </DialogHeader>
 
             <div className="space-y-3 py-2 text-xs">

@@ -4,9 +4,7 @@ import {
   SlidersHorizontal,
   Star,
   RefreshCw,
-  Info,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   Clock,
   Layers,
@@ -29,10 +27,8 @@ import {
   DialogFooter,
 } from '../../../components/ui/dialog';
 
-export function AiModelsPricing() {
+export function AiModelCatalogPanel() {
   const queryClient = useQueryClient();
-  const [selectedModelForDefault, setSelectedModelForDefault] = useState<AiModel | null>(null);
-  const [defaultReason, setDefaultReason] = useState<string>('');
   const [viewingPricingModel, setViewingPricingModel] = useState<AiModel | null>(null);
 
   const modelsQuery = useQuery({
@@ -48,22 +44,6 @@ export function AiModelsPricing() {
     },
     onError: (err: Error) => {
       toast.error(`Model synchronization failed: ${err.message}`);
-    },
-  });
-
-  const setDefaultMutation = useMutation({
-    mutationFn: ({ modelId, reason }: { modelId: string; reason: string }) =>
-      adminAiApi.setDefaultModel(modelId, reason),
-    onSuccess: (updated) => {
-      toast.success(`Global default model set to ${updated.display_name}`);
-      setSelectedModelForDefault(null);
-      setDefaultReason('');
-      queryClient.invalidateQueries({ queryKey: ['admin-ai-models'] });
-      queryClient.invalidateQueries({ queryKey: ['superadmin-settings'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-ai-businesses'] });
-    },
-    onError: (err: Error) => {
-      toast.error(`Failed to update default model: ${err.message}`);
     },
   });
 
@@ -97,7 +77,6 @@ export function AiModelsPricing() {
 
   const models = modelsQuery.data;
 
-  // Canonical runtime eligibility check
   const isModelEligibleForPrimary = (m: AiModel): boolean => {
     return (
       m.provider === 'gemini' &&
@@ -112,7 +91,6 @@ export function AiModelsPricing() {
 
   return (
     <div className="space-y-6">
-      {/* Header section with Sync Models CTA */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
         <AiSectionHeading
           icon={SlidersHorizontal}
@@ -134,7 +112,6 @@ export function AiModelsPricing() {
         />
       </section>
 
-      {/* Models Table */}
       <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
         <div className="border-b border-slate-100 p-5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -164,7 +141,6 @@ export function AiModelsPricing() {
                 <th className="px-4 py-3">Business Access</th>
                 <th className="px-4 py-3">Runtime Policy</th>
                 <th className="px-4 py-3 text-center">Pricing</th>
-                <th className="px-4 py-3 text-center">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -249,31 +225,6 @@ export function AiModelsPricing() {
                         {model.pricing_versions?.length || 0} versions
                       </Button>
                     </td>
-
-                    <td className="px-4 py-3 text-center">
-                      {isDefault ? (
-                        <span className="text-[11px] font-semibold text-[#16A34A]">Active Default</span>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!eligible || setDefaultMutation.isPending}
-                          onClick={() => {
-                            setSelectedModelForDefault(model);
-                            setDefaultReason('');
-                          }}
-                          className="rounded-xl border-slate-200 text-[11px] h-7 px-2.5 font-semibold text-slate-700 hover:bg-emerald-50 hover:text-[#16A34A] hover:border-emerald-300 disabled:opacity-40"
-                          title={
-                            !eligible
-                              ? 'Model must be active, approved, and runtime-compatible to be set as default'
-                              : undefined
-                          }
-                        >
-                          Set Default
-                        </Button>
-                      )}
-                    </td>
                   </tr>
                 );
               })}
@@ -282,69 +233,6 @@ export function AiModelsPricing() {
         </div>
       </section>
 
-      {/* Dialog: Set as Global Default */}
-      {selectedModelForDefault && (
-        <Dialog open={true} onOpenChange={(open) => !open && setSelectedModelForDefault(null)}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-slate-900">
-                Change Global Default Model
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
-                Set <strong>{selectedModelForDefault.display_name}</strong> (
-                <code>{selectedModelForDefault.provider_model_id}</code>) as the authoritative platform
-                runtime model. Businesses without an explicit override will inherit this model.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-3 py-2">
-              <label htmlFor="default-reason-input" className="block text-xs font-semibold text-slate-700">
-                Reason for change <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="default-reason-input"
-                type="text"
-                value={defaultReason}
-                onChange={(e) => setDefaultReason(e.target.value)}
-                placeholder="e.g., Upgrade to Gemini 1.5 Pro runtime"
-                maxLength={500}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-[#16A34A] focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
-              />
-              <p className="text-[11px] text-slate-400">
-                This reason is recorded in the immutable SuperAdmin audit log.
-              </p>
-            </div>
-
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedModelForDefault(null)}
-                className="rounded-xl text-xs h-9"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!defaultReason.trim() || setDefaultMutation.isPending}
-                onClick={() =>
-                  setDefaultMutation.mutate({
-                    modelId: selectedModelForDefault.id,
-                    reason: defaultReason.trim(),
-                  })
-                }
-                className="bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl text-xs h-9"
-              >
-                {setDefaultMutation.isPending ? 'Updating…' : 'Confirm Change'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* Dialog: Model Pricing History */}
       {viewingPricingModel && (
         <Dialog open={true} onOpenChange={(open) => !open && setViewingPricingModel(null)}>
           <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">

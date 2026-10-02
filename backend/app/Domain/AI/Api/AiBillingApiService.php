@@ -5,19 +5,22 @@ namespace App\Domain\AI\Api;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Financial\ManagedFeePolicyResolver;
 use App\Domain\AI\Pricing\DecimalMath;
+use App\Domain\AI\Runtime\AiConfigurationAuditService;
+use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
 use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Models\AiModel;
 use App\Models\AiProviderCall;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiBillingStatement;
 use App\Models\BusinessAiBudgetEntry;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
-use App\Models\BusinessAiBillingStatement;
 use App\Services\PlatformSettingsService;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use App\Domain\AI\Runtime\AiConfigurationAuditService;
 
 class AiBillingApiService
 {
@@ -27,6 +30,7 @@ class AiBillingApiService
         private readonly ManagedFeePolicyResolver $fees,
         private readonly PlatformSettingsService $platformSettings,
         private readonly AiConfigurationAuditService $configurationAudit,
+        private readonly BusinessAiCredentialResolver $credentialResolver,
     ) {}
 
     /** @return array<string, mixed> */
@@ -80,7 +84,7 @@ class AiBillingApiService
         ]);
 
         $setting = $business->aiSetting()->firstOrNew(['business_id' => $business->id]);
-        if (!$setting->exists) {
+        if (! $setting->exists) {
             $setting->forceFill([
                 'provider' => BusinessAiSetting::PROVIDER_GEMINI,
                 'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
@@ -95,9 +99,16 @@ class AiBillingApiService
 
     public function removeCredential(Business $business, ?string $actorId = null): void
     {
+        $setting = $business->aiSetting()->first();
+        if ($setting && $setting->provider_mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
+            throw new AiBillingApiException('BYOK_CREDENTIAL_IN_USE', 'Switch this business to Managed mode before removing its BYOK credential.', 409);
+        }
+
         $credential = $business->aiCredential()->first();
         $business->aiCredential()->delete();
-        if ($credential) $this->configurationAudit->record('byok_credential_removed', $business->id, $actorId, null, ['provider' => $credential->provider, 'last_four' => $credential->key_last_four], null);
+        if ($credential) {
+            $this->configurationAudit->record('byok_credential_removed', $business->id, $actorId, null, ['provider' => $credential->provider, 'last_four' => $credential->key_last_four], null);
+        }
     }
 
     /** @param array<string, mixed> $data */
@@ -106,6 +117,12 @@ class AiBillingApiService
         $mode = $data['provider_mode'] ?? BusinessAiSetting::PROVIDER_MODE_MANAGED;
         if (! in_array($mode, [BusinessAiSetting::PROVIDER_MODE_MANAGED, BusinessAiSetting::PROVIDER_MODE_BUSINESS_API], true)) {
             throw new AiBillingApiException('invalid_provider_mode', 'The provider mode is not supported.', 422);
+        }
+
+        if ($mode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API) {
+            if (! $this->credentialResolver->hasValidCredential($business)) {
+                throw new AiBillingApiException('credential_required', 'A valid or unverified Gemini credential is required before activating BYOK mode.', 422);
+            }
         }
         $model = $this->approvedModel($data['selected_model_id'] ?? null);
         $setting = $business->aiSetting()->firstOrNew(['business_id' => $business->id]);
@@ -209,18 +226,20 @@ class AiBillingApiService
 
     private function isUniqueViolation(\Throwable $e): bool
     {
-        if ($e instanceof \Illuminate\Database\UniqueConstraintViolationException) {
+        if ($e instanceof UniqueConstraintViolationException) {
             return true;
         }
-        if ($e instanceof \Illuminate\Database\QueryException) {
+        if ($e instanceof QueryException) {
             $code = (string) $e->getCode();
             $msg = $e->getMessage();
+
             return $code === '23505'
                 || $code === '23000'
                 || str_contains($msg, '23505')
                 || str_contains($msg, 'UNIQUE constraint failed')
                 || str_contains($msg, 'duplicate key value');
         }
+
         return false;
     }
 

@@ -7,16 +7,17 @@ const commercialPage = readFileSync(new URL('../features/superadmin/pages/Commer
 const businessPanel = readFileSync(new URL('../features/superadmin/components/BusinessCommercialBillingPanel.tsx', import.meta.url), 'utf8');
 const aiPage = readFileSync(new URL('../features/superadmin/pages/AiUsageMonitoringPage.tsx', import.meta.url), 'utf8');
 const plans = readFileSync(new URL('../features/superadmin/pages/PlansBillingPage.tsx', import.meta.url), 'utf8');
-const aiModels = readFileSync(new URL('../features/superadmin/ai/AiModelsPricing.tsx', import.meta.url), 'utf8');
+const aiModels = readFileSync(new URL('../features/superadmin/ai/AiModelCatalogPanel.tsx', import.meta.url), 'utf8');
 const aiApi = readFileSync(new URL('../features/superadmin/ai/api/adminAiApi.ts', import.meta.url), 'utf8');
 const commercialApi = readFileSync(new URL('../features/superadmin/api/commercialBillingAdminApi.ts', import.meta.url), 'utf8');
+const platformSettings = readFileSync(new URL('../features/superadmin/pages/PlatformSettingsPage.tsx', import.meta.url), 'utf8');
 
 describe('billing refactor phase 6 product surface', () => {
-  it('separates Commercial Billing from AI & Platform Costs in navigation and routing', () => {
+  it('separates Commercial Billing from AI Monitoring in navigation and routing', () => {
     expect(sidebar).toContain('Commercial Billing');
-    expect(sidebar).toContain('AI & Platform Costs');
+    expect(sidebar).toContain('AI Monitoring');
     expect(router).toContain("path: 'commercial-billing'");
-    expect(aiPage).toContain('AI & Platform Costs');
+    expect(aiPage).toContain('AI Monitoring');
   });
 
   it('renders real commercial KPI and Business 360 accounting concepts', () => {
@@ -36,7 +37,7 @@ describe('billing refactor phase 6 product surface', () => {
     expect(plans).not.toContain('ChangePlanModal');
     expect(businessPanel).not.toContain('Gemini API Key');
     expect(businessPanel).not.toContain('business_api');
-    expect(aiModels).toContain('Set as Global Default');
+    expect(platformSettings).toContain('Apply Global Model Change');
     expect(aiApi).not.toContain('updateManagedFee');
   });
 

@@ -2,11 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Models\AiModel;
 use App\Models\AiProviderCall;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiCredential;
 use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -88,15 +88,18 @@ class AiBillingApiTest extends TestCase
             'enabled_for_businesses' => true,
         ]);
 
+        $credentialResponse = $this->actingAs($admin)->putJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential", ['api_key' => 'admin-secret-key-123'])
+            ->assertCreated()->assertJsonPath('data.last_four', '-123');
         $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
             'provider_mode' => 'business_api', 'selected_model_id' => $model->id, 'reason' => 'Enable customer-owned credential',
         ])->assertOk()->assertJsonPath('data.provider_mode', 'business_api')->assertJsonPath('data.model_inheritance', 'override');
-        $credentialResponse = $this->actingAs($admin)->putJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential", ['api_key' => 'admin-secret-key-123'])
-            ->assertCreated()->assertJsonPath('data.last_four', '-123');
         $this->assertStringNotContainsString('admin-secret-key-123', $credentialResponse->getContent());
         $credential = $business->aiCredential()->firstOrFail();
         $this->assertNotSame('admin-secret-key-123', $credential->getRawOriginal('encrypted_secret'));
         $this->assertDatabaseHas('ai_configuration_audits', ['business_id' => $business->id, 'action' => 'byok_credential_added']);
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'managed', 'selected_model_id' => null, 'reason' => 'Disable customer-owned credential',
+        ])->assertOk();
         $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential")
             ->assertOk()->assertJsonPath('data.configured', false);
         $this->assertDatabaseMissing('business_ai_credentials', ['business_id' => $business->id]);
@@ -184,6 +187,117 @@ class AiBillingApiTest extends TestCase
     {
         $user = User::factory()->create(['is_superadmin' => false]);
         $this->actingAs($user)->getJson('/api/v1/superadmin/ai/overview')->assertForbidden();
+    }
+
+    public function test_byok_activation_semantics_enforce_usable_credential(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business();
+
+        // A. No credential, Managed -> business_api => rejected
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activating without key',
+        ])->assertStatus(422)->assertJsonPath('error.code', 'credential_required');
+
+        // B. Credential status = invalid => rejected
+        $credential = BusinessAiCredential::create([
+            'business_id' => $business->id,
+            'provider' => BusinessAiCredential::PROVIDER_GEMINI,
+            'encrypted_secret' => 'some-secret-key-12345',
+            'status' => BusinessAiCredential::STATUS_INVALID,
+            'key_last_four' => '2345',
+        ]);
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activating with invalid key',
+        ])->assertStatus(422)->assertJsonPath('error.code', 'credential_required');
+
+        // C. Credential status = revoked => rejected
+        $credential->update(['status' => BusinessAiCredential::STATUS_REVOKED]);
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activating with revoked key',
+        ])->assertStatus(422)->assertJsonPath('error.code', 'credential_required');
+
+        // D. Credential status = unverified with encrypted non-empty key => ALLOWED
+        $credential->update(['status' => BusinessAiCredential::STATUS_UNVERIFIED]);
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activating with unverified key',
+        ])->assertOk()->assertJsonPath('data.provider_mode', 'business_api');
+
+        // E. Credential status = valid => ALLOWED
+        $credential->update(['status' => BusinessAiCredential::STATUS_VALID]);
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activating with valid key',
+        ])->assertOk()->assertJsonPath('data.provider_mode', 'business_api');
+    }
+
+    public function test_byok_credential_removal_guard_requires_managed_mode(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = $this->business();
+
+        // Setup active BYOK with credential
+        $this->actingAs($admin)->putJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential", [
+            'api_key' => 'removal-guard-secret-999',
+        ])->assertCreated();
+
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'business_api',
+            'reason' => 'Activate BYOK mode',
+        ])->assertOk();
+
+        // 1. Saved mode = business_api, credential exists, DELETE credential => rejected (409)
+        $deleteResponse = $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential");
+        $deleteResponse->assertStatus(409)
+            ->assertJsonPath('error.code', 'BYOK_CREDENTIAL_IN_USE')
+            ->assertJsonPath('error.message', 'Switch this business to Managed mode before removing its BYOK credential.');
+
+        $this->assertDatabaseHas('business_ai_credentials', ['business_id' => $business->id]);
+
+        // 2. Switch business_api -> managed => succeeds
+        $this->actingAs($admin)->patchJson("/api/v1/superadmin/businesses/{$business->id}/ai/provider", [
+            'provider_mode' => 'managed',
+            'reason' => 'Switching back to managed',
+        ])->assertOk()->assertJsonPath('data.provider_mode', 'managed');
+
+        // 3. DELETE credential => succeeds
+        $this->actingAs($admin)->deleteJson("/api/v1/superadmin/businesses/{$business->id}/ai/credential")
+            ->assertOk()->assertJsonPath('data.configured', false);
+
+        $this->assertDatabaseMissing('business_ai_credentials', ['business_id' => $business->id]);
+
+        // 4. Configuration audit contains no secret / encrypted_secret
+        $audits = \DB::table('ai_configuration_audits')->where('business_id', $business->id)->get();
+        foreach ($audits as $audit) {
+            $this->assertStringNotContainsString('removal-guard-secret-999', (string) $audit->old_values);
+            $this->assertStringNotContainsString('removal-guard-secret-999', (string) $audit->new_values);
+            $this->assertStringNotContainsString('encrypted_secret', (string) $audit->old_values);
+            $this->assertStringNotContainsString('encrypted_secret', (string) $audit->new_values);
+        }
+    }
+
+    public function test_owner_ai_mutation_endpoints_remain_disabled_with_410(): void
+    {
+        [$owner, $business] = $this->businessWithOwner();
+
+        // Owner provider/model update -> 410
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/ai/provider', ['provider_mode' => 'managed'])
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
+
+        // Owner credential add/replace -> 410
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->putJson('/api/v1/ai/credential', ['api_key' => 'owner-secret-key-123'])
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
+
+        // Owner credential removal -> 410
+        $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)
+            ->deleteJson('/api/v1/ai/credential')
+            ->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_DISABLED');
     }
 
     private function businessWithOwner(): array

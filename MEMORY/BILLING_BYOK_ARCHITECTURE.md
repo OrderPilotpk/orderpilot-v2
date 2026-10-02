@@ -140,3 +140,22 @@
   - Zero values (e.g. "Platform Cost: Rs. 0") are NEVER fabricated.
 - **Legacy Route Retention**:
   - Legacy `/admin/ai-usage` and its sub-views (Models & Pricing, Diagnostics) remain active and undisturbed for technical platform administration until Task 6.
+
+## Task 6 — Technical AI Relocation & Information Architecture Invariants
+
+- **Finance -> Costs** (`/admin/finance?section=costs`) is the canonical internal provider-cost analysis surface.
+- **AI Monitoring** (`/admin/ai-monitoring`) is the canonical operational runtime monitoring surface.
+- **AI Monitoring Tabs**: strictly `Businesses` and `Diagnostics` only. No Overview tab, no Models & Pricing tab, no Finance headline cost cards, and cost columns are removed from the business telemetry table.
+- **Platform Settings -> AI Runtime** (`/admin/settings?section=ai-runtime`) is the platform/global technical AI authority. It owns the single global default model mutation, model catalog (`AiModelCatalogPanel`), provider pricing metadata, managed credential status/testing, and failover display.
+- **Business 360 -> AI & Knowledge -> AI Configuration** (`/admin/businesses/{id}?tab=ai_knowledge&ai=configuration`) owns per-business Managed / BYOK selection, model overrides, and BYOK API key input/management.
+- **Legacy Route Mapping**: `/admin/ai-usage` is legacy redirect-only using replace navigation:
+  - `overview` -> `/admin/finance?section=costs`
+  - `models` -> `/admin/settings?section=ai-runtime`
+  - `businesses` / `diagnostics` / default -> `/admin/ai-monitoring`
+- **BYOK Activation Semantics**: Activating BYOK mode (`business_api`) requires a usable business credential evaluated via canonical `BusinessAiCredentialResolver::hasValidCredential()`.
+  - Credentials in `unverified` status with an encrypted non-empty secret remain usable -> ALLOWED.
+  - Missing credentials, or credentials in `invalid` or `revoked` status -> REJECTED with HTTP 422 domain error.
+- **Active BYOK Credential Removal Guard**: Deleting a BYOK credential requires the SAVED provider mode to be `managed`. Attempting to delete a credential while saved mode is `business_api` is rejected with HTTP 409 Conflict (`BYOK_CREDENTIAL_IN_USE`) without deleting the key. Merely changing an unsaved select dropdown in UI does not allow deletion.
+- **Owner / Tenant Mutation Boundary**: All owner/tenant AI provider, model, and credential mutation endpoints remain retired/disabled (`410 FEATURE_DISABLED` / `410`). SuperAdmin is the single mutation authority.
+- **Provider Pricing Copy**: Provider pricing metadata displays in Platform Settings as provider API pricing metadata for operational planning, explicitly distinct from restaurant or commercial customer pricing.
+- **Audit Secret Safety**: Secret values (`encrypted_secret`, decrypted key, raw key) are never exposed in API responses or configuration audit records (`ai_configuration_audits`).

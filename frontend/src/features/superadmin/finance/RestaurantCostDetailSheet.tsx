@@ -343,7 +343,7 @@ export function RestaurantCostDetailSheet({
               size="sm"
               onClick={() => {
                 onOpenChange(false);
-                navigate('/admin/ai-usage?section=businesses');
+                navigate(`/admin/businesses/${business.id}?tab=ai_knowledge&ai=configuration`);
               }}
               className="text-xs text-slate-700 border-slate-200 hover:bg-slate-50"
             >

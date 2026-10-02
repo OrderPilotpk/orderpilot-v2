@@ -9,8 +9,8 @@ const aiPage = readFileSync(
   new URL('../features/superadmin/pages/AiUsageMonitoringPage.tsx', import.meta.url),
   'utf8',
 );
-const aiOverview = readFileSync(
-  new URL('../features/superadmin/ai/AiUsageOverview.tsx', import.meta.url),
+const financeCosts = readFileSync(
+  new URL('../features/superadmin/finance/FinanceCosts.tsx', import.meta.url),
   'utf8',
 );
 const aiBusinesses = readFileSync(
@@ -18,7 +18,7 @@ const aiBusinesses = readFileSync(
   'utf8',
 );
 const aiModels = readFileSync(
-  new URL('../features/superadmin/ai/AiModelsPricing.tsx', import.meta.url),
+  new URL('../features/superadmin/ai/AiModelCatalogPanel.tsx', import.meta.url),
   'utf8',
 );
 const aiDiagnostics = readFileSync(
@@ -86,13 +86,13 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
   });
 
   describe('SuperAdmin → AI & Platform Costs', () => {
-    it('renders all four operational sections and explicit internal badge', () => {
-      expect(aiPage).toContain('AI & Platform Costs');
+    it('renders operational sections and explicit internal badge', () => {
+      expect(aiPage).toContain('AI Monitoring');
       expect(aiPage).toContain('Internal Only');
-      expect(aiPage).toContain('overview');
       expect(aiPage).toContain('businesses');
-      expect(aiPage).toContain('models');
       expect(aiPage).toContain('diagnostics');
+      expect(aiPage).not.toContain('overview');
+      expect(aiPage).not.toContain('models');
       expect(aiPage).not.toContain('AI Billing & Statements');
     });
 
@@ -101,13 +101,11 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
       expect(aiPage).toContain('Refresh');
     });
 
-    it('renders real telemetry in Overview and disables fake sparklines', () => {
-      expect(aiOverview).toContain('Provider Calls');
-      expect(aiOverview).toContain('Input Tokens');
-      expect(aiOverview).toContain('Output Tokens');
-      expect(aiOverview).toContain('Internal Provider Cost (PKR)');
-      expect(aiOverview).toContain('incomplete metering');
-      expect(aiOverview).not.toContain('Math.random');
+    it('renders real internal cost metrics in Finance -> Costs and disables fake sparklines', () => {
+      expect(financeCosts).toContain('Managed AI Provider Cost');
+      expect(financeCosts).toContain('BYOK Metered Cost');
+      expect(financeCosts).toContain('Cost Contributors by Restaurant');
+      expect(financeCosts).not.toContain('Math.random');
     });
 
     it('implements server-side filtering on AI Businesses table and opens Business 360 AI Configuration', () => {
@@ -120,7 +118,7 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
 
     it('supports Gemini Model Sync and restricts Set Global Default to canonical primary runtime models', () => {
       expect(aiModels).toContain('Sync Gemini Models');
-      expect(aiModels).toContain('Set as Global Default');
+      expect(platformSettings).toContain('Apply Global Model Change');
       expect(aiModels).toContain('isModelEligibleForPrimary');
       expect(aiModels).toContain('pricingRows');
     });

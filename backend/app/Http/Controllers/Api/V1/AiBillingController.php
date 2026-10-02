@@ -462,9 +462,13 @@ class AiBillingController
     public function adminRemoveCredential(string $business): JsonResponse
     {
         $record = Business::query()->findOrFail($business);
-        $this->api->removeCredential($record, (string) request()->user()->id);
+        try {
+            $this->api->removeCredential($record, (string) request()->user()->id);
 
-        return ApiResponse::success(['configured' => false]);
+            return ApiResponse::success(['configured' => false]);
+        } catch (AiBillingApiException $exception) {
+            return $this->domainError($exception);
+        }
     }
 
     public function adminVerifyCredential(Request $request, string $business): JsonResponse

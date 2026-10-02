@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Building2, Search, ArrowUpRight, AlertCircle, RefreshCw } from 'lucide-react';
 import { adminAiApi } from './api/adminAiApi';
 import { AiSectionHeading, AiStatusBadge } from './AiUsageUi';
-import { displayMoney, labelize } from './api/adminAiViewModels';
+import { labelize } from './api/adminAiViewModels';
 import { Button } from '../../../components/ui/button';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Badge } from '../../../components/ui/badge';
@@ -57,7 +57,7 @@ export function AiBusinessUsage() {
         <AiSectionHeading
           icon={Building2}
           title="Businesses AI Operations"
-          description="Operational AI runtime configurations, health, and internal Gemini cost allocation across active businesses."
+          description="Operational AI runtime configurations, health, and internal telemetry across active businesses."
         />
 
         {/* Filters Toolbar */}
@@ -222,7 +222,7 @@ export function AiBusinessUsage() {
                     <th className="px-4 py-3 text-right">Calls</th>
                     <th className="px-4 py-3 text-right">Success</th>
                     <th className="px-4 py-3 text-right">Tokens</th>
-                    <th className="px-4 py-3 text-right">Provider Cost</th>
+
                     <th className="px-4 py-3">Last Activity</th>
                     <th className="px-4 py-3">Health</th>
                     <th className="px-4 py-3 text-center">Action</th>
@@ -262,9 +262,7 @@ export function AiBusinessUsage() {
                         {row.success_rate === null ? '—' : `${row.success_rate}%`}
                       </td>
                       <td className="px-4 py-3 text-right text-slate-700">{row.tokens.toLocaleString()}</td>
-                      <td className="px-4 py-3 text-right font-semibold text-slate-900">
-                        {displayMoney(row.provider_cost)}
-                      </td>
+
                       <td className="px-4 py-3 text-[11px] text-slate-500">
                         {row.last_activity ? new Date(row.last_activity).toLocaleString() : 'No activity'}
                       </td>
