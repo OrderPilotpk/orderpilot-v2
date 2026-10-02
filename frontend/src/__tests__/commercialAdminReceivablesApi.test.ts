@@ -146,4 +146,47 @@ describe('commercial admin receivables and overview API', () => {
     expect(detail.overview.receivables?.overdue.minor).toBe(15000);
     expect(detail.pricing_versions[0].version).toBe(1);
   });
+
+  it('serializes amount_due_only and sort=amount_due correctly', async () => {
+    request.mockResolvedValueOnce({ data: [], meta: { current_page: 1, last_page: 1, per_page: 20, total: 0 } });
+
+    await commercialBillingAdminApi.businesses({
+      amount_due_only: true,
+      sort: 'amount_due',
+      direction: 'desc',
+    });
+
+    expect(request).toHaveBeenCalledWith(
+      '/superadmin/commercial-billing/businesses?amount_due_only=1&sort=amount_due&direction=desc&per_page=20'
+    );
+  });
+
+  describe('percentToBasisPoints exact string parser', () => {
+    it('accurately parses standard percentages without floating point errors', async () => {
+      const { percentToBasisPoints } = await import('../features/superadmin/api/commercialBillingAdminApi');
+      expect(percentToBasisPoints('10')).toBe(1000);
+      expect(percentToBasisPoints('10.5')).toBe(1050);
+      expect(percentToBasisPoints('2.75')).toBe(275);
+      expect(percentToBasisPoints('0')).toBe(0);
+      expect(percentToBasisPoints('0.0')).toBe(0);
+      expect(percentToBasisPoints('0.05')).toBe(5);
+      expect(percentToBasisPoints('100')).toBe(10000);
+      expect(percentToBasisPoints('100.00')).toBe(10000);
+    });
+
+    it('rejects invalid inputs, negative numbers, >100, scientific notation, and >2 decimals', async () => {
+      const { percentToBasisPoints } = await import('../features/superadmin/api/commercialBillingAdminApi');
+      expect(percentToBasisPoints('-5')).toBeNull();
+      expect(percentToBasisPoints('-0.5')).toBeNull();
+      expect(percentToBasisPoints('100.01')).toBeNull();
+      expect(percentToBasisPoints('105')).toBeNull();
+      expect(percentToBasisPoints('10.555')).toBeNull();
+      expect(percentToBasisPoints('1e2')).toBeNull();
+      expect(percentToBasisPoints('2e-1')).toBeNull();
+      expect(percentToBasisPoints('NaN')).toBeNull();
+      expect(percentToBasisPoints('abc')).toBeNull();
+      expect(percentToBasisPoints('')).toBeNull();
+      expect(percentToBasisPoints('   ')).toBeNull();
+    });
+  });
 });

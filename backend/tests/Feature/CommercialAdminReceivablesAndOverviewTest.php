@@ -366,6 +366,149 @@ class CommercialAdminReceivablesAndOverviewTest extends TestCase
         $this->assertEquals(5000, $bizANov['receivables']['overdue']['minor']);
     }
 
+    public function test_period_receivable_decoupling_and_amount_due_filter_and_sort(): void
+    {
+        $bizA = $this->createBusiness('alpha');
+        $this->createPricing($bizA);
+
+        $bizB = $this->createBusiness('beta');
+        $this->createPricing($bizB);
+
+        // BizA: Unpaid finalized August bill (5000 minor, overdue)
+        BusinessBillingStatement::create([
+            'business_id' => $bizA->id,
+            'statement_number' => 'ST-A-AUG',
+            'period_start' => Carbon::parse('2026-08-01 00:00:00', 'UTC'),
+            'period_end' => Carbon::parse('2026-08-08 00:00:00', 'UTC'),
+            'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
+            'collection_status' => 'unpaid',
+            'billable_orders' => 2,
+            'gross_fee_minor' => 5000,
+            'adjustments_minor' => 0,
+            'final_payable_minor' => 5000,
+            'settled_minor' => 0,
+            'outstanding_minor' => 5000,
+            'currency' => 'PKR',
+            'finalized_at' => Carbon::parse('2026-08-08 00:00:00', 'UTC'),
+            'due_at' => Carbon::parse('2026-08-15 00:00:00', 'UTC'),
+        ]);
+
+        // BizB: Unpaid finalized October bill (10000 minor, future due date)
+        BusinessBillingStatement::create([
+            'business_id' => $bizB->id,
+            'statement_number' => 'ST-B-OCT',
+            'period_start' => Carbon::parse('2026-10-01 00:00:00', 'UTC'),
+            'period_end' => Carbon::parse('2026-10-08 00:00:00', 'UTC'),
+            'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
+            'collection_status' => 'unpaid',
+            'billable_orders' => 4,
+            'gross_fee_minor' => 10000,
+            'adjustments_minor' => 0,
+            'final_payable_minor' => 10000,
+            'settled_minor' => 0,
+            'outstanding_minor' => 10000,
+            'currency' => 'PKR',
+            'finalized_at' => Carbon::parse('2026-10-08 00:00:00', 'UTC'),
+            'due_at' => Carbon::parse('2026-11-20 00:00:00', 'UTC'),
+        ]);
+
+        $octStart = urlencode('2026-10-01T00:00:00Z');
+        $octEnd = urlencode('2026-11-01T00:00:00Z');
+
+        // A. ?period_start=October&period_end=November&amount_due_only=1 still returns Business A
+        $resAmountDue = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses?period_start={$octStart}&period_end={$octEnd}&amount_due_only=1")
+            ->assertOk();
+
+        $returnedIds = collect($resAmountDue->json('data'))->pluck('id')->all();
+        $this->assertContains($bizA->id, $returnedIds, 'amount_due_only must return BizA even with October activity period filter');
+        $this->assertContains($bizB->id, $returnedIds);
+
+        // B. Period activity fields for BizA are zero while receivables.amount_due remains positive
+        $bizARecord = collect($resAmountDue->json('data'))->firstWhere('id', $bizA->id);
+        $this->assertEquals(0, $bizARecord['accrued_gross_fee']['minor']);
+        $this->assertEquals(0, $bizARecord['outstanding']['minor']);
+        $this->assertEquals(5000, $bizARecord['receivables']['amount_due']['minor']);
+        $this->assertEquals(5000, $bizARecord['receivables']['overdue']['minor']);
+
+        // C. sort=amount_due orders by the ALL-TIME amount_due field (BizB: 10000 > BizA: 5000)
+        $resSortAmountDue = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses?period_start={$octStart}&period_end={$octEnd}&sort=amount_due&direction=desc")
+            ->assertOk();
+
+        $sortAmountDueIds = collect($resSortAmountDue->json('data'))->pluck('id')->all();
+        $posA = array_search($bizA->id, $sortAmountDueIds);
+        $posB = array_search($bizB->id, $sortAmountDueIds);
+        $this->assertTrue($posB < $posA, 'sort=amount_due must order BizB (10000) before BizA (5000)');
+
+        // D. Legacy sort=outstanding remains available and orders by period-scoped outstanding
+        $resSortLegacy = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses?period_start={$octStart}&period_end={$octEnd}&sort=outstanding&direction=desc")
+            ->assertOk();
+
+        $sortLegacyIds = collect($resSortLegacy->json('data'))->pluck('id')->all();
+        $this->assertTrue(array_search($bizB->id, $sortLegacyIds) < array_search($bizA->id, $sortLegacyIds));
+
+        // E. Legacy outstanding_only remains backward compatible (filters by period-scoped statements)
+        $resLegacyFilter = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses?period_start={$octStart}&period_end={$octEnd}&outstanding_only=1")
+            ->assertOk();
+
+        $legacyFilteredIds = collect($resLegacyFilter->json('data'))->pluck('id')->all();
+        $this->assertContains($bizB->id, $legacyFilteredIds);
+        $this->assertNotContains($bizA->id, $legacyFilteredIds, 'Legacy outstanding_only scoped to October must exclude BizA with August statement');
+
+        // F. overdue_only remains all-time and correct
+        $resOverdue = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses?period_start={$octStart}&period_end={$octEnd}&overdue_only=1")
+            ->assertOk();
+
+        $overdueIds = collect($resOverdue->json('data'))->pluck('id')->all();
+        $this->assertContains($bizA->id, $overdueIds);
+        $this->assertNotContains($bizB->id, $overdueIds);
+    }
+
+    public function test_current_pricing_version_resolution_authoritative_server_side(): void
+    {
+        $biz = $this->createBusiness('pricing-test');
+        // v1 active (from 2 months ago until next month)
+        $v1 = app(CommercialPricingVersionService::class)->create($biz->id, [
+            'rate_basis_points' => 800,
+            'billable_sources' => ['web'],
+            'eligible_value_components' => ['items'],
+            'discount_treatment' => 'after_discount',
+            'currency' => 'PKR',
+            'effective_from' => now()->subMonths(2),
+            'effective_until' => now()->addMonth(),
+        ]);
+
+        // v2 future scheduled (from next month onwards)
+        $v2 = app(CommercialPricingVersionService::class)->create($biz->id, [
+            'rate_basis_points' => 1200,
+            'billable_sources' => ['web', 'table_qr'],
+            'eligible_value_components' => ['items', 'delivery'],
+            'discount_treatment' => 'after_discount',
+            'currency' => 'PKR',
+            'effective_from' => now()->addMonth(),
+        ]);
+
+        $res = $this->actingAs($this->admin)
+            ->getJson("/api/v1/superadmin/commercial-billing/businesses/{$biz->id}")
+            ->assertOk();
+
+        // Must resolve current_pricing_version to v1, NOT v2
+        $res->assertJsonPath('data.current_pricing_version.id', $v1->id);
+        $res->assertJsonPath('data.current_pricing_version.version', 1);
+        $res->assertJsonPath('data.current_pricing_version.rate_basis_points', 800);
+        $res->assertJsonPath('data.current_pricing_version.percent', '8.00%');
+
+        // Complete history still contains both versions
+        $versions = $res->json('data.pricing_versions');
+        $this->assertCount(2, $versions);
+        $this->assertEquals(2, $versions[0]['version']);
+        $this->assertEquals(1, $versions[1]['version']);
+    }
+
     private function createBusiness(string $slug): Business
     {
         return Business::create([

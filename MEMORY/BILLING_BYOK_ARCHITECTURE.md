@@ -96,3 +96,11 @@
   - Changing fee rate supersedes via `POST /superadmin/commercial-billing/businesses/{id}/pricing-versions/supersede` (or creates via `POST .../pricing-versions` if missing), requiring an effective date and audit reason, while preserving all existing pricing configuration fields (billable sources, discount treatment, eligible components, charge trigger, currency).
 - **Legacy Retention**:
   - Legacy `/admin/commercial-billing` route and components remain available and fully intact; removal is deferred to a future parity cleanup task.
+- **Task 4 Corrective Hardening (Receivable Filter/Sort & Pricing Truth)**:
+  - `amount_due_only=true` is an additive all-time current receivable filter querying finalized statements with `outstanding_minor > 0` regardless of activity period boundaries (`period_start` / `period_end`).
+  - Legacy `outstanding_only=true` remains backward compatible and strictly period-scoped.
+  - `sort=amount_due` maps to all-time `receivables_amount_due_sum` to match the displayed table column; legacy `sort=outstanding` remains preserved on period-scoped `outstanding_sum`.
+  - Authoritative current pricing is server-resolved (`current_pricing_version`) via `CommercialPricingVersionService::resolve`, never inferred from array position (`pricing_versions[0]`).
+  - Future/scheduled pricing versions (`effective_from > now`) are distinguished with "Scheduled" badges in history and block conflicting supersede attempts until active.
+  - Exact string-to-basis-points conversion (`percentToBasisPoints`) splits/pads decimal strings, rejecting negative values, exponentials, NaN, and >2 decimal places without floating-point rounding errors.
+  - Initial fee rate starts completely blank without fabricating arbitrary percentages (e.g. 10%), and explicitly collects required commercial policy choices (billable sources, value components, discount treatment, fee bounds) rather than silently inventing them.

@@ -78,7 +78,7 @@ export function FinanceRestaurantBilling() {
       search: debouncedSearch.trim() || undefined,
       billing_status: billingStatus || undefined,
       pricing: pricing || undefined,
-      outstanding_only: balanceFilter === 'amount_due' ? true : undefined,
+      amount_due_only: balanceFilter === 'amount_due' ? true : undefined,
       overdue_only: balanceFilter === 'overdue' ? true : undefined,
       sort,
       direction,
@@ -203,6 +203,7 @@ export function FinanceRestaurantBilling() {
         >
           <option value="name">Sort by Name</option>
           <option value="accrued_fee">Sort by Fees</option>
+          <option value="amount_due">Sort by Amount Due</option>
           <option value="outstanding">Sort by Outstanding</option>
           <option value="overdue">Sort by Overdue</option>
           <option value="billable_orders">Sort by Orders</option>

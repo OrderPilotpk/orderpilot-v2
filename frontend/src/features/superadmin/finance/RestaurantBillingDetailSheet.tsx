@@ -45,6 +45,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui
 import { Skeleton } from '../../../components/ui/skeleton';
 import {
   commercialBillingAdminApi,
+  percentToBasisPoints,
   type CommercialBusiness,
   type BusinessDetailResponse,
   type OrderEntry,
@@ -794,8 +795,13 @@ function DetailSettingsTab({
   data: BusinessDetailResponse;
   onUpdateSuccess: () => void;
 }) {
-  const { billing_status, pricing_versions } = data;
-  const currentPricing = pricing_versions[0];
+  const { billing_status, current_pricing_version, pricing_versions } = data;
+  const currentPricing = current_pricing_version ?? null;
+
+  // Check if a future / scheduled version exists
+  const scheduledVersion = useMemo(() => {
+    return pricing_versions.find((v) => new Date(v.effective_from).getTime() > Date.now()) || null;
+  }, [pricing_versions]);
 
   // Status Change Dialog
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
@@ -823,37 +829,50 @@ function DetailSettingsTab({
   const [rateReason, setRateReason] = useState('');
   const [rateError, setRateError] = useState<string | null>(null);
 
+  // Initial policy form states (explicitly collected when no pricing exists)
+  const [billableSources, setBillableSources] = useState<string[]>([]);
+  const [valueComponentsOption, setValueComponentsOption] = useState<'items' | 'items_delivery' | 'total'>('items_delivery');
+  const [discountTreatment, setDiscountTreatment] = useState<'after_discount' | 'before_discount'>('after_discount');
+  const [minFeeInput, setMinFeeInput] = useState('');
+  const [maxFeeInput, setMaxFeeInput] = useState('');
+
   const openRateDialog = () => {
-    setFeeRatePercent(currentPricing ? (currentPricing.rate_basis_points / 100).toString() : '10');
+    setFeeRatePercent(currentPricing ? (currentPricing.rate_basis_points / 100).toString() : '');
     setEffectiveFrom(new Date().toISOString().slice(0, 16));
     setRateReason('');
     setRateError(null);
+    if (!currentPricing) {
+      setBillableSources([]);
+      setValueComponentsOption('items_delivery');
+      setDiscountTreatment('after_discount');
+      setMinFeeInput('');
+      setMaxFeeInput('');
+    }
     setRateDialogOpen(true);
   };
 
   const rateMutation = useMutation({
     mutationFn: async () => {
-      const parsedRate = Number(feeRatePercent);
-      if (isNaN(parsedRate) || parsedRate < 0 || parsedRate > 100) {
-        throw new Error('Rate must be a valid percentage between 0 and 100.');
-      }
-      const basisPoints = Math.round(parsedRate * 100);
-      if (basisPoints < 0 || basisPoints > 10000) {
-        throw new Error('Rate basis points must be between 0 and 10000.');
+      const basisPoints = percentToBasisPoints(feeRatePercent);
+      if (basisPoints === null) {
+        throw new Error('Rate must be a valid percentage between 0 and 100 with at most 2 decimal places.');
       }
 
       if (currentPricing) {
         if (!rateReason.trim()) {
           throw new Error('Reason is required when superseding fee rate.');
         }
+        if (scheduledVersion) {
+          throw new Error('A future scheduled version already exists. Remove or wait for the scheduled version before superseding.');
+        }
         return commercialBillingAdminApi.supersedePricing(businessId, {
           rate_basis_points: basisPoints,
           effective_from: new Date(effectiveFrom).toISOString(),
           reason: rateReason.trim(),
           currency: currentPricing.currency || data.business.currency || 'PKR',
-          billable_sources: currentPricing.billable_sources || ['web', 'whatsapp_ai', 'table_qr'],
-          eligible_value_components: currentPricing.eligible_value_components || ['items', 'delivery'],
-          discount_treatment: currentPricing.discount_treatment || 'after_discount',
+          billable_sources: currentPricing.billable_sources,
+          eligible_value_components: currentPricing.eligible_value_components,
+          discount_treatment: currentPricing.discount_treatment,
           minimum_fee_minor: currentPricing.minimum_fee_minor ?? null,
           maximum_fee_minor: currentPricing.maximum_fee_minor ?? null,
           charge_trigger: currentPricing.charge_trigger || 'completed',
@@ -861,15 +880,40 @@ function DetailSettingsTab({
           billing_model: currentPricing.billing_model || 'percentage',
         });
       } else {
+        if (billableSources.length === 0) {
+          throw new Error('Please select at least one billable order source.');
+        }
+        let eligibleComponents: string[] = [];
+        if (valueComponentsOption === 'items') {
+          eligibleComponents = ['items'];
+        } else if (valueComponentsOption === 'items_delivery') {
+          eligibleComponents = ['items', 'delivery'];
+        } else if (valueComponentsOption === 'total') {
+          eligibleComponents = ['total'];
+        }
+
+        const minFeeMinor = minFeeInput.trim() ? Math.round(Number(minFeeInput) * 100) : null;
+        const maxFeeMinor = maxFeeInput.trim() ? Math.round(Number(maxFeeInput) * 100) : null;
+
+        if (minFeeMinor !== null && (isNaN(minFeeMinor) || minFeeMinor < 0)) {
+          throw new Error('Minimum fee must be a valid non-negative number.');
+        }
+        if (maxFeeMinor !== null && (isNaN(maxFeeMinor) || maxFeeMinor < 0)) {
+          throw new Error('Maximum fee must be a valid non-negative number.');
+        }
+        if (minFeeMinor !== null && maxFeeMinor !== null && maxFeeMinor < minFeeMinor) {
+          throw new Error('Maximum fee cannot be less than minimum fee.');
+        }
+
         return commercialBillingAdminApi.createPricing(businessId, {
           rate_basis_points: basisPoints,
           effective_from: new Date(effectiveFrom).toISOString(),
           currency: data.business.currency || 'PKR',
-          billable_sources: ['web', 'whatsapp_ai', 'table_qr'],
-          eligible_value_components: ['items', 'delivery'],
-          discount_treatment: 'after_discount',
-          minimum_fee_minor: null,
-          maximum_fee_minor: null,
+          billable_sources: billableSources,
+          eligible_value_components: eligibleComponents,
+          discount_treatment: discountTreatment,
+          minimum_fee_minor: minFeeMinor,
+          maximum_fee_minor: maxFeeMinor,
           charge_trigger: 'completed',
           billing_cycle: 'per_order',
           billing_model: 'percentage',
@@ -888,6 +932,20 @@ function DetailSettingsTab({
 
   return (
     <div className="space-y-6">
+      {/* 0. Scheduled Version Notice if present */}
+      {scheduledVersion && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-900 flex items-start gap-3">
+          <Clock className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold">Future Scheduled Pricing Active</p>
+            <p className="mt-0.5 text-blue-700">
+              Version v{scheduledVersion.version} ({scheduledVersion.percent}) is scheduled to take effect on{' '}
+              {new Date(scheduledVersion.effective_from).toLocaleString()}. Additional fee changes cannot be scheduled until this version becomes active.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* 1. Billing Status Section */}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="flex items-center justify-between">
@@ -926,6 +984,8 @@ function DetailSettingsTab({
             type="button"
             size="sm"
             onClick={openRateDialog}
+            disabled={Boolean(currentPricing && scheduledVersion)}
+            title={scheduledVersion ? 'Cannot supersede: a future pricing version is already scheduled' : undefined}
             className="text-xs font-medium"
           >
             {currentPricing ? 'Change Fee Rate' : 'Set Fee Rate'}
@@ -970,27 +1030,35 @@ function DetailSettingsTab({
                   <td colSpan={5} className="p-4 text-center text-slate-500">No pricing versions recorded.</td>
                 </tr>
               ) : (
-                pricing_versions.map((ver, idx) => (
-                  <tr key={ver.id} className="hover:bg-slate-50/80">
-                    <td className="p-2.5 font-bold text-slate-900">v{ver.version}</td>
-                    <td className="p-2.5 font-semibold text-emerald-700">{ver.percent}</td>
-                    <td className="p-2.5 text-slate-600">{new Date(ver.effective_from).toLocaleDateString()}</td>
-                    <td className="p-2.5 text-slate-600">
-                      {ver.effective_until ? new Date(ver.effective_until).toLocaleDateString() : 'Present (Current)'}
-                    </td>
-                    <td className="p-2.5">
-                      {idx === 0 && !ver.effective_until ? (
-                        <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px]">
-                          Active Current
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="border-slate-200 bg-slate-100 text-slate-600 text-[10px]">
-                          Historical
-                        </Badge>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                pricing_versions.map((ver) => {
+                  const isCurrent = currentPricing?.id === ver.id;
+                  const isScheduled = !isCurrent && new Date(ver.effective_from).getTime() > Date.now();
+                  return (
+                    <tr key={ver.id} className="hover:bg-slate-50/80">
+                      <td className="p-2.5 font-bold text-slate-900">v{ver.version}</td>
+                      <td className="p-2.5 font-semibold text-emerald-700">{ver.percent}</td>
+                      <td className="p-2.5 text-slate-600">{new Date(ver.effective_from).toLocaleDateString()}</td>
+                      <td className="p-2.5 text-slate-600">
+                        {ver.effective_until ? new Date(ver.effective_until).toLocaleDateString() : isScheduled ? 'Until superseded' : 'Present (Current)'}
+                      </td>
+                      <td className="p-2.5">
+                        {isCurrent ? (
+                          <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px]">
+                            Current
+                          </Badge>
+                        ) : isScheduled ? (
+                          <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700 text-[10px]">
+                            Scheduled
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-slate-200 bg-slate-100 text-slate-600 text-[10px]">
+                            Historical
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1041,7 +1109,7 @@ function DetailSettingsTab({
 
       {/* Dialog: Fee Rate Change / Supersede */}
       <Dialog open={rateDialogOpen} onOpenChange={setRateDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {currentPricing ? 'Change Fee Rate' : 'Set Fee Rate'}
@@ -1065,21 +1133,24 @@ function DetailSettingsTab({
               </label>
               <div className="relative mt-1">
                 <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max="100"
+                  type="text"
+                  inputMode="decimal"
                   value={feeRatePercent}
-                  onChange={(e) => setFeeRatePercent(e.target.value)}
-                  placeholder="e.g. 10 or 10.5"
+                  onChange={(e) => {
+                    setFeeRatePercent(e.target.value);
+                    if (rateError) setRateError(null);
+                  }}
+                  placeholder="e.g. 10 or 2.75"
                   className="pr-8 text-xs font-semibold"
                 />
                 <span className="absolute right-3 top-2.5 text-slate-400 font-bold">%</span>
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
-                {feeRatePercent && !isNaN(Number(feeRatePercent))
-                  ? `Equivalent to ${Math.round(Number(feeRatePercent) * 100)} basis points.`
-                  : 'Enter a valid rate.'}
+                {feeRatePercent.trim() !== ''
+                  ? percentToBasisPoints(feeRatePercent) !== null
+                    ? `Equivalent to ${percentToBasisPoints(feeRatePercent)} basis points.`
+                    : 'Invalid percentage. Use standard decimal format (max 2 decimal places, 0-100).'
+                  : 'Enter a fee percentage.'}
               </p>
             </div>
 
@@ -1095,6 +1166,17 @@ function DetailSettingsTab({
               />
             </div>
 
+            {/* When superseding: Preserved configuration display */}
+            {currentPricing && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px] text-slate-600">
+                <p className="font-semibold text-slate-800 mb-1">Preserved Pricing Policy</p>
+                <p>Sources: <span className="font-medium text-slate-900">{currentPricing.billable_sources?.join(', ') || 'web'}</span></p>
+                <p>Components: <span className="font-medium text-slate-900">{currentPricing.eligible_value_components?.join(', ') || 'items'}</span></p>
+                <p>Discount: <span className="font-medium text-slate-900">{currentPricing.discount_treatment || 'after_discount'}</span></p>
+                <p>Currency: <span className="font-medium text-slate-900">{currentPricing.currency}</span></p>
+              </div>
+            )}
+
             {currentPricing && (
               <div>
                 <label className="font-semibold text-slate-700">
@@ -1106,6 +1188,119 @@ function DetailSettingsTab({
                   placeholder="e.g. Renegotiated contract tier..."
                   className="mt-1 text-xs"
                 />
+              </div>
+            )}
+
+            {/* When creating initial pricing: Explicit policy configuration */}
+            {!currentPricing && (
+              <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+                <p className="font-semibold text-slate-800">Commercial Policy Configuration</p>
+                <p className="text-[11px] text-slate-500">
+                  Configure billing rules for this restaurant. Defaults are not assumed.
+                </p>
+
+                {/* Billable Sources */}
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1.5">
+                    Billable Order Sources <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="space-y-1.5">
+                    {[
+                      { id: 'web', label: 'Web Storefront (web)' },
+                      { id: 'whatsapp_ai', label: 'WhatsApp AI (whatsapp_ai)' },
+                      { id: 'table_qr', label: 'Table QR (table_qr)' },
+                    ].map((src) => (
+                      <label key={src.id} className="flex items-center gap-2 cursor-pointer text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={billableSources.includes(src.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setBillableSources([...billableSources, src.id]);
+                            } else {
+                              setBillableSources(billableSources.filter((s) => s !== src.id));
+                            }
+                          }}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>{src.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Eligible Value Components */}
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1.5">
+                    Eligible Value Components <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    aria-label="Eligible Value Components"
+                    value={valueComponentsOption}
+                    onChange={(e) => setValueComponentsOption(e.target.value as 'items' | 'items_delivery' | 'total')}
+                    className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
+                  >
+                    <option value="items_delivery">Items & Delivery (items, delivery)</option>
+                    <option value="items">Items Only (items)</option>
+                    <option value="total">Total Order Value (total)</option>
+                  </select>
+                </div>
+
+                {/* Discount Treatment */}
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1.5">
+                    Discount Treatment <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    aria-label="Discount Treatment"
+                    value={discountTreatment}
+                    onChange={(e) => setDiscountTreatment(e.target.value as 'after_discount' | 'before_discount')}
+                    className="w-full h-8 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-800"
+                  >
+                    <option value="after_discount">After Discount (Commission on net discounted order value)</option>
+                    <option value="before_discount">Before Discount (Commission on gross pre-discount value)</option>
+                  </select>
+                </div>
+
+                {/* Min / Max Fee Bounds */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Min Fee ({data.business.currency || 'PKR'}) (Optional)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={minFeeInput}
+                      onChange={(e) => setMinFeeInput(e.target.value)}
+                      placeholder="e.g. 10.00"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">
+                      Max Fee ({data.business.currency || 'PKR'}) (Optional)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={maxFeeInput}
+                      onChange={(e) => setMaxFeeInput(e.target.value)}
+                      placeholder="e.g. 500.00"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Read-Only System Fixed Policies */}
+                <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 bg-white border border-slate-200 rounded p-2.5">
+                  <div><span className="font-medium text-slate-700">Currency:</span> {data.business.currency || 'PKR'}</div>
+                  <div><span className="font-medium text-slate-700">Model:</span> Percentage</div>
+                  <div><span className="font-medium text-slate-700">Cycle:</span> Per Order</div>
+                  <div><span className="font-medium text-slate-700">Trigger:</span> Completed Orders Only</div>
+                </div>
               </div>
             )}
 
@@ -1123,8 +1318,10 @@ function DetailSettingsTab({
             <Button
               size="sm"
               disabled={
-                !feeRatePercent ||
+                percentToBasisPoints(feeRatePercent) === null ||
                 (currentPricing && !rateReason.trim()) ||
+                (currentPricing && Boolean(scheduledVersion)) ||
+                (!currentPricing && billableSources.length === 0) ||
                 rateMutation.isPending
               }
               onClick={() => rateMutation.mutate()}

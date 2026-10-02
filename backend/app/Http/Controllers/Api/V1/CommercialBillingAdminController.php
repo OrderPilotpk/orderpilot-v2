@@ -51,10 +51,11 @@ final class CommercialBillingAdminController
         $data = $request->validate([
             'search' => ['nullable', 'string', 'max:120'], 'billing_status' => ['nullable', 'in:active,paused'],
             'pricing' => ['nullable', 'in:configured,missing'], 'outstanding_only' => ['nullable', 'boolean'],
+            'amount_due_only' => ['nullable', 'boolean'],
             'overdue_only' => ['nullable', 'boolean'],
             'rate_min' => ['nullable', 'integer', 'min:0', 'max:10000'], 'rate_max' => ['nullable', 'integer', 'min:0', 'max:10000'],
             'period_start' => ['nullable', 'date'], 'period_end' => ['nullable', 'date'],
-            'sort' => ['nullable', 'in:name,accrued_fee,outstanding,overdue,billable_orders,eligible_value'], 'direction' => ['nullable', 'in:asc,desc'],
+            'sort' => ['nullable', 'in:name,accrued_fee,outstanding,amount_due,overdue,billable_orders,eligible_value'], 'direction' => ['nullable', 'in:asc,desc'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
         $page = $this->read->businesses($data);

@@ -141,6 +141,12 @@ final class CommercialAdminReadService
                 $q->where('outstanding_minor', '>', 0);
             });
         }
+        if (! empty($filters['amount_due_only'])) {
+            $query->whereHas('commercialStatements', function ($q): void {
+                $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
+                    ->where('outstanding_minor', '>', 0);
+            });
+        }
         if (! empty($filters['overdue_only'])) {
             $query->whereHas('commercialStatements', function ($q): void {
                 $q->where('statement_status', BusinessBillingStatement::STATUS_FINALIZED)
@@ -164,6 +170,7 @@ final class CommercialAdminReadService
             'name' => 'name',
             'accrued_fee' => 'accrued_fee_sum',
             'outstanding' => 'outstanding_sum',
+            'amount_due' => 'receivables_amount_due_sum',
             'overdue' => 'receivables_overdue_sum',
             'billable_orders' => 'billable_orders_count',
             'eligible_value' => 'eligible_value_sum',
@@ -178,17 +185,25 @@ final class CommercialAdminReadService
 
     public function business(Business $business): array
     {
+        $now = Carbon::now($business->timezone ?: config('app.timezone', 'UTC'));
+        $currentPricing = app(CommercialPricingVersionService::class)->resolve($business->id, $now);
+
         return [
             'business' => ['id' => $business->id, 'name' => $business->name, 'slug' => $business->slug, 'currency' => $business->currency],
             'billing_status' => $business->commercial_billing_status ?? 'active',
             'overview' => $this->read->overview($business),
+            'current_pricing_version' => $this->formatPricingVersion($currentPricing),
             'pricing_versions' => $this->pricingVersions($business),
         ];
     }
 
-    public function pricingVersions(Business $business): Collection
+    public function formatPricingVersion(?BusinessBillingPricingVersion $version): ?array
     {
-        return BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->orderByDesc('version')->get()->map(fn (BusinessBillingPricingVersion $version): array => [
+        if ($version === null) {
+            return null;
+        }
+
+        return [
             'id' => $version->id,
             'version' => (int) $version->version,
             'billing_model' => $version->billing_model,
@@ -207,7 +222,16 @@ final class CommercialAdminReadService
             'created_by' => $version->created_by,
             'created_at' => $version->created_at?->toIso8601String(),
             'used' => $version->billingEntries()->exists(),
-        ]);
+        ];
+    }
+
+    public function pricingVersions(Business $business): Collection
+    {
+        return BusinessBillingPricingVersion::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->orderByDesc('version')
+            ->get()
+            ->map(fn (BusinessBillingPricingVersion $version): array => $this->formatPricingVersion($version));
     }
 
     public function orders(Business $business, array $filters = []): LengthAwarePaginator

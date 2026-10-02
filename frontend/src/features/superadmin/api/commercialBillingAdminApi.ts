@@ -96,12 +96,40 @@ export interface BusinessDetailResponse {
   business: { id: string; name: string; slug: string; currency?: string };
   billing_status: 'active' | 'paused';
   overview: BusinessDetailOverview;
+  current_pricing_version?: PricingVersion | null;
   pricing_versions: PricingVersion[];
 }
 
-export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; overdue_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
+export interface BusinessFilters { page?: number; per_page?: number; search?: string; billing_status?: string; pricing?: string; outstanding_only?: boolean; amount_due_only?: boolean; overdue_only?: boolean; period_start?: string; period_end?: string; sort?: string; direction?: string }
 export interface OrderFilters { page?: number; search?: string; source?: string; billing_status?: string; pricing_version_id?: string; period_start?: string; period_end?: string }
 export interface StatementFilters { page?: number; per_page?: number; business_id?: string; search?: string; status?: string; collection_status?: string; outstanding_only?: boolean; period_start?: string; period_end?: string }
+
+export function percentToBasisPoints(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!/^(0|[1-9]\d*)(\.\d{1,2})?$/.test(trimmed)) {
+    return null;
+  }
+  const parts = trimmed.split('.');
+  const wholePart = parseInt(parts[0], 10);
+  const decimalPart = parts[1] || '';
+
+  if (wholePart > 100 || (wholePart === 100 && decimalPart.length > 0 && parseInt(decimalPart, 10) > 0)) {
+    return null;
+  }
+
+  const paddedDecimal = decimalPart.padEnd(2, '0');
+  const basisPoints = wholePart * 100 + parseInt(paddedDecimal, 10);
+
+  if (basisPoints < 0 || basisPoints > 10000) {
+    return null;
+  }
+
+  return basisPoints;
+}
+
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 
