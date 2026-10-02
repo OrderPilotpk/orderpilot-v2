@@ -3,15 +3,20 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialPaymentProofService;
+use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialReadService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Models\CommercialPaymentProof;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CommercialBillingController extends Controller
 {
@@ -19,6 +24,8 @@ class CommercialBillingController extends Controller
         private readonly CommercialReadService $read,
         private readonly CommercialPaymentReadService $paymentRead,
         private readonly CommercialPaymentService $payments,
+        private readonly CommercialPaymentProofService $proofs,
+        private readonly CommercialPaymentProofStorageService $proofStorage,
     ) {}
 
     public function overview(): JsonResponse
@@ -76,6 +83,27 @@ class CommercialBillingController extends Controller
         return ApiResponse::success($this->paymentRead->tenantPayment($this->business(), $payment));
     }
 
+    public function uploadPaymentProof(Request $request, string $payment): JsonResponse
+    {
+        $data = $request->validate(['file' => ['required', 'file', 'max:10240']]);
+        try {
+            $proof = $this->proofs->upload($this->business(), $payment, $data['file'], (string) $request->user()->id);
+
+            return ApiResponse::success($this->proofMetadata($proof), [], 201);
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function paymentProof(string $payment): StreamedResponse|JsonResponse
+    {
+        try {
+            return $this->proofStorage->response($this->proofs->tenantProof($this->business(), $payment));
+        } catch (RuntimeException $exception) {
+            return ApiResponse::error('COMMERCIAL_PAYMENT_PROOF_UNAVAILABLE', 'Payment proof file is unavailable.', 404);
+        }
+    }
+
     public function submitPayment(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -106,5 +134,16 @@ class CommercialBillingController extends Controller
     private function meta($paginator): array
     {
         return ['current_page' => $paginator->currentPage(), 'last_page' => $paginator->lastPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total()];
+    }
+
+    private function proofMetadata(CommercialPaymentProof $proof): array
+    {
+        return [
+            'id' => $proof->id,
+            'mime_type' => $proof->mime_type,
+            'file_size_bytes' => $proof->file_size_bytes,
+            'uploaded_at' => $proof->uploaded_at?->toIso8601String(),
+            'original_name' => $proof->original_name,
+        ];
     }
 }

@@ -7,6 +7,8 @@ use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialPaymentProofService;
+use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
@@ -19,6 +21,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use LogicException;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class CommercialBillingAdminController
 {
@@ -30,6 +34,8 @@ final class CommercialBillingAdminController
         private readonly CommercialCollectionService $collections,
         private readonly CommercialPaymentReadService $paymentRead,
         private readonly CommercialPaymentService $payments,
+        private readonly CommercialPaymentProofService $proofs,
+        private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialAuditService $audit,
     ) {}
 
@@ -166,6 +172,15 @@ final class CommercialBillingAdminController
     public function payment(string $payment): JsonResponse
     {
         return ApiResponse::success($this->paymentRead->adminPayment($payment));
+    }
+
+    public function paymentProof(string $payment): StreamedResponse|JsonResponse
+    {
+        try {
+            return $this->proofStorage->response($this->proofs->adminProof($payment));
+        } catch (RuntimeException $exception) {
+            return ApiResponse::error('COMMERCIAL_PAYMENT_PROOF_UNAVAILABLE', 'Payment proof file is unavailable.', 404);
+        }
     }
 
     public function verifyPayment(Request $request, string $payment): JsonResponse

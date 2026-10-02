@@ -101,6 +101,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
                 Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
                 Route::get('payments/{payment}', [CommercialBillingAdminController::class, 'payment'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [CommercialBillingAdminController::class, 'paymentProof'])->whereUuid('payment');
                 Route::post('payments/{payment}/verify', [CommercialBillingAdminController::class, 'verifyPayment'])->whereUuid('payment');
                 Route::post('payments/{payment}/reject', [CommercialBillingAdminController::class, 'rejectPayment'])->whereUuid('payment');
                 Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
@@ -165,6 +166,8 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments', [CommercialBillingController::class, 'payments']);
                 Route::post('payments', [CommercialBillingController::class, 'submitPayment']);
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
+                Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
             });
 
             // Owner and manager AI usage/billing reads; owner-only mutations.
