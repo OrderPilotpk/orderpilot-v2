@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialStatementService;
@@ -47,6 +48,16 @@ try {
             $collection = app(CommercialCollectionService::class)->record($payload['business_id'], $payload['statement_id'], (int) $payload['amount_minor'], ['idempotency_key' => 'pg-collection-'.Str::uuid()]);
 
             return ['collection_id' => $collection->id, 'amount_minor' => $collection->amount_minor];
+        })(),
+        'add_adjustment' => (function () use ($payload) {
+            $adjustment = app(CommercialAdjustmentService::class)->add($payload['business_id'], [
+                'order_billing_entry_id' => $payload['order_billing_entry_id'] ?? null,
+                'amount_minor' => (int) $payload['amount_minor'],
+                'reason' => (string) ($payload['reason'] ?? 'Worker adjustment'),
+                'idempotency_key' => $payload['idempotency_key'] ?? null,
+            ]);
+
+            return ['adjustment_id' => $adjustment->id, 'amount_minor' => $adjustment->amount_minor];
         })(),
         'verify_payment' => (function () use ($payload) {
             $payment = app(CommercialPaymentService::class)->verify(

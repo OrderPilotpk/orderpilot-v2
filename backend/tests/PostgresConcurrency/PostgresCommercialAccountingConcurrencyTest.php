@@ -7,6 +7,7 @@ use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialStatementService;
+use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
@@ -154,13 +155,77 @@ class PostgresCommercialAccountingConcurrencyTest extends TestCase
         $this->assertTrue(collect($page->items())->contains(fn (array $row): bool => $row['id'] === $payment->id));
     }
 
+    public function test_concurrent_statement_finalization_and_entry_adjustment_race_preserves_freeze_invariant(): void
+    {
+        $business = $this->business();
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'billing_model' => 'percentage', 'rate_basis_points' => 1000,
+            'billable_sources' => ['web'], 'eligible_value_components' => ['items'],
+            'discount_treatment' => 'after_discount', 'charge_trigger' => 'completed',
+            'billing_cycle' => 'per_order', 'currency' => 'PKR', 'effective_from' => now()->subDay(),
+        ]);
+        $order = $this->order($business);
+        $entry = app(CommercialOrderBillingService::class)->process($order->id);
+
+        $start = now()->subHours(2);
+        $end = now()->addHours(2);
+        $statement = app(CommercialStatementService::class)->generateDraft($business->id, $start, $end);
+
+        $finalizePayload = [
+            'action' => 'finalize',
+            'statement_id' => $statement->id,
+        ];
+        $adjustmentPayload = [
+            'action' => 'add_adjustment',
+            'business_id' => $business->id,
+            'order_billing_entry_id' => $entry->id,
+            'amount_minor' => -200,
+            'reason' => 'Concurrent race discount',
+        ];
+
+        $results = $this->workers([$finalizePayload, $adjustmentPayload], 2);
+
+        $finalizeResult = $results[0];
+        $adjustmentResult = $results[1];
+
+        $this->assertTrue($finalizeResult['ok'] ?? false, 'Statement finalization failed: '.json_encode($finalizeResult));
+        $finalized = $statement->fresh();
+        $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, $finalized->statement_status);
+
+        $adjustmentRecord = BillingAdjustment::withoutGlobalScopes()
+            ->where('order_billing_entry_id', $entry->id)
+            ->where('amount_minor', -200)
+            ->first();
+
+        // Exactly one of two valid outcomes must hold:
+        // Outcome A: Adjustment committed first, then statement finalized including it.
+        // Outcome B: Finalization committed first, then adjustment was rejected with COMMERCIAL_STATEMENT_FROZEN.
+        if (($adjustmentResult['ok'] ?? false) === true) {
+            $this->assertNotNull($adjustmentRecord);
+            $this->assertSame(-200, (int) $finalized->adjustments_minor);
+            $this->assertSame((int) $entry->fee_amount_minor - 200, (int) $finalized->final_payable_minor);
+        } else {
+            $this->assertNull($adjustmentRecord, 'Late adjustment was created despite worker reporting failure.');
+            $this->assertStringContainsString('COMMERCIAL_STATEMENT_FROZEN', (string) ($adjustmentResult['error'] ?? ''));
+            $this->assertSame(0, (int) $finalized->adjustments_minor);
+            $this->assertSame((int) $entry->fee_amount_minor, (int) $finalized->final_payable_minor);
+        }
+
+        // Invariant: Impossible state (finalized statement excludes adjustment, yet adjustment exists) must never occur.
+        $this->assertFalse(
+            $finalized->adjustments_minor !== -200 && $adjustmentRecord !== null,
+            'INVARIANT VIOLATION: Adjustment was created but excluded from finalized statement totals.'
+        );
+    }
+
     private function workers(array $payload, int $count): array
     {
         $barrier = 'accounting-'.str_replace('-', '', (string) Str::uuid());
         $processes = [];
         $pipesByProcess = [];
+        $isList = array_is_list($payload);
         foreach (range(0, $count - 1) as $index) {
-            $workerPayload = $payload;
+            $workerPayload = $isList ? $payload[$index] : $payload;
             if (isset($payload['statement_ids'][$index])) {
                 $workerPayload['statement_id'] = $payload['statement_ids'][$index];
             }
