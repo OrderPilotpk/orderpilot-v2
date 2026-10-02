@@ -104,3 +104,39 @@
   - Future/scheduled pricing versions (`effective_from > now`) are distinguished with "Scheduled" badges in history and block conflicting supersede attempts until active.
   - Exact string-to-basis-points conversion (`percentToBasisPoints`) splits/pads decimal strings, rejecting negative values, exponentials, NaN, and >2 decimal places without floating-point rounding errors.
   - Initial fee rate starts completely blank without fabricating arbitrary percentages (e.g. 10%), and explicitly collects required commercial policy choices (billable sources, value components, discount treatment, fee bounds) rather than silently inventing them.
+
+## SuperAdmin Finance Costs Workspace (Task 5)
+
+- **Canonical Cost Workspace**:
+  - `Finance -> Costs` (`/superadmin/finance?section=costs`) is the canonical internal cost workspace for SuperAdmin. It replaces the foundation placeholder and provides read-only visibility into internal AI provider costs.
+  - It is strictly an EXPENSE / provider-cost workspace. It does not mix customer billing, commercial order fees, prepaid/postpaid balances, or customer receivables.
+- **Cost Lifecycle & PKR Conversion Completeness Contract**:
+  - Provider cost lifecycle operates in two asynchronous phases:
+    1. Provider pricing populates `provider_cost_usd` with `cost_status = 'calculated'`.
+    2. Financialization / FX conversion subsequently populates `provider_cost_pkr`.
+  - A call with `cost_status = 'calculated'`, `provider_cost_usd` non-null, and `provider_cost_pkr = null` represents a call with a known authoritative USD provider cost but pending/unresolved PKR conversion.
+  - Aggregate Rule: For each cost segment (`total`, `managed`, `byok`, `unclassified`), if ALL calculated USD calls have `provider_cost_pkr`, the summed PKR `Money` value is returned. If ANY calculated call has `provider_cost_pkr IS NULL`, `pkr` is returned as `null` and `pkr_unconverted_call_count > 0`. A partial PKR amount is NEVER returned or presented as complete.
+  - Authoritative USD remains complete and always includes those calls.
+  - Null monetary amounts are never converted or displayed as Rs. 0.00.
+- **Provider Cost Unresolved vs. PKR Conversion Incomplete Separation**:
+  - Genuinely unresolved provider cost (`metering_state IN ('prepared', 'incomplete')`, `cost_status IN ('pending', 'unresolved', 'error')`, or uncalculated pricing) means provider metering itself is untrusted. Tracked as `unresolved_cost_calls` and `unresolved_call_count`.
+  - PKR conversion incomplete (authoritative USD is known, only PKR is pending) is NOT an unresolved provider cost error. It is tracked separately as `pkr_unconverted_call_count` and labeled "PKR Conversion Pending" / "PKR pending".
+  - Calls with `cost_status = 'no_usage'` represent resolved zero billable usage: they contribute Rs. 0, do NOT increment unresolved counts, and do NOT increment `pkr_unconverted_call_count`.
+- **Managed Provider Cost vs. BYOK Metered Cost Distinction**:
+  - *Managed AI Provider Cost* (`provider_costs.managed`): Provider calls where `provider_mode = 'managed'`. Represents calculated provider cost for OrderPilot-managed Gemini usage derived from metered tokens and versioned Gemini pricing. It is NOT an invoice-reconciled record, cash spend, or settled Google bill. Headline cards render PKR primary + USD secondary when complete, or authoritative USD with explicit "PKR conversion pending for N call(s)." when incomplete.
+  - *BYOK Metered Cost* (`provider_costs.byok`): Provider calls where `provider_mode = 'business_api'`. Represents calculated metered provider value executing under restaurant-owned Gemini API keys; explicitly labeled as NOT an OrderPilot provider expense.
+  - *Total Metered Provider Cost* (`provider_costs.total`): The aggregate of all finalized, calculated provider calls across all modes (`managed` + `business_api` + any unclassified historical rows).
+  - Legacy `internal_provider_cost` summed all calls without mode distinction and was misleadingly labeled; it remains in backend API responses for backward compatibility, but UI labels it as "Total Metered Provider Cost".
+- **Historical Call Provider-Mode Attribution**:
+  - Per-business cost breakdowns (`AiBillingController::adminBusinesses`) aggregate costs based on the individual call row's recorded `provider_mode`, NEVER retroactively inferred from the restaurant's current runtime AI configuration.
+  - Switching a restaurant's runtime configuration between Managed and BYOK preserves accounting truth for historical calls.
+- **Server-Backed Sorting & Date Boundaries**:
+  - `GET /superadmin/ai/overview` and `GET /superadmin/ai/businesses` accept half-open `[date_from, date_to)` date range parameters.
+  - `adminBusinesses` supports clean server-side sorting via correlated subqueries on `ai_provider_calls` (`name`, `managed_cost`, `total_cost`, `byok_cost`, `unresolved_cost`, `calls`) before pagination.
+  - Cost sorting for `managed_cost`, `total_cost`, and `byok_cost` sorts by authoritative `provider_cost_usd`. This ensures businesses with pending PKR conversions are correctly sorted by authoritative cost and never drop to zero.
+- **Absence of Non-AI Platform Expense Ledger**:
+  - Repository inspection verified that NO database tables or authoritative ledgers exist for WhatsApp transport costs, cloud hosting/compute, storage, or third-party infrastructure expenses.
+  - The UI explicitly renders an informational notice: *"Current authoritative cost tracking covers Gemini provider usage. Other platform operating expenses are not yet represented in this cost ledger."*
+  - Zero values (e.g. "Platform Cost: Rs. 0") are NEVER fabricated.
+- **Legacy Route Retention**:
+  - Legacy `/admin/ai-usage` and its sub-views (Models & Pricing, Diagnostics) remain active and undisturbed for technical platform administration until Task 6.

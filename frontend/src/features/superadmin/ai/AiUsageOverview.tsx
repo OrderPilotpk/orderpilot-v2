@@ -19,7 +19,7 @@ import { Button } from '../../../components/ui/button';
 export function AiUsageOverview() {
   const query = useQuery({
     queryKey: ['admin-ai-overview'],
-    queryFn: adminAiApi.getOverview,
+    queryFn: () => adminAiApi.getOverview(),
   });
 
   if (query.isLoading) {
@@ -77,9 +77,9 @@ export function AiUsageOverview() {
       icon: Zap,
     },
     {
-      label: 'Internal Provider Cost (PKR)',
-      value: displayMoney(d.internal_provider_cost.pkr),
-      helper: `USD equivalent: ${displayMoney(d.internal_provider_cost.usd)}`,
+      label: 'Total Metered Provider Cost (PKR)',
+      value: displayMoney(d.provider_costs?.total.pkr ?? d.internal_provider_cost.pkr),
+      helper: `USD equivalent: ${displayMoney(d.provider_costs?.total.usd ?? d.internal_provider_cost.usd)} · Total Internal Provider Cost (PKR) telemetry`,
       icon: DollarSign,
     },
     {
