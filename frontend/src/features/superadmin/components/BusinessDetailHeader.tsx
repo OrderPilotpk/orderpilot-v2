@@ -77,11 +77,19 @@ export function BusinessDetailHeader({
           <button
             onClick={handleMainActionButtonClick}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl shadow-xs transition-colors ${
-              business.status === 'active' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+              business.status === 'pending'
+                ? 'bg-emerald-600 hover:bg-emerald-700'
+                : ((business.isActive !== undefined ? business.isActive : business.status === 'active')
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700')
             }`}
           >
             <ShieldAlert className="w-3.5 h-3.5" />
-            {business.status === 'pending' ? 'Approve & Start 3-Day Trial' : (business.status === 'active' ? 'Suspend Business' : 'Reactivate Business')}
+            {business.status === 'pending'
+              ? 'Approve & Start 3-Day Trial'
+              : ((business.isActive !== undefined ? business.isActive : business.status === 'active')
+                ? 'Suspend Business'
+                : 'Reactivate Business')}
           </button>
 
           {onArchiveClick && (

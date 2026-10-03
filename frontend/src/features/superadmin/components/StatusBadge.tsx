@@ -74,6 +74,21 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
       break;
   }
 
+  let dotColor = 'bg-slate-400';
+  if (normalized === 'trial_expired' || normalized === 'trial expired' || normalized === 'expired') {
+    dotColor = 'bg-rose-500';
+  } else if (normalized === 'trial_active' || normalized === 'trial active' || normalized === 'trial') {
+    dotColor = 'bg-amber-500';
+  } else if (normalized === 'active' || normalized === 'connected' || normalized === 'complete' || normalized === 'paid' || normalized === 'resolved') {
+    dotColor = 'bg-emerald-500';
+  } else if (normalized.includes('pending') || normalized === 'in_progress' || normalized === 'setup_pending' || normalized === 'open') {
+    dotColor = 'bg-amber-500';
+  } else if (normalized === 'suspended' || normalized === 'disconnected' || normalized === 'failed' || normalized === 'rejected' || normalized === 'disabled' || normalized === 'cancelled' || normalized === 'overdue') {
+    dotColor = 'bg-rose-500';
+  } else if (normalized === 'archived') {
+    dotColor = 'bg-slate-400';
+  }
+
   return (
     <span
       className={cn(
@@ -82,10 +97,7 @@ export function StatusBadge({ status, className }: StatusBadgeProps) {
         className
       )}
     >
-      <span className={cn('w-1.5 h-1.5 rounded-full', 
-        normalized.includes('active') || normalized.includes('connected') || normalized === 'paid' || normalized === 'resolved' ? 'bg-emerald-500' :
-        normalized.includes('trial') || normalized.includes('pending') || normalized === 'in_progress' ? 'bg-amber-500' : 'bg-rose-500'
-      )} />
+      <span className={cn('w-1.5 h-1.5 rounded-full', dotColor)} />
       {label}
     </span>
   );

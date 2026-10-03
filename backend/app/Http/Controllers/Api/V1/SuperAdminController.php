@@ -187,6 +187,7 @@ class SuperAdminController extends Controller
             if ($status === 'active') {
                 $query->where('is_active', true)
                     ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+                    ->whereNotIn('id', Business::trialActive()->select('id'))
                     ->whereNotIn('id', Business::trialExpired()->select('id'));
             } elseif ($status === 'trial' || $status === 'trial_active') {
                 $query->trialActive();
@@ -384,11 +385,13 @@ class SuperAdminController extends Controller
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
-            default => $business->isTrialExpired()
-                ? 'trial_expired'
-                : ($business->isTrialActive()
-                    ? 'trial_active'
-                    : ($business->is_active ? 'active' : 'suspended')),
+            default => !$business->is_active
+                ? 'suspended'
+                : ($business->isTrialExpired()
+                    ? 'trial_expired'
+                    : ($business->isTrialActive()
+                        ? 'trial_active'
+                        : 'active')),
         };
 
         if ($business->approval_status === 'pending') {

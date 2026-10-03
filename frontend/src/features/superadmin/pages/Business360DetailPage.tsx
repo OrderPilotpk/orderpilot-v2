@@ -106,6 +106,7 @@ export function Business360DetailPage() {
       email: apiDetail.email || 'N/A',
       phone: apiDetail.phone || 'N/A',
       status: apiDetail.status || 'active',
+      isActive: Boolean(apiDetail.is_active),
       plan: apiDetail.plan || 'Unassigned',
       whatsappStatus: apiDetail.whatsappStatus || 'disconnected',
       whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
@@ -528,7 +529,7 @@ export function Business360DetailPage() {
       />
 
       {/* Trial Expired Warning Banner */}
-      {apiDetail?.is_trial_expired && (
+      {apiDetail?.is_trial_expired && apiDetail?.is_active && (
         <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-rose-900 shadow-xs">
           <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
           <div className="space-y-0.5">

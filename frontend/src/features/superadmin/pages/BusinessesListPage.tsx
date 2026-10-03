@@ -57,20 +57,20 @@ export function computeBusinessDisplayStatus(item: {
   if (item.approval_status === 'rejected') {
     return 'rejected';
   }
-  // 4. Trial Expired
+  // 4. Suspended (operationally suspended business must NOT display as trial_expired)
+  if (!item.is_active) {
+    return 'suspended';
+  }
+  // 5. Trial Expired
   if (item.is_trial_expired) {
     return 'trial_expired';
   }
-  // 5. Trial Active
+  // 6. Trial Active
   if (item.is_trial_active) {
     return 'trial_active';
   }
-  if (item.trial_ends_at && new Date(item.trial_ends_at) > new Date() && item.is_active) {
+  if (item.trial_ends_at && new Date(item.trial_ends_at) > new Date()) {
     return 'trial_active';
-  }
-  // 6. Suspended
-  if (!item.is_active) {
-    return 'suspended';
   }
   // 7. Active
   return 'active';
@@ -586,7 +586,7 @@ export function BusinessesListPage() {
                           className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
                         >
                           <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                          {b.status === 'active' ? 'Suspend Business' : 'Activate Business'}
+                          {b.isActive ? 'Suspend Business' : 'Activate Business'}
                         </button>
 
                         <button type="button" disabled className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-400 rounded-lg cursor-not-allowed">

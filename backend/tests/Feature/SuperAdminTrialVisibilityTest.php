@@ -300,4 +300,79 @@ class SuperAdminTrialVisibilityTest extends TestCase
         // Check pagination total
         $this->assertEquals(1, $combinedSearch->json('data.meta.total'));
     }
+
+    public function test_active_filter_excludes_trials_and_matches_dashboard_semantics(): void
+    {
+        $regularActive = $this->createBusiness([
+            'name' => 'Regular Active Biz',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => null,
+        ]);
+
+        $activeTrial = $this->createBusiness([
+            'name' => 'Active Trial Biz',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        $expiredTrial = $this->createBusiness([
+            'name' => 'Expired Trial Biz',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(2),
+        ]);
+
+        // status=active must contain only regular active business among these
+        $activeRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=active');
+        $activeIds = collect($activeRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($regularActive->id, $activeIds);
+        $this->assertNotContains($activeTrial->id, $activeIds);
+        $this->assertNotContains($expiredTrial->id, $activeIds);
+
+        // overview active_businesses count matches status=active total
+        $overviewRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/overview');
+        $activeCount = $overviewRes->json('data.kpis.active_businesses');
+        $this->assertEquals($activeCount, $activeRes->json('data.meta.total'));
+    }
+
+    public function test_suspended_business_with_expired_trial_date_does_not_pollute_expired_category(): void
+    {
+        $suspendedExpired = $this->createBusiness([
+            'name' => 'Suspended Old Trial',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'trial_ends_at' => now()->subDays(10),
+        ]);
+
+        $activeExpired = $this->createBusiness([
+            'name' => 'Active Genuine Expired',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(2),
+        ]);
+
+        // Suspended business appears in status=suspended
+        $suspRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=suspended');
+        $suspIds = collect($suspRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($suspendedExpired->id, $suspIds);
+        $this->assertNotContains($activeExpired->id, $suspIds);
+
+        // Suspended business does NOT appear in status=expired
+        $expiredRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=expired');
+        $expiredIds = collect($expiredRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertNotContains($suspendedExpired->id, $expiredIds);
+        $this->assertContains($activeExpired->id, $expiredIds);
+
+        // KPI trial_expired_businesses does NOT include suspended business
+        $overviewRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/overview');
+        $this->assertEquals(1, $overviewRes->json('data.kpis.trial_expired_businesses'));
+
+        // trial_alerts does NOT include suspended business
+        $alerts = $overviewRes->json('data.trial_alerts');
+        $alertBizIds = collect($alerts)->pluck('business_id')->toArray();
+        $this->assertNotContains($suspendedExpired->id, $alertBizIds);
+        $this->assertContains($activeExpired->id, $alertBizIds);
+    }
 }

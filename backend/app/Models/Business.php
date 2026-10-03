@@ -116,6 +116,7 @@ class Business extends Model
         return $query->where(function ($q) {
                 $q->where('approval_status', 'approved')->orWhereNull('approval_status');
             })
+            ->where('is_active', true)
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '<=', now())
             ->whereDoesntHave('subscriptions', function ($subQuery) {

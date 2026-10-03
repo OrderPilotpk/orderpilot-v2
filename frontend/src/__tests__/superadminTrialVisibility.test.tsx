@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { computeBusinessDisplayStatus, BusinessesListPage } from '../features/superadmin/pages/BusinessesListPage';
 import { StatusBadge } from '../features/superadmin/components/StatusBadge';
 import { DashboardPage } from '../features/superadmin/pages/DashboardPage';
 import { Business360DetailPage } from '../features/superadmin/pages/Business360DetailPage';
+import { SuspendBusinessModal } from '../features/superadmin/modals/SuspendBusinessModal';
 import * as superadminHooks from '../hooks/useSuperAdmin';
 
 // Mock recharts so charts render without svg/canvas errors in happy-dom
@@ -252,5 +253,152 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     // Warning banner is visible
     expect(screen.getAllByText('Trial Expired').length).toBeGreaterThan(0);
     expect(screen.getByText(/Workspace login is currently blocked/)).toBeDefined();
+  });
+
+  it('9. Operational Suspension Controls: is_active determines Suspend vs Activate, NOT trial status', () => {
+    const onConfirmMock = vi.fn();
+
+    // A) is_active=true, status=trial_expired -> Suspend flow
+    const { unmount: unmountA } = render(
+      <SuspendBusinessModal
+        business={{
+          id: 'biz-exp-active',
+          name: 'Expired Active Cafe',
+          status: 'expired' as any,
+          isActive: true,
+          type: 'restaurant',
+          ownerName: 'Wajid',
+          email: 'w@test.com',
+          phone: '+92300',
+          plan: 'Business',
+          whatsappStatus: 'disconnected',
+          whatsappNumber: 'N/A',
+          aiEnabled: false,
+          onboardingStatus: 'complete',
+          joinedAt: 'now',
+          lastActiveAt: 'now',
+          address: '',
+          timezone: 'UTC',
+          currency: 'PKR',
+          metrics: {} as any,
+          operationalConfig: {},
+        }}
+        isOpen={true}
+        onClose={() => {}}
+        onConfirm={onConfirmMock}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Suspend Business' })).toBeDefined();
+    expect(screen.getByText('Confirm Suspension')).toBeDefined();
+    expect(screen.queryByText('Reactivate Business')).toBeNull();
+    unmountA();
+
+    // B) is_active=true, status=trial_active -> Suspend flow
+    const { unmount: unmountB } = render(
+      <SuspendBusinessModal
+        business={{
+          id: 'biz-trial-active',
+          name: 'Active Trial Cafe',
+          status: 'trial' as any,
+          isActive: true,
+          type: 'restaurant',
+          ownerName: 'Wajid',
+          email: 'w@test.com',
+          phone: '+92300',
+          plan: 'Business',
+          whatsappStatus: 'disconnected',
+          whatsappNumber: 'N/A',
+          aiEnabled: false,
+          onboardingStatus: 'complete',
+          joinedAt: 'now',
+          lastActiveAt: 'now',
+          address: '',
+          timezone: 'UTC',
+          currency: 'PKR',
+          metrics: {} as any,
+          operationalConfig: {},
+        }}
+        isOpen={true}
+        onClose={() => {}}
+        onConfirm={onConfirmMock}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Suspend Business' })).toBeDefined();
+    expect(screen.getByText('Confirm Suspension')).toBeDefined();
+    unmountB();
+
+    // C) is_active=false, status=suspended -> Activate flow
+    render(
+      <SuspendBusinessModal
+        business={{
+          id: 'biz-suspended',
+          name: 'Suspended Cafe',
+          status: 'suspended' as any,
+          isActive: false,
+          type: 'restaurant',
+          ownerName: 'Wajid',
+          email: 'w@test.com',
+          phone: '+92300',
+          plan: 'Business',
+          whatsappStatus: 'disconnected',
+          whatsappNumber: 'N/A',
+          aiEnabled: false,
+          onboardingStatus: 'complete',
+          joinedAt: 'now',
+          lastActiveAt: 'now',
+          address: '',
+          timezone: 'UTC',
+          currency: 'PKR',
+          metrics: {} as any,
+          operationalConfig: {},
+        }}
+        isOpen={true}
+        onClose={() => {}}
+        onConfirm={onConfirmMock}
+      />
+    );
+
+    expect(screen.getByRole('heading', { name: 'Activate Business' })).toBeDefined();
+    expect(screen.getByText('Reactivate Business')).toBeDefined();
+    expect(screen.queryByText('Confirm Suspension')).toBeNull();
+  });
+
+  it('10. StatusBadge Dot Colors: Active=green, Trial Active=amber, Trial Expired=rose, Suspended=rose, Pending=amber', () => {
+    const { container: cActive } = render(<StatusBadge status="active" />);
+    expect(cActive.querySelector('.bg-emerald-500')).not.toBeNull();
+
+    const { container: cTrialActive } = render(<StatusBadge status="trial_active" />);
+    expect(cTrialActive.querySelector('.bg-amber-500')).not.toBeNull();
+    expect(cTrialActive.querySelector('.bg-emerald-500')).toBeNull();
+
+    const { container: cTrialExpired } = render(<StatusBadge status="trial_expired" />);
+    expect(cTrialExpired.querySelector('.bg-rose-500')).not.toBeNull();
+    expect(cTrialExpired.querySelector('.bg-amber-500')).toBeNull();
+
+    const { container: cSuspended } = render(<StatusBadge status="suspended" />);
+    expect(cSuspended.querySelector('.bg-rose-500')).not.toBeNull();
+
+    const { container: cPending } = render(<StatusBadge status="pending" />);
+    expect(cPending.querySelector('.bg-amber-500')).not.toBeNull();
+  });
+
+  it('11. Suspended + expired historical date precedence: is_active=false renders Suspended, NOT Trial Expired', () => {
+    const suspendedPastTrial = {
+      id: 'biz-susp-past',
+      name: 'Suspended Old Trial',
+      is_active: false,
+      approval_status: 'approved',
+      is_trial_expired: true,
+      trial_ends_at: '2026-09-01T00:00:00Z',
+    };
+
+    const computed = computeBusinessDisplayStatus(suspendedPastTrial);
+    expect(computed).toBe('suspended');
+
+    render(<StatusBadge status={computed} />);
+    expect(screen.getByText('Suspended')).toBeDefined();
+    expect(screen.queryByText('Trial Expired')).toBeNull();
   });
 });
