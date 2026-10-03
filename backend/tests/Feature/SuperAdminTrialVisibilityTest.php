@@ -1,0 +1,303 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Business;
+use App\Models\Plan;
+use App\Models\Subscription;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class SuperAdminTrialVisibilityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected User $superAdmin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\PlanSeeder::class);
+
+        $this->superAdmin = User::factory()->create([
+            'email' => 'admin@orderpilot.com',
+            'is_superadmin' => true,
+        ]);
+    }
+
+    protected function createBusiness(array $attributes = []): Business
+    {
+        return Business::create(array_merge([
+            'id' => (string) Str::uuid(),
+            'name' => 'Business ' . uniqid(),
+            'slug' => 'biz-' . uniqid(),
+            'type' => 'restaurant',
+            'phone' => '+92300' . rand(1000000, 9999999),
+            'currency' => 'PKR',
+            'is_active' => true,
+            'approval_status' => 'approved',
+        ], $attributes));
+    }
+
+    protected function attachOwner(Business $business, User $owner): void
+    {
+        DB::table('business_members')->insert([
+            'id' => (string) Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    public function test_active_trial_and_expired_trial_filtering_and_precedence(): void
+    {
+        // 1. Approved + active + future trial
+        $activeTrialBusiness = $this->createBusiness([
+            'name' => 'Active Trial Restaurant',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        // 2. Approved + active + expired trial
+        $expiredTrialBusiness = $this->createBusiness([
+            'name' => 'Expired Trial Cafe',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        // Verify status=trial returns only active trial
+        $trialRes = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=trial');
+        $trialRes->assertStatus(200);
+        $trialIds = collect($trialRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($activeTrialBusiness->id, $trialIds);
+        $this->assertNotContains($expiredTrialBusiness->id, $trialIds);
+
+        // Verify status=expired returns only expired trial
+        $expiredRes = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=expired');
+        $expiredRes->assertStatus(200);
+        $expiredIds = collect($expiredRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($expiredTrialBusiness->id, $expiredIds);
+        $this->assertNotContains($activeTrialBusiness->id, $expiredIds);
+
+        // 3. Expired trial can still have is_active = true while API reports is_trial_expired = true
+        $expiredItem = collect($expiredRes->json('data.data'))->firstWhere('id', $expiredTrialBusiness->id);
+        $this->assertNotNull($expiredItem);
+        $this->assertTrue($expiredItem['is_active']);
+        $this->assertTrue($expiredItem['is_trial_expired']);
+        $this->assertFalse($expiredItem['is_trial_active']);
+    }
+
+    public function test_existing_login_behavior_remains_403_trial_expired(): void
+    {
+        $owner = User::factory()->create([
+            'email' => 'trialowner@test.com',
+            'password' => bcrypt('Password123!'),
+        ]);
+
+        $business = $this->createBusiness([
+            'name' => 'Trial Burger',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(2),
+        ]);
+        $this->attachOwner($business, $owner);
+
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'trialowner@test.com',
+            'password' => 'Password123!',
+        ]);
+
+        $loginRes->assertStatus(403);
+        $loginRes->assertJsonPath('error.code', 'TRIAL_EXPIRED');
+    }
+
+    public function test_pending_and_suspended_businesses_not_counted_as_active_trial(): void
+    {
+        // Pending business with future trial date
+        $pendingBusiness = $this->createBusiness([
+            'name' => 'Pending Diner',
+            'approval_status' => 'pending',
+            'is_active' => false,
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        // Suspended business with future trial date
+        $suspendedBusiness = $this->createBusiness([
+            'name' => 'Suspended Diner',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        $trialRes = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=trial');
+        $trialIds = collect($trialRes->json('data.data'))->pluck('id')->toArray();
+
+        $this->assertNotContains($pendingBusiness->id, $trialIds);
+        $this->assertNotContains($suspendedBusiness->id, $trialIds);
+    }
+
+    public function test_paid_subscription_bypass_does_not_classify_as_expired(): void
+    {
+        $paidBusiness = $this->createBusiness([
+            'name' => 'Paid Restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(5),
+        ]);
+
+        $plan = Plan::first() ?? Plan::create([
+            'id' => 'business',
+            'name' => 'Business Plan',
+            'price' => 24999,
+        ]);
+
+        Subscription::create([
+            'id' => (string) Str::uuid(),
+            'business_id' => $paidBusiness->id,
+            'plan_id' => $plan->id,
+            'status' => 'active',
+            'amount' => 24999,
+            'current_period_ends_at' => now()->addMonth(),
+        ]);
+
+        $this->assertFalse($paidBusiness->isTrialExpired());
+        $this->assertFalse($paidBusiness->isTrialActive());
+
+        $expiredRes = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=expired');
+        $expiredIds = collect($expiredRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertNotContains($paidBusiness->id, $expiredIds);
+    }
+
+    public function test_dashboard_overview_returns_accurate_trial_counts_and_alerts(): void
+    {
+        // 1 active trial
+        $activeTrial = $this->createBusiness([
+            'name' => 'Active Trial Hub',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(2),
+        ]);
+
+        // 1 expired trial
+        $expiredOwner = User::factory()->create([
+            'name' => 'Abdul Wajid Khan',
+            'email' => 'wajid@test.com',
+        ]);
+        $expiredTrial = $this->createBusiness([
+            'name' => 'Test Restaurant1',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subHours(12),
+        ]);
+        $this->attachOwner($expiredTrial, $expiredOwner);
+
+        // 1 pending business
+        $this->createBusiness([
+            'name' => 'Pending Spot',
+            'approval_status' => 'pending',
+            'is_active' => false,
+        ]);
+
+        // 1 archived business with expired trial
+        $archived = $this->createBusiness([
+            'name' => 'Archived Spot',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'trial_ends_at' => now()->subDays(10),
+        ]);
+        $archived->delete();
+
+        $overviewRes = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/overview');
+
+        $overviewRes->assertStatus(200);
+        $kpis = $overviewRes->json('data.kpis');
+
+        $this->assertEquals(1, $kpis['trial_active_businesses']);
+        $this->assertEquals(1, $kpis['trial_expired_businesses']);
+
+        $alerts = $overviewRes->json('data.trial_alerts');
+        $this->assertIsArray($alerts);
+        $this->assertCount(1, $alerts);
+        $this->assertEquals($expiredTrial->id, $alerts[0]['business_id']);
+        $this->assertEquals('Test Restaurant1', $alerts[0]['business_name']);
+        $this->assertEquals('Abdul Wajid Khan', $alerts[0]['owner_name']);
+        $this->assertGreaterThan(0, $alerts[0]['expired_for_seconds']);
+    }
+
+    public function test_existing_filters_and_combining_with_search_and_vertical(): void
+    {
+        $expiredRestaurant = $this->createBusiness([
+            'name' => 'Alpha Pizza',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        $expiredSalon = $this->createBusiness([
+            'name' => 'Beta Salon',
+            'type' => 'salon',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        $activeBusiness = $this->createBusiness([
+            'name' => 'Gamma Clinic',
+            'type' => 'clinic',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => null,
+        ]);
+
+        $suspendedBusiness = $this->createBusiness([
+            'name' => 'Delta Store',
+            'approval_status' => 'approved',
+            'is_active' => false,
+        ]);
+
+        // Test status=active
+        $activeRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=active');
+        $activeIds = collect($activeRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($activeBusiness->id, $activeIds);
+        $this->assertNotContains($suspendedBusiness->id, $activeIds);
+
+        // Test status=suspended
+        $suspRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=suspended');
+        $suspIds = collect($suspRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($suspendedBusiness->id, $suspIds);
+        $this->assertNotContains($activeBusiness->id, $suspIds);
+
+        // Test status=expired + vertical=restaurant
+        $combinedVertical = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=expired&vertical=restaurant');
+        $combIds = collect($combinedVertical->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($expiredRestaurant->id, $combIds);
+        $this->assertNotContains($expiredSalon->id, $combIds);
+
+        // Test status=expired + search=Alpha
+        $combinedSearch = $this->actingAs($this->superAdmin)
+            ->getJson('/api/v1/superadmin/businesses?status=expired&search=Alpha');
+        $searchIds = collect($combinedSearch->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($expiredRestaurant->id, $searchIds);
+        $this->assertNotContains($expiredSalon->id, $searchIds);
+
+        // Check pagination total
+        $this->assertEquals(1, $combinedSearch->json('data.meta.total'));
+    }
+}

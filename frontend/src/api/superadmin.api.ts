@@ -3,7 +3,10 @@ import { apiClient } from './http';
 export interface SuperAdminKPIs {
   total_businesses: number;
   active_businesses: number;
+  trial_active_businesses?: number;
+  trial_expired_businesses?: number;
   suspended_businesses: number;
+  pending_businesses?: number;
   total_users: number;
   total_orders: number;
   total_revenue: number;
@@ -15,6 +18,16 @@ export interface SuperAdminKPIs {
   ai_conversations?: number;
 }
 
+export interface TrialAlertItem {
+  business_id: string;
+  business_name: string;
+  owner_name: string;
+  owner_email?: string | null;
+  phone?: string | null;
+  trial_ends_at?: string | null;
+  expired_for_seconds?: number;
+}
+
 export interface BusinessItem {
   id: string;
   name: string;
@@ -22,6 +35,12 @@ export interface BusinessItem {
   type: string;
   phone?: string;
   is_active: boolean;
+  approval_status?: string;
+  requested_plan?: string;
+  trial_ends_at?: string | null;
+  is_trial_expired?: boolean;
+  is_trial_active?: boolean;
+  plan?: string;
   ai_enabled: boolean;
   owner?: {
     id: string;
@@ -137,6 +156,15 @@ export interface AiUsageStatsResponse {
   grouped_errors: GroupedAiErrorItem[];
 }
 
+export interface SuperAdminOverviewResponse {
+  kpis: SuperAdminKPIs;
+  trial_alerts?: TrialAlertItem[];
+  businesses_by_type?: Record<string, number>;
+  growth_trend?: Array<{ date: string; businesses: number }>;
+  platform_activity?: Array<{ day: string; aiConversations: number; whatsappMessages: number; transactions: number }>;
+  recent_businesses: BusinessItem[];
+}
+
 interface ApiResponse<T> {
   data: T;
   meta?: any;
@@ -144,7 +172,7 @@ interface ApiResponse<T> {
 
 export const superAdminApi = {
   getOverview: async () => {
-    const res = await apiClient<ApiResponse<{ kpis: SuperAdminKPIs; recent_businesses: BusinessItem[] }>>(
+    const res = await apiClient<ApiResponse<SuperAdminOverviewResponse>>(
       '/superadmin/overview'
     );
     return res.data;

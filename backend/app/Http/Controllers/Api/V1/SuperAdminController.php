@@ -31,8 +31,19 @@ class SuperAdminController extends Controller
     public function overview(): JsonResponse
     {
         $totalBusinesses = Business::count();
-        $activeBusinesses = Business::where('is_active', true)->count();
-        $suspendedBusinesses = Business::where('is_active', false)->count();
+        $trialActiveBusinesses = Business::trialActive()->count();
+        $trialExpiredBusinesses = Business::trialExpired()->count();
+        $suspendedBusinesses = Business::where('is_active', false)
+            ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+            ->count();
+        $pendingBusinesses = Business::where('approval_status', 'pending')->count();
+
+        // Active businesses: approved & is_active, excluding trial active and trial expired
+        $activeBusinesses = Business::where('is_active', true)
+            ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+            ->whereNotIn('id', Business::trialActive()->select('id'))
+            ->whereNotIn('id', Business::trialExpired()->select('id'))
+            ->count();
 
         $totalUsers = User::count();
         $totalOrders = RestaurantOrder::count();
@@ -87,11 +98,34 @@ class SuperAdminController extends Controller
             ];
         })->values();
 
+        $trialAlerts = Business::trialExpired()
+            ->with(['users'])
+            ->latest('trial_ends_at')
+            ->take(10)
+            ->get()
+            ->map(function ($b) {
+                $owner = $b->users->first();
+                $diffSecs = $b->trial_ends_at ? max(0, (int) (now()->timestamp - $b->trial_ends_at->timestamp)) : 0;
+                return [
+                    'business_id' => (string) $b->id,
+                    'business_name' => $b->name,
+                    'owner_name' => $owner?->name ?? 'N/A',
+                    'owner_email' => $owner?->email ?? null,
+                    'phone' => $b->phone,
+                    'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
+                    'expired_for_seconds' => $diffSecs,
+                ];
+            })
+            ->values();
+
         return ApiResponse::success([
             'kpis' => [
                 'total_businesses' => $totalBusinesses,
                 'active_businesses' => $activeBusinesses,
+                'trial_active_businesses' => $trialActiveBusinesses,
+                'trial_expired_businesses' => $trialExpiredBusinesses,
                 'suspended_businesses' => $suspendedBusinesses,
+                'pending_businesses' => $pendingBusinesses,
                 'total_users' => $totalUsers,
                 'total_orders' => $totalOrders,
                 'total_revenue' => $totalRevenue,
@@ -102,6 +136,7 @@ class SuperAdminController extends Controller
                 'whatsapp_connected' => $whatsappConnectedCount,
                 'ai_conversations' => $aiConversationsCount,
             ],
+            'trial_alerts' => $trialAlerts,
             'businesses_by_type' => [
                 'restaurant' => (int) ($typeCounts['restaurant'] ?? 0),
                 'salon' => (int) ($typeCounts['salon'] ?? 0),
@@ -133,12 +168,14 @@ class SuperAdminController extends Controller
      */
     public function businesses(Request $request): JsonResponse
     {
-        $query = Business::query()->with(['users', 'whatsappConnection']);
+        $query = Business::query()->with(['users', 'whatsappConnection', 'activeSubscription.plan']);
 
         if ($request->filled('search')) {
             $search = strtolower($request->query('search'));
-            $query->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
-                ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+            $query->where(function ($q) use ($search) {
+                $q->whereRaw('LOWER(name) LIKE ?', ["%{$search}%"])
+                    ->orWhereRaw('LOWER(phone) LIKE ?', ["%{$search}%"]);
+            });
         }
 
         if ($request->filled('vertical')) {
@@ -148,15 +185,22 @@ class SuperAdminController extends Controller
         if ($request->filled('status')) {
             $status = $request->query('status');
             if ($status === 'active') {
-                $query->where('is_active', true)->where('approval_status', 'approved');
+                $query->where('is_active', true)
+                    ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'))
+                    ->whereNotIn('id', Business::trialExpired()->select('id'));
+            } elseif ($status === 'trial' || $status === 'trial_active') {
+                $query->trialActive();
+            } elseif ($status === 'expired' || $status === 'trial_expired') {
+                $query->trialExpired();
             } elseif ($status === 'pending') {
                 $query->where('approval_status', 'pending');
             } elseif ($status === 'suspended') {
-                $query->where('is_active', false)->where('approval_status', 'approved');
+                $query->where('is_active', false)
+                    ->where(fn ($q) => $q->where('approval_status', 'approved')->orWhereNull('approval_status'));
             } elseif ($status === 'rejected') {
                 $query->where('approval_status', 'rejected');
             } elseif ($status === 'archived') {
-                $query = Business::onlyTrashed()->with(['users', 'whatsappConnection']);
+                $query->onlyTrashed();
             }
         }
 
@@ -167,7 +211,9 @@ class SuperAdminController extends Controller
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
             $waConn = $b->whatsappConnection;
-            $activeSub = $b->activeSubscription()->with('plan')->first();
+            $activeSub = $b->relationLoaded('activeSubscription')
+                ? $b->activeSubscription
+                : $b->activeSubscription()->with('plan')->first();
 
             return [
                 'id' => $b->id,
@@ -180,6 +226,7 @@ class SuperAdminController extends Controller
                 'requested_plan' => $b->requested_plan ?? 'trial',
                 'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
                 'is_trial_expired' => $b->isTrialExpired(),
+                'is_trial_active' => $b->isTrialActive(),
                 'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
@@ -337,7 +384,11 @@ class SuperAdminController extends Controller
         $computedStatus = match ($business->approval_status) {
             'pending' => 'pending',
             'rejected' => 'rejected',
-            default => $business->is_active ? 'active' : 'suspended',
+            default => $business->isTrialExpired()
+                ? 'trial_expired'
+                : ($business->isTrialActive()
+                    ? 'trial_active'
+                    : ($business->is_active ? 'active' : 'suspended')),
         };
 
         if ($business->approval_status === 'pending') {
@@ -380,6 +431,7 @@ class SuperAdminController extends Controller
             'requested_plan' => $business->requested_plan ?? 'trial',
             'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
             'is_trial_expired' => $business->isTrialExpired(),
+            'is_trial_active' => $business->isTrialActive(),
             'plan' => $computedPlan,
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
             'whatsappNumber' => $waConn?->display_phone_number ?? $waConn?->phone ?? $business->phone ?? 'N/A',

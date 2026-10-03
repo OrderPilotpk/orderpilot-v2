@@ -527,6 +527,23 @@ export function Business360DetailPage() {
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
 
+      {/* Trial Expired Warning Banner */}
+      {apiDetail?.is_trial_expired && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-rose-900 shadow-xs">
+          <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <h4 className="text-xs font-bold text-rose-800 uppercase tracking-wider">Trial Expired</h4>
+            <p className="text-xs text-rose-700">
+              This business's trial ended on{' '}
+              <span className="font-semibold">
+                {apiDetail.trial_ends_at ? new Date(apiDetail.trial_ends_at).toLocaleDateString() : 'recently'}
+              </span>
+              . Workspace login is currently blocked.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Navigation Tabs Bar */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-brand-border/80 pb-px">
         {tabs.map((tab) => {
