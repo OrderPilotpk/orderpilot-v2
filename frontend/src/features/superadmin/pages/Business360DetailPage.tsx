@@ -105,10 +105,10 @@ export function Business360DetailPage() {
       ownerName: apiDetail.ownerName || 'N/A',
       email: apiDetail.email || 'N/A',
       phone: apiDetail.phone || 'N/A',
-      status: apiDetail.status || 'active',
+      status: (apiDetail.status || 'active') as any,
       isActive: Boolean(apiDetail.is_active),
-      plan: apiDetail.plan || 'Unassigned',
-      whatsappStatus: apiDetail.whatsappStatus || 'disconnected',
+      plan: (apiDetail.plan || 'Unassigned') as any,
+      whatsappStatus: (apiDetail.whatsappStatus || 'disconnected') as any,
       whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
       aiEnabled: Boolean(apiDetail.aiEnabled),
       onboardingStatus: apiDetail.onboardingStatus || 'pending',
@@ -132,7 +132,7 @@ export function Business360DetailPage() {
         deliveryEnabled: true,
         pickupEnabled: true,
       },
-    };
+    } as unknown as Business;
   }, [apiDetail]);
 
   // Derived state directly from real API detail
@@ -149,6 +149,7 @@ export function Business360DetailPage() {
         joinedAt: u.joinedAt || 'Recent',
         lastActiveAt: u.lastLoginAt || 'Recently',
         lastLoginAt: u.lastLoginAt || 'Recently',
+        activityCount: u.activityCount ?? 0,
       }));
     }
     return [];

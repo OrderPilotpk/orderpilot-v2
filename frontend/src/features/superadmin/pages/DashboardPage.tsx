@@ -67,7 +67,7 @@ export function DashboardPage() {
         ownerName: b.owner_name || 'N/A',
         plan: (b.plan || 'Unassigned') as any,
         whatsappStatus: (b.whatsapp_status || 'disconnected') as any,
-        status: b.is_active ? ('active' as const) : ('suspended' as const),
+        status: (b.status || (b.is_active ? 'active' : 'suspended')) as any,
         joinedAt: b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
       }));
     }

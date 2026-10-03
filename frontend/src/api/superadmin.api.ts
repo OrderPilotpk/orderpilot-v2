@@ -35,6 +35,7 @@ export interface BusinessItem {
   type: string;
   phone?: string;
   is_active: boolean;
+  status?: string;
   approval_status?: string;
   requested_plan?: string;
   trial_ends_at?: string | null;
@@ -47,15 +48,54 @@ export interface BusinessItem {
     name: string;
     email: string;
   };
+  owner_name?: string;
   whatsapp?: {
     status: string;
     phone?: string;
   };
+  whatsapp_status?: string;
   stats?: {
     orders_count: number;
     revenue: number;
   };
   created_at?: string;
+}
+
+export interface SuperAdminBusinessDetail {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
+  ownerName: string;
+  email: string;
+  phone: string;
+  is_active: boolean;
+  status: string;
+  approval_status: string;
+  requested_plan: string;
+  trial_ends_at: string | null;
+  is_trial_expired: boolean;
+  is_trial_active: boolean;
+  plan: string;
+  whatsappStatus: string;
+  whatsappNumber: string;
+  aiEnabled: boolean;
+  onboardingStatus: string;
+  joinedAt: string;
+  lastActiveAt: string;
+  address?: string | null;
+  timezone?: string;
+  currency?: string;
+  users?: any[];
+  whatsapp?: any;
+  metrics?: any;
+  ai?: any;
+  activity_logs?: any[];
+  recent_operations?: any[];
+  operationalConfig?: any;
+  feature_access?: any;
+  subscription?: any;
+  [key: string]: any;
 }
 
 export interface SystemHealthService {
@@ -198,8 +238,8 @@ export const superAdminApi = {
     };
   },
 
-  getBusinessDetail: async (id: string) => {
-    const res = await apiClient<ApiResponse<any>>(`/superadmin/businesses/${id}`);
+  getBusinessDetail: async (id: string): Promise<SuperAdminBusinessDetail> => {
+    const res = await apiClient<ApiResponse<SuperAdminBusinessDetail>>(`/superadmin/businesses/${id}`);
     return res.data;
   },
 

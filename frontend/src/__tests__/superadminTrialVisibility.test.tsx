@@ -222,8 +222,9 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     expect(screen.queryByText('New business registered')).toBeNull();
   });
 
-  it('8. Business360DetailPage: displays Trial Expired warning banner when trial is expired', () => {
-    vi.spyOn(superadminHooks, 'useSuperAdminBusinessDetail').mockReturnValue({
+  it('8. Business360DetailPage: displays Trial Expired warning banner and correct actions based on is_active', () => {
+    // A) approved, is_active=true, trial expired
+    const mockDetailHook = vi.spyOn(superadminHooks, 'useSuperAdminBusinessDetail').mockReturnValue({
       data: {
         id: 'biz-detail-1',
         name: 'Test Restaurant1',
@@ -232,6 +233,44 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
         approval_status: 'approved',
         is_active: true,
         is_trial_expired: true,
+        is_trial_active: false,
+        trial_ends_at: '2026-10-01T00:00:00Z',
+        ownerName: 'Abdul Wajid Khan',
+        email: 'wajid@test.com',
+        phone: '+923001234567',
+        plan: 'Business Plan',
+        metrics: { totalTransactions: 10, revenue: 5000 },
+      },
+      isLoading: false,
+      isError: false,
+    } as any);
+
+    const { unmount: unmountA } = renderWithProviders(
+      <Routes>
+        <Route path="/admin/businesses/:businessId" element={<Business360DetailPage />} />
+      </Routes>,
+      ['/admin/businesses/biz-detail-1']
+    );
+
+    // Warning banner is visible
+    expect(screen.getAllByText('Trial Expired').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Workspace login is currently blocked/)).toBeDefined();
+    // Action button is "Suspend Business" because is_active is true
+    expect(screen.getByRole('button', { name: /Suspend Business/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Reactivate Business/i })).toBeNull();
+    unmountA();
+
+    // B) is_active=false -> Suspended, Reactivate Business, no warning banner
+    mockDetailHook.mockReturnValue({
+      data: {
+        id: 'biz-detail-2',
+        name: 'Test Suspended Restaurant',
+        type: 'restaurant',
+        status: 'suspended',
+        approval_status: 'approved',
+        is_active: false,
+        is_trial_expired: true,
+        is_trial_active: false,
         trial_ends_at: '2026-10-01T00:00:00Z',
         ownerName: 'Abdul Wajid Khan',
         email: 'wajid@test.com',
@@ -247,12 +286,16 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
       <Routes>
         <Route path="/admin/businesses/:businessId" element={<Business360DetailPage />} />
       </Routes>,
-      ['/admin/businesses/biz-detail-1']
+      ['/admin/businesses/biz-detail-2']
     );
 
-    // Warning banner is visible
-    expect(screen.getAllByText('Trial Expired').length).toBeGreaterThan(0);
-    expect(screen.getByText(/Workspace login is currently blocked/)).toBeDefined();
+    // Shows Suspended
+    expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
+    // Action button is "Reactivate Business"
+    expect(screen.getByRole('button', { name: /Reactivate Business/i })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Suspend Business/i })).toBeNull();
+    // No active trial expiry banner
+    expect(screen.queryByText(/Workspace login is currently blocked/)).toBeNull();
   });
 
   it('9. Operational Suspension Controls: is_active determines Suspend vs Activate, NOT trial status', () => {
@@ -400,5 +443,118 @@ describe('SuperAdmin Trial Visibility & Status Precedence Tests', () => {
     render(<StatusBadge status={computed} />);
     expect(screen.getByText('Suspended')).toBeDefined();
     expect(screen.queryByText('Trial Expired')).toBeNull();
+  });
+
+  it('12. Regression: paid/non-trial account retaining future trial_ends_at does NOT display Trial Active', () => {
+    const paidBusinessWithResidualTrialTimestamp = {
+      id: 'biz-paid',
+      name: 'Paid Upgraded Business',
+      is_active: true,
+      approval_status: 'approved',
+      is_trial_active: false,
+      is_trial_expired: false,
+      trial_ends_at: '2026-12-31T00:00:00Z', // future date
+    };
+
+    const computed = computeBusinessDisplayStatus(paidBusinessWithResidualTrialTimestamp);
+    expect(computed).toBe('active');
+    expect(computed).not.toBe('trial_active');
+
+    render(<StatusBadge status={computed} />);
+    expect(screen.getByText('Active')).toBeDefined();
+    expect(screen.queryByText('Trial Active')).toBeNull();
+  });
+
+  it('13. Dashboard Recent Businesses: renders authoritative lifecycle status from backend', () => {
+    vi.spyOn(superadminHooks, 'useSuperAdminOverview').mockReturnValue({
+      data: {
+        kpis: {
+          total_businesses: 4,
+          active_businesses: 1,
+          trial_active_businesses: 1,
+          trial_expired_businesses: 1,
+          suspended_businesses: 1,
+          total_users: 10,
+          total_orders: 50,
+          total_revenue: 100000,
+          total_messages: 500,
+          ai_messages: 300,
+          human_messages: 200,
+          ai_automation_rate: 60,
+        },
+        trial_alerts: [],
+        growth_trend: [],
+        platform_activity: [],
+        recent_businesses: [
+          {
+            id: 'biz-rec-exp',
+            name: 'Recent Expired Cafe',
+            type: 'restaurant',
+            owner_name: 'Wajid',
+            plan: 'Business Plan',
+            whatsapp_status: 'connected',
+            is_active: true,
+            is_trial_expired: true,
+            is_trial_active: false,
+            status: 'trial_expired',
+            created_at: '2026-10-01T00:00:00Z',
+          },
+          {
+            id: 'biz-rec-trial',
+            name: 'Recent Active Trial Salon',
+            type: 'salon',
+            owner_name: 'Sara',
+            plan: 'Business Plan',
+            whatsapp_status: 'disconnected',
+            is_active: true,
+            is_trial_expired: false,
+            is_trial_active: true,
+            status: 'trial_active',
+            created_at: '2026-10-02T00:00:00Z',
+          },
+          {
+            id: 'biz-rec-active',
+            name: 'Recent Active Store',
+            type: 'ecommerce',
+            owner_name: 'Bilal',
+            plan: 'Pro Plan',
+            whatsapp_status: 'connected',
+            is_active: true,
+            is_trial_expired: false,
+            is_trial_active: false,
+            status: 'active',
+            created_at: '2026-10-02T12:00:00Z',
+          },
+          {
+            id: 'biz-rec-susp',
+            name: 'Recent Suspended Clinic',
+            type: 'clinic',
+            owner_name: 'Dr. Ali',
+            plan: 'Starter Plan',
+            whatsapp_status: 'disconnected',
+            is_active: false,
+            is_trial_expired: false,
+            is_trial_active: false,
+            status: 'suspended',
+            created_at: '2026-10-03T00:00:00Z',
+          },
+        ],
+      },
+      isLoading: false,
+    } as any);
+
+    renderWithProviders(<DashboardPage />);
+
+    expect(screen.getByText('Recent Businesses')).toBeDefined();
+    expect(screen.getByText('Recent Expired Cafe')).toBeDefined();
+    expect(screen.getByText('Recent Active Trial Salon')).toBeDefined();
+    expect(screen.getByText('Recent Active Store')).toBeDefined();
+    expect(screen.getByText('Recent Suspended Clinic')).toBeDefined();
+
+    // Verify status badges are rendered correctly
+    expect(screen.getByText('Trial Expired')).toBeDefined();
+    expect(screen.getByText('Trial Active')).toBeDefined();
+    expect(screen.getAllByText('Active').length).toBeGreaterThan(0);
+    expect(screen.getByText('Suspended')).toBeDefined();
   });
 });

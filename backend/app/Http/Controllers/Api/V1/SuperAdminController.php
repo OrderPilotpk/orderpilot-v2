@@ -147,19 +147,45 @@ class SuperAdminController extends Controller
             ],
             'growth_trend' => $growthTrend,
             'platform_activity' => $platformActivity,
-            'recent_businesses' => Business::latest()
+            'recent_businesses' => Business::with(['users', 'whatsappConnection', 'activeSubscription.plan'])
+                ->latest()
                 ->take(6)
                 ->get()
-                ->map(fn ($b) => [
-                    'id' => $b->id,
-                    'name' => $b->name,
-                    'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
-                    'owner_name' => $b->users->first()?->name ?? 'N/A',
-                    'is_active' => (bool) $b->is_active,
-                    'ai_enabled' => $b->isAiEnabled(),
-                    'whatsapp_status' => $b->whatsappConnection?->status ?? 'disconnected',
-                    'created_at' => $b->created_at?->toIso8601String(),
-                ]),
+                ->map(function ($b) {
+                    $isTrialExpired = $b->isTrialExpired();
+                    $isTrialActive = $b->isTrialActive();
+
+                    $status = match ($b->approval_status) {
+                        'pending' => 'pending',
+                        'rejected' => 'rejected',
+                        default => !$b->is_active
+                            ? 'suspended'
+                            : ($isTrialExpired
+                                ? 'trial_expired'
+                                : ($isTrialActive
+                                    ? 'trial_active'
+                                    : 'active')),
+                    };
+
+                    $activeSub = $b->relationLoaded('activeSubscription')
+                        ? $b->activeSubscription
+                        : $b->activeSubscription()->with('plan')->first();
+
+                    return [
+                        'id' => $b->id,
+                        'name' => $b->name,
+                        'type' => $b->type?->value ?? (is_string($b->type) ? $b->type : 'restaurant'),
+                        'owner_name' => $b->users->first()?->name ?? 'N/A',
+                        'is_active' => (bool) $b->is_active,
+                        'is_trial_active' => $isTrialActive,
+                        'is_trial_expired' => $isTrialExpired,
+                        'status' => $status,
+                        'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
+                        'ai_enabled' => $b->isAiEnabled(),
+                        'whatsapp_status' => $b->whatsappConnection?->status ?? 'disconnected',
+                        'created_at' => $b->created_at?->toIso8601String(),
+                    ];
+                }),
         ]);
     }
 
@@ -429,6 +455,7 @@ class SuperAdminController extends Controller
             'ownerName' => $business->users->first()?->name ?? 'N/A',
             'email' => $business->users->first()?->email ?? 'N/A',
             'phone' => $business->phone ?? 'N/A',
+            'is_active' => (bool) $business->is_active,
             'status' => $computedStatus,
             'approval_status' => $business->approval_status ?? 'approved',
             'requested_plan' => $business->requested_plan ?? 'trial',

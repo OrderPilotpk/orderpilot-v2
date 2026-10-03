@@ -375,4 +375,157 @@ class SuperAdminTrialVisibilityTest extends TestCase
         $this->assertNotContains($suspendedExpired->id, $alertBizIds);
         $this->assertContains($activeExpired->id, $alertBizIds);
     }
+
+    public function test_show_business_returns_is_active_and_authoritative_status_for_expired_trial(): void
+    {
+        $expiredActive = $this->createBusiness([
+            'name' => 'Expired Active Diner',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        $suspendedBiz = $this->createBusiness([
+            'name' => 'Suspended Diner',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'trial_ends_at' => now()->subDay(),
+        ]);
+
+        // 1. Show business for expired trial that is operationally active
+        $resActive = $this->actingAs($this->superAdmin)
+            ->getJson("/api/v1/superadmin/businesses/{$expiredActive->id}");
+        $resActive->assertStatus(200);
+
+        $this->assertArrayHasKey('is_active', $resActive->json('data'));
+        $this->assertTrue($resActive->json('data.is_active'), 'Active expired trial must return is_active: true');
+        $this->assertTrue($resActive->json('data.is_trial_expired'));
+        $this->assertFalse($resActive->json('data.is_trial_active'));
+        $this->assertEquals('trial_expired', $resActive->json('data.status'));
+
+        // 2. Show business for suspended business
+        $resSuspended = $this->actingAs($this->superAdmin)
+            ->getJson("/api/v1/superadmin/businesses/{$suspendedBiz->id}");
+        $resSuspended->assertStatus(200);
+
+        $this->assertArrayHasKey('is_active', $resSuspended->json('data'));
+        $this->assertFalse($resSuspended->json('data.is_active'), 'Suspended business must return is_active: false');
+        $this->assertEquals('suspended', $resSuspended->json('data.status'));
+    }
+
+    public function test_recent_businesses_returns_authoritative_lifecycle_status_and_is_active(): void
+    {
+        // 1. Suspended
+        $suspended = $this->createBusiness([
+            'name' => 'Recent Suspended',
+            'approval_status' => 'approved',
+            'is_active' => false,
+            'created_at' => now()->subMinutes(4),
+        ]);
+
+        // 2. Regular Active
+        $regularActive = $this->createBusiness([
+            'name' => 'Recent Active',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => null,
+            'created_at' => now()->subMinutes(3),
+        ]);
+
+        // 3. Active Trial
+        $activeTrial = $this->createBusiness([
+            'name' => 'Recent Active Trial',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(2),
+            'created_at' => now()->subMinutes(2),
+        ]);
+
+        // 4. Expired Trial
+        $expiredTrial = $this->createBusiness([
+            'name' => 'Recent Expired Trial',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDay(),
+            'created_at' => now()->subMinute(),
+        ]);
+
+        $res = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/overview');
+        $res->assertStatus(200);
+
+        $recent = collect($res->json('data.recent_businesses'));
+
+        $expiredRow = $recent->firstWhere('id', $expiredTrial->id);
+        $this->assertNotNull($expiredRow);
+        $this->assertEquals('trial_expired', $expiredRow['status']);
+        $this->assertTrue($expiredRow['is_active']);
+        $this->assertTrue($expiredRow['is_trial_expired']);
+        $this->assertFalse($expiredRow['is_trial_active']);
+
+        $activeTrialRow = $recent->firstWhere('id', $activeTrial->id);
+        $this->assertNotNull($activeTrialRow);
+        $this->assertEquals('trial_active', $activeTrialRow['status']);
+        $this->assertTrue($activeTrialRow['is_active']);
+        $this->assertFalse($activeTrialRow['is_trial_expired']);
+        $this->assertTrue($activeTrialRow['is_trial_active']);
+
+        $regularActiveRow = $recent->firstWhere('id', $regularActive->id);
+        $this->assertNotNull($regularActiveRow);
+        $this->assertEquals('active', $regularActiveRow['status']);
+        $this->assertTrue($regularActiveRow['is_active']);
+        $this->assertFalse($regularActiveRow['is_trial_expired']);
+        $this->assertFalse($regularActiveRow['is_trial_active']);
+
+        $suspendedRow = $recent->firstWhere('id', $suspended->id);
+        $this->assertNotNull($suspendedRow);
+        $this->assertEquals('suspended', $suspendedRow['status']);
+        $this->assertFalse($suspendedRow['is_active']);
+    }
+
+    public function test_dashboard_consistency_end_to_end_for_expired_trial_business(): void
+    {
+        $fixture = $this->createBusiness([
+            'name' => 'EndToEnd Consistency Bistro',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->subDays(2),
+        ]);
+
+        // A) Businesses list returns is_trial_expired = true, is_active = true
+        $listRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses');
+        $listRow = collect($listRes->json('data.data'))->firstWhere('id', $fixture->id);
+        $this->assertNotNull($listRow);
+        $this->assertTrue($listRow['is_trial_expired']);
+        $this->assertTrue($listRow['is_active']);
+
+        // B) Expired filter includes it
+        $expFilterRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=expired');
+        $expIds = collect($expFilterRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertContains($fixture->id, $expIds);
+
+        // C) Active filter excludes it
+        $actFilterRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/businesses?status=active');
+        $actIds = collect($actFilterRes->json('data.data'))->pluck('id')->toArray();
+        $this->assertNotContains($fixture->id, $actIds);
+
+        // D) Dashboard Overview
+        $overviewRes = $this->actingAs($this->superAdmin)->getJson('/api/v1/superadmin/overview');
+        $this->assertGreaterThanOrEqual(1, $overviewRes->json('data.kpis.trial_expired_businesses'));
+
+        // E) Needs Attention alert includes it
+        $alertIds = collect($overviewRes->json('data.trial_alerts'))->pluck('business_id')->toArray();
+        $this->assertContains($fixture->id, $alertIds);
+
+        // F) Recent Businesses has authoritative status trial_expired
+        $recentRow = collect($overviewRes->json('data.recent_businesses'))->firstWhere('id', $fixture->id);
+        $this->assertNotNull($recentRow);
+        $this->assertEquals('trial_expired', $recentRow['status']);
+        $this->assertTrue($recentRow['is_active']);
+
+        // G) Business 360 detail
+        $showRes = $this->actingAs($this->superAdmin)->getJson("/api/v1/superadmin/businesses/{$fixture->id}");
+        $this->assertEquals('trial_expired', $showRes->json('data.status'));
+        $this->assertTrue($showRes->json('data.is_trial_expired'));
+        $this->assertTrue($showRes->json('data.is_active'));
+    }
 }

@@ -58,18 +58,15 @@ export function computeBusinessDisplayStatus(item: {
     return 'rejected';
   }
   // 4. Suspended (operationally suspended business must NOT display as trial_expired)
-  if (!item.is_active) {
+  if (item.is_active === false) {
     return 'suspended';
   }
   // 5. Trial Expired
   if (item.is_trial_expired) {
     return 'trial_expired';
   }
-  // 6. Trial Active
+  // 6. Trial Active (authoritative backend indicator)
   if (item.is_trial_active) {
-    return 'trial_active';
-  }
-  if (item.trial_ends_at && new Date(item.trial_ends_at) > new Date()) {
     return 'trial_active';
   }
   // 7. Active
