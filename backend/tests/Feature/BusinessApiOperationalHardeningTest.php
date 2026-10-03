@@ -452,10 +452,10 @@ class BusinessApiOperationalHardeningTest extends TestCase
             app(\App\Domain\Restaurant\Services\RestaurantCartService::class)
         );
 
-        // Historical business_api mode is normalized to managed runtime.
-        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
-        Http::assertSentCount(1);
-        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
+        // A live BYOK business without a valid credential fails before any provider request.
+        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertNothingSent();
+        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
     }
 
     // =========================================================================
@@ -593,5 +593,33 @@ class BusinessApiOperationalHardeningTest extends TestCase
                 ],
             ],
         ];
+    }
+
+    public function test_byok_verification_creates_or_updates_setting_and_persists_state_safely(): void
+    {
+        $business = Business::create([
+            'name' => 'Settingless BYOK Store',
+            'slug' => 'settingless-byok-store',
+            'type' => 'restaurant',
+            'phone' => '+923001239999',
+            'is_active' => true,
+        ]);
+        $credential = $this->attachBusinessCredential($business, 'AIzaSyA_test_valid_key_1234', 'unverified');
+
+        $this->assertNull($business->aiSetting);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response(['models' => [['name' => 'models/gemini-2.5-flash']]], 200),
+        ]);
+
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $verified = app(\App\Domain\AI\Runtime\BusinessAiCredentialVerificationService::class)->verify($business, (string) $admin->id);
+
+        $this->assertSame('valid', $verified->status);
+        $setting = $business->aiSetting()->first();
+        $this->assertNotNull($setting);
+        $this->assertSame('business_api', $setting->provider_mode);
+        $this->assertSame('connected', $setting->connection_status);
+        $this->assertNotNull($setting->last_verified_at);
     }
 }

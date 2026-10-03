@@ -51,9 +51,9 @@ export function Business360DetailPage() {
   // Selected tab (default 'overview')
   const initialTab = searchParams.get('tab') || 'overview';
   const [activeTab, setActiveTab] = useState(initialTab);
-  const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'usage_api'>(() => {
+  const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'configuration'>(() => {
     const requested = searchParams.get('ai');
-    return requested === 'knowledge' || requested === 'usage_api' ? requested : 'overview';
+    return requested === 'knowledge' || requested === 'configuration' ? requested : 'overview';
   });
 
   // Real API Queries & Mutations
@@ -146,9 +146,9 @@ export function Business360DetailPage() {
         phone: u.phone || apiDetail.phone || 'N/A',
         role: u.role || 'Owner',
         status: u.status || 'active',
-        joinedAt: u.joinedAt || 'Recent',
-        lastActiveAt: u.lastLoginAt || 'Recently',
-        lastLoginAt: u.lastLoginAt || 'Recently',
+        joinedAt: u.joinedAt || 'Not available',
+        lastActiveAt: u.lastLoginAt || 'Not available',
+        lastLoginAt: u.lastLoginAt || 'Not available',
         activityCount: u.activityCount ?? 0,
       }));
     }
@@ -204,31 +204,31 @@ export function Business360DetailPage() {
         id: 'ai-' + apiDetail.id,
         businessId: apiDetail.id,
         businessName: apiDetail.name,
-        model: apiDetail.ai.model || 'gemini-3.6-flash',
+        model: apiDetail.ai.model || 'Not configured',
         conversationsCount: apiDetail.ai.conversationsCount || 0,
         messagesCount: apiDetail.ai.messagesCount || 0,
         toolCallsCount: apiDetail.ai.toolCallsCount || 0,
         failedCount: apiDetail.ai.failedCount || 0,
         humanTakeoversCount: apiDetail.ai.humanTakeoversCount || 0,
-        avgResponseTimeMs: apiDetail.ai.avgResponseTimeMs || 420,
-        tokensUsed: apiDetail.ai.tokensUsed || 0,
+        avgResponseTimeMs: apiDetail.ai.avgResponseTimeMs ?? null,
+        tokensUsed: apiDetail.ai.tokensUsed ?? null,
         toolBreakdown: apiDetail.ai.toolBreakdown || [],
         knowledgeSources: apiDetail.ai.knowledgeSources || [],
-        lastUsedAt: 'Recently',
+        lastUsedAt: apiDetail.ai.lastUsedAt || 'Never',
       };
     }
     return {
       id: 'ai-none',
       businessId: business?.id || '',
       businessName: business?.name || '',
-      model: 'gemini-3.6-flash',
+      model: 'Not configured',
       conversationsCount: 0,
       messagesCount: 0,
       toolCallsCount: 0,
       failedCount: 0,
       humanTakeoversCount: 0,
-      avgResponseTimeMs: 420,
-      tokensUsed: 0,
+      avgResponseTimeMs: null,
+      tokensUsed: null,
       toolBreakdown: [],
       knowledgeSources: [],
       lastUsedAt: 'Never',
@@ -1085,7 +1085,7 @@ export function Business360DetailPage() {
             {([
               ['overview', 'AI Overview'],
               ['knowledge', 'Knowledge'],
-              ['usage_api', 'AI & Platform Costs'],
+              ['configuration', 'AI Configuration'],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -1098,8 +1098,17 @@ export function Business360DetailPage() {
             ))}
           </div>
 
-          {aiSubTab === 'usage_api' ? (
+          {aiSubTab === 'configuration' ? (
             <BusinessUsageApiPanel businessId={business.id} businessName={business.name} />
+          ) : aiSubTab === 'knowledge' ? (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-brand-border/80 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3"><div><h2 className="text-base font-bold text-brand-navy">Knowledge Sources</h2><p className="text-xs text-brand-muted">Sources, generation state, active chunks, and indexing failures.</p></div><span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} sources</span></div>
+                <div className="mt-4 space-y-2">
+                  {aiUsage.knowledgeSources.length === 0 ? <p className="text-sm text-brand-muted">No knowledge sources configured.</p> : aiUsage.knowledgeSources.map((source: any) => <div key={source.id} className="flex items-center justify-between rounded-xl border border-brand-border/60 bg-brand-bg/40 p-3 text-xs"><div className="flex items-center gap-2.5"><BookOpen className="h-4 w-4 text-brand-primary" /><div><div className="font-bold text-brand-navy">{source.name}</div><div className="text-[11px] text-brand-muted">{source.type} · {source.itemCount} active chunks{source.generationId ? ` · generation ${String(source.generationId).slice(0, 8)}` : ''}</div></div></div><div className="flex items-center gap-2"><StatusBadge status={source.status} />{source.lastError && <span className="max-w-xs truncate text-rose-600" title={source.lastError}>{source.lastError}</span>}</div></div>)}
+                </div>
+              </div>
+            </div>
           ) : (
           <div className="space-y-6">
           {/* AI Status & Controls */}
@@ -1126,11 +1135,11 @@ export function Business360DetailPage() {
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block">Avg Response Time</span>
-                <span className="text-lg font-bold text-brand-navy">{aiUsage.avgResponseTimeMs} ms</span>
+                <span className="text-lg font-bold text-brand-navy">{aiUsage.avgResponseTimeMs == null ? 'Not available' : `${aiUsage.avgResponseTimeMs} ms`}</span>
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block">Tokens Consumed</span>
-                <span className="text-lg font-bold text-brand-navy">{aiUsage.tokensUsed.toLocaleString()}</span>
+                <span className="text-lg font-bold text-brand-navy">{aiUsage.tokensUsed == null ? 'Not available' : aiUsage.tokensUsed.toLocaleString()}</span>
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block">Human Takeovers</span>
@@ -1162,38 +1171,6 @@ export function Business360DetailPage() {
             </div>
           </div>
 
-          {/* Knowledge Base Sources */}
-          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
-            <div className="flex items-center justify-between border-b border-brand-border/60 pb-2.5">
-              <h2 className="text-base font-bold text-brand-navy">Indexed Knowledge Sources</h2>
-              <span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} Sources</span>
-            </div>
-            <div className="space-y-2">
-              {aiUsage.knowledgeSources.map((ks: any) => (
-                <div
-                  key={ks.id}
-                  className="p-3 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-center justify-between text-xs"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <BookOpen className="w-4 h-4 text-brand-primary" />
-                    <div>
-                      <div className="font-bold text-brand-navy">{ks.name}</div>
-                      <span className="text-[11px] text-brand-muted">{ks.type} &bull; {ks.itemCount} items</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={ks.status} />
-                    <button
-                      onClick={() => alert(`Re-indexing ${ks.name}`)}
-                      className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
-                    >
-                      Re-index
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
           </div>
           )}
         </div>

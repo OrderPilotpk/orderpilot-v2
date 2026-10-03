@@ -14,24 +14,28 @@ class BusinessBillingStatement extends Model
     use BelongsToBusiness, HasFactory, HasUuid;
 
     public const STATUS_OPEN = 'open';
+
     public const STATUS_FINALIZED = 'finalized';
+
     public const STATUS_DISPUTED = 'disputed';
 
     public const COLLECTION_UNPAID = 'unpaid';
+
     public const COLLECTION_PARTIAL = 'partial';
+
     public const COLLECTION_PAID = 'paid';
 
     protected $fillable = [
         'business_id', 'statement_number', 'period_start', 'period_end', 'billable_orders',
         'eligible_order_value_minor', 'gross_fee_minor', 'adjustments_minor', 'final_payable_minor',
         'settled_minor', 'outstanding_minor', 'currency', 'statement_status', 'collection_status',
-        'entry_snapshot', 'finalized_at', 'finalized_by_type', 'finalized_by_id',
+        'entry_snapshot', 'finalized_at', 'due_at', 'finalized_by_type', 'finalized_by_id',
     ];
 
     protected function casts(): array
     {
         return [
-            'period_start' => 'datetime', 'period_end' => 'datetime', 'finalized_at' => 'datetime',
+            'period_start' => 'datetime', 'period_end' => 'datetime', 'finalized_at' => 'datetime', 'due_at' => 'datetime',
             'entry_snapshot' => 'array', 'billable_orders' => 'integer',
             'eligible_order_value_minor' => 'integer', 'gross_fee_minor' => 'integer',
             'adjustments_minor' => 'integer', 'final_payable_minor' => 'integer',
@@ -47,6 +51,16 @@ class BusinessBillingStatement extends Model
     public function collections(): HasMany
     {
         return $this->hasMany(CommercialBillingCollection::class, 'business_billing_statement_id');
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(BusinessBillingStatementItem::class, 'business_billing_statement_id');
+    }
+
+    public function paymentAllocations(): HasMany
+    {
+        return $this->hasMany(CommercialPaymentAllocation::class, 'business_billing_statement_id');
     }
 
     public function business(): BelongsTo

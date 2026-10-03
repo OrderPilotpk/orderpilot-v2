@@ -1,52 +1,43 @@
-# AI Billing Operations
+# AI and Commercial Billing Operations
 
-OrderPilot uses Laravel 11 scheduling from `backend/routes/console.php`. The effective schedule timezone is `APP_TIMEZONE`, which defaults to `UTC` in `backend/config/app.php`.
+Commercial Billing is the customer-billing source of truth. It snapshots eligible order totals against an immutable commercial-pricing version, supports explicit adjustments and statement lifecycle operations, and never derives historical amounts from current catalog data. AI & Platform Costs is an internal operations surface only: it reports real provider calls, tokens, latency and calculated provider costs; it does not create customer receivables.
 
 ## Automated scheduler work
 
 | Command | Cadence | Safety rule |
 | --- | --- | --- |
-| `ai:financialize-provider-calls` | Every 5 minutes | Reconciles only finalized, USD-costed calls in pending/unresolved financial states. Prepared/incomplete calls remain excluded. |
+| `ai:financialize-provider-calls` | Every 5 minutes | Reconciles finalized provider calls with calculated provider costs, including `internal_only` calls. It never creates customer billing. |
 | `ai:release-stale-reservations` | Every 5 minutes | Expires only active past-TTL reservations not linked to prepared/incomplete provider attempts. |
-| `ai:generate-billing-statements` | Daily at 01:00 | Generates or refreshes drafts only. The schedule never passes `--finalize`. |
+| `commercial:reconcile-order-billing` | Hourly | Reconciles eligible commercial order entries and preserves exclusion diagnostics for malformed totals. |
+| `commercial:generate-statements` | Monthly, first day 00:15 | Idempotently generates the prior closed calendar-month commercial statement in each business timezone. It does not auto-finalize or collect. |
 
-Each scheduled command uses `withoutOverlapping()` and `onOneServer()`. Production must use the configured shared Redis cache/lock store; local database cache is suitable only for local development, not multi-instance coordination.
+Every scheduled command uses shared-lock protections (`withoutOverlapping()` and `onOneServer()`). Production requires one ECS scheduler service running `php artisan schedule:work` and a shared Redis lock store. The API and queue-worker services must not run another scheduler.
 
-## Intentionally manual or deployment-time work
+`ai:generate-billing-statements` is retained only as a deprecated historical-data command and is deliberately not scheduled. The historical AI billing tables do not represent current customer billing.
 
-| Command | Policy |
-| --- | --- |
-| `ai:sync-pricing-catalog` | Deployment step after code/catalog changes; it reads checked-in catalog data and makes no external pricing request. |
-| `ai:pricing-readiness` | Manual diagnostic before enabling/after catalog changes. |
-| `fx:record-rate` | Manual authorized operation only; no automatic FX ingestion or invented rate. |
-| `ai:list-incomplete-provider-calls` | Manual reconciliation visibility only; never auto-releases or fabricates provider usage. |
-| `ai:billing-readiness` | Manual configuration diagnostic; never auto-configures a business. |
+## AI configuration and credentials
 
-## Production process requirement
-
-Run exactly one scheduler service with:
-
-```bash
-php artisan schedule:work
-```
-
-The existing AWS MVP deployment design also requires a separate queue worker:
-
-```bash
-php artisan queue:work redis --sleep=1 --tries=3 --timeout=90 --memory=256
-```
-
-The scheduled billing commands run synchronously and do not dispatch queue jobs. Queue workers remain required for normal conversation processing.
-
-Verify registration with `php artisan schedule:list` after deployment.
+- Only SuperAdmin can select managed versus `business_api` (BYOK), select the global managed default model, or save/test/remove a business BYOK credential.
+- Restaurant owner provider/model and credential mutations return `410 FEATURE_DISABLED`.
+- The globally selected active model is the managed runtime default. A valid per-business model override is used only when configured.
+- Managed Gemini credentials are read at runtime from AWS Secrets Manager. They are not generic platform settings, API response fields, logs, or audit payloads.
+- BYOK values remain encrypted in `business_ai_credentials`; responses expose status/last-four and verification metadata only.
 
 ## Deployment checklist
 
-1. Run additive migrations through a single controlled migration task.
-2. Run `php artisan ai:sync-pricing-catalog` after approved catalog code changes.
-3. Confirm the managed Gemini credential is configured in backend runtime secrets.
-4. Record a valid authorized FX snapshot with `fx:record-rate`.
-5. Run `ai:pricing-readiness` and `ai:billing-readiness` and resolve failures explicitly.
-6. Confirm the scheduler and queue worker are running against shared Redis locks.
+1. Run additive migrations through one controlled ECS migration task.
+2. Configure the managed Gemini secret in AWS Secrets Manager and grant the API, worker, and scheduler task roles access to it.
+3. Create exactly one scheduler ECS service per environment from `infra/aws/ecs/backend-scheduler-task-definition.json`; set desired/min/max count to one.
+4. Confirm all three services use the same shared Redis cache configuration.
+5. Run `php artisan schedule:list` and verify the commercial statement/reconciliation jobs are present and legacy AI statement generation is absent.
+6. Run `ai:pricing-readiness`, `ai:billing-readiness`, and any required FX validation manually. These commands never fabricate rates or configuration.
 
-Statement finalization, collections, FX recording, incomplete-attempt reconciliation, and billing-configuration changes remain explicit operator actions.
+### Managed-key rotation runbook
+
+Rotation remains an AWS operator action. Create a new version of the configured Secrets Manager secret, validate it with the Platform Settings **Test connection** action, then force a rolling restart of the API, worker, and scheduler services so each task receives the new version. Confirm the status card reports the new verification time. Never paste the key into platform settings, the database, logs, audit records, or repository memory.
+
+Finalization, collection recording/reversal, pricing supersession, and manually generated in-progress statements remain authorized operator actions.
+
+### Gemini provider model discovery
+
+Run `php artisan ai:discover-gemini-models` or the SuperAdmin Models & Pricing sync action to import Google Models API metadata with the managed AWS Secrets Manager credential. This metadata-only sync never changes pricing versions or provider-call snapshots. Unknown IDs are discovered, disabled, and non-selectable; only approved chat/tool-compatible catalog models can be runtime defaults. Provider failures preserve the existing catalog and the key is never exposed.

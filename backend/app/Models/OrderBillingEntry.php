@@ -7,13 +7,16 @@ use App\Domain\MultiTenancy\Traits\HasUuid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class OrderBillingEntry extends Model
 {
     use BelongsToBusiness, HasFactory, HasUuid;
 
     public const STATUS_PENDING = 'pending';
+
     public const STATUS_CHARGED = 'charged';
+
     public const STATUS_EXCLUDED = 'excluded';
 
     protected $fillable = [
@@ -45,5 +48,10 @@ class OrderBillingEntry extends Model
     public function pricingVersion(): BelongsTo
     {
         return $this->belongsTo(BusinessBillingPricingVersion::class, 'pricing_version_id');
+    }
+
+    public function statementItem(): HasOne
+    {
+        return $this->hasOne(BusinessBillingStatementItem::class, 'order_billing_entry_id');
     }
 }

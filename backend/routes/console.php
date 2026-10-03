@@ -25,12 +25,14 @@ Schedule::command('ai:release-stale-reservations')
     ->onOneServer()
     ->name('ai-billing-stale-reservation-cleanup');
 
-Schedule::command('ai:generate-billing-statements')
-    ->dailyAt('01:00')
+// Legacy AI customer statements are retained for historical reads only. Commercial
+// pay-per-order statements are the authoritative customer billing lifecycle.
+Schedule::command('commercial:generate-statements')
+    ->dailyAt('00:15')
     ->timezone(config('app.timezone'))
     ->withoutOverlapping(60)
     ->onOneServer()
-    ->name('ai-billing-draft-statement-generation');
+    ->name('commercial-closed-week-statement-recovery');
 
 Schedule::command('whatsapp:prune-gateway-events')
     ->dailyAt('02:00')

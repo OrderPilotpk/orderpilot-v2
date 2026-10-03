@@ -2,6 +2,8 @@
 
 This document provides a dense, token-efficient symbolic index of the OrderPilot v2 architecture. LLM agents should scan this layer to locate component boundaries, entity keys, and active invariants.
 
+> **Current billing/BYOK override (2026-09-30):** Historical Task 1-12 entries below are retained as chronology, not current product behavior. The authoritative current implementation is [Billing and BYOK Architecture](BILLING_BYOK_ARCHITECTURE.md). Commercial Billing is the sole customer-billing ledger; AI & Platform Costs is internal-only. Owners cannot mutate AI provider/model/BYOK settings. SuperAdmins can manage BYOK and the managed global model, and those settings drive runtime. Exactly one ECS scheduler service runs `schedule:work`; legacy AI statement generation is not scheduled.
+
 ---
 
 ## 🦅 WINGS (System Entities)

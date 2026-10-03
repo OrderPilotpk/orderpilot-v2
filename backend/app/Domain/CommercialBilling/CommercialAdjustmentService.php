@@ -3,7 +3,9 @@
 namespace App\Domain\CommercialBilling;
 
 use App\Models\BillingAdjustment;
+use App\Models\Business;
 use App\Models\BusinessBillingStatement;
+use App\Models\BusinessBillingStatementItem;
 use App\Models\OrderBillingEntry;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +19,7 @@ final class CommercialAdjustmentService
     {
         $amount = $attributes['amount_minor'] ?? null;
         $reason = trim((string) ($attributes['reason'] ?? ''));
-        if (!is_int($amount) || $amount === 0) {
+        if (! is_int($amount) || $amount === 0) {
             throw new InvalidArgumentException('COMMERCIAL_ADJUSTMENT_AMOUNT_INVALID: A non-zero integer minor amount is required.');
         }
         if ($reason === '') {
@@ -32,21 +34,28 @@ final class CommercialAdjustmentService
                     return $existing;
                 }
             }
-            $entry = null;
-            if (!empty($attributes['order_billing_entry_id'])) {
-                $entry = OrderBillingEntry::withoutGlobalScopes()->lockForUpdate()->findOrFail($attributes['order_billing_entry_id']);
-                if ($entry->business_id !== $businessId) {
-                    throw new CommercialAccountingException('COMMERCIAL_CROSS_TENANT_REFERENCE: Billing entry belongs to another business.');
-                }
-            }
+            Business::query()->whereKey($businessId)->lockForUpdate()->firstOrFail();
             $statement = null;
-            if (!empty($attributes['business_billing_statement_id'])) {
+            if (! empty($attributes['business_billing_statement_id'])) {
                 $statement = BusinessBillingStatement::withoutGlobalScopes()->lockForUpdate()->findOrFail($attributes['business_billing_statement_id']);
                 if ($statement->business_id !== $businessId) {
                     throw new CommercialAccountingException('COMMERCIAL_CROSS_TENANT_REFERENCE: Statement belongs to another business.');
                 }
                 if ($statement->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_FROZEN: Finalized statements require an explicit future-period accounting event.');
+                }
+            }
+            $entry = null;
+            if (! empty($attributes['order_billing_entry_id'])) {
+                $entry = OrderBillingEntry::withoutGlobalScopes()->lockForUpdate()->findOrFail($attributes['order_billing_entry_id']);
+                if ($entry->business_id !== $businessId) {
+                    throw new CommercialAccountingException('COMMERCIAL_CROSS_TENANT_REFERENCE: Billing entry belongs to another business.');
+                }
+                $isClaimed = BusinessBillingStatementItem::withoutGlobalScopes()
+                    ->where('order_billing_entry_id', $entry->id)
+                    ->exists();
+                if ($isClaimed) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_FROZEN: Finalized statement entries cannot receive in-place adjustments.');
                 }
             }
 
@@ -66,9 +75,10 @@ final class CommercialAdjustmentService
                     'metadata' => $attributes['metadata'] ?? null,
                 ]);
             } catch (QueryException $exception) {
-                if (!$this->isUniqueViolation($exception) || !$idempotency) {
+                if (! $this->isUniqueViolation($exception) || ! $idempotency) {
                     throw $exception;
                 }
+
                 return BillingAdjustment::withoutGlobalScopes()->where('business_id', $businessId)->where('idempotency_key', $idempotency)->firstOrFail();
             }
 
@@ -76,6 +86,7 @@ final class CommercialAdjustmentService
             if ($statement) {
                 $this->statements->refreshOpen($statement);
             }
+
             return $adjustment;
         });
     }
@@ -121,6 +132,7 @@ final class CommercialAdjustmentService
             if ($statement) {
                 $this->statements->refreshOpen($statement);
             }
+
             return $reversal;
         });
     }
@@ -130,6 +142,7 @@ final class CommercialAdjustmentService
         if ($amountMinor <= 0) {
             throw new InvalidArgumentException('COMMERCIAL_WAIVER_AMOUNT_INVALID: Waiver amount must be positive minor units.');
         }
+
         return $this->add($businessId, [
             'adjustment_type' => BillingAdjustment::TYPE_WAIVER,
             'amount_minor' => -$amountMinor,

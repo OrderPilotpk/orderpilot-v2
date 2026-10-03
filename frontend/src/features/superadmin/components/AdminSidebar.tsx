@@ -6,6 +6,7 @@ import {
   Users,
   CreditCard,
   CircleDollarSign,
+  WalletCards,
   MessageSquare,
   Cpu,
   HelpCircle,
@@ -59,9 +60,10 @@ export function AdminSidebar({ onNavClick, className }: AdminSidebarProps) {
     {
       title: 'PLATFORM',
       items: [
+        { to: '/admin/finance', label: 'Finance', icon: WalletCards },
         { to: '/admin/commercial-billing', label: 'Commercial Billing', icon: CircleDollarSign },
         { to: '/admin/whatsapp', label: 'WhatsApp', icon: MessageSquare },
-        { to: '/admin/ai-usage', label: 'AI & Platform Costs', icon: Cpu },
+        { to: '/admin/ai-monitoring', label: 'AI Monitoring', icon: Cpu },
       ],
     },
     {

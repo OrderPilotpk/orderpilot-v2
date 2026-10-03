@@ -11,6 +11,7 @@ name: Deploy Backend to AWS ECS (Staging)
 #   - STAGING_ECR_REPOSITORY         : ECR Repository Name (orderpilot-backend)
 #   - STAGING_ECS_CLUSTER            : ECS Cluster Name (orderpilot-cluster)
 #   - STAGING_ECS_API_SERVICE        : ECS Staging API Service Name (orderpilot-api-staging-service)
+#   - STAGING_ECS_SCHEDULER_SERVICE  : ECS scheduler service with desired count exactly 1
 #   - STAGING_BACKEND_SECRET_ARN     : AWS Secrets Manager ARN (arn:aws:secretsmanager:ap-south-1:074494041605:secret:staging/orderpilot/backend-*)
 #   - STAGING_ECS_LOG_GROUP          : CloudWatch Log Group (/ecs/orderpilot-backend-staging)
 #   - STAGING_TASK_FAMILY_API        : ECS Task Family Name (orderpilot-backend-api-staging)
@@ -29,6 +30,8 @@ on:
     paths:
       - 'backend/**'
       - 'infra/aws/ecs/backend-api-task-definition.json'
+      - 'infra/aws/ecs/backend-worker-task-definition.json'
+      - 'infra/aws/ecs/backend-scheduler-task-definition.json'
       - '.github/workflows/deploy-staging.yml'
   workflow_dispatch:
 
@@ -41,9 +44,40 @@ permissions:
   contents: read
 
 jobs:
+  validation:
+    name: Required staging checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_sqlite, mbstring, intl, bcmath, redis
+          coverage: none
+      - name: Backend tests
+        working-directory: backend
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader && cp .env.example .env && php artisan key:generate && php artisan test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            webui/package-lock.json
+      - name: Frontend tests and build
+        working-directory: frontend
+        run: npm ci && npm test && npm run build
+      - name: WebUI lint and build
+        working-directory: webui
+        run: npm ci && npm run lint && npm run build
+
   deploy-staging:
     name: Build & Deploy Backend to AWS ECS (Staging)
     runs-on: ubuntu-latest
+    needs: validation
 
     steps:
       - name: Checkout repository
@@ -57,6 +91,7 @@ jobs:
           STAGING_ECR_REPOSITORY: ${{ vars.STAGING_ECR_REPOSITORY }}
           STAGING_ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
           STAGING_ECS_API_SERVICE: ${{ vars.STAGING_ECS_API_SERVICE }}
+          STAGING_ECS_SCHEDULER_SERVICE: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
           STAGING_BACKEND_SECRET_ARN: ${{ vars.STAGING_BACKEND_SECRET_ARN }}
           STAGING_ECS_LOG_GROUP: ${{ vars.STAGING_ECS_LOG_GROUP }}
           STAGING_TASK_FAMILY_API: ${{ vars.STAGING_TASK_FAMILY_API }}
@@ -70,6 +105,7 @@ jobs:
           test -n "$STAGING_ECR_REPOSITORY" || { echo "::error::STAGING_ECR_REPOSITORY repository variable is missing"; exit 1; }
           test -n "$STAGING_ECS_CLUSTER" || { echo "::error::STAGING_ECS_CLUSTER repository variable is missing"; exit 1; }
           test -n "$STAGING_ECS_API_SERVICE" || { echo "::error::STAGING_ECS_API_SERVICE repository variable is missing"; exit 1; }
+          test -n "$STAGING_ECS_SCHEDULER_SERVICE" || { echo "::error::STAGING_ECS_SCHEDULER_SERVICE repository variable is missing"; exit 1; }
           test -n "$STAGING_BACKEND_SECRET_ARN" || { echo "::error::STAGING_BACKEND_SECRET_ARN repository variable is missing"; exit 1; }
           test -n "$STAGING_ECS_LOG_GROUP" || { echo "::error::STAGING_ECS_LOG_GROUP repository variable is missing"; exit 1; }
           test -n "$STAGING_TASK_FAMILY_API" || { echo "::error::STAGING_TASK_FAMILY_API repository variable is missing"; exit 1; }
@@ -240,6 +276,31 @@ jobs:
               .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}]
             end)
             ' "$TEMP_WORKER_TASK_DEF" > "$TEMP_WORKER_TASK_DEF.tmp" && mv "$TEMP_WORKER_TASK_DEF.tmp" "$TEMP_WORKER_TASK_DEF"
+
+          TEMP_SCHEDULER_TASK_DEF="$TEMP_DIR/backend-scheduler-task-definition.json"
+          cp infra/aws/ecs/backend-scheduler-task-definition.json "$TEMP_SCHEDULER_TASK_DEF"
+          jq \
+            --arg family "orderpilot-backend-scheduler-staging" \
+            --arg execRole "$EXECUTION_ROLE_ARN" \
+            --arg taskRole "$TASK_ROLE_ARN" \
+            --arg logGroup "$LOG_GROUP" \
+            --arg region "$AWS_REGION" \
+            --arg accountId "$AWS_ACCOUNT_ID" \
+            --arg ecrRepo "$ECR_REPOSITORY" \
+            --arg secretArn "$CLEAN_SECRET_ARN" \
+            '
+            def set_env($k; $v): if (any(.[]?; .name == $k)) then map(if .name == $k then .value = $v else . end) else . + [{"name": $k, "value": $v}] end;
+            .family = $family |
+            .executionRoleArn = $execRole |
+            .taskRoleArn = $taskRole |
+            .containerDefinitions[0].logConfiguration.options["awslogs-group"] = $logGroup |
+            .containerDefinitions[0].logConfiguration.options["awslogs-region"] = $region |
+            .containerDefinitions[0].image = ($accountId + ".dkr.ecr." + $region + ".amazonaws.com/" + $ecrRepo + ":IMAGE_TAG") |
+            .containerDefinitions[0].environment = ((.containerDefinitions[0].environment // []) | set_env("APP_ENV"; "staging") | set_env("APP_DEBUG"; "false") | set_env("RUN_MIGRATIONS"; "false") | set_env("APP_URL"; "https://staging-api.orderpilot.pk") | set_env("STOREFRONT_BASE_DOMAIN"; "staging.orderpilot.pk")) |
+            .containerDefinitions[0].secrets = (.containerDefinitions[0].secrets | map(.name as $n | .valueFrom as $v | ($v | split(":")[-3]) as $key | {name: $n, valueFrom: ($secretArn + ":" + $key + "::")})) |
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_DB", "valueFrom": ($secretArn + ":REDIS_DB::")}] end) |
+            (if (.containerDefinitions[0].secrets | any(.name == "REDIS_CACHE_DB")) then . else .containerDefinitions[0].secrets += [{"name": "REDIS_CACHE_DB", "valueFrom": ($secretArn + ":REDIS_CACHE_DB::")}] end)
+            ' "$TEMP_SCHEDULER_TASK_DEF" > "$TEMP_SCHEDULER_TASK_DEF.tmp" && mv "$TEMP_SCHEDULER_TASK_DEF.tmp" "$TEMP_SCHEDULER_TASK_DEF"
 
       - name: Hard Safety Preflight Assertions
         env:
@@ -555,6 +616,32 @@ jobs:
             --cluster "$ECS_CLUSTER" \
             --services "$ECS_WORKER_SERVICE"
           echo "✅ Staging Worker ECS service successfully updated and stable."
+
+      - name: Render Amazon ECS Task Definition for Staging Scheduler
+        id: render-scheduler-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/backend-scheduler-task-definition.json
+          container-name: orderpilot-scheduler
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Staging Scheduler Service to ECS Fargate
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-scheduler-task-def.outputs.task-definition }}
+          service: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
+          cluster: ${{ vars.STAGING_ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Enforce a single staging scheduler task
+        env:
+          ECS_CLUSTER: ${{ vars.STAGING_ECS_CLUSTER }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.STAGING_ECS_SCHEDULER_SERVICE }}
+        run: |
+          DESIRED=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SCHEDULER_SERVICE" --query 'services[0].desiredCount' --output text)
+          RUNNING=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SCHEDULER_SERVICE" --query 'services[0].runningCount' --output text)
+          test "$DESIRED" = "1" || { echo "::error::Scheduler desiredCount must be exactly 1, got $DESIRED"; exit 1; }
+          test "$RUNNING" = "1" || { echo "::error::Scheduler runningCount must be exactly 1, got $RUNNING"; exit 1; }
 
       - name: Staging API Health Smoke Test
         run: |

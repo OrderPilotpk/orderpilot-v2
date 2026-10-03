@@ -9,6 +9,7 @@ name: Deploy Backend to AWS ECS Fargate
 #   - ECS_CLUSTER         : AWS ECS Cluster Name (e.g., orderpilot-cluster)
 #   - ECS_API_SERVICE     : AWS ECS API Service Name (e.g., orderpilot-api-service)
 #   - ECS_WORKER_SERVICE  : AWS ECS Worker Service Name (e.g., orderpilot-worker-service)
+#   - ECS_SCHEDULER_SERVICE: single-task ECS scheduler service (desired count must be 1)
 #
 # REQUIRED GITHUB SECRETS (Settings -> Secrets and variables -> Actions -> Secrets):
 #   - AWS_ROLE_ARN        : IAM Role ARN with GitHub OIDC trust relationship
@@ -22,9 +23,40 @@ permissions:
   contents: read
 
 jobs:
+  validation:
+    name: Required production checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo, pdo_sqlite, mbstring, intl, bcmath, redis
+          coverage: none
+      - name: Backend tests
+        working-directory: backend
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader && cp .env.example .env && php artisan key:generate && php artisan test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            webui/package-lock.json
+      - name: Frontend tests and build
+        working-directory: frontend
+        run: npm ci && npm test && npm run build
+      - name: WebUI lint and build
+        working-directory: webui
+        run: npm ci && npm run lint && npm run build
+
   deploy-backend:
     name: Build & Deploy Backend to AWS ECS
     runs-on: ubuntu-latest
+    needs: validation
 
     steps:
       - name: Checkout repository
@@ -69,7 +101,12 @@ jobs:
           TASK_ROLE_ARN: ${{ vars.ECS_TASK_ROLE_ARN || secrets.ECS_TASK_ROLE_ARN || vars.TASK_ROLE_ARN || secrets.TASK_ROLE_ARN }}
           LOG_GROUP: ${{ vars.ECS_LOG_GROUP || vars.LOG_GROUP || '/ecs/orderpilot-backend' }}
           ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'orderpilot-backend' }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
         run: |
+          test -n "$ECS_SCHEDULER_SERVICE" || {
+            echo "::error::ECS_SCHEDULER_SERVICE repository variable is not configured"
+            exit 1
+          }
           test -n "$BACKEND_SECRET_ARN" || {
             echo "::error::BACKEND_SECRET_ARN repository variable is not configured"
             exit 1
@@ -98,7 +135,7 @@ jobs:
           echo "Using Task Role: $TASK_ROLE"
           echo "Using Log Group: $LOG_GROUP"
 
-          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json; do
+          for FILE in infra/aws/ecs/backend-api-task-definition.json infra/aws/ecs/backend-worker-task-definition.json infra/aws/ecs/backend-scheduler-task-definition.json; do
             sed -i "s|EXECUTION_ROLE_ARN|$EXEC_ROLE|g" "$FILE"
             sed -i "s|TASK_ROLE_ARN|$TASK_ROLE|g" "$FILE"
             sed -i "s|AWS_ACCOUNT_ID|$AWS_ACCOUNT_ID|g" "$FILE"
@@ -126,6 +163,9 @@ jobs:
 
           echo "Worker APP_KEY valueFrom:"
           jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-worker-task-definition.json
+
+          echo "Scheduler APP_KEY valueFrom:"
+          jq -r '.containerDefinitions[0].secrets[] | select(.name=="APP_KEY") | .valueFrom' infra/aws/ecs/backend-scheduler-task-definition.json
 
           if grep -R "SECRET_ARNS\|EXECUTION_ROLE_ARN\|TASK_ROLE_ARN\|AWS_ACCOUNT_ID" infra/aws/ecs/*.json; then
             echo "::error::Placeholders still exist in task definitions"
@@ -179,3 +219,29 @@ jobs:
           service: ${{ vars.ECS_WORKER_SERVICE }}
           cluster: ${{ vars.ECS_CLUSTER }}
           wait-for-service-stability: true
+
+      - name: Render Amazon ECS Task Definition for Scheduler
+        id: render-scheduler-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: infra/aws/ecs/backend-scheduler-task-definition.json
+          container-name: orderpilot-scheduler
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Scheduler Service to ECS Fargate
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-scheduler-task-def.outputs.task-definition }}
+          service: ${{ vars.ECS_SCHEDULER_SERVICE }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Enforce a single production scheduler task
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_SCHEDULER_SERVICE: ${{ vars.ECS_SCHEDULER_SERVICE }}
+        run: |
+          DESIRED=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SCHEDULER_SERVICE" --query 'services[0].desiredCount' --output text)
+          RUNNING=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SCHEDULER_SERVICE" --query 'services[0].runningCount' --output text)
+          test "$DESIRED" = "1" || { echo "::error::Scheduler desiredCount must be exactly 1, got $DESIRED"; exit 1; }
+          test "$RUNNING" = "1" || { echo "::error::Scheduler runningCount must be exactly 1, got $RUNNING"; exit 1; }

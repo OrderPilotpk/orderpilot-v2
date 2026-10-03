@@ -632,7 +632,7 @@ export function SettingsPage() {
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
           <TabsTrigger value="account">Account</TabsTrigger>
-          {canViewCommercialBilling && <TabsTrigger value="billing_usage">Billing &amp; Usage</TabsTrigger>}
+          {canViewCommercialBilling && <TabsTrigger value="billing_usage">OrderPilot Billing</TabsTrigger>}
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}

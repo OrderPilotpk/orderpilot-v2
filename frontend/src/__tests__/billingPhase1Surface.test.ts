@@ -27,16 +27,17 @@ describe('billing refactor phase 1 product surface', () => {
     expect(settingsSource).toContain('AI Preferences');
   });
 
-  it('keeps SuperAdmin plans readable but removes active plan mutation controls', () => {
+  it('keeps plans read-only while exposing SuperAdmin-only BYOK and runtime controls', () => {
     expect(plansSource).toContain('Read-only');
     expect(plansSource).toContain('Disabled');
     expect(plansSource).not.toContain('EditPlanModal');
     expect(plansSource).not.toContain('ChangePlanModal');
     expect(plansSource).not.toContain('Change Plan');
     expect(businessHeaderSource).not.toContain('onClick={onChangePlanClick}');
-    expect(businessAiPanelSource).not.toContain('Save key');
-    expect(businessAiPanelSource).not.toContain('Business API credential');
-    expect(businessAiPanelSource).not.toContain('Save provider');
-    expect(businessAiPanelSource).toContain('AI &amp; Platform Costs');
+    // Product policy: owners remain locked out, while this Business 360 panel
+    // is the authorized SuperAdmin configuration surface.
+    expect(businessAiPanelSource).toContain('Save Runtime Policy');
+    expect(businessAiPanelSource).toContain('AI Runtime Configuration');
+    expect(businessAiPanelSource).toContain('BYOK Credential');
   });
 });

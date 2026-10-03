@@ -196,8 +196,8 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
 
 ---
 
-## 11. ECS API & Worker Services
-- [ ] Register Task Definitions from `infra/aws/ecs/backend-api-task-definition.json` and `infra/aws/ecs/backend-worker-task-definition.json`.
+## 11. ECS API, Worker, and Scheduler Services
+- [ ] Register Task Definitions from `infra/aws/ecs/backend-api-task-definition.json`, `infra/aws/ecs/backend-worker-task-definition.json`, and `infra/aws/ecs/backend-scheduler-task-definition.json`.
 - [ ] Create Service `orderpilot-api-service`:
   - Launch Type: FARGATE
   - Desired Tasks: 2+
@@ -208,6 +208,13 @@ This guide provides an exact, step-by-step checklist for configuring AWS infrast
   - Desired Tasks: 1+
   - Security Group: `ecs-tasks-sg`
   - No Load Balancer
+- [ ] Create Service `orderpilot-scheduler-service`:
+  - Launch Type: FARGATE
+  - Command: `php artisan schedule:work` (defined by the scheduler task definition)
+  - Desired / Minimum / Maximum Tasks: **exactly 1**
+  - Security Group: `ecs-tasks-sg`
+  - No Load Balancer
+  - Use the same Redis/cache configuration as API and worker tasks. Do not run a scheduler command in either API or worker service.
 
 ---
 

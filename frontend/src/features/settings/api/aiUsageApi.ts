@@ -29,6 +29,13 @@ export interface AiModel {
   display_name: string;
   tier: string | null;
   status: string;
+  approval_status?: string | null;
+  is_preview?: boolean;
+  is_internal?: boolean;
+  fallback_only?: boolean;
+  runtime_compatible?: boolean;
+  business_selectable?: boolean;
+  discovered_at?: string | null;
   enabled_for_businesses: boolean;
   is_default: boolean;
   pricing_versions: PricingVersion[] | null;
