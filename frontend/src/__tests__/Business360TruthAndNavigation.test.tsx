@@ -451,10 +451,10 @@ describe('Business360TruthAndNavigation.test.tsx', () => {
     expect(container.textContent).toContain('Fees This Week');
     expect(container.textContent).toContain('Amount Due');
 
-    const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurant-billing"]');
+    const financeCta = container.querySelector('a[href*="/admin/finance?section=restaurants"]');
     expect(financeCta).not.toBeNull();
     expect(financeCta?.getAttribute('href')).toBe(
-      '/admin/finance?section=restaurant-billing&business_id=biz-1&detail_tab=overview'
+      '/admin/finance?section=restaurants&business_id=biz-1&detail_tab=overview'
     );
   });
 

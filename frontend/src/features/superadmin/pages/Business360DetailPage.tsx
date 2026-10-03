@@ -607,11 +607,11 @@ export function Business360DetailPage() {
                 <p className="text-xs text-brand-muted">Commercial fee accruals & receivables overview</p>
               </div>
               <a
-                href={`/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`}
+                href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
                 onClick={(e) => {
                   e.preventDefault();
                   navigate(
-                    `/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`
+                    `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
                   );
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-primary bg-brand-primary-light/60 hover:bg-brand-primary-light rounded-xl border border-brand-primary/20 transition-colors"
@@ -630,11 +630,11 @@ export function Business360DetailPage() {
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
                 <span>Commercial billing summary is currently unavailable for this business.</span>
                 <a
-                  href={`/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`}
+                  href={`/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`}
                   onClick={(e) => {
                     e.preventDefault();
                     navigate(
-                      `/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`
+                      `/admin/finance?section=restaurants&business_id=${business.id}&detail_tab=overview`
                     );
                   }}
                   className="text-brand-primary font-semibold hover:underline shrink-0 ml-2"
