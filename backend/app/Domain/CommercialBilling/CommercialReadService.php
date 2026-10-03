@@ -239,7 +239,13 @@ final class CommercialReadService
             ])
             ->values();
 
-        return array_merge($this->statementRow($statement), ['included_orders' => $entries, 'payment_allocations' => $paymentAllocations]);
+        return array_merge($this->statementRow($statement), [
+            'included_orders' => $entries,
+            'payment_allocations' => $paymentAllocations,
+            'receiving_accounts_snapshot' => $statement->statement_status === BusinessBillingStatement::STATUS_FINALIZED
+                ? $statement->receiving_accounts_snapshot
+                : null,
+        ]);
     }
 
     /** @return array{0: CarbonInterface, 1: CarbonInterface} */

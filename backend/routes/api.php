@@ -98,6 +98,9 @@ Route::prefix('v1')->group(function () {
             Route::prefix('commercial-billing')->group(function () {
                 Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
                 Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
+                Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);
+                Route::post('setup/receiving-accounts', [CommercialBillingAdminController::class, 'createReceivingAccount']);
+                Route::patch('setup/receiving-accounts/{account}', [CommercialBillingAdminController::class, 'updateReceivingAccount'])->whereUuid('account');
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
@@ -160,6 +163,7 @@ Route::prefix('v1')->group(function () {
 
             // Restaurant commercial Billing & Usage reads plus payment submission.
             Route::middleware('business.role:owner,manager')->prefix('billing')->group(function () {
+                Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');

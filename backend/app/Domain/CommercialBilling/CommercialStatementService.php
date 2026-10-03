@@ -22,6 +22,7 @@ final class CommercialStatementService
     public function __construct(
         private readonly CommercialAuditService $audit,
         private readonly ?CommercialPlatformPolicyService $policy = null,
+        private readonly ?CommercialReceivingAccountService $receivingAccounts = null,
     ) {}
 
     public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
@@ -123,12 +124,15 @@ final class CommercialStatementService
                         'updated_at' => $timestamp,
                     ])->all());
                 }
+                $receivingSnapshot = $this->receivingAccounts?->getActiveSnapshot()
+                    ?? app(CommercialReceivingAccountService::class)->getActiveSnapshot();
                 $current->update([
                     'statement_status' => BusinessBillingStatement::STATUS_FINALIZED,
                     'finalized_at' => $timestamp,
                     'due_at' => $current->period_end->copy()->addDays($this->paymentTermsDays()),
                     'finalized_by_type' => $actorType,
                     'finalized_by_id' => $actorId,
+                    'receiving_accounts_snapshot' => $receivingSnapshot,
                 ]);
                 $this->audit->record($current->business_id, 'statement_finalized', $current, $actorType, $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot', 'due_at']));
 

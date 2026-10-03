@@ -8,6 +8,7 @@ use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialReadService;
+use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Models\CommercialPaymentProof;
@@ -26,11 +27,17 @@ class CommercialBillingController extends Controller
         private readonly CommercialPaymentService $payments,
         private readonly CommercialPaymentProofService $proofs,
         private readonly CommercialPaymentProofStorageService $proofStorage,
+        private readonly CommercialReceivingAccountService $receivingAccounts,
     ) {}
 
     public function overview(): JsonResponse
     {
         return ApiResponse::success($this->read->overview($this->business()));
+    }
+
+    public function receivingAccounts(): JsonResponse
+    {
+        return ApiResponse::success($this->receivingAccounts->listActiveTenantAccounts());
     }
 
     public function orders(Request $request): JsonResponse

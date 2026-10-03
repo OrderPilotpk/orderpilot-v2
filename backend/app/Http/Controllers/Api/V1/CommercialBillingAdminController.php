@@ -13,9 +13,11 @@ use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialPlatformPolicyService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\CommercialReceivingAccountService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
+use App\Models\CommercialReceivingAccount;
 use App\Support\ApiResponse;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +41,7 @@ final class CommercialBillingAdminController
         private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialAuditService $audit,
         private readonly CommercialPlatformPolicyService $platformPolicy,
+        private readonly CommercialReceivingAccountService $receivingAccounts,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -386,6 +389,67 @@ final class CommercialBillingAdminController
             $this->platformPolicy->updatePolicy($data, $data['reason'], (string) $request->user()?->id);
 
             return ApiResponse::success($this->platformPolicy->getPolicyView());
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function receivingAccounts(): JsonResponse
+    {
+        $accounts = $this->receivingAccounts->listAdminAccounts()
+            ->map(fn (CommercialReceivingAccount $account) => $this->receivingAccounts->formatAdminAccount($account))
+            ->values();
+
+        return ApiResponse::success($accounts);
+    }
+
+    public function createReceivingAccount(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'method' => ['required', 'string', 'in:bank_transfer,raast,easypaisa,jazzcash'],
+            'label' => ['required', 'string', 'max:100'],
+            'provider_name' => ['nullable', 'string', 'max:100'],
+            'account_title' => ['required', 'string', 'max:120'],
+            'account_number' => ['nullable', 'string', 'max:50'],
+            'iban' => ['nullable', 'string', 'max:50'],
+            'raast_id' => ['nullable', 'string', 'max:50'],
+            'instructions' => ['nullable', 'string', 'max:1000'],
+            'is_active' => ['nullable', 'boolean'],
+            'display_order' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        try {
+            $account = $this->receivingAccounts->create($data, $data['reason'], (string) $request->user()?->id);
+
+            return ApiResponse::success($this->receivingAccounts->formatAdminAccount($account), [], 201);
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function updateReceivingAccount(Request $request, string $account): JsonResponse
+    {
+        $record = CommercialReceivingAccount::query()->findOrFail($account);
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'method' => ['nullable', 'string', 'in:bank_transfer,raast,easypaisa,jazzcash'],
+            'label' => ['nullable', 'string', 'max:100'],
+            'provider_name' => ['nullable', 'string', 'max:100'],
+            'account_title' => ['nullable', 'string', 'max:120'],
+            'account_number' => ['nullable', 'string', 'max:50'],
+            'iban' => ['nullable', 'string', 'max:50'],
+            'raast_id' => ['nullable', 'string', 'max:50'],
+            'instructions' => ['nullable', 'string', 'max:1000'],
+            'is_active' => ['nullable', 'boolean'],
+            'display_order' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        try {
+            $updated = $this->receivingAccounts->update($record, $data, $data['reason'], (string) $request->user()?->id);
+
+            return ApiResponse::success($this->receivingAccounts->formatAdminAccount($updated));
         } catch (InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }

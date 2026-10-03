@@ -36,6 +36,25 @@
 - `pdf_generation_enabled` boolean flag is persisted in platform settings (default false); no PDF generation pipeline is executed in this phase.
 - Platform policy mutations require a non-empty reason and transactionally record structured old/new snapshots to dedicated global audit table `commercial_platform_policy_audits`.
 
+## OrderPilot receiving accounts & statement snapshot (Task 10A.3A)
+
+- Authoritative OrderPilot receiving accounts (`commercial_receiving_accounts`) are managed exclusively by SuperAdmin for restaurant commercial settlement (not restaurant <-> customer payments).
+- Supported methods in V1: `bank_transfer`, `raast`, `easypaisa`, `jazzcash`. No banking secrets, credentials, or private keys are ever collected or stored.
+- Method-specific validation rules:
+  - `bank_transfer`: requires `account_title`, `provider_name`, and at least one of `account_number` or `iban`.
+  - `raast`: requires `account_title` and `raast_id`.
+  - `easypaisa` / `jazzcash`: requires `account_title` and `account_number`.
+  - General: strings trimmed, display order `>= 0`.
+- Multiple simultaneously active accounts are supported; deterministic ordering uses `display_order ASC`, `created_at ASC`.
+- Mutations (`create`, `update`, `deactivate`, `reactivate`) require a non-empty reason and are audited to `commercial_platform_policy_audits`.
+- Tenant read-only API (`GET /api/v1/billing/receiving-accounts`): owner/manager only; returns strictly active destinations formatted with safe payment instruction fields (no internal timestamps, audit data, or `is_active` flags).
+- Statement Snapshot Immutability:
+  - On new statement finalization (`statement_status = 'finalized'`), active receiving accounts are snapshotted into `business_billing_statements.receiving_accounts_snapshot` (safe payment fields only).
+  - If zero accounts are configured at finalization, `[]` is snapshotted.
+  - Finalized statements' snapshots are permanently immutable; subsequent edits or deactivations to receiving accounts affect future statements only.
+  - Historical statements with `NULL` remain `NULL` (never backfilled).
+  - Open statements do not expose a snapshot (`null`).
+
 ## Commercial payment lifecycle
 
 - Restaurant payment submission is evidence of a claimed payment, not verification. Owner/Manager submissions create `commercial_payments` in `pending_verification`; no statement balance changes and no allocation exists at submission time.

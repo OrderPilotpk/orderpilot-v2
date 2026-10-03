@@ -29,14 +29,14 @@ class BusinessBillingStatement extends Model
         'business_id', 'statement_number', 'period_start', 'period_end', 'billable_orders',
         'eligible_order_value_minor', 'gross_fee_minor', 'adjustments_minor', 'final_payable_minor',
         'settled_minor', 'outstanding_minor', 'currency', 'statement_status', 'collection_status',
-        'entry_snapshot', 'finalized_at', 'due_at', 'finalized_by_type', 'finalized_by_id',
+        'entry_snapshot', 'receiving_accounts_snapshot', 'finalized_at', 'due_at', 'finalized_by_type', 'finalized_by_id',
     ];
 
     protected function casts(): array
     {
         return [
             'period_start' => 'datetime', 'period_end' => 'datetime', 'finalized_at' => 'datetime', 'due_at' => 'datetime',
-            'entry_snapshot' => 'array', 'billable_orders' => 'integer',
+            'entry_snapshot' => 'array', 'receiving_accounts_snapshot' => 'array', 'billable_orders' => 'integer',
             'eligible_order_value_minor' => 'integer', 'gross_fee_minor' => 'integer',
             'adjustments_minor' => 'integer', 'final_payable_minor' => 'integer',
             'settled_minor' => 'integer', 'outstanding_minor' => 'integer',
