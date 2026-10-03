@@ -96,6 +96,9 @@ final class CommercialPlatformPolicyService
         }
 
         $validated = $this->validateAndNormalize($attributes);
+        if ($validated === []) {
+            throw new InvalidArgumentException('COMMERCIAL_POLICY_EMPTY_MUTATION: At least one mutable policy attribute must be provided.');
+        }
 
         return DB::transaction(function () use ($validated, $reason, $actorId): CommercialBillingPlatformSetting {
             $setting = CommercialBillingPlatformSetting::query()
@@ -171,41 +174,64 @@ final class CommercialPlatformPolicyService
         }
 
         if (array_key_exists('default_billable_sources', $attributes)) {
-            $sources = array_values(array_unique(array_map('strval', (array) $attributes['default_billable_sources'])));
-            if ($sources === [] || array_diff($sources, self::SUPPORTED_BILLABLE_SOURCES) !== []) {
-                throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Unsupported billable sources provided.');
+            $val = $attributes['default_billable_sources'];
+            if ($val === null) {
+                $normalized['default_billable_sources'] = null;
+            } else {
+                $sources = array_values(array_unique(array_map('strval', (array) $val)));
+                if ($sources === [] || array_diff($sources, self::SUPPORTED_BILLABLE_SOURCES) !== []) {
+                    throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Unsupported billable sources provided.');
+                }
+                $normalized['default_billable_sources'] = $sources;
             }
-            $normalized['default_billable_sources'] = $sources;
         }
 
         if (array_key_exists('default_eligible_components', $attributes)) {
-            $components = array_values(array_unique(array_map('strval', (array) $attributes['default_eligible_components'])));
-            if ($components === [] || array_diff($components, self::SUPPORTED_ELIGIBLE_COMPONENTS) !== []) {
-                throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Unsupported eligible components provided.');
+            $val = $attributes['default_eligible_components'];
+            if ($val === null) {
+                $normalized['default_eligible_components'] = null;
+            } else {
+                $components = array_values(array_unique(array_map('strval', (array) $val)));
+                if ($components === [] || array_diff($components, self::SUPPORTED_ELIGIBLE_COMPONENTS) !== []) {
+                    throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Unsupported eligible components provided.');
+                }
+                if (in_array('total', $components, true) && count($components) > 1) {
+                    throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Total cannot be combined with items or delivery.');
+                }
+                $normalized['default_eligible_components'] = $components;
             }
-            if (in_array('total', $components, true) && count($components) > 1) {
-                throw new InvalidArgumentException('COMMERCIAL_PRICING_POLICY_INVALID: Total cannot be combined with items or delivery.');
-            }
-            $normalized['default_eligible_components'] = $components;
         }
 
         if (array_key_exists('default_discount_treatment', $attributes)) {
-            $discount = (string) $attributes['default_discount_treatment'];
-            if (! in_array($discount, self::SUPPORTED_DISCOUNT_TREATMENTS, true)) {
-                throw new InvalidArgumentException('COMMERCIAL_DISCOUNT_POLICY_INVALID: Discount treatment is unsupported.');
+            $discount = $attributes['default_discount_treatment'];
+            if ($discount === null) {
+                $normalized['default_discount_treatment'] = null;
+            } else {
+                $discount = (string) $discount;
+                if (! in_array($discount, self::SUPPORTED_DISCOUNT_TREATMENTS, true)) {
+                    throw new InvalidArgumentException('COMMERCIAL_DISCOUNT_POLICY_INVALID: Discount treatment is unsupported.');
+                }
+                $normalized['default_discount_treatment'] = $discount;
             }
-            $normalized['default_discount_treatment'] = $discount;
         }
 
         if (array_key_exists('payment_terms_days', $attributes)) {
-            $days = (int) $attributes['payment_terms_days'];
-            if ($days < 1 || $days > 30) {
-                throw new InvalidArgumentException('COMMERCIAL_PAYMENT_TERMS_INVALID: Payment terms must be between 1 and 30 calendar days.');
+            $days = $attributes['payment_terms_days'];
+            if ($days === null) {
+                $normalized['payment_terms_days'] = null;
+            } else {
+                $days = (int) $days;
+                if ($days < 1 || $days > 30) {
+                    throw new InvalidArgumentException('COMMERCIAL_PAYMENT_TERMS_INVALID: Payment terms must be between 1 and 30 calendar days.');
+                }
+                $normalized['payment_terms_days'] = $days;
             }
-            $normalized['payment_terms_days'] = $days;
         }
 
         if (array_key_exists('pdf_generation_enabled', $attributes)) {
+            if ($attributes['pdf_generation_enabled'] === null) {
+                throw new InvalidArgumentException('COMMERCIAL_PDF_POLICY_INVALID: pdf_generation_enabled cannot be null.');
+            }
             $normalized['pdf_generation_enabled'] = (bool) $attributes['pdf_generation_enabled'];
         }
 

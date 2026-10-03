@@ -404,6 +404,192 @@ class CommercialPlatformPolicyTest extends TestCase
         $this->assertSame($expectedDue2->toIso8601String(), $finalized2->due_at->toIso8601String());
     }
 
+    public function test_payment_terms_reset_to_null_falls_back_to_config_and_preserves_finalized_statements(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Reset Terms Business',
+            'slug' => 'reset-terms-'.Str::random(6),
+            'currency' => 'PKR',
+            'commercial_billing_status' => 'active',
+        ]);
+
+        app(CommercialPricingVersionService::class)->create($business->id, [
+            'effective_from' => '2026-01-01',
+            'rate_basis_points' => 500,
+            'billable_sources' => ['whatsapp_ai'],
+            'eligible_value_components' => ['items'],
+            'discount_treatment' => 'after_discount',
+            'currency' => 'PKR',
+        ]);
+
+        // 1. Set payment_terms_days = 15
+        $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Set terms to 15 days',
+                'payment_terms_days' => 15,
+            ])
+            ->assertOk();
+
+        // 2. GET returns 15
+        $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/commercial-billing/setup/policy')
+            ->assertOk()
+            ->assertJsonPath('data.payment_terms_days', 15);
+
+        // Finalize statement under 15-day terms
+        $statements = app(CommercialStatementService::class);
+        $start = Carbon::parse('2026-10-05 00:00:00');
+        $end = Carbon::parse('2026-10-12 00:00:00');
+        $draft = $statements->generateDraft($business->id, $start, $end);
+        $finalized = $statements->finalize($draft);
+        $expectedDue = $end->copy()->addDays(15);
+        $this->assertSame($expectedDue->toIso8601String(), $finalized->due_at->toIso8601String());
+
+        // 3. PATCH payment_terms_days = null (reset to default config fallback)
+        $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Reset payment terms to platform default',
+                'payment_terms_days' => null,
+            ])
+            ->assertOk();
+
+        // 4. GET returns config fallback (7)
+        $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/commercial-billing/setup/policy')
+            ->assertOk()
+            ->assertJsonPath('data.payment_terms_days', 7);
+
+        // 5. Existing finalized statement due_at remains unchanged
+        $this->assertSame($expectedDue->toIso8601String(), $finalized->fresh()->due_at->toIso8601String());
+    }
+
+    public function test_pricing_template_reset_to_null_unconfigures_template_without_affecting_restaurant_pricing(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $business = Business::create([
+            'name' => 'Reset Template Business',
+            'slug' => 'reset-tmpl-'.Str::random(6),
+            'currency' => 'PKR',
+            'commercial_billing_status' => 'active',
+        ]);
+
+        $version = app(CommercialPricingVersionService::class)->create($business->id, [
+            'effective_from' => '2026-01-01',
+            'rate_basis_points' => 450,
+            'billable_sources' => ['whatsapp_ai', 'web'],
+            'eligible_value_components' => ['items'],
+            'discount_treatment' => 'before_discount',
+            'currency' => 'PKR',
+        ]);
+
+        // 1. Configure complete template
+        $res1 = $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Configuring full template',
+                'default_rate_basis_points' => 300,
+                'default_billable_sources' => ['whatsapp_ai', 'table_qr'],
+                'default_eligible_components' => ['items', 'delivery'],
+                'default_discount_treatment' => 'after_discount',
+            ])
+            ->assertOk();
+
+        // 2. Assert configured = true
+        $res1->assertJsonPath('data.pricing_template.configured', true);
+        $res1->assertJsonPath('data.pricing_template.rate_percent', '3.00%');
+
+        // 3. PATCH one required pricing field (default_discount_treatment) to null
+        $res2 = $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Reset discount treatment to null',
+                'default_discount_treatment' => null,
+            ])
+            ->assertOk();
+
+        // 4. Assert configured = false, discount_treatment = null, but other fields remain stored
+        $res2->assertJsonPath('data.pricing_template.configured', false);
+        $res2->assertJsonPath('data.pricing_template.discount_treatment', null);
+        $res2->assertJsonPath('data.pricing_template.rate_percent', '3.00%');
+        $res2->assertJsonPath('data.pricing_template.billable_sources', ['whatsapp_ai', 'table_qr']);
+        $res2->assertJsonPath('data.pricing_template.eligible_components', ['items', 'delivery']);
+
+        // 5. Confirm no existing restaurant pricing record changed
+        $freshVersion = BusinessBillingPricingVersion::find($version->id);
+        $this->assertSame(450, $freshVersion->rate_basis_points);
+        $this->assertSame('before_discount', $freshVersion->discount_treatment);
+
+        // Also test resetting billable_sources and components to null
+        $res3 = $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Reset billable sources and components to null',
+                'default_billable_sources' => null,
+                'default_eligible_components' => null,
+            ])
+            ->assertOk();
+
+        $res3->assertJsonPath('data.pricing_template.configured', false);
+        $res3->assertJsonPath('data.pricing_template.billable_sources', []);
+        $res3->assertJsonPath('data.pricing_template.eligible_components', []);
+    }
+
+    public function test_empty_mutation_without_mutable_fields_is_rejected_without_creating_audit(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $initialAuditCount = CommercialPlatformPolicyAudit::count();
+
+        $response = $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Updating nothing at all',
+            ])
+            ->assertStatus(422);
+
+        $response->assertJsonPath('message', 'COMMERCIAL_POLICY_EMPTY_MUTATION: At least one mutable policy field must be provided.');
+        $this->assertSame($initialAuditCount, CommercialPlatformPolicyAudit::count());
+    }
+
+    public function test_pdf_generation_enabled_rejects_null(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Invalid null pdf toggle',
+                'pdf_generation_enabled' => null,
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_reset_to_null_audits_old_and_new_values_properly(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // First set values
+        $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Initial setup',
+                'payment_terms_days' => 20,
+                'default_discount_treatment' => 'after_discount',
+            ])
+            ->assertOk();
+
+        // Now reset them to null
+        $this->actingAs($admin)
+            ->patchJson('/api/v1/superadmin/commercial-billing/setup/policy', [
+                'reason' => 'Reset terms and discount treatment',
+                'payment_terms_days' => null,
+                'default_discount_treatment' => null,
+            ])
+            ->assertOk();
+
+        $audit = CommercialPlatformPolicyAudit::where('reason', 'Reset terms and discount treatment')->first();
+        $this->assertNotNull($audit);
+        $this->assertSame('Reset terms and discount treatment', $audit->reason);
+        $this->assertSame(20, $audit->old_values['payment_terms_days']);
+        $this->assertNull($audit->new_values['payment_terms_days']);
+        $this->assertSame('after_discount', $audit->old_values['default_discount_treatment']);
+        $this->assertNull($audit->new_values['default_discount_treatment']);
+    }
+
     public function test_non_superadmin_cannot_access_or_mutate_policy(): void
     {
         $regularUser = User::factory()->create(['is_superadmin' => false]);

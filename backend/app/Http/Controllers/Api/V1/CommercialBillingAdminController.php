@@ -345,10 +345,34 @@ final class CommercialBillingAdminController
             'default_eligible_components.*' => ['string', 'in:items,delivery,total'],
             'default_discount_treatment' => ['nullable', 'string', 'in:before_discount,after_discount'],
             'payment_terms_days' => ['nullable', 'integer', 'min:1', 'max:30'],
-            'pdf_generation_enabled' => ['nullable', 'boolean'],
+            'pdf_generation_enabled' => ['sometimes', 'boolean'],
         ]);
 
-        if (isset($data['default_eligible_components'])) {
+        $mutableFields = [
+            'default_rate_basis_points',
+            'default_billable_sources',
+            'default_eligible_components',
+            'default_discount_treatment',
+            'payment_terms_days',
+            'pdf_generation_enabled',
+        ];
+
+        $hasMutableField = false;
+        foreach ($mutableFields as $field) {
+            if (array_key_exists($field, $data)) {
+                $hasMutableField = true;
+                break;
+            }
+        }
+
+        if (! $hasMutableField) {
+            return response()->json([
+                'message' => 'COMMERCIAL_POLICY_EMPTY_MUTATION: At least one mutable policy field must be provided.',
+                'errors' => ['policy' => ['At least one mutable policy field must be provided.']],
+            ], 422);
+        }
+
+        if (isset($data['default_eligible_components']) && is_array($data['default_eligible_components'])) {
             $components = $data['default_eligible_components'];
             if (in_array('total', $components, true) && count($components) > 1) {
                 return response()->json([
