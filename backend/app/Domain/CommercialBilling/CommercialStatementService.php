@@ -19,7 +19,10 @@ use InvalidArgumentException;
 
 final class CommercialStatementService
 {
-    public function __construct(private readonly CommercialAuditService $audit) {}
+    public function __construct(
+        private readonly CommercialAuditService $audit,
+        private readonly ?CommercialPlatformPolicyService $policy = null,
+    ) {}
 
     public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
     {
@@ -237,6 +240,7 @@ final class CommercialStatementService
 
     private function paymentTermsDays(): int
     {
-        return max(0, (int) config('commercial_billing.payment_terms_days', 7));
+        return $this->policy?->getPaymentTermsDays()
+            ?? max(1, min(30, (int) config('commercial_billing.payment_terms_days', 7)));
     }
 }

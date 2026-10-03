@@ -25,6 +25,17 @@
 - Business-local commercial periods are converted to UTC before timestamp filtering, preserving orders at month boundaries across SQLite/PostgreSQL and business timezones.
 - Tenant `GET /api/v1/billing/overview` preserves historical monthly period fields (`period`, `orders_handled`, `eligible_order_value`, `current_fee_rate`, `estimated_charges`, `pricing_explanation`) while providing additive `current_week` (Monday 00:00 to next Monday 00:00 business-local `[start,end)` with charged-only `billable_orders`, `billable_sales`, `gross_fee`, attributable adjustments, and `estimated_fee`) and `receivables` (`amount_due` summing positive outstanding minor from finalized statements, `overdue` subset where `due_at < now`, statement counts, and earliest non-overdue `next_due_at`). Open statements and pending payment claims never affect receivables.
 
+## Commercial billing platform policy (Task 10A.2)
+
+- `commercial_billing_platform_settings` stores the authoritative SuperAdmin singleton platform policy.
+- Global pricing fields (`default_rate_basis_points`, `default_billable_sources`, `default_eligible_components`, `default_discount_treatment`) serve as provisioning templates only; they NEVER dynamically override or mutate existing restaurant pricing versions or historical order entries.
+- Unconfigured template preserves `default_rate_basis_points = null`, `default_billable_sources = null`, `default_eligible_components = null`, `default_discount_treatment = null`; no global rate, sources, components, or discount treatment are fabricated.
+- Template `configured` status is derived strictly: evaluates to `true` only when rate, billable sources, eligible components, and discount treatment are all non-empty/non-null and valid.
+- Weekly billing schedule (`frequency = 'weekly'`, `week_start = 'monday'`, `semantics = 'business_local_closed_week'`) is a read-only V1 policy invariant; mutation is rejected.
+- Layered payment terms: DB setting takes precedence over `config('commercial_billing.payment_terms_days', 7)` fallback. Finalized statement `due_at` is permanently frozen at finalization time; policy updates apply strictly to future finalized statements.
+- `pdf_generation_enabled` boolean flag is persisted in platform settings (default false); no PDF generation pipeline is executed in this phase.
+- Platform policy mutations require a non-empty reason and transactionally record structured old/new snapshots to dedicated global audit table `commercial_platform_policy_audits`.
+
 ## Commercial payment lifecycle
 
 - Restaurant payment submission is evidence of a claimed payment, not verification. Owner/Manager submissions create `commercial_payments` in `pending_verification`; no statement balance changes and no allocation exists at submission time.

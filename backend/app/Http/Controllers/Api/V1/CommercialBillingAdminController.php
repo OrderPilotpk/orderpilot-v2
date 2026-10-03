@@ -11,6 +11,7 @@ use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\CommercialPlatformPolicyService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
@@ -37,6 +38,7 @@ final class CommercialBillingAdminController
         private readonly CommercialPaymentProofService $proofs,
         private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialAuditService $audit,
+        private readonly CommercialPlatformPolicyService $platformPolicy,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -315,5 +317,53 @@ final class CommercialBillingAdminController
         $page = $this->read->audit($business, (int) $request->input('per_page', 30));
 
         return ApiResponse::success($page->items(), ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'per_page' => $page->perPage(), 'total' => $page->total()]);
+    }
+
+    public function getPlatformPolicy(): JsonResponse
+    {
+        return ApiResponse::success($this->platformPolicy->getPolicyView());
+    }
+
+    public function updatePlatformPolicy(Request $request): JsonResponse
+    {
+        $forbidden = ['billing_frequency', 'frequency', 'week_start', 'billing_model', 'charge_trigger', 'billing_cycle'];
+        foreach ($forbidden as $field) {
+            if ($request->has($field)) {
+                return response()->json([
+                    'message' => "Field '{$field}' is a read-only V1 policy invariant and cannot be modified.",
+                    'errors' => [$field => ["Field '{$field}' is a read-only V1 policy invariant and cannot be modified."]],
+                ], 422);
+            }
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'default_rate_basis_points' => ['nullable', 'integer', 'min:0', 'max:10000'],
+            'default_billable_sources' => ['nullable', 'array', 'min:1'],
+            'default_billable_sources.*' => ['string', 'in:whatsapp_ai,table_qr,web'],
+            'default_eligible_components' => ['nullable', 'array', 'min:1'],
+            'default_eligible_components.*' => ['string', 'in:items,delivery,total'],
+            'default_discount_treatment' => ['nullable', 'string', 'in:before_discount,after_discount'],
+            'payment_terms_days' => ['nullable', 'integer', 'min:1', 'max:30'],
+            'pdf_generation_enabled' => ['nullable', 'boolean'],
+        ]);
+
+        if (isset($data['default_eligible_components'])) {
+            $components = $data['default_eligible_components'];
+            if (in_array('total', $components, true) && count($components) > 1) {
+                return response()->json([
+                    'message' => 'COMMERCIAL_PRICING_POLICY_INVALID: Total cannot be combined with items or delivery.',
+                    'errors' => ['default_eligible_components' => ['Total cannot be combined with items or delivery.']],
+                ], 422);
+            }
+        }
+
+        try {
+            $this->platformPolicy->updatePolicy($data, $data['reason'], (string) $request->user()?->id);
+
+            return ApiResponse::success($this->platformPolicy->getPolicyView());
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
     }
 }

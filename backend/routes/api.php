@@ -96,6 +96,8 @@ Route::prefix('v1')->group(function () {
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
+                Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
+                Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
