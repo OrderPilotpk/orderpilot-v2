@@ -16,6 +16,7 @@ on:
   push:
     branches:
       - develop
+      - feat/ai-bedrock-managed-runtime
     paths:
       - 'frontend/**'
       - '.github/workflows/deploy-frontend-staging.yml'
