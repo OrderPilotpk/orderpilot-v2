@@ -6,7 +6,7 @@ interface FeatureAccessRowProps {
   featureKey: string;
   featureName: string;
   description?: string;
-  planAccess: boolean | string;
+  planAccess: boolean | string | null;
   adminOverride: boolean | null;
   finalAccess: boolean;
   overrideReason?: string;
@@ -25,8 +25,15 @@ export function FeatureAccessRow({
   onToggleOverride,
   onReasonChange,
 }: FeatureAccessRowProps) {
-  const planAccessDisplay = typeof planAccess === 'string' ? planAccess : planAccess ? 'Included' : 'Not Included';
-  const planAccessBool = typeof planAccess === 'string' ? planAccess !== 'Not Included' && planAccess !== 'false' : Boolean(planAccess);
+  const isNoPlan = planAccess === null || planAccess === 'No active plan';
+  const planAccessDisplay = isNoPlan
+    ? 'No active plan'
+    : typeof planAccess === 'string'
+    ? planAccess
+    : planAccess
+    ? 'Included'
+    : 'Not Included';
+  const planAccessBool = !isNoPlan && (typeof planAccess === 'string' ? planAccess !== 'Not Included' && planAccess !== 'false' : Boolean(planAccess));
 
   return (
     <tr className="hover:bg-brand-bg/40 transition-colors border-b border-brand-border/40">
@@ -58,14 +65,20 @@ export function FeatureAccessRow({
 
       {/* Plan Access */}
       <td className="px-4 py-3.5 text-brand-muted font-medium whitespace-nowrap">
-        <div className="flex items-center gap-1.5">
-          {planAccessBool ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          ) : (
-            <XCircle className="w-4 h-4 text-slate-400 shrink-0" />
-          )}
-          <span className="text-xs">{planAccessDisplay}</span>
-        </div>
+        {isNoPlan ? (
+          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200">
+            No active plan
+          </span>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            {planAccessBool ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <XCircle className="w-4 h-4 text-slate-400 shrink-0" />
+            )}
+            <span className="text-xs">{planAccessDisplay}</span>
+          </div>
+        )}
       </td>
 
       {/* Admin Override 3-Way Segmented Control */}

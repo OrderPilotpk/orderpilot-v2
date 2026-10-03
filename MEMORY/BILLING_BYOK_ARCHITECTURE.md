@@ -159,3 +159,77 @@
 - **Owner / Tenant Mutation Boundary**: All owner/tenant AI provider, model, and credential mutation endpoints remain retired/disabled (`410 FEATURE_DISABLED` / `410`). SuperAdmin is the single mutation authority.
 - **Provider Pricing Copy**: Provider pricing metadata displays in Platform Settings as provider API pricing metadata for operational planning, explicitly distinct from restaurant or commercial customer pricing.
 - **Audit Secret Safety**: Secret values (`encrypted_secret`, decrypted key, raw key) are never exposed in API responses or configuration audit records (`ai_configuration_audits`).
+
+## Task 7 — Business 360 Truthfulness, Information Architecture, and De-Duplication Invariants
+
+- **Canonical 7-Tab Information Architecture**:
+  - The Business 360 workspace is reduced to exactly 7 canonical tabs:
+    1. `overview`: Operational status strip, dynamic vertical performance, compact OrderPilot Billing summary, recent operations list.
+    2. `users`: Authoritative business users and memberships.
+    3. `whatsapp`: Socket transport status, diagnostic issues, live QR when ready, verified connection method.
+    4. `ai_knowledge`: Operational AI overview, knowledge sources, and deep-linkable `ai=configuration` panel (`BusinessUsageApiPanel`).
+    5. `plan_access`: Unified subscription tier details, plan entitlements, and SuperAdmin feature overrides.
+    6. `activity`: "Recent Business Activity" operational event stream.
+    7. `settings`: Factual, read-only configuration parameters.
+  - **Removed Standalone Tabs**:
+    - `commercial_billing` (belongs in Finance)
+    - `features` (merged into `plan_access`)
+    - `subscription` (merged into `plan_access`)
+  - **URL Legacy Normalization**:
+    - `tab=commercial_billing` -> `tab=overview` (with OrderPilot Billing summary visible)
+    - `tab=features` -> `tab=plan_access`
+    - `tab=subscription` -> `tab=plan_access`
+    - Unknown/invalid tab -> `tab=overview`
+    - Normalization uses replace navigation; deep links (`?tab=ai_knowledge&ai=configuration`) are preserved.
+
+- **Finance vs Business 360 Separation (No Commercial Duplication)**:
+  - Finance (`/admin/finance?section=restaurant-billing`) is the canonical commercial workspace for pricing versions, rate changes, pause/resume billing, statement generation, finalization, adjustments, and payment allocation.
+  - Business 360 contains NO pricing mutation forms, statement finalization controls, or payment recording dialogs.
+  - Business 360 Overview renders a read-only, compact **OrderPilot Billing Summary** (Billing Status, Current Fee Rate, Current Week Estimated Fee, Amount Due, Overdue) backed by `commercialBillingAdminApi.business(businessId)`.
+  - The summary provides a direct deep link CTA: `Open in Finance` -> `/admin/finance?section=restaurant-billing&business_id={id}&detail_tab=overview`.
+  - Commercial summary errors or missing data fail gracefully and independently without crashing the Business 360 page.
+  - `BusinessCommercialBillingPanel.tsx` has zero production references and has been deleted.
+
+- **Authoritative Membership & User Truth**:
+  - `SuperAdminController::showBusiness()` returns user memberships using factual `business_members` table values:
+    - `role`: derived from pivot `business_members.role` (owner, manager, staff, etc.), never hardcoded to Owner.
+    - `status`: derived from pivot `business_members.is_active` (`active` or `disabled`).
+    - `phone`: derived from `users.phone` (or null), never substituted with business contact phone.
+    - `lastLoginAt`: returns `null` (since User has no authoritative login timestamp field). Never substituted with `updated_at`.
+    - Frontend displays `Not available` when `lastLoginAt` is null.
+
+- **Truthful Plan & Access Contract**:
+  - `showBusiness()` exposes an additive `plan_access` block with actual `Subscription` model data:
+    - `active_subscription`: contains `{ id, plan_id, plan_name, status, billing_cycle, amount, currency, starts_at, trial_ends_at, current_period_ends_at }`, or `null` if no active subscription exists.
+    - No synthesized active status, monthly cycle, or amounts when `active_subscription == null`.
+    - `requested_plan`: clearly distinguished from `active_subscription.plan_name` as pending review.
+  - **Feature Entitlement Resolution**:
+    - `planAccess`: derived from actual active plan (`$activeSub->plan->hasFeature($featureKey)`). If no active plan exists, `planAccess` is strictly `null`.
+    - Frontend renders `planAccess === null` as `No active plan` rather than `false` / `Not Included`.
+    - `adminOverride`: explicit SuperAdmin toggle (`true`, `false`, or `null`).
+    - `finalAccess`: resolved effective entitlement after applying explicit overrides (`Effective Access = plan entitlement after explicit SuperAdmin override`).
+
+- **WhatsApp Connection Truth**:
+  - When no WhatsApp connection record exists, `connectionMethod` returns `null` and phone returns `null`.
+  - The backend never infers or fabricates "Baileys Multi-Device" in the absence of a connection record.
+  - Phone number is never populated with placeholder strings like "Linked".
+  - Frontend renders `Not configured` when `connectionMethod` is null.
+
+- **Activity Privacy & Terminology**:
+  - Activity is explicitly labeled **Recent Business Activity** (never "Audit Trail" or "Audit Log", reserving those terms for canonical system audit stores).
+  - Raw customer chat message contents (`body`) are NEVER included or exposed in Business 360 activity summaries.
+  - Message events only expose safe metadata: `Customer message received`, `AI reply sent`, `Human reply sent`, and event direction.
+
+- **Read-Only Settings (Fake Save Form Removed)**:
+  - The previous unpersisted form with `alert('Business settings updated')` is completely removed.
+  - Business 360 Settings renders an authoritative, clean, read-only configuration view (Name, Type, Phone, Address, Timezone, Currency, ID/Slug, Created Date).
+  - No fake inputs or fake save buttons exist.
+
+- **Impersonation Handshake Contract**:
+  - SuperAdmin "View as Business" requires a verified backend handshake before any local session state mutation.
+  - Action sequence:
+    1. Call backend `superAdminApi.impersonateStore(business.id)`.
+    2. Validate response confirms the requested business context (`res.business.id === business.id`).
+    3. Only upon verification, write `orderpilot_business_id`, `orderpilot_impersonating_from_admin`, and `orderpilot_impersonated_business_name` to `localStorage` and navigate to `/dashboard`.
+    4. On handshake failure/error, localStorage is untouched, no navigation occurs, and an inline error is surfaced.
+  - Destructive actions (Archive, Delete Permanently) are grouped under "More Actions" overflow and retain explicit confirmation modals.

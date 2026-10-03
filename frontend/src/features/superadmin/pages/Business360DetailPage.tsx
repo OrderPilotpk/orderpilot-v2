@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   Building2,
   Activity,
@@ -7,63 +8,137 @@ import {
   Sliders,
   MessageSquare,
   Cpu,
-  CreditCard,
   Settings,
-  Receipt,
-  UserCheck,
-  Bot,
   AlertCircle,
   RefreshCw,
-  Plus,
-  CheckCircle2,
-  XCircle,
   Clock,
-  Sparkles,
-  Search,
   BookOpen,
   Loader2,
   QrCode,
+  CheckCircle2,
+  ExternalLink,
 } from 'lucide-react';
 import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
-import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
 import {
-  Business,
-  User,
-  WhatsAppErrorItem,
-  FeatureOverrideItem,
-  BusinessType,
-} from '../mock/mockAdminData';
+  Business360Detail,
+  Business360User,
+  Business360FeatureAccess,
+  Business360WhatsApp,
+  Business360AiSummary,
+} from '../../../types/business360';
+import { WhatsAppErrorItem, BusinessType } from '../mock/mockAdminData';
 import { useSuperAdminBusinessDetail, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 import { BusinessUsageApiPanel } from '../ai/business/BusinessUsageApiPanel';
-import { BusinessCommercialBillingPanel } from '../components/BusinessCommercialBillingPanel';
+import { commercialBillingAdminApi } from '../api/commercialBillingAdminApi';
+
+const CANONICAL_TABS = [
+  'overview',
+  'users',
+  'whatsapp',
+  'ai_knowledge',
+  'plan_access',
+  'activity',
+  'settings',
+] as const;
+
+type CanonicalTab = (typeof CANONICAL_TABS)[number];
 
 export function Business360DetailPage() {
   const { businessId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  // Selected tab (default 'overview')
-  const initialTab = searchParams.get('tab') || 'overview';
-  const [activeTab, setActiveTab] = useState(initialTab);
+  // Normalize initial tab
+  const getNormalizedTab = (rawTab: string | null): CanonicalTab => {
+    if (!rawTab) return 'overview';
+    if (rawTab === 'commercial_billing') return 'overview';
+    if (rawTab === 'features' || rawTab === 'subscription') return 'plan_access';
+    if (CANONICAL_TABS.includes(rawTab as CanonicalTab)) return rawTab as CanonicalTab;
+    return 'overview';
+  };
+
+  const [activeTab, setActiveTab] = useState<CanonicalTab>(() =>
+    getNormalizedTab(searchParams.get('tab'))
+  );
+
   const [aiSubTab, setAiSubTab] = useState<'overview' | 'knowledge' | 'configuration'>(() => {
     const requested = searchParams.get('ai');
     return requested === 'knowledge' || requested === 'configuration' ? requested : 'overview';
   });
 
-  // Real API Queries & Mutations
-  const { data: apiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
+  // URL normalization effect
+  useEffect(() => {
+    const rawTab = searchParams.get('tab');
+    if (!rawTab) return;
+
+    if (rawTab === 'commercial_billing') {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'overview');
+      setSearchParams(next, { replace: true });
+      setActiveTab('overview');
+      return;
+    }
+
+    if (rawTab === 'features' || rawTab === 'subscription') {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'plan_access');
+      setSearchParams(next, { replace: true });
+      setActiveTab('plan_access');
+      return;
+    }
+
+    if (!CANONICAL_TABS.includes(rawTab as CanonicalTab)) {
+      const next = new URLSearchParams(searchParams);
+      next.set('tab', 'overview');
+      setSearchParams(next, { replace: true });
+      setActiveTab('overview');
+      return;
+    }
+
+    if (rawTab !== activeTab) {
+      setActiveTab(rawTab as CanonicalTab);
+    }
+  }, [searchParams, activeTab, setSearchParams]);
+
+  // Sync AI subtab param if tab is ai_knowledge
+  useEffect(() => {
+    const aiParam = searchParams.get('ai');
+    if (aiParam === 'knowledge' || aiParam === 'configuration' || aiParam === 'overview') {
+      if (aiParam !== aiSubTab) {
+        setAiSubTab(aiParam);
+      }
+    }
+  }, [searchParams, aiSubTab]);
+
+  const handleTabChange = (tabKey: CanonicalTab) => {
+    setActiveTab(tabKey);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tabKey);
+    setSearchParams(next);
+  };
+
+  const handleAiSubTabChange = (subKey: 'overview' | 'knowledge' | 'configuration') => {
+    setAiSubTab(subKey);
+    const next = new URLSearchParams(searchParams);
+    next.set('ai', subKey);
+    setSearchParams(next);
+  };
+
+  // SuperAdmin Data Queries & Mutations
+  const { data: rawApiDetail, isLoading, isError } = useSuperAdminBusinessDetail(businessId);
+  const apiDetail = rawApiDetail as Business360Detail | undefined;
+
   const {
     toggleStatus,
     approveBusiness,
     sendPasswordReset,
     toggleAi,
-    impersonate,
     updateFeatureOverride,
     disconnectWhatsApp,
     isDisconnectingWhatsApp,
@@ -77,43 +152,53 @@ export function Business360DetailPage() {
     isPurgingBusiness,
   } = useSuperAdminMutations();
 
+  // Commercial billing summary query (isolated failure)
+  const {
+    data: commercialData,
+    isLoading: isCommercialLoading,
+    isError: isCommercialError,
+  } = useQuery({
+    queryKey: ['business-commercial-summary', businessId],
+    queryFn: () => commercialBillingAdminApi.business(businessId!),
+    enabled: !!businessId,
+    retry: false,
+  });
+
   // WhatsApp Action Feedback & QR State
   const [qrModalCode, setQrModalCode] = useState<string | null>(null);
   const [waActionSuccess, setWaActionSuccess] = useState<string | null>(null);
   const [waActionError, setWaActionError] = useState<string | null>(null);
 
-  // Sync tab with URL
-  useEffect(() => {
-    const tabFromUrl = searchParams.get('tab');
-    if (tabFromUrl && tabFromUrl !== activeTab) {
-      setActiveTab(tabFromUrl);
-    }
-  }, [searchParams]);
+  // Modals state
+  const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
+  const [selectedUserDetail, setSelectedUserDetail] = useState<Business360User | null>(null);
+  const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
+  const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
 
-  const handleTabChange = (tabKey: string) => {
-    setActiveTab(tabKey);
-    setSearchParams({ tab: tabKey });
-  };
-
-  // Derive target business directly from real API response
-  const business: Business | null = useMemo(() => {
+  // Derived truthful business object
+  const business = useMemo(() => {
     if (!apiDetail) return null;
+    const planName =
+      apiDetail.plan_access?.active_subscription?.plan_name ||
+      apiDetail.plan ||
+      'No active plan';
+
     return {
       id: apiDetail.id,
       name: apiDetail.name,
-      type: (apiDetail.type || 'restaurant') as BusinessType,
-      ownerName: apiDetail.ownerName || 'N/A',
-      email: apiDetail.email || 'N/A',
-      phone: apiDetail.phone || 'N/A',
+      type: apiDetail.type || 'restaurant',
+      ownerName: apiDetail.ownerName || '—',
+      email: apiDetail.email || '—',
+      phone: apiDetail.phone || '—',
       status: apiDetail.status || 'active',
-      plan: apiDetail.plan || 'Unassigned',
+      plan: planName,
       whatsappStatus: apiDetail.whatsappStatus || 'disconnected',
-      whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
+      whatsappNumber: apiDetail.whatsappNumber || null,
       aiEnabled: Boolean(apiDetail.aiEnabled),
       onboardingStatus: apiDetail.onboardingStatus || 'pending',
-      joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : 'N/A',
-      lastActiveAt: apiDetail.lastActiveAt ? new Date(apiDetail.lastActiveAt).toLocaleDateString() : 'N/A',
-      address: apiDetail.address || 'N/A',
+      joinedAt: apiDetail.joinedAt ? new Date(apiDetail.joinedAt).toLocaleDateString() : '—',
+      lastActiveAt: apiDetail.lastActiveAt ? new Date(apiDetail.lastActiveAt).toLocaleDateString() : '—',
+      address: apiDetail.address || '—',
       timezone: apiDetail.timezone || 'UTC',
       currency: apiDetail.currency || 'PKR',
       metrics: apiDetail.metrics || {
@@ -126,82 +211,65 @@ export function Business360DetailPage() {
         pendingTransactions: 0,
         cancelledTransactions: 0,
       },
-      operationalConfig: apiDetail.operationalConfig || {
-        orderingEnabled: true,
-        deliveryEnabled: true,
-        pickupEnabled: true,
-      },
     };
   }, [apiDetail]);
 
-  // Derived state directly from real API detail
-  const usersList: User[] = useMemo(() => {
+  // Truthful users list
+  const usersList: Business360User[] = useMemo(() => {
     if (apiDetail?.users && Array.isArray(apiDetail.users)) {
       return apiDetail.users.map((u: any) => ({
-        id: u.id,
-        businessId: apiDetail.id,
-        name: u.name,
-        email: u.email,
-        phone: u.phone || apiDetail.phone || 'N/A',
-        role: u.role || 'Owner',
+        id: String(u.id),
+        name: u.name || 'Unnamed User',
+        email: u.email || '—',
+        phone: u.phone || null,
+        role: u.role || 'Member',
         status: u.status || 'active',
-        joinedAt: u.joinedAt || 'Not available',
-      lastActiveAt: u.lastLoginAt || 'Not available',
-      lastLoginAt: u.lastLoginAt || 'Not available',
+        joinedAt: u.joinedAt || '—',
+        lastLoginAt: u.lastLoginAt ?? null,
       }));
     }
     return [];
   }, [apiDetail]);
 
-  const whatsappConn = useMemo(() => {
+  // Truthful WhatsApp connection state
+  const whatsappConn: Business360WhatsApp = useMemo(() => {
     if (apiDetail?.whatsapp) {
       const isConnected = apiDetail.whatsapp.status === 'connected';
       return {
         id: apiDetail.whatsapp.id || 'conn-1',
-        businessId: apiDetail.id,
-        businessName: apiDetail.name,
-        number: isConnected ? (apiDetail.whatsapp.number || apiDetail.phone || 'Linked') : 'Not Connected',
+        number: isConnected ? apiDetail.whatsapp.number || null : null,
         status: (apiDetail.whatsapp.status || 'disconnected') as any,
-        connectionMethod: apiDetail.whatsapp.connectionMethod || 'Baileys Multi-Device',
-        connectedSince: isConnected ? (apiDetail.whatsapp.connectedSince || 'N/A') : 'N/A',
-        lastSyncAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
-        lastIncomingAt: apiDetail.whatsapp.lastIncomingAt || 'Never',
-        lastOutgoingAt: 'Never',
+        connectionMethod: apiDetail.whatsapp.connectionMethod ?? null,
+        connectedSince: isConnected ? apiDetail.whatsapp.connectedSince || null : null,
+        lastIncomingAt: apiDetail.whatsapp.lastIncomingAt || null,
         incomingCount: apiDetail.whatsapp.incomingCount || 0,
         outgoingCount: apiDetail.whatsapp.outgoingCount || 0,
         aiRepliesCount: apiDetail.whatsapp.aiRepliesCount || 0,
         humanRepliesCount: apiDetail.whatsapp.humanRepliesCount || 0,
         qrCode: apiDetail.whatsapp.qr_code || null,
-        failedCount: 0,
         recentErrors: apiDetail.whatsapp.recentErrors || [],
       };
     }
     return {
       id: 'conn-none',
-      businessId: business?.id || '',
-      businessName: business?.name || '',
-      number: 'Not Connected',
-      status: 'disconnected' as const,
-      connectionMethod: 'Baileys Multi-Device',
-      connectedSince: 'N/A',
-      lastSyncAt: 'Never',
-      lastIncomingAt: 'Never',
-      lastOutgoingAt: 'Never',
+      number: null,
+      status: 'disconnected',
+      connectionMethod: null,
+      connectedSince: null,
+      lastIncomingAt: null,
       incomingCount: 0,
       outgoingCount: 0,
       aiRepliesCount: 0,
       humanRepliesCount: 0,
-      failedCount: 0,
+      qrCode: null,
       recentErrors: [],
     };
-  }, [apiDetail, business]);
+  }, [apiDetail]);
 
-  const aiUsage = useMemo(() => {
+  // Truthful AI usage
+  const aiUsage: Business360AiSummary = useMemo(() => {
     if (apiDetail?.ai) {
       return {
-        id: 'ai-' + apiDetail.id,
-        businessId: apiDetail.id,
-        businessName: apiDetail.name,
         model: apiDetail.ai.model || 'Not configured',
         conversationsCount: apiDetail.ai.conversationsCount || 0,
         messagesCount: apiDetail.ai.messagesCount || 0,
@@ -212,13 +280,10 @@ export function Business360DetailPage() {
         tokensUsed: apiDetail.ai.tokensUsed ?? null,
         toolBreakdown: apiDetail.ai.toolBreakdown || [],
         knowledgeSources: apiDetail.ai.knowledgeSources || [],
-        lastUsedAt: apiDetail.ai.lastUsedAt || 'Never',
+        lastUsedAt: apiDetail.ai.lastUsedAt || null,
       };
     }
     return {
-      id: 'ai-none',
-      businessId: business?.id || '',
-      businessName: business?.name || '',
       model: 'Not configured',
       conversationsCount: 0,
       messagesCount: 0,
@@ -229,9 +294,25 @@ export function Business360DetailPage() {
       tokensUsed: null,
       toolBreakdown: [],
       knowledgeSources: [],
-      lastUsedAt: 'Never',
+      lastUsedAt: null,
     };
-  }, [apiDetail, business]);
+  }, [apiDetail]);
+
+  // Truthful feature access derived strictly from actual plan and overrides
+  const featureAccessState: Business360FeatureAccess[] = useMemo(() => {
+    if (apiDetail?.feature_access && Array.isArray(apiDetail.feature_access)) {
+      return apiDetail.feature_access.map((fa: any) => ({
+        featureKey: fa.featureKey,
+        featureName: fa.featureName,
+        description: fa.description || '',
+        planAccess: fa.planAccess !== undefined ? fa.planAccess : null,
+        adminOverride: fa.adminOverride !== undefined ? fa.adminOverride : null,
+        finalAccess: Boolean(fa.finalAccess),
+        overrideReason: fa.overrideReason || '',
+      }));
+    }
+    return [];
+  }, [apiDetail]);
 
   const activityLogsList = useMemo(() => {
     if (apiDetail?.activity_logs && Array.isArray(apiDetail.activity_logs)) {
@@ -246,38 +327,6 @@ export function Business360DetailPage() {
     }
     return [];
   }, [apiDetail]);
-
-  // Feature Access Overrides computed from real API data
-  const featureAccessState: FeatureOverrideItem[] = useMemo(() => {
-    if (apiDetail?.feature_access && Array.isArray(apiDetail.feature_access)) {
-      return apiDetail.feature_access.map((fa: any) => ({
-        featureKey: fa.featureKey,
-        featureName: fa.featureName,
-        description: fa.description || '',
-        planAccess: Boolean(fa.planAccess),
-        adminOverride: fa.adminOverride !== null && fa.adminOverride !== undefined ? Boolean(fa.adminOverride) : null,
-        finalAccess: Boolean(fa.finalAccess),
-        overrideReason: fa.overrideReason || '',
-      }));
-    }
-    return [
-      { featureKey: 'baileys_gateway', featureName: 'Baileys Web Gateway (QR Scan)', description: 'Direct QR scan pairing via Baileys socket for personal or business numbers without Meta Developer setup.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'meta_cloud_api', featureName: 'WhatsApp Cloud API (Meta Coexistence)', description: 'Official Meta Cloud API integration allowing phone WhatsApp coexistence and verified WABA templates.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'ai_bot', featureName: 'AI Customer Service Bot', description: 'Autonomous Gemini AI assistant handling customer conversations, inquiries, and FAQs on WhatsApp.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'catalog_sync', featureName: 'Product & Catalog Sync', description: 'Exposes live menu items, categories, variants, and pricing to AI search and customer browsing in chat.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'order_placement', featureName: 'Automated Order Placement', description: 'Allows AI and table-ordering to create, calculate totals, and record live orders into the kitchen dashboard.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'voice_ordering', featureName: 'Voice Order Processing', description: 'Speech-to-text multimodal AI transcription for Urdu/English customer voice notes sent in WhatsApp.', planAccess: false, adminOverride: null, finalAccess: false, overrideReason: '' },
-      { featureKey: 'analytics', featureName: 'Advanced Business Analytics', description: 'In-depth reporting on revenue, order conversion rates, peak rush hours, and customer trends.', planAccess: true, adminOverride: null, finalAccess: true, overrideReason: '' },
-      { featureKey: 'broadcast', featureName: 'WhatsApp Broadcast Campaigns', description: 'Bulk promotional messaging and deals distribution to opted-in customer contact lists.', planAccess: false, adminOverride: null, finalAccess: false, overrideReason: '' },
-    ];
-  }, [apiDetail]);
-
-  // Modals state
-  const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
-  const [selectedUserDetail, setSelectedUserDetail] = useState<User | null>(null);
-  const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
-  const [typeConfirmChange, setTypeConfirmChange] = useState<BusinessType | null>(null);
-  const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
 
   const handleDeleteConfirm = async (id: string) => {
     if (!deleteModalTarget) return;
@@ -294,17 +343,15 @@ export function Business360DetailPage() {
     }
   };
 
-  // Tab definitions
+  // Seven canonical tabs definition
   const tabs = [
-    { key: 'overview', label: 'Overview', icon: Building2 },
-    { key: 'activity', label: 'Activity', icon: Activity },
-    { key: 'users', label: 'Users', icon: Users },
-    { key: 'features', label: 'Feature Access', icon: Sliders },
-    { key: 'whatsapp', label: 'WhatsApp', icon: MessageSquare },
-    { key: 'ai_knowledge', label: 'AI & Knowledge', icon: Cpu },
-    { key: 'commercial_billing', label: 'Commercial Billing', icon: Receipt },
-    { key: 'subscription', label: 'Subscription', icon: CreditCard },
-    { key: 'settings', label: 'Settings', icon: Settings },
+    { key: 'overview' as const, label: 'Overview', icon: Building2 },
+    { key: 'users' as const, label: 'Users', icon: Users },
+    { key: 'whatsapp' as const, label: 'WhatsApp', icon: MessageSquare },
+    { key: 'ai_knowledge' as const, label: 'AI & Knowledge', icon: Cpu },
+    { key: 'plan_access' as const, label: 'Plan & Access', icon: Sliders },
+    { key: 'activity' as const, label: 'Activity', icon: Activity },
+    { key: 'settings' as const, label: 'Settings', icon: Settings },
   ];
 
   if (isLoading) {
@@ -313,7 +360,7 @@ export function Business360DetailPage() {
         <RefreshCw className="w-8 h-8 text-brand-primary animate-spin" />
         <div>
           <h3 className="text-base font-bold text-brand-navy">Loading Store Profile</h3>
-          <p className="text-xs text-brand-muted mt-1">Retrieving real-time metrics and settings...</p>
+          <p className="text-xs text-brand-muted mt-1">Retrieving verified business metrics and configurations...</p>
         </div>
       </div>
     );
@@ -337,7 +384,7 @@ export function Business360DetailPage() {
     );
   }
 
-  // Helper for Vertical-specific Performance Metrics Rendering
+  // Render vertical-specific performance metrics from factual data only
   const renderVerticalPerformanceMetrics = () => {
     const m = business.metrics;
     switch (business.type) {
@@ -377,7 +424,7 @@ export function Business360DetailPage() {
 
       case 'salon':
         return (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Bookings</span>
               <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
@@ -393,10 +440,6 @@ export function Business360DetailPage() {
             <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
               <span className="text-[11px] font-semibold text-rose-700 uppercase block">Cancelled</span>
               <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions ?? 0}</span>
-            </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Services Booked</span>
-              <span className="text-lg font-bold text-brand-navy">{m.completedTransactions ?? 0}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
@@ -431,72 +474,20 @@ export function Business360DetailPage() {
           </div>
         );
 
-      case 'ecommerce':
-        return (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Orders</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
-            </div>
-            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-              <span className="text-[11px] font-semibold text-amber-700 uppercase block">Pending</span>
-              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
-            </div>
-            <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-              <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Delivered</span>
-              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
-            </div>
-            <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
-              <span className="text-[11px] font-semibold text-rose-700 uppercase block">Cancelled</span>
-              <span className="text-lg font-bold text-rose-800">{m.cancelledTransactions ?? 0}</span>
-            </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Revenue</span>
-              <span className="text-lg font-bold text-brand-navy">Rs. {(m.revenue ?? 0).toLocaleString()}</span>
-            </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
-            </div>
-          </div>
-        );
-
-      case 'agency':
-        return (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Inquiries</span>
-              <span className="text-lg font-bold text-brand-navy">{m.totalTransactions ?? 0}</span>
-            </div>
-            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-              <span className="text-[11px] font-semibold text-amber-700 uppercase block">Open Leads</span>
-              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions ?? 0}</span>
-            </div>
-            <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-              <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Closed Deals</span>
-              <span className="text-lg font-bold text-emerald-800">{m.completedTransactions ?? 0}</span>
-            </div>
-            <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Clients</span>
-              <span className="text-lg font-bold text-brand-navy">{m.customersCount ?? 0}</span>
-            </div>
-          </div>
-        );
-
       default:
         return (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Requests</span>
+              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Total Transactions</span>
               <span className="text-lg font-bold text-brand-navy">{m.totalTransactions}</span>
-            </div>
-            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
-              <span className="text-[11px] font-semibold text-amber-700 uppercase block">Open</span>
-              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions}</span>
             </div>
             <div className="bg-emerald-50 p-3 rounded-xl border border-emerald-200">
               <span className="text-[11px] font-semibold text-emerald-700 uppercase block">Completed</span>
               <span className="text-lg font-bold text-emerald-800">{m.completedTransactions}</span>
+            </div>
+            <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
+              <span className="text-[11px] font-semibold text-amber-700 uppercase block">Pending</span>
+              <span className="text-lg font-bold text-amber-800">{m.pendingTransactions}</span>
             </div>
             <div className="bg-brand-bg/60 p-3 rounded-xl border border-brand-border/60">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Customers</span>
@@ -506,6 +497,8 @@ export function Business360DetailPage() {
         );
     }
   };
+
+  const activeSub = apiDetail?.plan_access?.active_subscription;
 
   return (
     <div className="space-y-6">
@@ -527,7 +520,7 @@ export function Business360DetailPage() {
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
 
-      {/* Navigation Tabs Bar */}
+      {/* Navigation Tabs Bar — 7 Canonical Tabs */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-brand-border/80 pb-px">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -552,8 +545,8 @@ export function Business360DetailPage() {
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          {/* Business Health Row */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {/* A. Operational Status Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">Business Status</span>
               <div className="mt-1">
@@ -562,50 +555,147 @@ export function Business360DetailPage() {
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Current Plan</span>
-              <span className="text-sm font-bold text-purple-700 mt-1 block">{business.plan} Plan</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">WhatsApp</span>
-              <div className="mt-1">
-                <StatusBadge status={business.whatsappStatus} />
+              <span className="text-[11px] font-semibold text-brand-muted uppercase block">WhatsApp Transport</span>
+              <div className="mt-1 flex items-center gap-2">
+                <StatusBadge status={whatsappConn.status} />
+                <span className="text-xs font-medium text-brand-slate truncate">
+                  {whatsappConn.connectionMethod || 'Not configured'}
+                </span>
               </div>
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
               <span className="text-[11px] font-semibold text-brand-muted uppercase block">AI Engine</span>
-              <span
-                className={`inline-flex px-2 py-0.5 rounded text-xs font-semibold mt-1 border ${
-                  business.aiEnabled
-                    ? 'bg-brand-primary-light text-brand-primary-hover border-brand-primary/30'
-                    : 'bg-slate-100 text-slate-500 border-slate-200'
-                }`}
-              >
-                {business.aiEnabled ? 'Enabled' : 'Disabled'}
-              </span>
+              <div className="mt-1 flex items-center gap-2">
+                <span
+                  className={`inline-flex px-2 py-0.5 rounded text-xs font-semibold border ${
+                    business.aiEnabled
+                      ? 'bg-brand-primary-light text-brand-primary-hover border-brand-primary/30'
+                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}
+                >
+                  {business.aiEnabled ? 'Enabled' : 'Disabled'}
+                </span>
+                <span className="text-[11px] text-brand-muted truncate">{aiUsage.model}</span>
+              </div>
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-brand-border/80 shadow-xs">
-              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Last Activity</span>
-              <span className="text-sm font-bold text-brand-navy mt-1 block">{business.lastActiveAt}</span>
+              <span className="text-[11px] font-semibold text-brand-muted uppercase block">Plan & Entitlement</span>
+              <span className="text-sm font-bold text-purple-700 mt-1 block truncate">
+                {activeSub?.plan_name || 'No active plan'}
+              </span>
             </div>
           </div>
 
-          {/* Dynamic Business Performance */}
+          {/* B. Dynamic Business Performance */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-2.5">
               <h2 className="text-sm font-bold text-brand-navy uppercase tracking-wider">
-                Dynamic Performance &bull; {business.type.toUpperCase()}
+                Operational Performance &bull; {business.type.toUpperCase()}
               </h2>
-              <span className="text-xs text-brand-muted">Vertical specific key metrics</span>
+              <span className="text-xs text-brand-muted">Vertical specific metrics</span>
             </div>
             {renderVerticalPerformanceMetrics()}
           </div>
 
-          {/* Grid: Recent Operations & Summaries */}
+          {/* C. OrderPilot Commercial Billing Summary (Isolated) */}
+          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
+            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-brand-navy">OrderPilot Billing Summary</h2>
+                <p className="text-xs text-brand-muted">Commercial fee accruals & receivables overview</p>
+              </div>
+              <a
+                href={`/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate(
+                    `/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-primary bg-brand-primary-light/60 hover:bg-brand-primary-light rounded-xl border border-brand-primary/20 transition-colors"
+              >
+                <span>Open in Finance</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            {isCommercialLoading ? (
+              <div className="p-6 flex items-center justify-center gap-2 text-xs text-brand-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-brand-primary" />
+                <span>Loading commercial billing summary...</span>
+              </div>
+            ) : isCommercialError ? (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 flex items-center justify-between">
+                <span>Commercial billing summary is currently unavailable for this business.</span>
+                <a
+                  href={`/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(
+                      `/admin/finance?section=restaurant-billing&business_id=${business.id}&detail_tab=overview`
+                    );
+                  }}
+                  className="text-brand-primary font-semibold hover:underline shrink-0 ml-2"
+                >
+                  Open in Finance &rarr;
+                </a>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                  <span className="text-brand-muted block font-medium">Billing Status</span>
+                  <span className="font-bold text-brand-navy mt-1 block uppercase">
+                    {commercialData?.billing_status || '—'}
+                  </span>
+                </div>
+
+                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                  <span className="text-brand-muted block font-medium">Current Fee Rate</span>
+                  <span className="font-bold text-brand-navy mt-1 block">
+                    {commercialData?.overview?.current_fee_rate?.configured
+                      ? commercialData.overview.current_fee_rate.percent ??
+                        `${(commercialData.overview.current_fee_rate.basis_points ?? 0) / 100}%`
+                      : 'Not configured'}
+                  </span>
+                </div>
+
+                <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                  <span className="text-brand-muted block font-medium">Fees This Week</span>
+                  <span className="font-bold text-brand-navy mt-1 block">
+                    {commercialData?.overview?.current_week?.estimated_fee?.formatted ??
+                      (commercialData?.overview?.current_week?.estimated_fee?.minor !== undefined
+                        ? `Rs. ${(commercialData.overview.current_week.estimated_fee.minor / 100).toFixed(2)}`
+                        : '—')}
+                  </span>
+                </div>
+
+                <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
+                  <span className="text-amber-800 block font-medium">Amount Due</span>
+                  <span className="font-bold text-amber-900 mt-1 block">
+                    {commercialData?.overview?.receivables?.amount_due?.formatted ??
+                      (commercialData?.overview?.receivables?.amount_due?.minor !== undefined
+                        ? `Rs. ${(commercialData.overview.receivables.amount_due.minor / 100).toFixed(2)}`
+                        : '—')}
+                  </span>
+                </div>
+
+                <div className="bg-rose-50 p-3 rounded-xl border border-rose-200">
+                  <span className="text-rose-800 block font-medium">Overdue</span>
+                  <span className="font-bold text-rose-900 mt-1 block">
+                    {commercialData?.overview?.receivables?.overdue?.formatted ??
+                      (commercialData?.overview?.receivables?.overdue?.minor !== undefined
+                        ? `Rs. ${(commercialData.overview.receivables.overdue.minor / 100).toFixed(2)}`
+                        : '—')}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* D. Recent Operations & Summaries */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Recent Operations */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
                 <h2 className="text-base font-bold text-brand-navy">Recent Operations</h2>
@@ -621,7 +711,9 @@ export function Business360DetailPage() {
                 {operationsList.length === 0 ? (
                   <div className="p-8 rounded-xl bg-slate-50/60 border border-dashed border-slate-200 text-center space-y-1">
                     <p className="text-xs font-semibold text-slate-600">No Operations Recorded Yet</p>
-                    <p className="text-[11px] text-slate-400">Live orders and customer transactions for this business will appear here.</p>
+                    <p className="text-[11px] text-slate-400">
+                      Live orders and transactions for this business will appear here.
+                    </p>
                   </div>
                 ) : (
                   operationsList.slice(0, 5).map((op: any) => (
@@ -648,35 +740,38 @@ export function Business360DetailPage() {
               </div>
             </div>
 
-            {/* Summaries Sidebar Column */}
             <div className="space-y-4">
               {/* WhatsApp Summary */}
               <div className="bg-white rounded-2xl border border-brand-border/80 p-4 shadow-xs space-y-3 text-xs">
                 <div className="flex items-center justify-between border-b border-brand-border/60 pb-2">
                   <span className="font-bold text-brand-navy flex items-center gap-1.5">
-                    <MessageSquare className="w-4 h-4 text-emerald-600" /> WhatsApp Summary
+                    <MessageSquare className="w-4 h-4 text-emerald-600" /> WhatsApp State
                   </span>
                   <StatusBadge status={whatsappConn.status} />
                 </div>
                 <div className="space-y-1.5 text-brand-slate">
                   <div className="flex justify-between">
                     <span className="text-brand-muted">Number:</span>
-                    <span className="font-mono font-semibold">{whatsappConn.number}</span>
+                    <span className="font-mono font-semibold">
+                      {whatsappConn.number || 'Not configured'}
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Last Message:</span>
-                    <span className="font-semibold">{whatsappConn.lastIncomingAt}</span>
+                    <span className="text-brand-muted">Method:</span>
+                    <span className="font-semibold">
+                      {whatsappConn.connectionMethod || 'Not configured'}
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Messages This Month:</span>
-                    <span className="font-bold">{whatsappConn.incomingCount + whatsappConn.outgoingCount}</span>
+                    <span className="text-brand-muted">Last Incoming:</span>
+                    <span className="font-semibold">{whatsappConn.lastIncomingAt || 'Never'}</span>
                   </div>
                   <div className="flex justify-between pt-1 border-t border-brand-border/40">
                     <span className="text-brand-muted">AI Handled:</span>
                     <span className="font-bold text-emerald-600">{whatsappConn.aiRepliesCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Human Staff Handled:</span>
+                    <span className="text-brand-muted">Human Handled:</span>
                     <span className="font-bold text-blue-600">{whatsappConn.humanRepliesCount}</span>
                   </div>
                 </div>
@@ -686,7 +781,7 @@ export function Business360DetailPage() {
               <div className="bg-white rounded-2xl border border-brand-border/80 p-4 shadow-xs space-y-3 text-xs">
                 <div className="flex items-center justify-between border-b border-brand-border/60 pb-2">
                   <span className="font-bold text-brand-navy flex items-center gap-1.5">
-                    <Cpu className="w-4 h-4 text-purple-600" /> AI Bot Summary
+                    <Cpu className="w-4 h-4 text-purple-600" /> AI Bot State
                   </span>
                   <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-bold">
                     {aiUsage.model}
@@ -702,7 +797,7 @@ export function Business360DetailPage() {
                     <span className="font-bold">{aiUsage.messagesCount}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-brand-muted">Failed AI Responses:</span>
+                    <span className="text-brand-muted">Failed Responses:</span>
                     <span className="font-bold text-rose-600">{aiUsage.failedCount}</span>
                   </div>
                   <div className="flex justify-between">
@@ -716,61 +811,27 @@ export function Business360DetailPage() {
         </div>
       )}
 
-      {/* TAB 2: ACTIVITY */}
-      {activeTab === 'activity' && (
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Business Activity Audit Trail</h2>
-            <span className="text-xs text-brand-muted">Filtered logs for {business.name}</span>
-          </div>
-
-          {activityLogsList.length === 0 ? (
-            <p className="text-xs text-brand-muted py-6 text-center">No recent activity logs recorded for this business yet.</p>
-          ) : (
-            <div className="space-y-3">
-              {activityLogsList.map((act: any) => (
-                <div
-                  key={act.id}
-                  className="p-3.5 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-start gap-3 text-xs"
-                >
-                  <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold shrink-0 mt-0.5">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-brand-navy">
-                        {act.actorName} ({act.actorRole})
-                      </span>
-                      <span className="text-[10px] text-brand-muted font-mono">{act.timestamp}</span>
-                    </div>
-                    <p className="font-semibold text-brand-primary mt-0.5">{act.action}</p>
-                    <p className="text-brand-muted mt-1 leading-relaxed">{act.details}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: USERS */}
+      {/* TAB 2: USERS */}
       {activeTab === 'users' && (
         <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
             <div>
-              <h2 className="text-base font-bold text-brand-navy">Business Users & Staff</h2>
-              <p className="text-xs text-brand-muted">Staff members assigned to {business.name}</p>
+              <h2 className="text-base font-bold text-brand-navy">Business Users & Membership</h2>
+              <p className="text-xs text-brand-muted">Authorized staff members and access roles for {business.name}</p>
             </div>
           </div>
 
           {usersList.length === 0 ? (
-            <p className="text-xs text-brand-muted py-6 text-center">No users or staff members assigned to this store yet.</p>
+            <p className="text-xs text-brand-muted py-6 text-center">
+              No users or staff members assigned to this store yet.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
                     <th className="py-2.5 px-3">User</th>
+                    <th className="py-2.5 px-3">Phone</th>
                     <th className="py-2.5 px-3">Role</th>
                     <th className="py-2.5 px-3">Status</th>
                     <th className="py-2.5 px-3">Last Login</th>
@@ -779,114 +840,56 @@ export function Business360DetailPage() {
                 </thead>
                 <tbody className="divide-y divide-brand-border/50">
                   {usersList.map((u) => (
-                  <tr key={u.id} className="hover:bg-brand-bg/60 transition-colors">
-                    <td className="py-3 px-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-white text-xs">
-                          {u.name.charAt(0)}
+                    <tr key={u.id} className="hover:bg-brand-bg/60 transition-colors">
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-7 h-7 rounded-full bg-purple-600 flex items-center justify-center font-bold text-white text-xs">
+                            {u.name.charAt(0)}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-brand-navy">{u.name}</div>
+                            <div className="text-[11px] text-brand-muted">{u.email}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="font-semibold text-brand-navy">{u.name}</div>
-                          <div className="text-[11px] text-brand-muted">{u.email}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-3">
-                      {u.role === 'Owner' ? (
-                        <span className="font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                          Owner
-                        </span>
-                      ) : (
-                        <span className="font-medium text-brand-slate">{u.role}</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-3">
-                      <StatusBadge status={u.status} />
-                    </td>
-                    <td className="py-3 px-3 text-brand-muted">{u.lastLoginAt}</td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        onClick={() => setSelectedUserDetail(u)}
-                        className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
-                      >
-                        View User
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-brand-slate">
+                        {u.phone || '—'}
+                      </td>
+                      <td className="py-3 px-3">
+                        {u.role === 'Owner' || u.role === 'owner' ? (
+                          <span className="font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                            Owner
+                          </span>
+                        ) : (
+                          <span className="font-medium text-brand-slate capitalize">{u.role}</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        <StatusBadge status={u.status} />
+                      </td>
+                      <td className="py-3 px-3 text-brand-muted">
+                        {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Not available'}
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <button
+                          onClick={() => setSelectedUserDetail(u)}
+                          className="px-2.5 py-1 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-bg rounded-lg border border-brand-border shadow-xs"
+                        >
+                          View User
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
 
-      {/* TAB 4: FEATURE ACCESS MATRIX */}
-      {activeTab === 'features' && (
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-            <div>
-              <h2 className="text-base font-bold text-brand-navy">Feature Access & Admin Overrides</h2>
-              <p className="text-xs text-brand-muted">
-                Formula: Plan Access + Admin Override = Final Access
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
-                  <th className="py-3 px-4">Feature</th>
-                  <th className="py-3 px-4">Plan Access ({business.plan})</th>
-                  <th className="py-3 px-4">Admin Override</th>
-                  <th className="py-3 px-4">Final Access</th>
-                  <th className="py-3 px-4">Override Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {featureAccessState.map((fa) => (
-                  <FeatureAccessRow
-                    key={fa.featureKey}
-                    featureKey={fa.featureKey}
-                    featureName={fa.featureName}
-                    description={fa.description}
-                    planAccess={fa.planAccess}
-                    adminOverride={fa.adminOverride}
-                    finalAccess={fa.finalAccess}
-                    overrideReason={fa.overrideReason}
-                    onToggleOverride={async (override) => {
-                      if (business?.id) {
-                        await updateFeatureOverride({
-                          id: business.id,
-                          featureKey: fa.featureKey,
-                          adminOverride: override,
-                          reason: fa.overrideReason,
-                        });
-                      }
-                    }}
-                    onReasonChange={async (reason) => {
-                      if (business?.id) {
-                        await updateFeatureOverride({
-                          id: business.id,
-                          featureKey: fa.featureKey,
-                          adminOverride: fa.adminOverride,
-                          reason: reason,
-                        });
-                      }
-                    }}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: WHATSAPP */}
+      {/* TAB 3: WHATSAPP */}
       {activeTab === 'whatsapp' && (
         <div className="space-y-6">
-          {/* Connection Details Board */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
               <div>
@@ -986,7 +989,7 @@ export function Business360DetailPage() {
             )}
 
             {/* Live QR Display when available */}
-            {(qrModalCode || (whatsappConn.status === 'qr_ready' && whatsappConn.qrCode)) && (
+            {(qrModalCode || (whatsappConn.status === 'qr_ready' && (whatsappConn.qr_code || whatsappConn.qrCode))) && (
               <div className="p-5 rounded-2xl bg-blue-50/60 border border-blue-200 flex flex-col items-center justify-center text-center space-y-3">
                 <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
                   <QrCode className="w-4 h-4 text-blue-600" />
@@ -997,7 +1000,7 @@ export function Business360DetailPage() {
                 </p>
                 <div className="bg-white p-3 rounded-2xl border border-blue-200 shadow-sm">
                   <img
-                    src={qrModalCode || whatsappConn.qrCode}
+                    src={qrModalCode || whatsappConn.qr_code || whatsappConn.qrCode || ''}
                     alt="WhatsApp QR Code"
                     className="w-52 h-52 object-contain"
                   />
@@ -1013,40 +1016,46 @@ export function Business360DetailPage() {
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block font-medium">Connected Phone Number</span>
-                <span className="font-mono font-bold text-brand-navy text-sm mt-1 block">{whatsappConn.number}</span>
+                <span className="font-mono font-bold text-brand-navy text-sm mt-1 block">
+                  {whatsappConn.number || 'Not configured'}
+                </span>
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block font-medium">Connection Method</span>
-                <span className="font-semibold text-brand-navy mt-1 block">{whatsappConn.connectionMethod}</span>
+                <span className="font-semibold text-brand-navy mt-1 block">
+                  {whatsappConn.connectionMethod || 'Not configured'}
+                </span>
               </div>
               <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
                 <span className="text-brand-muted block font-medium">Connected Since</span>
-                <span className="font-semibold text-brand-navy mt-1 block">{whatsappConn.connectedSince}</span>
+                <span className="font-semibold text-brand-navy mt-1 block">
+                  {whatsappConn.connectedSince ? new Date(whatsappConn.connectedSince).toLocaleDateString() : '—'}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* WhatsApp Errors List */}
+          {/* Diagnostic Problems */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
             <h2 className="text-base font-bold text-brand-navy">Recent Diagnostic Problems</h2>
-            {whatsappConn.recentErrors.length === 0 ? (
+            {(whatsappConn.recentErrors || []).length === 0 ? (
               <p className="text-xs text-brand-muted py-4 text-center">No active WhatsApp errors reported.</p>
             ) : (
               <div className="space-y-2.5">
-                {whatsappConn.recentErrors.map((err: WhatsAppErrorItem) => (
+                {(whatsappConn.recentErrors || []).map((err: any) => (
                   <div
                     key={err.id}
                     className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between text-xs"
                   >
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold uppercase text-rose-700">{err.type}</span>
-                        <span className="text-[10px] text-brand-muted">{err.timestamp}</span>
+                        <span className="font-mono font-bold uppercase text-rose-700">{err.type || 'ERROR'}</span>
+                        <span className="text-[10px] text-brand-muted">{err.timestamp || '—'}</span>
                       </div>
                       <p className="font-semibold text-brand-navy mt-1">{err.message}</p>
                     </div>
                     <button
-                      onClick={() => setSelectedWaError(err)}
+                      onClick={() => setSelectedWaError(err as WhatsAppErrorItem)}
                       className="px-3 py-1.5 text-xs font-semibold text-rose-700 bg-white hover:bg-rose-100 rounded-lg border border-rose-300 shadow-xs"
                     >
                       View Details
@@ -1059,7 +1068,7 @@ export function Business360DetailPage() {
         </div>
       )}
 
-      {/* TAB 6: AI & KNOWLEDGE */}
+      {/* TAB 4: AI & KNOWLEDGE */}
       {activeTab === 'ai_knowledge' && (
         <div className="space-y-6">
           <div className="flex w-fit max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-brand-border bg-white p-1 shadow-xs">
@@ -1071,8 +1080,12 @@ export function Business360DetailPage() {
               <button
                 key={key}
                 type="button"
-                onClick={() => setAiSubTab(key)}
-                className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${aiSubTab === key ? 'bg-brand-primary text-white' : 'text-brand-muted hover:bg-brand-bg hover:text-brand-navy'}`}
+                onClick={() => handleAiSubTabChange(key)}
+                className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  aiSubTab === key
+                    ? 'bg-brand-primary text-white'
+                    : 'text-brand-muted hover:bg-brand-bg hover:text-brand-navy'
+                }`}
               >
                 {label}
               </button>
@@ -1084,187 +1097,341 @@ export function Business360DetailPage() {
           ) : aiSubTab === 'knowledge' ? (
             <div className="space-y-6">
               <div className="rounded-2xl border border-brand-border/80 bg-white p-5 shadow-xs">
-                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3"><div><h2 className="text-base font-bold text-brand-navy">Knowledge Sources</h2><p className="text-xs text-brand-muted">Sources, generation state, active chunks, and indexing failures.</p></div><span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} sources</span></div>
+                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-brand-navy">Knowledge Sources</h2>
+                    <p className="text-xs text-brand-muted">Sources, generation state, active chunks, and indexing status.</p>
+                  </div>
+                  <span className="text-xs text-brand-muted">{aiUsage.knowledgeSources.length} sources</span>
+                </div>
                 <div className="mt-4 space-y-2">
-                  {aiUsage.knowledgeSources.length === 0 ? <p className="text-sm text-brand-muted">No knowledge sources configured.</p> : aiUsage.knowledgeSources.map((source: any) => <div key={source.id} className="flex items-center justify-between rounded-xl border border-brand-border/60 bg-brand-bg/40 p-3 text-xs"><div className="flex items-center gap-2.5"><BookOpen className="h-4 w-4 text-brand-primary" /><div><div className="font-bold text-brand-navy">{source.name}</div><div className="text-[11px] text-brand-muted">{source.type} · {source.itemCount} active chunks{source.generationId ? ` · generation ${String(source.generationId).slice(0, 8)}` : ''}</div></div></div><div className="flex items-center gap-2"><StatusBadge status={source.status} />{source.lastError && <span className="max-w-xs truncate text-rose-600" title={source.lastError}>{source.lastError}</span>}</div></div>)}
+                  {aiUsage.knowledgeSources.length === 0 ? (
+                    <p className="text-sm text-brand-muted">No knowledge sources configured.</p>
+                  ) : (
+                    aiUsage.knowledgeSources.map((source: any) => (
+                      <div
+                        key={source.id}
+                        className="flex items-center justify-between rounded-xl border border-brand-border/60 bg-brand-bg/40 p-3 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <BookOpen className="h-4 w-4 text-brand-primary" />
+                          <div>
+                            <div className="font-bold text-brand-navy">{source.name}</div>
+                            <div className="text-[11px] text-brand-muted">
+                              {source.type} &bull; {source.itemCount} active chunks
+                              {source.generationId ? ` &bull; gen ${String(source.generationId).slice(0, 8)}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge status={source.status} />
+                          {source.lastError && (
+                            <span className="max-w-xs truncate text-rose-600" title={source.lastError}>
+                              {source.lastError}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
           ) : (
-          <div className="space-y-6">
-          {/* AI Status & Controls */}
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-brand-navy">AI Engine Status</h2>
+                    <p className="text-xs text-brand-muted">Model: {aiUsage.model}</p>
+                  </div>
+                  <button
+                    onClick={() => toggleAi(business.id)}
+                    className={`px-4 py-2 text-xs font-semibold rounded-xl text-white shadow-xs ${
+                      business.aiEnabled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
+                  >
+                    {business.aiEnabled ? 'Disable AI Bot' : 'Enable AI Bot'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                    <span className="text-brand-muted block">Total AI Messages</span>
+                    <span className="text-lg font-bold text-brand-navy">{aiUsage.messagesCount}</span>
+                  </div>
+                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                    <span className="text-brand-muted block">Avg Response Time</span>
+                    <span className="text-lg font-bold text-brand-navy">
+                      {aiUsage.avgResponseTimeMs == null ? 'Not available' : `${aiUsage.avgResponseTimeMs} ms`}
+                    </span>
+                  </div>
+                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                    <span className="text-brand-muted block">Tokens Consumed</span>
+                    <span className="text-lg font-bold text-brand-navy">
+                      {aiUsage.tokensUsed == null ? 'Not available' : aiUsage.tokensUsed.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
+                    <span className="text-brand-muted block">Human Takeovers</span>
+                    <span className="text-lg font-bold text-amber-600">{aiUsage.humanTakeoversCount}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* AI Tools Usage Table */}
+              <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
+                <h2 className="text-base font-bold text-brand-navy">AI Tools Execution Calls</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-brand-border uppercase font-bold text-brand-muted">
+                        <th className="py-2.5 px-3">Tool Name</th>
+                        <th className="py-2.5 px-3 text-right">Execution Calls</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-brand-border/50">
+                      {aiUsage.toolBreakdown.map((t: any) => (
+                        <tr key={t.toolName}>
+                          <td className="py-2.5 px-3 font-semibold text-brand-navy">{t.toolName}</td>
+                          <td className="py-2.5 px-3 text-right font-bold text-brand-primary">
+                            {t.callsCount.toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: PLAN & ACCESS */}
+      {activeTab === 'plan_access' && (
+        <div className="space-y-6">
+          {/* Top Subscription Summary */}
           <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
               <div>
-                <h2 className="text-base font-bold text-brand-navy">AI Engine Status</h2>
-                <p className="text-xs text-brand-muted">Model: {aiUsage.model}</p>
+                <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
+                <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
               </div>
-              <button
-                onClick={() => toggleAi(business.id)}
-                className={`px-4 py-2 text-xs font-semibold rounded-xl text-white shadow-xs ${
-                  business.aiEnabled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}
-              >
-                {business.aiEnabled ? 'Disable AI Bot' : 'Enable AI Bot'}
-              </button>
+              {apiDetail?.plan_access?.requested_plan && (
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  <span>Pending Requested Plan:</span>
+                  <strong>{apiDetail.plan_access.requested_plan}</strong>
+                </span>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block">Total AI Messages</span>
-                <span className="text-lg font-bold text-brand-navy">{aiUsage.messagesCount}</span>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs">
+              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+                <span className="text-brand-muted font-medium block">Current Plan</span>
+                <span className="text-lg font-bold text-purple-700 mt-1 block">
+                  {activeSub?.plan_name || 'No active plan'}
+                </span>
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block">Avg Response Time</span>
-                <span className="text-lg font-bold text-brand-navy">{aiUsage.avgResponseTimeMs == null ? 'Not available' : `${aiUsage.avgResponseTimeMs} ms`}</span>
+
+              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+                <span className="text-brand-muted font-medium block">Access Status</span>
+                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
+                  {activeSub?.status || '—'}
+                </span>
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block">Tokens Consumed</span>
-                <span className="text-lg font-bold text-brand-navy">{aiUsage.tokensUsed == null ? 'Not available' : aiUsage.tokensUsed.toLocaleString()}</span>
+
+              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+                <span className="text-brand-muted font-medium block">Billing Cycle</span>
+                <span className="text-lg font-bold text-brand-navy mt-1 block capitalize">
+                  {activeSub?.billing_cycle || '—'}
+                </span>
               </div>
-              <div className="bg-brand-bg/50 p-3 rounded-xl border border-brand-border/60">
-                <span className="text-brand-muted block">Human Takeovers</span>
-                <span className="text-lg font-bold text-amber-600">{aiUsage.humanTakeoversCount}</span>
+
+              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+                <span className="text-brand-muted font-medium block">Subscription Amount</span>
+                <span className="text-lg font-bold text-brand-navy mt-1 block">
+                  {activeSub?.amount !== undefined
+                    ? activeSub.amount === 0
+                      ? 'Free (Rs. 0)'
+                      : `${activeSub.currency || 'PKR'} ${Number(activeSub.amount).toLocaleString()}`
+                    : '—'}
+                </span>
+              </div>
+
+              <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+                <span className="text-brand-muted font-medium block">Trial / Period Ends</span>
+                <span className="text-lg font-bold text-emerald-700 mt-1 block">
+                  {activeSub?.trial_ends_at
+                    ? new Date(activeSub.trial_ends_at).toLocaleDateString()
+                    : apiDetail?.plan_access?.business_trial_ends_at
+                    ? new Date(apiDetail.plan_access.business_trial_ends_at).toLocaleDateString()
+                    : activeSub?.current_period_ends_at
+                    ? new Date(activeSub.current_period_ends_at).toLocaleDateString()
+                    : '—'}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* AI Tools Usage Table */}
-          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-3">
-            <h2 className="text-base font-bold text-brand-navy">AI Tools Execution Calls</h2>
+          {/* Feature Access & Overrides */}
+          <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-brand-navy">Feature Access & Overrides</h2>
+                <p className="text-xs text-brand-muted">
+                  Effective Access = plan entitlement after explicit SuperAdmin override.
+                </p>
+              </div>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-brand-border uppercase font-bold text-brand-muted">
-                    <th className="py-2.5 px-3">Tool Name</th>
-                    <th className="py-2.5 px-3 text-right">Execution Calls</th>
+                  <tr className="border-b border-brand-border text-[11px] font-bold uppercase text-brand-muted">
+                    <th className="py-3 px-4">Feature</th>
+                    <th className="py-3 px-4">Plan Access ({activeSub?.plan_name || 'No active plan'})</th>
+                    <th className="py-3 px-4">Admin Override</th>
+                    <th className="py-3 px-4">Effective Access</th>
+                    <th className="py-3 px-4">Override Reason</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-brand-border/50">
-                  {aiUsage.toolBreakdown.map((t: any) => (
-                    <tr key={t.toolName}>
-                      <td className="py-2.5 px-3 font-semibold text-brand-navy">{t.toolName}</td>
-                      <td className="py-2.5 px-3 text-right font-bold text-brand-primary">{t.callsCount.toLocaleString()}</td>
-                    </tr>
+                <tbody>
+                  {featureAccessState.map((fa) => (
+                    <FeatureAccessRow
+                      key={fa.featureKey}
+                      featureKey={fa.featureKey}
+                      featureName={fa.featureName}
+                      description={fa.description}
+                      planAccess={fa.planAccess}
+                      adminOverride={fa.adminOverride}
+                      finalAccess={fa.finalAccess}
+                      overrideReason={fa.overrideReason}
+                      onToggleOverride={async (override) => {
+                        if (business?.id) {
+                          await updateFeatureOverride({
+                            id: business.id,
+                            featureKey: fa.featureKey,
+                            adminOverride: override,
+                            reason: fa.overrideReason,
+                          });
+                        }
+                      }}
+                      onReasonChange={async (reason) => {
+                        if (business?.id) {
+                          await updateFeatureOverride({
+                            id: business.id,
+                            featureKey: fa.featureKey,
+                            adminOverride: fa.adminOverride,
+                            reason,
+                          });
+                        }
+                      }}
+                    />
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
+        </div>
+      )}
 
+      {/* TAB 6: ACTIVITY */}
+      {activeTab === 'activity' && (
+        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
+          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-brand-navy">Recent Business Activity</h2>
+              <p className="text-xs text-brand-muted">Recent operational activity and event log for {business.name}</p>
+            </div>
           </div>
+
+          {activityLogsList.length === 0 ? (
+            <p className="text-xs text-brand-muted py-6 text-center">
+              No recent activity recorded for this business yet.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {activityLogsList.map((act: any) => (
+                <div
+                  key={act.id}
+                  className="p-3.5 rounded-xl bg-brand-bg/50 border border-brand-border/60 flex items-start gap-3 text-xs"
+                >
+                  <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold shrink-0 mt-0.5">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-brand-navy">
+                        {act.actorName} ({act.actorRole})
+                      </span>
+                      <span className="text-[10px] text-brand-muted font-mono">{act.timestamp}</span>
+                    </div>
+                    <p className="font-semibold text-brand-primary mt-0.5">{act.action}</p>
+                    <p className="text-brand-muted mt-1 leading-relaxed">{act.details}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}
 
-      {/* TAB 7: SUBSCRIPTION */}
-      {activeTab === 'commercial_billing' && <BusinessCommercialBillingPanel businessId={business.id} />}
-
-      {/* TAB 8: SUBSCRIPTION */}
-      {activeTab === 'subscription' && (
-        <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-brand-border/60 pb-3">
-            <div>
-              <h2 className="text-base font-bold text-brand-navy">Current Subscription Plan</h2>
-              <p className="text-xs text-brand-muted">Active tier & billing management</p>
-            </div>
-            <span className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500">
-              Plan controls disabled
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Current Tier</span>
-              <span className="text-lg font-bold text-purple-700 mt-1 block">
-                {apiDetail?.subscription?.plan || (business.plan.includes('Trial') || business.plan.includes('Plan') ? business.plan : `${business.plan} Plan`)}
-              </span>
-            </div>
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Billing Cost</span>
-              <span className="text-lg font-bold text-brand-navy mt-1 block">
-                {apiDetail?.subscription?.amount !== undefined 
-                  ? (apiDetail.subscription.amount === 0 ? 'Free (Rs. 0)' : `Rs. ${Number(apiDetail.subscription.amount).toLocaleString()} / mo`)
-                  : 'Rs. 0'}
-              </span>
-            </div>
-            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
-              <span className="text-brand-muted font-medium block">Trial / Renewal Status</span>
-              <span className="text-lg font-bold text-emerald-700 mt-1 block">
-                {apiDetail?.subscription?.renews_at || 'N/A'}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 8: SETTINGS */}
+      {/* TAB 7: SETTINGS — READ ONLY FACTUAL CONFIGURATION */}
       {activeTab === 'settings' && (
         <div className="bg-white rounded-2xl border border-brand-border/80 p-5 shadow-xs space-y-6">
           <div className="border-b border-brand-border/60 pb-3">
-            <h2 className="text-base font-bold text-brand-navy">Business Settings & Configuration</h2>
-            <p className="text-xs text-brand-muted">Basic operational details</p>
+            <h2 className="text-base font-bold text-brand-navy">Business Configuration</h2>
+            <p className="text-xs text-brand-muted">Authoritative profile details and system parameters (read-only)</p>
           </div>
 
-          <form onSubmit={(e) => { e.preventDefault(); alert('Business settings updated'); }} className="space-y-4 max-w-2xl text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-semibold text-brand-navy mb-1">Business Name</label>
-                <input
-                  type="text"
-                  defaultValue={business.name}
-                  className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-brand-navy mb-1">Business Type</label>
-                <select
-                  defaultValue={business.type}
-                  onChange={(e) => setTypeConfirmChange(e.target.value as BusinessType)}
-                  className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs capitalize"
-                >
-                  <option value="restaurant">Restaurant</option>
-                  <option value="salon">Salon</option>
-                  <option value="clinic">Clinic</option>
-                  <option value="ecommerce">Ecommerce</option>
-                  <option value="agency">Agency</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-brand-navy mb-1">Owner Name</label>
-                <input
-                  type="text"
-                  defaultValue={business.ownerName}
-                  className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-brand-navy mb-1">Email</label>
-                <input
-                  type="email"
-                  defaultValue={business.email}
-                  className="w-full px-3 py-1.5 border border-brand-border rounded-lg text-xs"
-                />
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Business Name</span>
+              <span className="font-bold text-brand-navy text-sm mt-1 block">{business.name}</span>
             </div>
 
-            <button
-              type="submit"
-              className="px-4 py-2 font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs"
-            >
-              Save Settings
-            </button>
-          </form>
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Business Type</span>
+              <span className="font-bold text-brand-navy text-sm mt-1 block capitalize">{business.type}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Registered Phone</span>
+              <span className="font-mono font-bold text-brand-navy text-sm mt-1 block">{business.phone}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60 sm:col-span-2">
+              <span className="text-brand-muted font-medium block">Physical Address</span>
+              <span className="font-medium text-brand-navy mt-1 block">{business.address}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Timezone</span>
+              <span className="font-medium text-brand-navy mt-1 block">{business.timezone}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Operational Currency</span>
+              <span className="font-bold text-brand-navy mt-1 block">{business.currency}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Business ID</span>
+              <span className="font-mono font-semibold text-brand-navy mt-1 block">{business.id}</span>
+            </div>
+
+            <div className="bg-brand-bg/50 p-4 rounded-xl border border-brand-border/60">
+              <span className="text-brand-muted font-medium block">Registered Date</span>
+              <span className="font-medium text-brand-navy mt-1 block">{business.joinedAt}</span>
+            </div>
+          </div>
         </div>
       )}
 
       {/* Modals */}
       <SuspendBusinessModal
-        business={business}
+        business={business as any}
         isOpen={isSuspendModalOpen}
         onClose={() => setIsSuspendModalOpen(false)}
         onConfirm={async (id, _status, reason, notes) => {
@@ -1274,7 +1441,7 @@ export function Business360DetailPage() {
       />
 
       <UserDetailModal
-        user={selectedUserDetail}
+        user={selectedUserDetail as any}
         isOpen={!!selectedUserDetail}
         onClose={() => setSelectedUserDetail(null)}
         onSendReset={async (email) => {
@@ -1294,7 +1461,7 @@ export function Business360DetailPage() {
       />
 
       <DeleteBusinessModal
-        business={business}
+        business={business as any}
         mode={deleteModalTarget || 'archive'}
         isOpen={!!deleteModalTarget}
         onClose={() => setDeleteModalTarget(null)}

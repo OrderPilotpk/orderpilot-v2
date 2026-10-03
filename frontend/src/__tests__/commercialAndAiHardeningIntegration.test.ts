@@ -25,10 +25,6 @@ const aiDiagnostics = readFileSync(
   new URL('../features/superadmin/ai/AiDiagnostics.tsx', import.meta.url),
   'utf8',
 );
-const businessCommercial = readFileSync(
-  new URL('../features/superadmin/components/BusinessCommercialBillingPanel.tsx', import.meta.url),
-  'utf8',
-);
 const business360Detail = readFileSync(
   new URL('../features/superadmin/pages/Business360DetailPage.tsx', import.meta.url),
   'utf8',
@@ -133,14 +129,12 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
     });
   });
 
-  describe('Business 360 → Commercial Billing', () => {
-    it('provides Summary, Orders, Statements, and Activity sub-tabs', () => {
-      expect(businessCommercial).toContain("type Section = 'summary' | 'orders' | 'statements' | 'activity'");
-      expect(businessCommercial).toContain('Change Pricing');
-      expect(businessCommercial).toContain('Generate Statement');
-      expect(businessCommercial).toContain('Finalize Statement');
-      expect(businessCommercial).toContain('Record Payment');
-      expect(businessCommercial).not.toContain('window.prompt');
+  describe('Business 360 → Commercial Billing Separation', () => {
+    it('separates financial mutation workspaces into Finance while keeping OrderPilot Billing summary in Overview', () => {
+      expect(business360Detail).toContain('OrderPilot Billing');
+      expect(business360Detail).not.toContain('Change Pricing');
+      expect(business360Detail).not.toContain('Finalize Statement');
+      expect(business360Detail).not.toContain('Record Payment');
     });
   });
 

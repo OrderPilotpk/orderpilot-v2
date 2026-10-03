@@ -3,10 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\BusinessMember;
 use App\Models\Conversation;
 use App\Models\Customer;
+use App\Models\Message;
+use App\Models\Plan;
+use App\Models\RestaurantOrder;
 use App\Models\User;
+use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SuperAdminTest extends TestCase
@@ -76,7 +83,6 @@ class SuperAdminTest extends TestCase
             'id' => $business->id,
             'is_active' => false,
         ]);
-
 
         // Toggle AI to false
         $toggleAiRes = $this->actingAs($admin)
@@ -164,7 +170,7 @@ class SuperAdminTest extends TestCase
             'gateway' => ['sessionSecret' => 'must-never-persist'],
             'aiEngine' => ['apiKey' => 'must-never-persist'],
         ])->assertStatus(422);
-        $stored = (string) \Illuminate\Support\Facades\DB::table('system_settings')->where('key', 'platform_settings')->value('value');
+        $stored = (string) DB::table('system_settings')->where('key', 'platform_settings')->value('value');
         $this->assertStringNotContainsString('must-never-persist', $stored);
     }
 
@@ -192,7 +198,7 @@ class SuperAdminTest extends TestCase
 
         $this->assertNotNull($broadcastFeature);
         $this->assertFalse($broadcastFeature['finalAccess']);
-        $this->assertFalse($broadcastFeature['planAccess']);
+        $this->assertNull($broadcastFeature['planAccess']);
 
         // 3. SuperAdmin enables broadcast via override
         $enableRes = $this->actingAs($admin)
@@ -246,7 +252,7 @@ class SuperAdminTest extends TestCase
             'is_active' => true,
         ]);
 
-        $connection = \App\Models\WhatsAppConnection::create([
+        $connection = WhatsAppConnection::create([
             'business_id' => $business->id,
             'status' => 'connected',
             'phone_number_id' => '+923361815141',
@@ -374,7 +380,7 @@ class SuperAdminTest extends TestCase
 
         // 3. Lookup non-existent returns 404
         $notFoundRes = $this->actingAs($admin)
-            ->getJson("/api/v1/superadmin/businesses/non-existent-uuid-or-slug");
+            ->getJson('/api/v1/superadmin/businesses/non-existent-uuid-or-slug');
 
         $notFoundRes->assertStatus(404)
             ->assertJsonPath('error.code', 'BUSINESS_NOT_FOUND');
@@ -395,7 +401,7 @@ class SuperAdminTest extends TestCase
             'is_active' => true,
         ]);
 
-        \App\Models\BusinessMember::create([
+        BusinessMember::create([
             'business_id' => $business->id,
             'user_id' => $owner->id,
             'role' => 'owner',
@@ -416,7 +422,7 @@ class SuperAdminTest extends TestCase
             'status' => 'open',
         ]);
 
-        \App\Models\Message::create([
+        Message::create([
             'business_id' => $business->id,
             'conversation_id' => $conv->id,
             'direction' => 'inbound',
@@ -458,7 +464,7 @@ class SuperAdminTest extends TestCase
             'phone' => '+923009990011',
         ]);
 
-        $order = \App\Models\RestaurantOrder::create([
+        $order = RestaurantOrder::create([
             'business_id' => $business->id,
             'order_number' => 'OP-9999',
             'customer_id' => $customer->id,
@@ -473,8 +479,8 @@ class SuperAdminTest extends TestCase
             'placed_at' => now(),
         ]);
 
-        \Illuminate\Support\Facades\DB::table('restaurant_order_items')->insert([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        DB::table('restaurant_order_items')->insert([
+            'id' => (string) Str::uuid(),
             'restaurant_order_id' => $order->id,
             'item_name_snapshot' => 'Zinger Burger',
             'unit_price' => 500,
@@ -496,7 +502,7 @@ class SuperAdminTest extends TestCase
 
     public function test_superadmin_created_business_receives_lowercase_slug(): void
     {
-        \App\Models\Plan::create([
+        Plan::create([
             'id' => 'plan-business',
             'name' => 'Business',
             'slug' => 'business',
@@ -537,4 +543,3 @@ class SuperAdminTest extends TestCase
         $this->assertStringStartsWith('john-cenas-business-8ucsq-', $slug);
     }
 }
-
