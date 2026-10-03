@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useMemo, useEffect } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Plus,
@@ -36,19 +36,74 @@ import {
 } from '../mock/mockAdminData';
 import { useSuperAdminBusinesses, useSuperAdminMutations } from '../../../hooks/useSuperAdmin';
 
+export function computeBusinessDisplayStatus(item: {
+  is_active?: boolean;
+  approval_status?: string;
+  is_trial_expired?: boolean;
+  is_trial_active?: boolean;
+  trial_ends_at?: string | null;
+  deleted_at?: string | null;
+}): string {
+  // Precedence:
+  // 1. Archived
+  if (item.deleted_at || item.approval_status === 'archived') {
+    return 'archived';
+  }
+  // 2. Pending Approval
+  if (item.approval_status === 'pending') {
+    return 'pending';
+  }
+  // 3. Rejected
+  if (item.approval_status === 'rejected') {
+    return 'rejected';
+  }
+  // 4. Suspended (operationally suspended business must NOT display as trial_expired)
+  if (item.is_active === false) {
+    return 'suspended';
+  }
+  // 5. Trial Expired
+  if (item.is_trial_expired) {
+    return 'trial_expired';
+  }
+  // 6. Trial Active (authoritative backend indicator)
+  if (item.is_trial_active) {
+    return 'trial_active';
+  }
+  // 7. Active
+  return 'active';
+}
+
 export function BusinessesListPage() {
   const navigate = useNavigate();
-  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const normalizeStatus = (param: string | null): string => {
+    if (!param) return 'all';
+    if (param === 'trial_expired') return 'expired';
+    if (param === 'trial_active') return 'trial';
+    return param;
+  };
+
+  const initialStatus = normalizeStatus(searchParams.get('status'));
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<BusinessType | 'all'>('all');
-  const [selectedStatus, setSelectedStatus] = useState<BusinessStatus | 'archived' | 'all'>('all');
+  const [selectedStatus, setSelectedStatus] = useState<string>(initialStatus);
   const [selectedPlan, setSelectedPlan] = useState<PlanType | 'all'>('all');
   const [selectedWhatsapp, setSelectedWhatsapp] = useState<WhatsAppStatus | 'all'>('all');
   const [selectedAi, setSelectedAi] = useState<'all' | 'enabled' | 'disabled'>('all');
   const [selectedOnboarding, setSelectedOnboarding] = useState<'all' | 'complete' | 'incomplete'>('all');
   const [currentPage, setCurrentPage] = useState(1);
+
+  // Sync state when URL status changes (e.g. back/forward or external deep link)
+  useEffect(() => {
+    const currentUrlStatus = normalizeStatus(searchParams.get('status'));
+    if (currentUrlStatus !== selectedStatus) {
+      setSelectedStatus(currentUrlStatus);
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
 
   // Real API Queries & Mutations
   const { data: apiResponse, isLoading: isApiLoading } = useSuperAdminBusinesses({
@@ -94,7 +149,11 @@ export function BusinessesListPage() {
         phone: item.phone || item.whatsapp?.phone || 'N/A',
         whatsappNumber: item.whatsapp?.phone || item.phone || 'N/A',
         plan: (item.subscription?.plan?.name || item.plan || 'Business Plan') as PlanType,
-        status: (item.approval_status === 'archived' ? 'archived' : (item.approval_status === 'pending' ? 'pending' : (item.is_active ? 'active' : 'suspended'))) as any,
+        status: computeBusinessDisplayStatus(item),
+        isActive: Boolean(item.is_active),
+        isTrialExpired: Boolean(item.is_trial_expired),
+        isTrialActive: Boolean(item.is_trial_active),
+        trialEndsAt: item.trial_ends_at || null,
         approvalStatus: item.approval_status || 'approved',
         requestedPlan: item.requested_plan || 'trial',
         whatsappStatus: (item.whatsapp?.status || 'disconnected') as WhatsAppStatus,
@@ -134,6 +193,28 @@ export function BusinessesListPage() {
     selectedAi !== 'all' ||
     selectedOnboarding !== 'all';
 
+  const handleStatusFilterChange = (newStatus: string) => {
+    setSelectedStatus(newStatus);
+    setCurrentPage(1);
+    const newParams = new URLSearchParams(searchParams);
+    if (newStatus && newStatus !== 'all') {
+      newParams.set('status', newStatus);
+    } else {
+      newParams.delete('status');
+    }
+    setSearchParams(newParams);
+  };
+
+  const handleTypeChange = (type: BusinessType | 'all') => {
+    setSelectedType(type);
+    setCurrentPage(1);
+  };
+
+  const handleSearchChange = (query: string) => {
+    setSearchQuery(query);
+    setCurrentPage(1);
+  };
+
   const handleClearFilters = () => {
     setSearchQuery('');
     setSelectedType('all');
@@ -142,6 +223,10 @@ export function BusinessesListPage() {
     setSelectedWhatsapp('all');
     setSelectedAi('all');
     setSelectedOnboarding('all');
+    setCurrentPage(1);
+    const newParams = new URLSearchParams(searchParams);
+    newParams.delete('status');
+    setSearchParams(newParams);
   };
 
   const totalPages = apiResponse?.meta?.last_page ?? Math.ceil(displayBusinesses.length / 10) ?? 1;
@@ -255,7 +340,7 @@ export function BusinessesListPage() {
       {/* Search & Multi-Filter Bar */}
       <FilterBar
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
         searchPlaceholder="Search by business, owner, email, phone, ID, or WhatsApp number..."
         isFiltered={isFiltered}
         onClearFilters={handleClearFilters}
@@ -264,7 +349,7 @@ export function BusinessesListPage() {
             {/* Business Type */}
             <select
               value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value as BusinessType | 'all')}
+              onChange={(e) => handleTypeChange(e.target.value as BusinessType | 'all')}
               className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
             >
               <option value="all">Type: All</option>
@@ -279,7 +364,7 @@ export function BusinessesListPage() {
             {/* Status */}
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value as any)}
+              onChange={(e) => handleStatusFilterChange(e.target.value)}
               className="px-2.5 py-1 text-xs border border-brand-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-brand-primary font-medium text-brand-navy capitalize"
             >
               <option value="all">Status: All</option>
@@ -410,19 +495,15 @@ export function BusinessesListPage() {
 
             {/* Status */}
             <td className="px-4 py-3">
-              {b.approvalStatus === 'pending' ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                  Pending Approval
-                </span>
-              ) : b.approvalStatus === 'archived' ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-                  <Archive className="w-3 h-3 text-slate-500" />
-                  Archived
-                </span>
-              ) : (
+              <div className="flex flex-col gap-0.5 items-start">
                 <StatusBadge status={b.status} />
-              )}
+                {b.trialEndsAt && (b.status === 'trial_expired' || b.status === 'trial_active') && (
+                  <span className="text-[10px] text-brand-muted font-medium">
+                    {b.status === 'trial_expired' ? 'Ended ' : 'Ends '}
+                    {new Date(b.trialEndsAt).toLocaleDateString()}
+                  </span>
+                )}
+              </div>
             </td>
 
             {/* Joined */}
@@ -502,7 +583,7 @@ export function BusinessesListPage() {
                           className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-brand-bg rounded-lg"
                         >
                           <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
-                          {b.status === 'active' ? 'Suspend Business' : 'Activate Business'}
+                          {b.isActive ? 'Suspend Business' : 'Activate Business'}
                         </button>
 
                         <button type="button" disabled className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-400 rounded-lg cursor-not-allowed">

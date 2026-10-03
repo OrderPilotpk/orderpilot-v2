@@ -38,6 +38,7 @@ export interface Business {
   email: string;
   phone: string;
   status: BusinessStatus;
+  isActive?: boolean;
   plan: PlanType;
   whatsappStatus: WhatsAppStatus;
   whatsappNumber: string;

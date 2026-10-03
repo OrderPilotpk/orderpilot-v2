@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Enums\BusinessType;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -56,6 +57,10 @@ class Business extends Model
             return false;
         }
 
+        if (in_array($this->approval_status, ['pending', 'rejected'], true)) {
+            return false;
+        }
+
         // If there's an active paid subscription, trial expiration doesn't block access
         $activeSub = $this->relationLoaded('activeSubscription')
             ? $this->activeSubscription
@@ -65,7 +70,58 @@ class Business extends Model
             return false;
         }
 
-        return now()->greaterThan($this->trial_ends_at);
+        return now()->greaterThanOrEqualTo($this->trial_ends_at);
+    }
+
+    public function isTrialActive(): bool
+    {
+        if (! $this->trial_ends_at) {
+            return false;
+        }
+
+        if (($this->approval_status ?? 'approved') !== 'approved') {
+            return false;
+        }
+
+        if (! $this->is_active) {
+            return false;
+        }
+
+        $activeSub = $this->relationLoaded('activeSubscription')
+            ? $this->activeSubscription
+            : $this->activeSubscription()->with('plan')->first();
+
+        if ($activeSub && $activeSub->status === 'active' && $activeSub->amount > 0) {
+            return false;
+        }
+
+        return now()->lessThan($this->trial_ends_at);
+    }
+
+    public function scopeTrialActive(Builder $query): Builder
+    {
+        return $query->where(function ($q) {
+                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+            })
+            ->where('is_active', true)
+            ->whereNotNull('trial_ends_at')
+            ->where('trial_ends_at', '>', now())
+            ->whereDoesntHave('subscriptions', function ($subQuery) {
+                $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
+    }
+
+    public function scopeTrialExpired(Builder $query): Builder
+    {
+        return $query->where(function ($q) {
+                $q->where('approval_status', 'approved')->orWhereNull('approval_status');
+            })
+            ->where('is_active', true)
+            ->whereNotNull('trial_ends_at')
+            ->where('trial_ends_at', '<=', now())
+            ->whereDoesntHave('subscriptions', function ($subQuery) {
+                $subQuery->where('status', 'active')->where('amount', '>', 0);
+            });
     }
 
     public function getFeatureOverride(string $featureKey): ?bool

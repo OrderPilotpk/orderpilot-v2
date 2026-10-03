@@ -105,9 +105,10 @@ export function Business360DetailPage() {
       ownerName: apiDetail.ownerName || 'N/A',
       email: apiDetail.email || 'N/A',
       phone: apiDetail.phone || 'N/A',
-      status: apiDetail.status || 'active',
-      plan: apiDetail.plan || 'Unassigned',
-      whatsappStatus: apiDetail.whatsappStatus || 'disconnected',
+      status: (apiDetail.status || 'active') as any,
+      isActive: Boolean(apiDetail.is_active),
+      plan: (apiDetail.plan || 'Unassigned') as any,
+      whatsappStatus: (apiDetail.whatsappStatus || 'disconnected') as any,
       whatsappNumber: apiDetail.whatsappNumber || apiDetail.phone || 'N/A',
       aiEnabled: Boolean(apiDetail.aiEnabled),
       onboardingStatus: apiDetail.onboardingStatus || 'pending',
@@ -131,7 +132,7 @@ export function Business360DetailPage() {
         deliveryEnabled: true,
         pickupEnabled: true,
       },
-    };
+    } as unknown as Business;
   }, [apiDetail]);
 
   // Derived state directly from real API detail
@@ -148,6 +149,7 @@ export function Business360DetailPage() {
         joinedAt: u.joinedAt || 'Recent',
         lastActiveAt: u.lastLoginAt || 'Recently',
         lastLoginAt: u.lastLoginAt || 'Recently',
+        activityCount: u.activityCount ?? 0,
       }));
     }
     return [];
@@ -526,6 +528,23 @@ export function Business360DetailPage() {
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
+
+      {/* Trial Expired Warning Banner */}
+      {apiDetail?.is_trial_expired && apiDetail?.is_active && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-rose-900 shadow-xs">
+          <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <h4 className="text-xs font-bold text-rose-800 uppercase tracking-wider">Trial Expired</h4>
+            <p className="text-xs text-rose-700">
+              This business's trial ended on{' '}
+              <span className="font-semibold">
+                {apiDetail.trial_ends_at ? new Date(apiDetail.trial_ends_at).toLocaleDateString() : 'recently'}
+              </span>
+              . Workspace login is currently blocked.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Navigation Tabs Bar */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-brand-border/80 pb-px">
