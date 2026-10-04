@@ -61,6 +61,7 @@ import {
   AccountProtectionOverviewCard,
   AccountProtectionSettingsSection,
 } from './AccountProtectionSection';
+import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
 
 interface RestaurantBillingDetailSheetProps {
   businessId: string | null;
@@ -1405,116 +1406,5 @@ function DetailSettingsTab({
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-// ==========================================
-// WEEKLY BILL DETAIL DIALOG
-// ==========================================
-function WeeklyBillDetailDialog({
-  statement,
-  onClose,
-}: {
-  statement: Statement;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px]">
-              Weekly Bill
-            </Badge>
-            <span className="font-mono text-xs text-slate-500">{statement.statement_number}</span>
-          </div>
-          <DialogTitle className="text-lg">Bill Details</DialogTitle>
-          <DialogDescription>
-            Period: {new Date(statement.period.start).toLocaleDateString()} to {new Date(statement.period.end).toLocaleDateString()}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 py-2 text-xs">
-          {/* Key Totals */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg bg-slate-50 p-3">
-              <span className="text-slate-500 font-medium">Amount Due</span>
-              <div className="text-base font-bold text-slate-900">{statement.final_payable.formatted}</div>
-            </div>
-            <div className="rounded-lg bg-slate-50 p-3">
-              <span className="text-slate-500 font-medium">Remaining Balance</span>
-              <div className={`text-base font-bold ${statement.outstanding.minor > 0 ? 'text-amber-700' : 'text-slate-900'}`}>
-                {statement.outstanding.formatted}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 border-t border-slate-100 pt-3">
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Billable Orders:</span>
-              <span className="font-semibold text-slate-900">{statement.billable_orders}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Billable Sales:</span>
-              <span className="font-semibold text-slate-900">{statement.eligible_order_value.formatted}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">OrderPilot Fee:</span>
-              <span className="font-semibold text-slate-900">{statement.gross_fee.formatted}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Due Date:</span>
-              <span className="font-semibold text-slate-900">
-                {statement.due_at ? new Date(statement.due_at).toLocaleDateString() : 'None'}
-              </span>
-            </div>
-          </div>
-
-          {/* Payment Allocations Received */}
-          <div className="space-y-2 border-t border-slate-100 pt-3">
-            <h5 className="font-semibold text-slate-900">Settled Payments Received</h5>
-            {statement.collections && statement.collections.filter(c => c.status !== 'reversed').length > 0 ? (
-              <div className="space-y-1.5">
-                {statement.collections.filter(c => c.status !== 'reversed').map(c => (
-                  <div key={c.id} className="flex justify-between rounded bg-emerald-50/60 p-2 border border-emerald-100 text-emerald-900">
-                    <span>{c.reference || 'Settlement allocation'}</span>
-                    <span className="font-semibold">{c.amount.formatted}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-slate-500">No verified payment allocations recorded for this bill.</p>
-            )}
-          </div>
-
-          {/* Reversed Allocations Section (Distinct Audit Only) */}
-          {statement.collections && statement.collections.some(c => c.status === 'reversed') && (
-            <div className="space-y-2 border-t border-slate-100 pt-3">
-              <h5 className="font-semibold text-slate-600">Reversed Allocation History (Audit Record)</h5>
-              <div className="space-y-1.5">
-                {statement.collections.filter(c => c.status === 'reversed').map(c => (
-                  <div key={c.id} className="flex justify-between rounded bg-slate-50 p-2 border border-slate-200 text-slate-600">
-                    <div>
-                      <span>{c.reference || 'Reversed payment allocation'}</span>
-                      <span className="ml-2 text-[10px] text-rose-600">(Reversed)</span>
-                    </div>
-                    <span className="line-through">{c.amount.formatted}</span>
-                  </div>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Reversed allocations do not reduce remaining balance. They are retained strictly for audit tracking.
-              </p>
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
