@@ -227,6 +227,56 @@ export interface CommercialPolicyAuditRow {
   created_at: string;
 }
 
+export type CommercialReceivingAccountMethod =
+  | 'bank_transfer'
+  | 'raast'
+  | 'easypaisa'
+  | 'jazzcash';
+
+export interface CommercialReceivingAccount {
+  id: string;
+  method: CommercialReceivingAccountMethod;
+  label: string;
+  provider_name: string | null;
+  account_title: string;
+  account_number: string | null;
+  iban: string | null;
+  raast_id: string | null;
+  instructions: string | null;
+  is_active: boolean;
+  display_order: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreateReceivingAccountPayload {
+  reason: string;
+  method: CommercialReceivingAccountMethod;
+  label: string;
+  account_title: string;
+  provider_name?: string | null;
+  account_number?: string | null;
+  iban?: string | null;
+  raast_id?: string | null;
+  instructions?: string | null;
+  is_active?: boolean;
+  display_order?: number;
+}
+
+export interface UpdateReceivingAccountPayload {
+  reason: string;
+  method?: CommercialReceivingAccountMethod;
+  label?: string;
+  account_title?: string;
+  provider_name?: string | null;
+  account_number?: string | null;
+  iban?: string | null;
+  raast_id?: string | null;
+  instructions?: string | null;
+  is_active?: boolean;
+  display_order?: number;
+}
+
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
 
@@ -260,4 +310,7 @@ export const commercialBillingAdminApi = {
   setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
   updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
   setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
+  receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,
+  createReceivingAccount: async (body: CreateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>('/superadmin/commercial-billing/setup/receiving-accounts', { method: 'POST', body: JSON.stringify(body) })).data,
+  updateReceivingAccount: async (id: string, body: UpdateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>(`/superadmin/commercial-billing/setup/receiving-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) })).data,
 };

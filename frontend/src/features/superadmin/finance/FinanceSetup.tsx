@@ -42,6 +42,7 @@ import {
   type CommercialPolicyAuditRow,
   type UpdateCommercialPlatformPolicyPayload,
 } from '../api/commercialBillingAdminApi';
+import { ReceivingAccountsSection } from './ReceivingAccountsSection';
 
 const BILLABLE_SOURCE_OPTIONS = [
   { id: 'whatsapp_ai', label: 'WhatsApp AI', description: 'Orders received and processed via WhatsApp AI bot' },
@@ -802,54 +803,35 @@ export function FinanceSetup() {
         </CardContent>
       </Card>
 
-      {/* IA Navigation Cards: Account Limits & Receiving Accounts */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        {/* Account Limits Informational Card */}
-        <Card className="border-slate-200/80 bg-slate-50/40">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Shield className="h-5 w-5 text-slate-700" />
-                <CardTitle className="text-sm font-semibold text-slate-900">Account Limits & Collection Protection</CardTitle>
-              </div>
-              <Badge variant="outline" className="text-[11px] text-slate-600">Per-Restaurant</Badge>
-            </div>
-            <CardDescription className="text-xs text-slate-500 mt-1">
-              Account exposure limits and ordering restriction thresholds are configured per restaurant from Restaurant Billing.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={navigateToRestaurants}
-              className="text-xs font-medium text-slate-800 bg-white hover:bg-slate-100"
-            >
-              Open Restaurant Billing
-              <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-            </Button>
-          </CardContent>
-        </Card>
+      {/* SECTION: OrderPilot Receiving Accounts */}
+      <ReceivingAccountsSection />
 
-        {/* OrderPilot Receiving Accounts Info */}
-        <Card className="border-slate-200/80 bg-slate-50/40">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Wallet className="h-5 w-5 text-slate-700" />
-                <CardTitle className="text-sm font-semibold text-slate-900">OrderPilot Receiving Account</CardTitle>
-              </div>
-              <Badge variant="secondary" className="text-[11px] text-slate-600">Coming in next phase</Badge>
+      {/* Account Limits Informational Card */}
+      <Card className="border-slate-200/80 bg-slate-50/40">
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Shield className="h-5 w-5 text-slate-700" />
+              <CardTitle className="text-sm font-semibold text-slate-900">Account Limits & Collection Protection</CardTitle>
             </div>
-            <CardDescription className="text-xs text-slate-500 mt-1">
-              Payment destinations and receiving bank accounts will be configured and managed here in the next update.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <span className="text-xs text-slate-400 italic">No manual action required in this phase.</span>
-          </CardContent>
-        </Card>
-      </div>
+            <Badge variant="outline" className="text-[11px] text-slate-600">Per-Restaurant</Badge>
+          </div>
+          <CardDescription className="text-xs text-slate-500 mt-1">
+            Account exposure limits and ordering restriction thresholds are configured per restaurant from Restaurant Billing.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={navigateToRestaurants}
+            className="text-xs font-medium text-slate-800 bg-white hover:bg-slate-100"
+          >
+            Open Restaurant Billing
+            <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+          </Button>
+        </CardContent>
+      </Card>
 
       {/* SECTION D: Policy History */}
       <Card className="border-slate-200/80 shadow-xs" data-testid="finance-setup-audit-section">
