@@ -29,6 +29,30 @@ class AiToolRegistry
     }
 
     /**
+     * Returns provider-neutral tool definitions.
+     *
+     * @param array<int, string>|null $allowedTools
+     * @return array<int, \App\Domain\AI\DTOs\AiToolDefinition>
+     */
+    public function getDefinitions(?array $allowedTools = null): array
+    {
+        $definitions = [];
+        foreach ($this->tools as $tool) {
+            if ($allowedTools !== null && !in_array($tool->getName(), $allowedTools, true)) {
+                continue;
+            }
+
+            $definitions[] = new \App\Domain\AI\DTOs\AiToolDefinition(
+                name: $tool->getName(),
+                description: $tool->getDescription(),
+                inputSchema: $tool->getParameters(),
+            );
+        }
+
+        return $definitions;
+    }
+
+    /**
      * Returns function declarations for Gemini function calling.
      *
      * @param array<int, string>|null $allowedTools
@@ -36,25 +60,21 @@ class AiToolRegistry
      */
     public function getGeminiDeclarations(?array $allowedTools = null): array
     {
-        $declarations = [];
-        foreach ($this->tools as $tool) {
-            if ($allowedTools !== null && !in_array($tool->getName(), $allowedTools, true)) {
-                continue;
-            }
-
-            $decl = [
-                'name' => $tool->getName(),
-                'description' => $tool->getDescription(),
-            ];
-            $params = $tool->getParameters();
-            if (!empty($params)) {
-                $decl['parameters'] = $params;
-            }
-            $declarations[] = $decl;
+        $definitions = $this->getDefinitions($allowedTools);
+        if (empty($definitions)) {
+            return [];
         }
 
-        if (empty($declarations)) {
-            return [];
+        $declarations = [];
+        foreach ($definitions as $def) {
+            $decl = [
+                'name' => $def->name,
+                'description' => $def->description,
+            ];
+            if (!empty($def->inputSchema)) {
+                $decl['parameters'] = $def->inputSchema;
+            }
+            $declarations[] = $decl;
         }
 
         return [

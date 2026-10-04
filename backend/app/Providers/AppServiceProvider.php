@@ -40,6 +40,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Domain\AI\Contracts\AiLlmClient::class,
+            \App\Domain\AI\Clients\GeminiLlmClient::class
+        );
+
+        $this->app->bind(
             \App\Domain\Knowledge\Contracts\KnowledgeIndexer::class,
             \App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class
         );

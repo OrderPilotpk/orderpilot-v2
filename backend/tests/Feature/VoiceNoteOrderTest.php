@@ -94,32 +94,28 @@ class VoiceNoteOrderTest extends TestCase
 
     public function test_agent_runtime_includes_multimodal_audio_in_contents(): void
     {
-        $mockClient = $this->createMock(GeminiLlmClient::class);
+        $mockClient = $this->createMock(\App\Domain\AI\Contracts\AiLlmClient::class);
         $mockClient->expects($this->once())
             ->method('generateContent')
             ->with(
-                $this->callback(function ($contents) {
-                    // Find user message in contents
-                    $userContent = collect($contents)->firstWhere('role', 'user');
-                    if (!$userContent) return false;
+                $this->callback(function ($messages) {
+                    $userMessage = collect($messages)->first(fn ($m) => $m instanceof \App\Domain\AI\DTOs\AiMessage && $m->role === 'user');
+                    if (!$userMessage) return false;
 
-                    $inlinePart = collect($userContent['parts'])->firstWhere('inlineData', '!==', null);
-                    if (!$inlinePart) return false;
+                    $audioPart = collect($userMessage->parts)->first(fn ($p) => $p instanceof \App\Domain\AI\DTOs\AiMessagePart && $p->type === 'audio');
+                    if (!$audioPart) return false;
 
-                    return $inlinePart['inlineData']['mimeType'] === 'audio/ogg'
-                        && $inlinePart['inlineData']['data'] === 'TEST_BASE64_AUDIO';
+                    return $audioPart->mimeType === 'audio/ogg'
+                        && $audioPart->base64Data === 'TEST_BASE64_AUDIO';
                 }),
                 $this->anything(),
                 $this->anything()
             )
-            ->willReturn([
-                'text' => 'Order processed from voice note!',
-                'function_calls' => [],
-                'raw_content' => null,
-                'raw_response' => [],
-                'http_status' => 200,
-                'latency_ms' => 120,
-            ]);
+            ->willReturn(new \App\Domain\AI\DTOs\AiLlmResponse(
+                text: 'Order processed from voice note!',
+                httpStatus: 200,
+                latencyMs: 120
+            ));
 
         $runtime = new AgentRuntime($mockClient, app(\App\Domain\AI\Tools\AiToolRegistry::class));
 

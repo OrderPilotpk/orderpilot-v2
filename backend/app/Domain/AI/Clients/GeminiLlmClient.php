@@ -4,6 +4,12 @@ namespace App\Domain\AI\Clients;
 
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
+use App\Domain\AI\Contracts\AiLlmClient;
+use App\Domain\AI\DTOs\AiLlmResponse;
+use App\Domain\AI\DTOs\AiMessage;
+use App\Domain\AI\DTOs\AiMessagePart;
+use App\Domain\AI\DTOs\AiToolCallDTO;
+use App\Domain\AI\DTOs\AiToolDefinition;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
@@ -20,7 +26,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-class GeminiLlmClient
+class GeminiLlmClient implements AiLlmClient
 {
     /** @var array<int, string> */
     private const DYNAMIC_RUNTIME_ALIASES = ['gemini-flash-lite-latest'];
@@ -84,16 +90,16 @@ class GeminiLlmClient
     /**
      * Send chat completion request with tools and system instructions directly to live Gemini API.
      *
-     * @param  array<int, array<string, mixed>>  $contents
-     * @param  array<int, array<string, mixed>>  $tools
-     * @return array{text: ?string, function_calls: array<int, array{name: string, args: array<string, mixed>}>, raw_content: ?array<string, mixed>, raw_response: array<string, mixed>, http_status: int, latency_ms: int}
+     * @param  array<int, AiMessage|array<string, mixed>>  $messages
+     * @param  array<int, AiToolDefinition|array<string, mixed>>  $tools
+     * @return AiLlmResponse
      */
     public function generateContent(
-        array $contents,
+        array $messages,
         array $tools = [],
         ?string $systemInstruction = null,
         ?AiProviderCallContext $meteringContext = null,
-    ): array {
+    ): AiLlmResponse {
         if ($meteringContext === null) {
             throw new AiMeteringUnavailableException();
         }
@@ -117,6 +123,9 @@ class GeminiLlmClient
         $candidateIndex = 0;
         $activeModel = $candidateModels[$candidateIndex];
 
+        $contents = $this->translateMessagesToGeminiContents($messages);
+        $geminiTools = $this->translateToolsToGeminiDeclarations($tools);
+
         $payload = [
             'contents' => $contents,
             'generationConfig' => [
@@ -132,8 +141,8 @@ class GeminiLlmClient
             ];
         }
 
-        if (! empty($tools)) {
-            $payload['tools'] = $tools;
+        if (! empty($geminiTools)) {
+            $payload['tools'] = $geminiTools;
         }
 
         $maxRetriesPerModel = 2;
@@ -328,13 +337,139 @@ class GeminiLlmClient
 
         $text = trim($reply) !== '' ? trim($reply) : null;
 
+        $toolCalls = [];
+        foreach ($functionCalls as $call) {
+            $toolCalls[] = new AiToolCallDTO(
+                name: $call['name'],
+                args: $call['args'],
+            );
+        }
+
+        return new AiLlmResponse(
+            text: $text,
+            toolCalls: $toolCalls,
+            rawContent: $content,
+            rawResponse: $data,
+            httpStatus: $httpStatus,
+            latencyMs: $callLatencyMs,
+        );
+    }
+
+    /**
+     * Translate provider-neutral AiMessage DTOs or raw arrays to Gemini contents payload.
+     *
+     * @param array<int, AiMessage|array<string, mixed>> $messages
+     * @return array<int, array<string, mixed>>
+     */
+    private function translateMessagesToGeminiContents(array $messages): array
+    {
+        $contents = [];
+        foreach ($messages as $msg) {
+            if (is_array($msg)) {
+                $contents[] = $msg;
+                continue;
+            }
+            if (! $msg instanceof AiMessage) {
+                continue;
+            }
+
+            $role = match (strtolower($msg->role)) {
+                'assistant', 'model' => 'model',
+                default => 'user',
+            };
+
+            $parts = [];
+            foreach ($msg->parts as $part) {
+                if ($part instanceof AiMessagePart) {
+                    if ($part->type === 'text' && $part->text !== null) {
+                        $parts[] = ['text' => $part->text];
+                    } elseif ($part->type === 'audio' && $part->base64Data !== null) {
+                        $parts[] = [
+                            'inlineData' => [
+                                'mimeType' => $part->mimeType ?? 'audio/ogg',
+                                'data' => $part->base64Data,
+                            ],
+                        ];
+                    } elseif ($part->type === 'tool_call' && $part->toolName !== null) {
+                        $parts[] = [
+                            'functionCall' => [
+                                'name' => $part->toolName,
+                                'args' => empty($part->toolArgs) ? (object) [] : (object) $part->toolArgs,
+                            ],
+                        ];
+                    } elseif ($part->type === 'tool_result' && $part->toolName !== null) {
+                        $parts[] = [
+                            'functionResponse' => [
+                                'name' => $part->toolName,
+                                'response' => empty($part->toolResult) ? (object) [] : $part->toolResult,
+                            ],
+                        ];
+                    }
+                } elseif (is_array($part)) {
+                    $parts[] = $part;
+                }
+            }
+
+            if (! empty($parts)) {
+                $contents[] = [
+                    'role' => $role,
+                    'parts' => $parts,
+                ];
+            }
+        }
+
+        return $contents;
+    }
+
+    /**
+     * Translate provider-neutral AiToolDefinition DTOs or raw arrays to Gemini declarations.
+     *
+     * @param array<int, AiToolDefinition|array<string, mixed>> $tools
+     * @return array<int, array<string, mixed>>
+     */
+    private function translateToolsToGeminiDeclarations(array $tools): array
+    {
+        if (empty($tools)) {
+            return [];
+        }
+
+        if (is_array($tools[0] ?? null) && isset($tools[0]['functionDeclarations'])) {
+            return $tools;
+        }
+
+        $declarations = [];
+        foreach ($tools as $tool) {
+            if ($tool instanceof AiToolDefinition) {
+                $decl = [
+                    'name' => $tool->name,
+                    'description' => $tool->description,
+                ];
+                if (! empty($tool->inputSchema)) {
+                    $decl['parameters'] = $tool->inputSchema;
+                }
+                $declarations[] = $decl;
+            } elseif (is_array($tool) && isset($tool['name'])) {
+                $decl = [
+                    'name' => $tool['name'],
+                    'description' => $tool['description'] ?? '',
+                ];
+                if (! empty($tool['input_schema'])) {
+                    $decl['parameters'] = $tool['input_schema'];
+                } elseif (! empty($tool['parameters'])) {
+                    $decl['parameters'] = $tool['parameters'];
+                }
+                $declarations[] = $decl;
+            }
+        }
+
+        if (empty($declarations)) {
+            return [];
+        }
+
         return [
-            'text' => $text,
-            'function_calls' => $functionCalls,
-            'raw_content' => $content,
-            'raw_response' => $data,
-            'http_status' => $httpStatus,
-            'latency_ms' => $callLatencyMs,
+            [
+                'functionDeclarations' => $declarations,
+            ],
         ];
     }
 

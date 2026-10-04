@@ -2,7 +2,9 @@
 
 namespace App\Domain\AI\Runtime;
 
-use App\Domain\AI\Clients\GeminiLlmClient;
+use App\Domain\AI\Contracts\AiLlmClient;
+use App\Domain\AI\DTOs\AiMessage;
+use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Tools\AiToolRegistry;
 use Illuminate\Support\Facades\Log;
@@ -12,7 +14,7 @@ class AgentRuntime
     private const MAX_TURNS = 5;
 
     public function __construct(
-        private readonly GeminiLlmClient $client,
+        private readonly AiLlmClient $client,
         private readonly AiToolRegistry $toolRegistry
     ) {}
 
@@ -23,6 +25,8 @@ class AgentRuntime
      * @param array<int, array{role: string, text: string}> $history
      * @param string $incomingText
      * @param array<string, mixed> $context
+     * @param array<int, string>|null $allowedTools
+     * @param AiProviderCallContext|null $meteringContext
      * @return array{reply: string, used_tools: array<int, string>, intent: string, confidence: float, handoff_required: bool, provider: string, model: string, http_status: int, tool_traces: array<int, array<string, mixed>>}
      */
     public function run(
@@ -34,18 +38,13 @@ class AgentRuntime
         ?AiProviderCallContext $meteringContext = null,
     ): array {
         // 1. Build initial contents
-        $contents = [];
+        $messages = [];
 
         foreach ($history as $msg) {
-            $role = in_array(strtolower($msg['role']), ['customer', 'user', 'client']) ? 'user' : 'model';
+            $role = in_array(strtolower($msg['role']), ['customer', 'user', 'client']) ? 'user' : 'assistant';
             $text = trim((string) ($msg['text'] ?? ''));
             if ($text !== '') {
-                $contents[] = [
-                    'role' => $role,
-                    'parts' => [
-                        ['text' => $text],
-                    ],
-                ];
+                $messages[] = new AiMessage($role, [AiMessagePart::text($text)]);
             }
         }
 
@@ -56,23 +55,15 @@ class AgentRuntime
             if (empty($cleanMime) || str_contains($cleanMime, 'opus')) {
                 $cleanMime = 'audio/ogg';
             }
-            $userParts[] = [
-                'inlineData' => [
-                    'mimeType' => $cleanMime,
-                    'data' => (string) $context['audio_base64'],
-                ],
-            ];
+            $userParts[] = AiMessagePart::audio($cleanMime, (string) $context['audio_base64']);
         }
 
         $userText = !empty($incomingText) ? $incomingText : '🎤 [Customer sent a WhatsApp voice note. Listen to the audio and process their request/order.]';
-        $userParts[] = ['text' => $userText];
+        $userParts[] = AiMessagePart::text($userText);
 
-        $contents[] = [
-            'role' => 'user',
-            'parts' => $userParts,
-        ];
+        $messages[] = AiMessage::user($userParts);
 
-        $tools = $this->toolRegistry->getGeminiDeclarations($allowedTools);
+        $tools = $this->toolRegistry->getDefinitions($allowedTools);
         $usedTools = [];
         $toolTraces = [];
         $finalReply = '';
@@ -87,12 +78,12 @@ class AgentRuntime
 
             try {
                 $response = $meteringContext === null
-                    ? $this->client->generateContent($contents, $tools, $systemInstruction)
-                    : $this->client->generateContent($contents, $tools, $systemInstruction, $meteringContext->forTurn($turns));
-                $lastHttpStatus = $response['http_status'] ?? 200;
+                    ? $this->client->generateContent($messages, $tools, $systemInstruction)
+                    : $this->client->generateContent($messages, $tools, $systemInstruction, $meteringContext->forTurn($turns));
+                $lastHttpStatus = $response->httpStatus;
             } catch (\Throwable $e) {
                 $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
-                Log::error("AgentRuntime Gemini generation failed on turn {$turns}: {$sanitizedError}");
+                Log::error("AgentRuntime generation failed on turn {$turns}: {$sanitizedError}");
 
                 // If a mutation already succeeded in this run, do NOT fail or re-run mutations.
                 // Return authoritative, customer-safe response generated from the real Laravel tool result.
@@ -125,43 +116,32 @@ class AgentRuntime
                 throw $e;
             }
 
-            if (!empty($response['function_calls'])) {
+            if ($response->hasToolCalls()) {
                 // Model requested one or more tool calls
-                $rawModelContent = $response['raw_content'] ?? null;
-                if (!empty($rawModelContent)) {
-                    if (!empty($rawModelContent['parts'])) {
-                        foreach ($rawModelContent['parts'] as &$p) {
-                            if (isset($p['functionCall'])) {
-                                if (empty($p['functionCall']['args'])) {
-                                    $p['functionCall']['args'] = (object) [];
-                                } elseif (is_array($p['functionCall']['args'])) {
-                                    $p['functionCall']['args'] = (object) $p['functionCall']['args'];
-                                }
-                            }
-                        }
-                        unset($p);
-                    }
-                    $contents[] = $rawModelContent;
+                $assistantParts = [];
+                foreach ($response->toolCalls as $call) {
+                    $assistantParts[] = AiMessagePart::toolCall($call->name, $call->args, $call->id);
                 }
+                $messages[] = AiMessage::assistant($assistantParts);
 
-                $toolResponseParts = [];
+                $toolResultParts = [];
 
-                foreach ($response['function_calls'] as $call) {
-                    $toolName = $call['name'];
+                foreach ($response->toolCalls as $call) {
+                    $toolName = $call->name;
                     $usedTools[] = $toolName;
 
                     // Per-turn idempotency protection: do not execute identical tool call twice in same turn
-                    $callSignature = $toolName . ':' . md5(json_encode($call['args']));
+                    $callSignature = $toolName . ':' . md5(json_encode($call->args));
                     if (isset($executedCalls[$callSignature])) {
                         Log::info("Native AI idempotency: reusing result for {$toolName}");
                         $result = $executedCalls[$callSignature];
                     } else {
                         Log::info("Native AI executing tool: {$toolName}", [
-                            'args' => $call['args'],
+                            'args' => $call->args,
                             'context' => ['business_id' => $context['business_id'] ?? null],
                         ]);
 
-                        $result = $this->toolRegistry->execute($toolName, $call['args'], $context, $allowedTools);
+                        $result = $this->toolRegistry->execute($toolName, $call->args, $context, $allowedTools);
                         $executedCalls[$callSignature] = $result;
                     }
 
@@ -181,16 +161,11 @@ class AgentRuntime
 
                     $toolTraces[] = [
                         'tool' => $toolName,
-                        'args' => $call['args'],
+                        'args' => $call->args,
                         'result' => $result,
                     ];
 
-                    $toolResponseParts[] = [
-                        'functionResponse' => [
-                            'name' => $toolName,
-                            'response' => empty($result) ? (object) [] : $result,
-                        ],
-                    ];
+                    $toolResultParts[] = AiMessagePart::toolResult($toolName, empty($result) ? [] : $result, $call->id);
                 }
 
                 if ($lastBrowseCatalogResult !== null) {
@@ -209,17 +184,14 @@ class AgentRuntime
                     break;
                 }
 
-                $contents[] = [
-                    'role' => 'user',
-                    'parts' => $toolResponseParts,
-                ];
+                $messages[] = AiMessage::tool($toolResultParts);
 
                 // Continue loop to let model synthesize final answer from tool output
                 continue;
             }
 
             // Model returned textual response without further tool calls
-            $finalReply = (string) ($response['text'] ?? '');
+            $finalReply = (string) ($response->text ?? '');
             break;
         }
 
