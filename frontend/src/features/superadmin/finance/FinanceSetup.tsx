@@ -99,7 +99,7 @@ export function FinanceSetup() {
   const [ratePercentInput, setRatePercentInput] = useState<string>('');
   const [billableSources, setBillableSources] = useState<string[]>([]);
   const [eligibleComponents, setEligibleComponents] = useState<string[]>([]);
-  const [discountTreatment, setDiscountTreatment] = useState<'before_discount' | 'after_discount'>('before_discount');
+  const [discountTreatment, setDiscountTreatment] = useState<'before_discount' | 'after_discount' | null>(null);
   const [paymentTermsDays, setPaymentTermsDays] = useState<number>(7);
   const [pdfGenerationEnabled, setPdfGenerationEnabled] = useState<boolean>(false);
   const [remindersEnabled, setRemindersEnabled] = useState<boolean>(true);
@@ -120,10 +120,14 @@ export function FinanceSetup() {
   // Sync form state when policy loads
   const syncFormWithPolicy = (policy: CommercialPlatformPolicy) => {
     const template = policy.pricing_template;
-    setRatePercentInput(template.rate_percent ? template.rate_percent.replace('%', '') : basisPointsToPercentString(template.rate_basis_points));
-    setBillableSources(template.billable_sources ?? ['whatsapp_ai', 'table_qr', 'web']);
-    setEligibleComponents(template.eligible_components ?? ['items']);
-    setDiscountTreatment(template.discount_treatment ?? 'before_discount');
+    setRatePercentInput(
+      template.rate_percent
+        ? template.rate_percent.replace('%', '')
+        : basisPointsToPercentString(template.rate_basis_points)
+    );
+    setBillableSources(template.billable_sources ?? []);
+    setEligibleComponents(template.eligible_components ?? []);
+    setDiscountTreatment(template.discount_treatment ?? null);
     setPaymentTermsDays(policy.payment_terms_days ?? 7);
     setPdfGenerationEnabled(Boolean(policy.pdf_generation_enabled));
     setRemindersEnabled(policy.automatic_reminders?.enabled ?? true);
@@ -147,48 +151,90 @@ export function FinanceSetup() {
     const payload: Partial<UpdateCommercialPlatformPolicyPayload> = {};
 
     // Rate comparison
-    if (currentBasisPoints !== template.rate_basis_points) {
+    const initialRateString = template.rate_percent
+      ? template.rate_percent.replace('%', '')
+      : basisPointsToPercentString(template.rate_basis_points);
+    const isRateDirty = ratePercentInput.trim() !== initialRateString.trim();
+    if (isRateDirty) {
       payload.default_rate_basis_points = currentBasisPoints;
     }
 
     // Billable sources comparison
     const initialSources = [...(template.billable_sources || [])].sort();
     const currentSources = [...billableSources].sort();
-    if (JSON.stringify(initialSources) !== JSON.stringify(currentSources)) {
+    const isSourcesDirty = JSON.stringify(initialSources) !== JSON.stringify(currentSources);
+    if (isSourcesDirty) {
       payload.default_billable_sources = billableSources;
     }
 
     // Eligible components comparison
     const initialComponents = [...(template.eligible_components || [])].sort();
     const currentComponents = [...eligibleComponents].sort();
-    if (JSON.stringify(initialComponents) !== JSON.stringify(currentComponents)) {
+    const isComponentsDirty = JSON.stringify(initialComponents) !== JSON.stringify(currentComponents);
+    if (isComponentsDirty) {
       payload.default_eligible_components = eligibleComponents;
     }
 
     // Discount treatment comparison
-    if (discountTreatment !== template.discount_treatment) {
+    const initialDiscount = template.discount_treatment ?? null;
+    const isDiscountDirty = discountTreatment !== initialDiscount;
+    if (isDiscountDirty && discountTreatment !== null) {
       payload.default_discount_treatment = discountTreatment;
     }
 
     // Payment terms comparison
-    if (paymentTermsDays !== policy.payment_terms_days) {
+    const initialPaymentTerms = policy.payment_terms_days ?? 7;
+    const isPaymentTermsDirty = paymentTermsDays !== initialPaymentTerms;
+    if (isPaymentTermsDirty) {
       payload.payment_terms_days = paymentTermsDays;
     }
 
     // PDF generation comparison
-    if (pdfGenerationEnabled !== policy.pdf_generation_enabled) {
+    const initialPdf = Boolean(policy.pdf_generation_enabled);
+    const isPdfDirty = pdfGenerationEnabled !== initialPdf;
+    if (isPdfDirty) {
       payload.pdf_generation_enabled = pdfGenerationEnabled;
     }
 
     // Reminders comparison
-    if (remindersEnabled !== policy.automatic_reminders?.enabled) {
+    const initialReminders = policy.automatic_reminders?.enabled ?? true;
+    const isRemindersDirty = remindersEnabled !== initialReminders;
+    if (isRemindersDirty) {
       payload.reminders_enabled = remindersEnabled;
     }
 
+    // Validate only mutated fields
+    const isRateValid = !isRateDirty || (currentBasisPoints !== null && currentBasisPoints >= 0 && currentBasisPoints <= 10000);
+    const isSourcesValid = !isSourcesDirty || billableSources.length >= 1;
+    const isComponentsValid =
+      !isComponentsDirty ||
+      (eligibleComponents.length >= 1 &&
+        !(eligibleComponents.includes('total') && eligibleComponents.length > 1));
+    const isDiscountValid =
+      !isDiscountDirty ||
+      discountTreatment === 'before_discount' ||
+      discountTreatment === 'after_discount';
+    const isPaymentTermsValid =
+      !isPaymentTermsDirty || (Number.isInteger(paymentTermsDays) && paymentTermsDays >= 1 && paymentTermsDays <= 30);
+
     const isDirty = Object.keys(payload).length > 0;
-    return { isDirty, payload };
+    return {
+      isDirty,
+      payload,
+      isRateDirty,
+      isSourcesDirty,
+      isComponentsDirty,
+      isDiscountDirty,
+      isPaymentTermsDirty,
+      isRateValid,
+      isSourcesValid,
+      isComponentsValid,
+      isDiscountValid,
+      isPaymentTermsValid,
+    };
   }, [
     policyQuery.data,
+    ratePercentInput,
     currentBasisPoints,
     billableSources,
     eligibleComponents,
@@ -198,21 +244,15 @@ export function FinanceSetup() {
     remindersEnabled,
   ]);
 
-  // Validation flags
-  const isRateValid = currentBasisPoints !== null && currentBasisPoints >= 0 && currentBasisPoints <= 10000;
-  const isSourcesValid = billableSources.length >= 1;
-  const isComponentsValid =
-    eligibleComponents.length >= 1 &&
-    !(eligibleComponents.includes('total') && eligibleComponents.length > 1);
-  const isPaymentTermsValid = paymentTermsDays >= 1 && paymentTermsDays <= 30;
   const isReasonValid = changeReason.trim().length >= 3 && changeReason.trim().length <= 500;
 
   const canSave = Boolean(
     changes?.isDirty &&
-      isRateValid &&
-      isSourcesValid &&
-      isComponentsValid &&
-      isPaymentTermsValid &&
+      changes.isRateValid &&
+      changes.isSourcesValid &&
+      changes.isComponentsValid &&
+      changes.isDiscountValid &&
+      changes.isPaymentTermsValid &&
       isReasonValid
   );
 
@@ -268,6 +308,19 @@ export function FinanceSetup() {
     if (policyQuery.data) {
       syncFormWithPolicy(policyQuery.data);
       setChangeReason('');
+    }
+  };
+
+  const handleRefresh = async () => {
+    const isDirty = Boolean(changes?.isDirty);
+    const [policyRes] = await Promise.all([
+      policyQuery.refetch(),
+      auditQuery.refetch(),
+    ]);
+    if (!isDirty && policyRes.data) {
+      syncFormWithPolicy(policyRes.data);
+    } else if (isDirty) {
+      toast.info('Unsaved policy changes were preserved.');
     }
   };
 
@@ -332,10 +385,7 @@ export function FinanceSetup() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              policyQuery.refetch();
-              auditQuery.refetch();
-            }}
+            onClick={handleRefresh}
             disabled={policyQuery.isFetching || auditQuery.isFetching}
             className="text-xs"
           >
@@ -355,9 +405,15 @@ export function FinanceSetup() {
                 <Percent className="h-5 w-5 text-indigo-600" />
                 <CardTitle className="text-base font-semibold text-slate-900">Commercial Billing Rules</CardTitle>
               </div>
-              <Badge variant="outline" className="border-indigo-200 bg-indigo-50/50 text-xs font-medium text-indigo-700">
-                Default Pricing Template
-              </Badge>
+              {!policy.pricing_template.configured ? (
+                <Badge variant="outline" className="border-amber-300 bg-amber-50 text-xs font-medium text-amber-800" data-testid="pricing-unconfigured-badge">
+                  Pricing template not configured
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="border-indigo-200 bg-indigo-50/50 text-xs font-medium text-indigo-700">
+                  Default Pricing Template
+                </Badge>
+              )}
             </div>
             <CardDescription className="text-xs text-slate-500 mt-1">
               Used when provisioning pricing for restaurants. Existing restaurant pricing versions are not changed automatically.
@@ -383,11 +439,11 @@ export function FinanceSetup() {
                   value={ratePercentInput}
                   onChange={(e) => setRatePercentInput(e.target.value)}
                   placeholder="e.g. 10.0"
-                  className={`pr-8 font-medium ${!isRateValid && ratePercentInput ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
+                  className={`pr-8 font-medium ${changes?.isRateDirty && !changes.isRateValid ? 'border-rose-400 focus-visible:ring-rose-400' : ''}`}
                 />
                 <span className="absolute right-3 top-2.5 text-xs font-semibold text-slate-400">%</span>
               </div>
-              {!isRateValid && ratePercentInput ? (
+              {changes?.isRateDirty && !changes.isRateValid ? (
                 <p className="text-xs text-rose-600 font-medium">Enter a valid percentage between 0 and 100% (max 2 decimal places).</p>
               ) : (
                 <p className="text-xs text-slate-500">Standard percentage commission applied to eligible order volume.</p>
@@ -428,7 +484,7 @@ export function FinanceSetup() {
                   );
                 })}
               </div>
-              {!isSourcesValid && (
+              {changes?.isSourcesDirty && !changes.isSourcesValid && (
                 <p className="text-xs text-rose-600 font-medium">At least one billable source must remain selected.</p>
               )}
             </div>
@@ -470,7 +526,7 @@ export function FinanceSetup() {
               <p className="text-[11px] text-slate-500">
                 Rule: Order Total cannot be combined with Items or Delivery.
               </p>
-              {!isComponentsValid && (
+              {changes?.isComponentsDirty && !changes.isComponentsValid && (
                 <p className="text-xs text-rose-600 font-medium">Select either Order Total OR combination of Items/Delivery.</p>
               )}
             </div>
@@ -580,7 +636,7 @@ export function FinanceSetup() {
                     Days after weekly finalization before bill is marked overdue (1–30 days).
                   </span>
                 </div>
-                {!isPaymentTermsValid && (
+                {changes?.isPaymentTermsDirty && !changes.isPaymentTermsValid && (
                   <p className="text-xs text-rose-600 font-medium">Payment terms must be between 1 and 30 calendar days.</p>
                 )}
               </div>

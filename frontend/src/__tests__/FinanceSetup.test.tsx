@@ -30,6 +30,7 @@ vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
     error: vi.fn(),
+    info: vi.fn(),
   },
 }));
 
@@ -41,6 +42,35 @@ const mockPolicy: CommercialPlatformPolicy = {
     billable_sources: ['whatsapp_ai', 'table_qr', 'web'],
     eligible_components: ['items', 'delivery'],
     discount_treatment: 'before_discount',
+  },
+  billing_schedule: {
+    frequency: 'weekly',
+    week_start: 'monday',
+    semantics: 'business_local_closed_week',
+    editable: false,
+  },
+  payment_terms_days: 7,
+  pdf_generation_enabled: false,
+  automatic_reminders: {
+    enabled: true,
+    schedule: {
+      bill_ready: 'immediate',
+      pre_due_days: 2,
+      due_date: true,
+      overdue_days: [3, 7],
+    },
+    editable_schedule: false,
+  },
+};
+
+const mockUnconfiguredPolicy: CommercialPlatformPolicy = {
+  pricing_template: {
+    configured: false,
+    rate_percent: null,
+    rate_basis_points: null,
+    billable_sources: [],
+    eligible_components: [],
+    discount_treatment: null,
   },
   billing_schedule: {
     frequency: 'weekly',
@@ -315,5 +345,209 @@ describe('FinanceSetup Component', () => {
     expect(document.body.textContent).toContain('Coming in next phase');
     // Verify no fake numbers
     expect(document.body.textContent).not.toContain('PK00FAKE');
+  });
+
+  // TASK 10A.7A1 REGRESSION & HARDENING TESTS
+
+  it('renders unconfigured pricing template truthfully without dirty state or fabricated defaults', async () => {
+    api.setupPolicy.mockResolvedValue(mockUnconfiguredPolicy);
+
+    await renderComponent();
+
+    // Truthful status badge
+    expect(document.body.textContent).toContain('Pricing template not configured');
+
+    // Fee rate input is empty and no basis points shown
+    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+    expect(rateInput).toBeTruthy();
+    expect(rateInput.value).toBe('');
+    expect(document.body.textContent).not.toContain('basis points');
+
+    // Discount treatment: neither button has checkmark or active styling
+    const beforeDiscountBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Before Discount'))!;
+    const afterDiscountBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('After Discount'))!;
+    expect(beforeDiscountBtn.className).toContain('border-slate-200');
+    expect(afterDiscountBtn.className).toContain('border-slate-200');
+
+    // Save should NOT be dirty
+    expect(document.body.textContent).not.toContain('Unsaved Platform Policy Changes');
+    expect(document.body.textContent).toContain('Platform Billing Policy Synchronized');
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+  });
+
+  it('allows changing payment terms while pricing template is unconfigured and sends exact PATCH', async () => {
+    api.setupPolicy.mockResolvedValue(mockUnconfiguredPolicy);
+    api.updateSetupPolicy.mockResolvedValue({
+      ...mockUnconfiguredPolicy,
+      payment_terms_days: 10,
+    });
+
+    await renderComponent();
+
+    const paymentTermsInput = document.querySelector('#payment-terms-days') as HTMLInputElement;
+    await input(paymentTermsInput, '10');
+
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'Extend payment grace window to 10 days');
+
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+
+    await click(saveBtn);
+
+    expect(api.updateSetupPolicy).toHaveBeenCalledWith({
+      reason: 'Extend payment grace window to 10 days',
+      payment_terms_days: 10,
+    });
+  });
+
+  it('allows toggling PDF generation while pricing template is unconfigured', async () => {
+    api.setupPolicy.mockResolvedValue(mockUnconfiguredPolicy);
+    api.updateSetupPolicy.mockResolvedValue({
+      ...mockUnconfiguredPolicy,
+      pdf_generation_enabled: true,
+    });
+
+    await renderComponent();
+
+    const pdfToggle = document.querySelector('#pdf-toggle') as HTMLButtonElement;
+    await click(pdfToggle);
+
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'Enable automated statement PDFs');
+
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+
+    await click(saveBtn);
+
+    expect(api.updateSetupPolicy).toHaveBeenCalledWith({
+      reason: 'Enable automated statement PDFs',
+      pdf_generation_enabled: true,
+    });
+  });
+
+  it('allows toggling automatic reminders while pricing template is unconfigured', async () => {
+    api.setupPolicy.mockResolvedValue(mockUnconfiguredPolicy);
+    api.updateSetupPolicy.mockResolvedValue({
+      ...mockUnconfiguredPolicy,
+      automatic_reminders: {
+        ...mockUnconfiguredPolicy.automatic_reminders,
+        enabled: false,
+      },
+    });
+
+    await renderComponent();
+
+    const remindersToggle = document.querySelector('#reminders-toggle') as HTMLButtonElement;
+    await click(remindersToggle);
+
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'Temporarily disable reminder notifications');
+
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+
+    await click(saveBtn);
+
+    expect(api.updateSetupPolicy).toHaveBeenCalledWith({
+      reason: 'Temporarily disable reminder notifications',
+      reminders_enabled: false,
+    });
+  });
+
+  it('blocks save if changed billable sources or eligible components are invalid', async () => {
+    await renderComponent(); // Starts with configured policy (sources: 3, components: 2)
+
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'Change billable options');
+
+    // Deselect all 3 sources
+    const waBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('WhatsApp AI'))!;
+    const qrBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Table QR'))!;
+    const webBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Web / Storefront'))!;
+
+    await click(waBtn);
+    await click(qrBtn);
+    await click(webBtn);
+
+    // Save should be disabled because 0 sources selected
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(document.body.textContent).toContain('At least one billable source must remain selected.');
+  });
+
+  it('restores exact unconfigured backend state on Reset', async () => {
+    api.setupPolicy.mockResolvedValue(mockUnconfiguredPolicy);
+
+    await renderComponent();
+
+    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+    await input(rateInput, '8.5');
+
+    const paymentTermsInput = document.querySelector('#payment-terms-days') as HTMLInputElement;
+    await input(paymentTermsInput, '15');
+
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'WIP changes');
+
+    // Form is dirty
+    expect(document.body.textContent).toContain('Unsaved Platform Policy Changes');
+
+    const resetBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Reset'))!;
+    await click(resetBtn);
+
+    // State restored to unconfigured truth
+    expect(rateInput.value).toBe('');
+    expect(paymentTermsInput.value).toBe('7');
+    expect(reasonInput.value).toBe('');
+    expect(document.body.textContent).toContain('Platform Billing Policy Synchronized');
+  });
+
+  it('re-syncs newly fetched server values on Refresh when there are no local edits', async () => {
+    api.setupPolicy.mockResolvedValue(mockPolicy);
+
+    await renderComponent();
+
+    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+    expect(rateInput.value).toBe('10.00');
+
+    // Backend policy updates
+    const updatedPolicyFromServer: CommercialPlatformPolicy = {
+      ...mockPolicy,
+      pricing_template: {
+        ...mockPolicy.pricing_template,
+        rate_percent: '14.00%',
+        rate_basis_points: 1400,
+      },
+      payment_terms_days: 14,
+    };
+    api.setupPolicy.mockResolvedValue(updatedPolicyFromServer);
+
+    const refreshBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await click(refreshBtn);
+
+    // Form refreshed to new server values
+    expect(rateInput.value).toBe('14.00');
+    const paymentTermsInput = document.querySelector('#payment-terms-days') as HTMLInputElement;
+    expect(paymentTermsInput.value).toBe('14');
+    expect(document.body.textContent).toContain('Platform Billing Policy Synchronized');
+  });
+
+  it('preserves local unsaved edits on Refresh and alerts user', async () => {
+    api.setupPolicy.mockResolvedValue(mockPolicy);
+
+    await renderComponent();
+
+    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+    await input(rateInput, '15.5');
+
+    const refreshBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await click(refreshBtn);
+
+    // Rate remains untouched at local edit value
+    expect(rateInput.value).toBe('15.5');
+    expect(toast.info).toHaveBeenCalledWith('Unsaved policy changes were preserved.');
   });
 });
