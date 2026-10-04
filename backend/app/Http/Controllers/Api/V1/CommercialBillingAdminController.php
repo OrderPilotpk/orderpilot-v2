@@ -14,6 +14,7 @@ use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialPlatformPolicyService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
+use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
@@ -22,6 +23,7 @@ use App\Support\ApiResponse;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
@@ -42,6 +44,7 @@ final class CommercialBillingAdminController
         private readonly CommercialAuditService $audit,
         private readonly CommercialPlatformPolicyService $platformPolicy,
         private readonly CommercialReceivingAccountService $receivingAccounts,
+        private readonly CommercialStatementPdfDownloadService $pdfDownload,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -245,6 +248,20 @@ final class CommercialBillingAdminController
     public function statement(Business $business, string $statement): JsonResponse
     {
         return ApiResponse::success($this->read->statement($business, $statement));
+    }
+
+    public function statementPdf(Business $business, string $statement): Response|JsonResponse
+    {
+        $record = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereKey($statement)
+            ->first();
+
+        if ($record === null) {
+            return $this->pdfDownload->unavailableResponse();
+        }
+
+        return $this->pdfDownload->download($record);
     }
 
     public function adjustments(Request $request, Business $business): JsonResponse

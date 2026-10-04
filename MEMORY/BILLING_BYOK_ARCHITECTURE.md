@@ -354,3 +354,62 @@
     - `withoutOverlapping(10)`
     - `onOneServer()`
     - `name('commercial-statement-pdf-recovery')`
+
+## Authenticated Weekly Bill PDF Download & Authorization (Task 10A.4B)
+
+- **Dedicated Bounded Service**:
+  - `App\Domain\CommercialBilling\CommercialStatementPdfDownloadService` encapsulates verification, disk safety, integrity checking, self-healing dispatch, and streaming HTTP responses.
+  - Authorization and business scoping remain strictly outside the storage service, resolved by controllers before download dispatch.
+
+- **Route Endpoints & Strict Authorization**:
+  - **Tenant Route**: `GET /api/v1/billing/statements/{statement}/pdf`
+    - Middleware: `auth:sanctum`, `tenant`, `business.member`, `business.role:owner,manager`.
+    - Scoped strictly to `CurrentBusinessResolver::id()`.
+    - Operator role returns `403 Forbidden`. Unauthenticated requests return `401 Unauthorized`.
+  - **SuperAdmin Route**: `GET /api/v1/superadmin/commercial-billing/businesses/{business}/statements/{statement}/pdf`
+    - Middleware: `auth:sanctum`, `EnsureSuperAdmin`.
+    - Route model verification: confirms `statement.business_id === route.business.id` and document `business_id === route.business.id`.
+    - Mismatched route business and statement IDs return safe `404 Not Found`.
+
+- **Download Eligibility & Invariants**:
+  - A PDF is downloadable ONLY when:
+    1. Statement is in `statement_status = 'finalized'`. Open/draft statements are rejected.
+    2. Weekly document exists with `document_type = 'weekly_bill_pdf'`.
+    3. Document status is `ready`.
+    4. Stored disk is configured and private (public disks or disks with `visibility = 'public'` fail closed).
+    5. Backing object exists on disk and is non-empty.
+    6. Bytes begin with `%PDF-` file signature.
+    7. SHA-256 of read bytes matches persisted `content_sha256` using constant-time `hash_equals()`.
+  - Internal filesystem details (`storage_disk`, `storage_path`, `content_sha256`, `last_error`) are NEVER exposed in HTTP headers or JSON.
+
+- **Integrity Verification & Corrupt/Missing File Recovery**:
+  - If a `ready` document is missing from disk, has an invalid signature, or fails checksum verification:
+    - Accounting statements are completely untouched (zero financial mutation).
+    - Inside a DB transaction with row locking (`lockForUpdate()`), status transitions from `ready` to `queued` (preventing concurrent duplicates and ensuring the generator's `ready + existing file` no-op check does not block regeneration).
+    - Dispatches `GenerateCommercialStatementPdf` after commit to asynchronously heal the file.
+    - Returns generic safe `404 Not Found` (`COMMERCIAL_STATEMENT_PDF_UNAVAILABLE`).
+    - No second document row is ever created.
+    - Generation failures participate in standard queue retries (`$tries = 3`) and transition to `failed` without creating infinite HTTP request retry loops.
+
+- **HTTP Response & Attachment Headers**:
+  - Successful download returns `HTTP 200`:
+    - `Content-Type: application/pdf`
+    - `Content-Disposition: attachment; filename="orderpilot-weekly-bill-{sanitized_statement_number}.pdf"`
+    - `X-Content-Type-Options: nosniff`
+    - `Cache-Control: private, no-store`
+    - `Content-Length: {byte_count}`
+  - Safe filename generation strips path separators (`/`, `\`), control characters, and quotes, preventing header injection.
+
+- **Uniform Unavailable Response Semantics**:
+  - Consistent `404 Not Found` response with `ApiResponse::error('COMMERCIAL_STATEMENT_PDF_UNAVAILABLE', 'Statement PDF is temporarily unavailable.', 404)` is returned for:
+    - Non-existent statement
+    - Cross-tenant statement requests
+    - Non-finalized (open) statements
+    - Missing document
+    - Queued, generating, or failed document states
+    - Corrupt file or checksum mismatch
+  - Cross-tenant requests never reveal whether another business has generated a PDF.
+
+- **Historical Toggle Semantics**:
+  - `pdf_generation_enabled` toggle controls automated document creation at statement finalization only.
+  - Historical `ready` PDFs remain downloadable even if SuperAdmin subsequently disables the platform toggle (`pdf_generation_enabled = false`).

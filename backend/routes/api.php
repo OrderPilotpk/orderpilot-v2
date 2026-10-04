@@ -120,6 +120,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
                 Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
                 Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
+                Route::get('businesses/{business}/statements/{statement}/pdf', [CommercialBillingAdminController::class, 'statementPdf'])->whereUuid('statement');
                 Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
                 Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
                 Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
@@ -169,6 +170,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');
+                Route::get('statements/{statement}/pdf', [CommercialBillingController::class, 'statementPdf'])->whereUuid('statement');
                 Route::get('payments', [CommercialBillingController::class, 'payments']);
                 Route::post('payments', [CommercialBillingController::class, 'submitPayment']);
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
