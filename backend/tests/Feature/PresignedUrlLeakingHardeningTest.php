@@ -39,6 +39,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         Artisan::call('ai:sync-pricing-catalog');
 

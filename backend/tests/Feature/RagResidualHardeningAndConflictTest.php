@@ -45,6 +45,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         $this->indexer = app(NativeKnowledgeIndexer::class);
         $this->vectorSearch = app(VectorSearchService::class);

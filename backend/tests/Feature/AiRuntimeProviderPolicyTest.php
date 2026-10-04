@@ -31,7 +31,7 @@ class AiRuntimeProviderPolicyTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_managed_runtime_uses_superadmin_business_override_before_global_default(): void
+    public function test_managed_runtime_uses_bedrock_for_text_and_retains_gemini_for_transitional_voice(): void
     {
         $business = $this->business();
         BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
@@ -43,51 +43,26 @@ class AiRuntimeProviderPolicyTest extends TestCase
             'provider_mode' => 'managed',
             'selected_model_id' => $selected->id,
         ]);
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->successPayload(), 200)]);
-
-        $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
-        (new GeminiLlmClient('platform-managed-key', 'gemini-legacy-default'))->generateContent(
-            [], [], null,
-            new AiProviderCallContext($business->id, null, null, $selection->providerMode, null, null, $selection->requestedModel)
-        );
-
-        $call = AiProviderCall::query()->firstOrFail();
-        $this->assertSame($selected->provider_model_id, $selection->requestedModel);
-        $this->assertSame('managed', $call->provider_mode);
-        $this->assertSame($selected->provider_model_id, $call->requested_model);
-        Http::assertSent(function ($request): bool {
-            return str_contains($request->url(), '/models/gemini-selected:generateContent')
-                && $request->header('x-goog-api-key') === ['platform-managed-key'];
-        });
-    }
-
-    public function test_managed_without_selection_uses_active_catalog_default_not_legacy_constructor_model(): void
-    {
-        $business = $this->business();
-        $this->model('gemini-catalog-default', true, true);
-        config(['ai.gemini.model' => 'gemini-legacy-default']);
 
         $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
 
         $this->assertSame('managed', $selection->providerMode);
-        $this->assertSame('gemini-catalog-default', $selection->requestedModel);
+        $this->assertSame('bedrock', $selection->runtimeProvider);
+        $this->assertSame(config('ai.bedrock.managed_model'), $selection->requestedModel);
+        $this->assertSame($selected->provider_model_id, $selection->transitionalVoiceModel);
     }
 
-    public function test_fallback_only_or_unapproved_historical_selection_does_not_block_runtime(): void
+    public function test_managed_without_selection_resolves_bedrock_text_model(): void
     {
         $business = $this->business();
-        $fallbackOnly = $this->model('gemini-fallback-only', false);
-        BusinessAiSetting::create([
-            'business_id' => $business->id,
-            'provider' => 'gemini',
-            'provider_mode' => 'managed',
-            'selected_model_id' => $fallbackOnly->id,
-        ]);
+        $catalogDefault = $this->model('gemini-catalog-default', true, true);
 
         $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
 
         $this->assertSame('managed', $selection->providerMode);
-        $this->assertNotSame($fallbackOnly->provider_model_id, $selection->requestedModel);
+        $this->assertSame('bedrock', $selection->runtimeProvider);
+        $this->assertSame(config('ai.bedrock.managed_model'), $selection->requestedModel);
+        $this->assertSame('gemini-catalog-default', $selection->transitionalVoiceModel);
     }
 
     public function test_business_api_mode_requires_business_credential_before_provider_request(): void

@@ -44,7 +44,11 @@ class ModeAwareAiLlmClient implements AiLlmClient
 
             if ($hasAudio) {
                 // Transitional managed voice route -> platform Gemini
-                return $this->geminiClient->generateContent($messages, $tools, $systemInstruction, $meteringContext);
+                // Use the Gemini transitionalVoiceModel instead of the Bedrock model
+                $voiceModel = $meteringContext->transitionalVoiceModel ?: $this->geminiClient->getModel();
+                $voiceContext = $meteringContext->withRequestedModel($voiceModel);
+
+                return $this->geminiClient->generateContent($messages, $tools, $systemInstruction, $voiceContext);
             }
 
             // Managed text/tool route -> AWS Bedrock

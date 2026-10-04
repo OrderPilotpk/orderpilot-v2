@@ -26,10 +26,12 @@ class BusinessAiRuntimePolicyResolver
 
         if ($mode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
             $requestedModel = (string) Config::get('ai.bedrock.managed_model', 'apac.amazon.nova-lite-v1:0');
-            return new ManagedAiRuntimeSelection($mode, $requestedModel, 'bedrock');
+            $voiceModel = $this->selectedOrDefaultModel($setting);
+            return new ManagedAiRuntimeSelection($mode, $requestedModel, 'bedrock', $voiceModel);
         }
 
-        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting), 'gemini');
+        $geminiModel = $this->selectedOrDefaultModel($setting);
+        return new ManagedAiRuntimeSelection($mode, $geminiModel, 'gemini', $geminiModel);
     }
 
     private function selectedOrDefaultModel(?BusinessAiSetting $setting): string

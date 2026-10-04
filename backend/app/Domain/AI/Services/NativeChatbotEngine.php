@@ -163,7 +163,7 @@ class NativeChatbotEngine implements ChatbotEngine
                 (string) $incomingMessage->content,
                 $context,
                 $allowedTools,
-                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel)
+                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel, $runtimeSelection->transitionalVoiceModel)
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);

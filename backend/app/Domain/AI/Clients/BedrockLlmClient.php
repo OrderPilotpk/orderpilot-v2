@@ -9,6 +9,7 @@ use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\DTOs\AiToolCallDTO;
 use App\Domain\AI\DTOs\AiToolDefinition;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\BedrockProviderCallRecorder;
 use App\Models\AiProviderCall;
@@ -121,9 +122,16 @@ class BedrockLlmClient implements AiLlmClient
             $output = is_array($result) ? $result : (method_exists($result, 'toArray') ? $result->toArray() : []);
             $httpStatus = (int) ($output['@metadata']['statusCode'] ?? 200);
             $usage = is_array($output['usage'] ?? null) ? $output['usage'] : null;
-            $responseId = isset($output['$metadata']['headers']['x-amzn-requestid'])
-                ? (string) $output['$metadata']['headers']['x-amzn-requestid']
-                : null;
+
+            // Extract x-amzn-requestid from @metadata.headers
+            $headers = is_array($output['@metadata']['headers'] ?? null) ? $output['@metadata']['headers'] : [];
+            $responseId = null;
+            foreach (['x-amzn-requestid', 'x-amzn-request-id', 'x-amz-request-id', 'x-amzn-RequestId'] as $hKey) {
+                if (isset($headers[$hKey])) {
+                    $responseId = (string) $headers[$hKey];
+                    break;
+                }
+            }
 
             $outputMessage = $output['output']['message'] ?? [];
             $contentBlocks = $outputMessage['content'] ?? [];
@@ -144,7 +152,11 @@ class BedrockLlmClient implements AiLlmClient
                     $toolUse = $block['toolUse'];
                     $toolName = (string) ($toolUse['name'] ?? '');
                     $toolArgs = (array) ($toolUse['input'] ?? []);
-                    $toolUseId = (string) ($toolUse['toolUseId'] ?? '');
+                    $toolUseId = isset($toolUse['toolUseId']) ? trim((string) $toolUse['toolUseId']) : '';
+
+                    if ($toolUseId === '') {
+                        throw new \RuntimeException('Bedrock toolUse response is missing required toolUseId.');
+                    }
 
                     $toolCalls[] = new AiToolCallDTO(
                         name: $toolName,
@@ -191,6 +203,8 @@ class BedrockLlmClient implements AiLlmClient
                 httpStatus: $httpStatus,
                 latencyMs: $attemptLatencyMs,
             );
+        } catch (AiProviderAttemptFinalizationException $e) {
+            throw $e;
         } catch (Throwable $e) {
             $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
             $attemptCompletedAt = Carbon::now();
@@ -242,17 +256,25 @@ class BedrockLlmClient implements AiLlmClient
                     if ($part->type === 'text' && $part->text !== null) {
                         $contentBlocks[] = ['text' => $part->text];
                     } elseif ($part->type === 'tool_call' && $part->toolName !== null) {
+                        $toolUseId = isset($part->toolCallId) ? trim((string) $part->toolCallId) : '';
+                        if ($toolUseId === '') {
+                            throw new \RuntimeException('Canonical tool_call part is missing required toolCallId for Bedrock.');
+                        }
                         $contentBlocks[] = [
                             'toolUse' => [
-                                'toolUseId' => $part->toolCallId ?: 'call_' . uniqid(),
+                                'toolUseId' => $toolUseId,
                                 'name' => $part->toolName,
                                 'input' => empty($part->toolArgs) ? (object) [] : (object) $part->toolArgs,
                             ],
                         ];
                     } elseif ($part->type === 'tool_result' && $part->toolName !== null) {
+                        $toolUseId = isset($part->toolCallId) ? trim((string) $part->toolCallId) : '';
+                        if ($toolUseId === '') {
+                            throw new \RuntimeException('Canonical tool_result part is missing required toolCallId for Bedrock.');
+                        }
                         $contentBlocks[] = [
                             'toolResult' => [
-                                'toolUseId' => $part->toolCallId ?: 'call_' . uniqid(),
+                                'toolUseId' => $toolUseId,
                                 'content' => [
                                     ['json' => is_array($part->toolResult) ? (empty($part->toolResult) ? (object) [] : $part->toolResult) : ['result' => $part->toolResult]],
                                 ],

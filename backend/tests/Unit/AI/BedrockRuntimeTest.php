@@ -7,7 +7,9 @@ use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Clients\ModeAwareAiLlmClient;
 use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Metering\BedrockProviderCallRecorder;
 use App\Domain\AI\Pricing\AiPricingVersionResolver;
 use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
@@ -79,8 +81,10 @@ class BedrockRuntimeTest extends TestCase
         $mockBedrockClient->expects($this->once())
             ->method('converse')
             ->willReturn([
-                '@metadata' => ['statusCode' => 200],
-                '$metadata' => ['headers' => ['x-amzn-requestid' => 'req_123']],
+                '@metadata' => [
+                    'statusCode' => 200,
+                    'headers' => ['x-amzn-requestid' => 'amzn-req-id-7777'],
+                ],
                 'stopReason' => 'end_turn',
                 'usage' => ['inputTokens' => 10, 'outputTokens' => 15, 'totalTokens' => 25],
                 'output' => [
@@ -103,6 +107,10 @@ class BedrockRuntimeTest extends TestCase
         $this->assertEquals('Hello from Bedrock!', $response->text);
         $this->assertEquals('bedrock', $response->provider);
         $this->assertEquals('apac.amazon.nova-lite-v1:0', $response->model);
+
+        // Assert response_id persisted from x-amzn-requestid header
+        $call = AiProviderCall::where('business_id', $business->id)->firstOrFail();
+        $this->assertEquals('amzn-req-id-7777', $call->response_id);
     }
 
     /** Test B & I & J & K & L: Managed tool call round-trip through Bedrock and toolUseId preservation & metering without cost. */
@@ -299,7 +307,7 @@ class BedrockRuntimeTest extends TestCase
         $this->assertEquals('gemini', $response1->provider);
 
         // Case 2: Managed Mode + Audio -> Gemini
-        $managedAudioContext = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash');
+        $managedAudioContext = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0', 'gemini-3.6-flash');
         $audioMessage = new AiMessage('user', [
             AiMessagePart::audio('audio/ogg', base64_encode('fake_audio')),
             AiMessagePart::text('Listen to audio'),
@@ -310,6 +318,74 @@ class BedrockRuntimeTest extends TestCase
         $this->assertEquals('gemini', $response2->provider);
 
         Http::assertSentCount(2);
+    }
+
+    /** Test end-to-end: Managed Audio uses transitionalVoiceModel (Gemini) and NEVER receives Bedrock model ID. */
+    public function test_end_to_end_managed_voice_never_contains_bedrock_model_id(): void
+    {
+        $business = Business::create(['name' => 'Voice Biz', 'slug' => 'voice-biz-' . uniqid(), 'phone' => '+923009998877', 'currency' => 'PKR']);
+        $selectedModel = AiModel::create([
+            'provider' => 'gemini',
+            'provider_model_id' => 'gemini-3.6-flash',
+            'display_name' => 'Gemini 3.6 Flash',
+            'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
+            'enabled_for_businesses' => true,
+        ]);
+        BusinessAiSetting::create([
+            'business_id' => $business->id,
+            'provider' => 'gemini',
+            'provider_mode' => 'managed',
+            'selected_model_id' => $selectedModel->id,
+        ]);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [
+                    ['content' => ['parts' => [['text' => 'Voice transcribed']]]],
+                ],
+            ], 200),
+        ]);
+
+        $mockBedrockClient = $this->createBedrockClientMock();
+        $mockBedrockClient->expects($this->never())->method('converse');
+
+        $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
+        $geminiClient = new GeminiLlmClient('testing_platform_key');
+        $router = new ModeAwareAiLlmClient($bedrockClient, $geminiClient);
+
+        $policyResolver = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver());
+        $selection = $policyResolver->resolve($business);
+
+        $audioMessage = new AiMessage('user', [
+            AiMessagePart::audio('audio/ogg', base64_encode('fake_audio')),
+            AiMessagePart::text('Audio note'),
+        ]);
+
+        $context = new AiProviderCallContext(
+            $business->id,
+            null,
+            null,
+            $selection->providerMode,
+            1,
+            null,
+            $selection->requestedModel,
+            $selection->transitionalVoiceModel
+        );
+
+        $response = $router->generateContent([$audioMessage], [], null, $context);
+
+        $this->assertEquals('Voice transcribed', $response->text);
+        $this->assertEquals('gemini', $response->provider);
+
+        // Verify request URL was sent to Gemini with gemini-3.6-flash, NEVER apac.amazon.nova-lite-v1:0
+        Http::assertSent(function ($request) {
+            $url = $request->url();
+            return str_contains($url, '/models/gemini-3.6-flash:generateContent')
+                && !str_contains($url, 'nova-lite');
+        });
     }
 
     /** Test F: Managed Bedrock failure does NOT call Gemini (fails closed). */
@@ -391,10 +467,95 @@ class BedrockRuntimeTest extends TestCase
         $this->assertEquals('managed', $selectionManaged->providerMode);
         $this->assertEquals('apac.amazon.nova-lite-v1:0', $selectionManaged->requestedModel);
         $this->assertEquals('bedrock', $selectionManaged->runtimeProvider);
+        $this->assertNotEmpty($selectionManaged->transitionalVoiceModel);
 
         $selectionByok = $policyResolver->resolve($businessByok);
         $this->assertEquals('business_api', $selectionByok->providerMode);
         $this->assertNotEmpty($selectionByok->requestedModel);
         $this->assertEquals('gemini', $selectionByok->runtimeProvider);
+    }
+
+    /** Test: Bedrock finalization exception propagates without double finalization. */
+    public function test_bedrock_finalization_exception_propagates_without_double_finalization(): void
+    {
+        $business = Business::create(['name' => 'Finalize Error Biz', 'slug' => 'fin-err-' . uniqid(), 'phone' => '+923009990011', 'currency' => 'PKR']);
+
+        $mockBedrockClient = $this->createBedrockClientMock();
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->willReturn([
+                '@metadata' => ['statusCode' => 200],
+                'stopReason' => 'end_turn',
+                'output' => [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => [['text' => 'Finalize test']],
+                    ],
+                ],
+            ]);
+
+        $preparedCall = AiProviderCall::create([
+            'business_id' => $business->id,
+            'provider' => 'bedrock',
+            'call_type' => 'converse',
+            'provider_mode' => 'managed',
+            'requested_model' => 'apac.amazon.nova-lite-v1:0',
+            'status' => 'prepared',
+            'metering_state' => 'prepared',
+            'cost_status' => 'unresolved',
+            'financial_status' => 'pending',
+            'started_at' => now(),
+        ]);
+
+        $mockRecorder = $this->createMock(BedrockProviderCallRecorder::class);
+        $mockRecorder->expects($this->once())
+            ->method('prepare')
+            ->willReturn($preparedCall);
+
+        $mockRecorder->expects($this->once())
+            ->method('finalize')
+            ->willThrowException(new AiProviderAttemptFinalizationException($preparedCall->id, new \RuntimeException('Database lock timeout')));
+
+        $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient, providerCallRecorder: $mockRecorder);
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0');
+
+        $this->expectException(AiProviderAttemptFinalizationException::class);
+        $bedrockClient->generateContent([AiMessage::user('Test')], [], null, $context);
+    }
+
+    /** Test: Bedrock fails safely when toolUse response is missing toolUseId. */
+    public function test_bedrock_fails_safely_when_tool_use_id_is_missing(): void
+    {
+        $business = Business::create(['name' => 'Missing ToolUseId Biz', 'slug' => 'missing-id-' . uniqid(), 'phone' => '+923009990022', 'currency' => 'PKR']);
+
+        $mockBedrockClient = $this->createBedrockClientMock();
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->willReturn([
+                '@metadata' => ['statusCode' => 200],
+                'stopReason' => 'tool_use',
+                'output' => [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => [
+                            [
+                                'toolUse' => [
+                                    'name' => 'Fake_Search',
+                                    'input' => ['query' => 'biryani'],
+                                    // toolUseId missing!
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0');
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Bedrock toolUse response is missing required toolUseId.');
+
+        $bedrockClient->generateContent([AiMessage::user('Test')], [], null, $context);
     }
 }
