@@ -43,8 +43,8 @@ const AiUsageLegacyRedirect = lazy(() =>
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
-const CommercialBillingPage = lazy(() =>
-  import('../features/superadmin/pages/CommercialBillingPage').then((m) => ({ default: m.CommercialBillingPage }))
+const CommercialBillingLegacyRedirect = lazy(() =>
+  import('../features/superadmin/pages/CommercialBillingLegacyRedirect').then((m) => ({ default: m.CommercialBillingLegacyRedirect }))
 );
 const FinancePage = lazy(() =>
   import('../features/superadmin/pages/FinancePage').then((m) => ({ default: m.FinancePage }))
@@ -687,7 +687,7 @@ export const router = createBrowserRouter([
         path: 'commercial-billing',
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
-            <CommercialBillingPage />
+            <CommercialBillingLegacyRedirect />
           </Suspense>
         ),
       },

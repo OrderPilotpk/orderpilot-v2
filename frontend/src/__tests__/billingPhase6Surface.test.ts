@@ -3,8 +3,12 @@ import { readFileSync } from 'node:fs';
 
 const sidebar = readFileSync(new URL('../features/superadmin/components/AdminSidebar.tsx', import.meta.url), 'utf8');
 const router = readFileSync(new URL('../app/router.tsx', import.meta.url), 'utf8');
-const commercialPage = readFileSync(new URL('../features/superadmin/pages/CommercialBillingPage.tsx', import.meta.url), 'utf8');
+const financeOverview = readFileSync(new URL('../features/superadmin/finance/FinanceOverview.tsx', import.meta.url), 'utf8');
+const financeRestaurantBilling = readFileSync(new URL('../features/superadmin/finance/FinanceRestaurantBilling.tsx', import.meta.url), 'utf8');
 const restaurantSheet = readFileSync(new URL('../features/superadmin/finance/RestaurantBillingDetailSheet.tsx', import.meta.url), 'utf8');
+const weeklyBillDialog = readFileSync(new URL('../features/superadmin/finance/WeeklyBillDetailDialog.tsx', import.meta.url), 'utf8');
+const financeSetup = readFileSync(new URL('../features/superadmin/finance/FinanceSetup.tsx', import.meta.url), 'utf8');
+const financePayments = readFileSync(new URL('../features/superadmin/finance/FinancePayments.tsx', import.meta.url), 'utf8');
 const aiPage = readFileSync(new URL('../features/superadmin/pages/AiUsageMonitoringPage.tsx', import.meta.url), 'utf8');
 const plans = readFileSync(new URL('../features/superadmin/pages/PlansBillingPage.tsx', import.meta.url), 'utf8');
 const aiApi = readFileSync(new URL('../features/superadmin/ai/api/adminAiApi.ts', import.meta.url), 'utf8');
@@ -13,19 +17,22 @@ const platformSettings = readFileSync(new URL('../features/superadmin/pages/Plat
 
 describe('billing refactor phase 6 product surface', () => {
   it('separates Commercial Billing from AI Monitoring in navigation and routing', () => {
-    expect(sidebar).toContain('Commercial Billing');
+    expect(sidebar).toContain('Finance');
     expect(sidebar).toContain('AI Monitoring');
     expect(router).toContain("path: 'commercial-billing'");
+    expect(router).toContain("path: 'finance'");
     expect(aiPage).toContain('AI Monitoring');
   });
 
   it('renders real commercial KPI and Finance workspace accounting concepts', () => {
-    expect(commercialPage).toContain('active_billed_businesses');
-    expect(commercialPage).toContain('Accrued Gross Fee');
-    expect(commercialPage).toContain('Outstanding');
-    expect(restaurantSheet).toContain('finalized');
+    expect(financeOverview).toContain('active_billed_businesses');
+    expect(financeOverview).toContain('accrued_gross_fee');
+    expect(financeOverview).toContain('finalized_payable');
+    expect(weeklyBillDialog).toContain('finalized');
     expect(restaurantSheet).toContain('admin-commercial-business');
     expect(restaurantSheet).toContain('Pricing Version');
+    expect(financeSetup).toContain('Commercial Billing Setup');
+    expect(financePayments).toContain('Verify Payment');
   });
 
   it('keeps plans read-only and isolates BYOK controls from commercial billing panel', () => {
@@ -40,9 +47,10 @@ describe('billing refactor phase 6 product surface', () => {
   });
 
   it('uses scoped query keys and structured financial mutations', () => {
-    expect(commercialPage).toContain('admin-commercial-overview');
-    expect(commercialPage).toContain('admin-commercial-businesses');
-    expect(commercialPage).not.toContain('window.prompt');
+    expect(financeOverview).toContain('finance-overview');
+    expect(financeRestaurantBilling).toContain('admin-commercial-businesses');
+    expect(financeOverview).not.toContain('window.prompt');
+    expect(restaurantSheet).not.toContain('window.prompt');
   });
 
   it('uses the read-only SuperAdmin order detail contract and pricing metadata', () => {

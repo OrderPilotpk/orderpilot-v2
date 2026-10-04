@@ -198,7 +198,7 @@ export function DashboardPage() {
           subtitle="Open OrderPilot commercial revenue ledger"
           icon={CircleDollarSign}
           iconColor="text-emerald-600"
-          onClick={() => navigate('/admin/commercial-billing')}
+          onClick={() => navigate('/admin/finance?section=overview')}
         />
 
         <AdminStatCard

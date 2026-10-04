@@ -6,15 +6,17 @@ const sidebar = readFileSync(new URL('../features/superadmin/components/AdminSid
 const financePage = readFileSync(new URL('../features/superadmin/pages/FinancePage.tsx', import.meta.url), 'utf8');
 
 describe('Finance workspace foundation', () => {
-  it('adds the Finance route without removing existing financial routes', () => {
+  it('adds the Finance route while retaining commercial-billing compatibility redirect', () => {
     expect(router).toContain("path: 'finance'");
     expect(router).toContain("path: 'commercial-billing'");
+    expect(router).toContain("CommercialBillingLegacyRedirect");
+    expect(router).not.toContain("CommercialBillingPage");
     expect(router).toContain("path: 'ai-usage'");
   });
 
-  it('places Finance before the existing financial navigation items', () => {
+  it('keeps Finance in sidebar without legacy commercial-billing navigation item', () => {
     expect(sidebar).toContain("to: '/admin/finance', label: 'Finance'");
-    expect(sidebar.indexOf("to: '/admin/finance'")).toBeLessThan(sidebar.indexOf("to: '/admin/commercial-billing'"));
+    expect(sidebar).not.toContain("to: '/admin/commercial-billing'");
     expect(sidebar).toContain('AI Monitoring');
   });
 
