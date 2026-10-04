@@ -150,6 +150,82 @@ export function parseDecimalToMinor(value: string): number | null {
   return minor;
 }
 
+export function basisPointsToPercentString(basisPoints: number | null | undefined): string {
+  if (basisPoints === null || basisPoints === undefined || isNaN(basisPoints)) {
+    return '';
+  }
+  const whole = Math.floor(basisPoints / 100);
+  const remainder = basisPoints % 100;
+  if (remainder === 0) {
+    return `${whole}`;
+  }
+  const decimal = remainder.toString().padStart(2, '0').replace(/0+$/, '');
+  return `${whole}.${decimal}`;
+}
+
+export interface CommercialPricingTemplate {
+  configured: boolean;
+  rate_percent: string | null;
+  rate_basis_points: number | null;
+  billable_sources: string[];
+  eligible_components: string[];
+  discount_treatment: 'before_discount' | 'after_discount' | null;
+}
+
+export interface CommercialBillingSchedule {
+  frequency: string;
+  week_start: string;
+  semantics: string;
+  editable: boolean;
+}
+
+export interface CommercialAutomaticRemindersSchedule {
+  bill_ready: string;
+  pre_due_days: number;
+  due_date: boolean;
+  overdue_days: number[];
+}
+
+export interface CommercialAutomaticReminders {
+  enabled: boolean;
+  schedule: CommercialAutomaticRemindersSchedule;
+  editable_schedule: boolean;
+}
+
+export interface CommercialPlatformPolicy {
+  pricing_template: CommercialPricingTemplate;
+  billing_schedule: CommercialBillingSchedule;
+  payment_terms_days: number;
+  pdf_generation_enabled: boolean;
+  automatic_reminders: CommercialAutomaticReminders;
+}
+
+export interface UpdateCommercialPlatformPolicyPayload {
+  reason: string;
+  default_rate_basis_points?: number | null;
+  default_billable_sources?: string[];
+  default_eligible_components?: string[];
+  default_discount_treatment?: 'before_discount' | 'after_discount';
+  payment_terms_days?: number;
+  pdf_generation_enabled?: boolean;
+  reminders_enabled?: boolean;
+}
+
+export interface CommercialPolicyAuditActor {
+  name?: string;
+  email?: string;
+}
+
+export interface CommercialPolicyAuditRow {
+  id: string;
+  action: string;
+  reason: string;
+  actor_id: string | null;
+  actor: CommercialPolicyAuditActor | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  created_at: string;
+}
 
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
@@ -181,4 +257,7 @@ export const commercialBillingAdminApi = {
   collect: async (businessId: string, statementId: string, body: Record<string, unknown>) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/collections`, { method: 'POST', body: JSON.stringify(body) }),
   reverseCollection: async (businessId: string, collectionId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/collections/${collectionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
   audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
+  setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
+  updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
+  setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
 };
