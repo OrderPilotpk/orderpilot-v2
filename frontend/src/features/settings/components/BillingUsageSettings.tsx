@@ -4,13 +4,17 @@ import {
   AlertCircle,
   ArrowLeft,
   Calendar,
+  Check,
   CheckCircle2,
   CircleDollarSign,
   Clock,
+  Copy,
   CreditCard,
+  Download,
   Eye,
   FileText,
   History,
+  Info,
   Loader2,
   Plus,
   Receipt,
@@ -19,6 +23,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../../store/workspace.store';
@@ -37,6 +42,8 @@ import {
   type CommercialPayment,
   type CommercialPaymentMethod,
   type CommercialPaymentStatus,
+  type CommercialReceivingAccount,
+  type CommercialReminderState,
   type CommercialStatementRow,
   type Page,
 } from '../api/commercialBillingApi';
@@ -173,6 +180,18 @@ export function BillingUsageSettings() {
     enabled: Boolean(selectedPaymentId),
   });
 
+  const receivingAccounts = useQuery({
+    queryKey: ['commercial-billing-receiving-accounts', currentWorkspace.id],
+    queryFn: commercialBillingApi.getReceivingAccounts,
+    enabled: Boolean(currentWorkspace.id),
+  });
+
+  const reminders = useQuery({
+    queryKey: ['commercial-billing-reminders', currentWorkspace.id],
+    queryFn: commercialBillingApi.getReminders,
+    enabled: Boolean(currentWorkspace.id),
+  });
+
   // Proof Cleanup Helpers
   const clearProof = useCallback(() => {
     proofRequestRef.current += 1;
@@ -256,6 +275,7 @@ export function BillingUsageSettings() {
         await commercialBillingApi.uploadPaymentProof(createdPaymentId, payProofFile);
         queryClient.invalidateQueries({ queryKey: ['commercial-billing-payments'] });
         queryClient.invalidateQueries({ queryKey: ['commercial-billing-payment', currentWorkspace.id, createdPaymentId] });
+        queryClient.invalidateQueries({ queryKey: ['commercial-billing-reminders'] });
         setIsPaymentDialogOpen(false);
       } catch (err: any) {
         setPayStage('proof_failed');
@@ -293,6 +313,7 @@ export function BillingUsageSettings() {
       queryClient.invalidateQueries({ queryKey: ['commercial-billing-payments'] });
       queryClient.invalidateQueries({ queryKey: ['commercial-billing-overview'] });
       queryClient.invalidateQueries({ queryKey: ['commercial-billing-statements'] });
+      queryClient.invalidateQueries({ queryKey: ['commercial-billing-reminders'] });
     } catch (err: any) {
       setPayStage('idle');
       setPaySubmitError(err?.message || 'Failed to submit payment claim. Please check your details and try again.');
@@ -306,6 +327,7 @@ export function BillingUsageSettings() {
         await commercialBillingApi.uploadPaymentProof(payment.id, payProofFile);
         queryClient.invalidateQueries({ queryKey: ['commercial-billing-payments'] });
         queryClient.invalidateQueries({ queryKey: ['commercial-billing-payment', currentWorkspace.id, payment.id] });
+        queryClient.invalidateQueries({ queryKey: ['commercial-billing-reminders'] });
         setIsPaymentDialogOpen(false);
       } catch (err: any) {
         setPayStage('proof_failed');
@@ -329,6 +351,7 @@ export function BillingUsageSettings() {
       await commercialBillingApi.uploadPaymentProof(paymentId, detailProofFile);
       queryClient.invalidateQueries({ queryKey: ['commercial-billing-payments'] });
       queryClient.invalidateQueries({ queryKey: ['commercial-billing-payment', currentWorkspace.id, paymentId] });
+      queryClient.invalidateQueries({ queryKey: ['commercial-billing-reminders'] });
       setDetailProofFile(null);
     } catch (err: any) {
       setDetailProofError(err?.message || 'Failed to upload proof.');
@@ -410,6 +433,15 @@ export function BillingUsageSettings() {
 
         {/* 1. OVERVIEW TAB */}
         <TabsContent value="overview" className="space-y-6">
+          {/* Billing Reminder Banner */}
+          <BillingReminderBanner
+            reminders={reminders.data}
+            isLoading={reminders.isLoading}
+            isError={reminders.isError}
+            onViewStatements={() => setActiveSubTab('statements')}
+            onOpenPayment={handleOpenPaymentDialog}
+          />
+
           {/* 5-Second Hierarchy Primary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Card 1: Current Week Fee */}
@@ -478,6 +510,13 @@ export function BillingUsageSettings() {
               </div>
             </Card>
           </div>
+
+          {/* Pay OrderPilot Section */}
+          <PayOrderPilotCard
+            accounts={receivingAccounts.data}
+            isLoading={receivingAccounts.isLoading}
+            isError={receivingAccounts.isError}
+          />
 
           {/* Pricing & Transparency Banner */}
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
@@ -868,6 +907,58 @@ export function BillingUsageSettings() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            {/* Destination Accounts */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2">
+              <div className="text-xs font-bold text-slate-800">Pay to OrderPilot</div>
+              {receivingAccounts.isLoading ? (
+                <div className="py-2 flex justify-center">
+                  <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
+                </div>
+              ) : receivingAccounts.isError ? (
+                <p className="text-[11px] text-amber-700">
+                  Receiving accounts could not be loaded. If you already transferred funds, you can still submit your claim below.
+                </p>
+              ) : !receivingAccounts.data || receivingAccounts.data.length === 0 ? (
+                <p className="text-[11px] text-slate-500">
+                  Payment instructions are not available right now. Contact OrderPilot before sending a payment.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                  {receivingAccounts.data.map((acc) => (
+                    <div key={acc.id} className="p-2 rounded-lg bg-white border border-slate-200/70 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900">{acc.label}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                          {formatAccountMethod(acc.method)}
+                        </span>
+                      </div>
+                      <div className="text-slate-600 space-y-0.5">
+                        {acc.account_title && <div>Title: <span className="font-medium text-slate-800">{acc.account_title}</span></div>}
+                        {acc.account_number && (
+                          <div className="flex items-center justify-between gap-1">
+                            <span>Acc: <span className="font-mono text-slate-800">{acc.account_number}</span></span>
+                            <CopyButton text={acc.account_number} label="account number" />
+                          </div>
+                        )}
+                        {acc.iban && (
+                          <div className="flex items-center justify-between gap-1">
+                            <span>IBAN: <span className="font-mono text-slate-800">{acc.iban}</span></span>
+                            <CopyButton text={acc.iban} label="IBAN" />
+                          </div>
+                        )}
+                        {acc.raast_id && (
+                          <div className="flex items-center justify-between gap-1">
+                            <span>Raast: <span className="font-mono text-slate-800">{acc.raast_id}</span></span>
+                            <CopyButton text={acc.raast_id} label="Raast ID" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Amount & Currency */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-slate-600 block">
@@ -1354,6 +1445,31 @@ function StatementDetail({
   onBack: () => void;
   onSelectOrder: (id: string) => void;
 }) {
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  const handleDownloadPdf = async () => {
+    setPdfError(null);
+    setDownloadingPdf(true);
+    try {
+      const blob = await commercialBillingApi.getStatementPdfBlob(statement.id);
+      const sanitizedNumber = (statement.statement_number || statement.id).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const filename = `OrderPilot-Weekly-Bill-${sanitizedNumber}.pdf`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setPdfError('Weekly Bill PDF could not be downloaded. Please try again.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
   const verifiedAllocations = (statement.payment_allocations || []).filter(
     (alloc) => alloc.payment_status === 'verified',
   );
@@ -1373,17 +1489,53 @@ function StatementDetail({
 
   return (
     <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6 space-y-6">
-      <div className="flex items-center gap-3 border-b border-slate-100 pb-4">
-        <button type="button" onClick={onBack} className="rounded-lg border border-slate-200 p-2 hover:bg-slate-50">
-          <ArrowLeft className="h-4 w-4 text-slate-600" />
-        </button>
-        <div>
-          <h2 className="font-bold text-slate-900">Weekly Bill {statement.statement_number}</h2>
-          <p className="text-xs text-slate-500">
-            {statement.statement_status === 'finalized' ? 'Finalized weekly bill' : 'Open estimate'} ·{' '}
-            {statement.collection_status}
-          </p>
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-4 flex-wrap">
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={onBack} className="rounded-lg border border-slate-200 p-2 hover:bg-slate-50">
+            <ArrowLeft className="h-4 w-4 text-slate-600" />
+          </button>
+          <div>
+            <h2 className="font-bold text-slate-900">Weekly Bill {statement.statement_number}</h2>
+            <p className="text-xs text-slate-500">
+              {statement.statement_status === 'finalized' ? 'Finalized weekly bill' : 'Open estimate'} ·{' '}
+              {statement.collection_status}
+            </p>
+          </div>
         </div>
+
+        {/* PDF Download Section */}
+        {statement.statement_status === 'finalized' && statement.pdf && (
+          <div className="flex flex-col items-end gap-1">
+            {statement.pdf.available ? (
+              <Button
+                size="sm"
+                onClick={handleDownloadPdf}
+                disabled={downloadingPdf}
+                className="bg-slate-900 hover:bg-slate-800 text-white text-xs gap-1.5 h-9 rounded-xl"
+              >
+                {downloadingPdf ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Preparing PDF…</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Weekly Bill PDF</span>
+                  </>
+                )}
+              </Button>
+            ) : statement.pdf.status === 'queued' || statement.pdf.status === 'generating' ? (
+              <Button size="sm" disabled variant="outline" className="text-xs gap-1.5 h-9 rounded-xl text-slate-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>PDF is being prepared</span>
+              </Button>
+            ) : statement.pdf.status === 'failed' ? (
+              <span className="text-xs text-rose-600 font-medium">PDF is currently unavailable</span>
+            ) : null}
+            {pdfError && <span className="text-xs text-rose-600">{pdfError}</span>}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -1464,6 +1616,30 @@ function StatementDetail({
         </div>
       )}
 
+      {/* Payment Instructions for This Bill (Finalized bills use immutable snapshot) */}
+      {statement.statement_status === 'finalized' && (
+        <section className="rounded-xl border border-slate-200 p-4 space-y-3">
+          <div>
+            <h3 className="font-bold text-sm text-slate-900">Payment Instructions for This Bill</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              These payment details were captured when this weekly bill was finalized.
+            </p>
+          </div>
+
+          {statement.receiving_accounts_snapshot && statement.receiving_accounts_snapshot.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              {statement.receiving_accounts_snapshot.map((account) => (
+                <ReceivingAccountItem key={account.id} account={account} />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+              No payment instructions were captured for this bill.
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Included Orders */}
       <div>
         <h3 className="mb-2 font-semibold text-slate-900">Included commercial orders</h3>
@@ -1487,4 +1663,293 @@ function StatementDetail({
       </div>
     </section>
   );
+}
+
+function formatAccountMethod(method: string): string {
+  switch (method) {
+    case 'bank_transfer':
+      return 'Bank Transfer';
+    case 'raast':
+      return 'Raast';
+    case 'easypaisa':
+      return 'EasyPaisa';
+    case 'jazzcash':
+      return 'JazzCash';
+    default:
+      return method.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+}
+
+function CopyButton({ text, label }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard write failures
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      aria-label={label ? `Copy ${label}` : 'Copy to clipboard'}
+      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 transition-colors px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200"
+    >
+      {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+      <span>{copied ? 'Copied' : 'Copy'}</span>
+    </button>
+  );
+}
+
+function ReceivingAccountItem({ account }: { account: CommercialReceivingAccount }) {
+  return (
+    <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 p-4 space-y-2.5 text-xs">
+      <div className="flex items-start justify-between gap-2 border-b border-slate-200/60 pb-2.5">
+        <div>
+          <div className="font-bold text-slate-900 text-sm">{account.label}</div>
+          {account.provider_name && (
+            <div className="text-slate-500 text-[11px] font-medium">{account.provider_name}</div>
+          )}
+        </div>
+        <Badge variant="secondary" className="text-[10px] uppercase font-semibold">
+          {formatAccountMethod(account.method)}
+        </Badge>
+      </div>
+
+      <div className="space-y-1.5 text-slate-700">
+        {account.account_title && (
+          <div className="flex justify-between items-center py-0.5">
+            <span className="text-slate-500">Account Title:</span>
+            <span className="font-semibold text-slate-900">{account.account_title}</span>
+          </div>
+        )}
+
+        {account.account_number && (
+          <div className="flex justify-between items-center py-0.5">
+            <span className="text-slate-500">Account Number:</span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-semibold text-slate-900">{account.account_number}</span>
+              <CopyButton text={account.account_number} label="account number" />
+            </div>
+          </div>
+        )}
+
+        {account.iban && (
+          <div className="flex justify-between items-center py-0.5">
+            <span className="text-slate-500">IBAN:</span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-semibold text-slate-900">{account.iban}</span>
+              <CopyButton text={account.iban} label="IBAN" />
+            </div>
+          </div>
+        )}
+
+        {account.raast_id && (
+          <div className="flex justify-between items-center py-0.5">
+            <span className="text-slate-500">Raast ID:</span>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono font-semibold text-slate-900">{account.raast_id}</span>
+              <CopyButton text={account.raast_id} label="Raast ID" />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {account.instructions && (
+        <div className="pt-2 border-t border-slate-200/60 text-[11px] text-slate-500 leading-relaxed">
+          {account.instructions}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PayOrderPilotCard({
+  accounts,
+  isLoading,
+  isError,
+}: {
+  accounts?: CommercialReceivingAccount[];
+  isLoading: boolean;
+  isError: boolean;
+}) {
+  return (
+    <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900">Pay OrderPilot</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Official receiving accounts for manual and instant commercial fee transfers.
+          </p>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="p-6 flex justify-center">
+          <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
+        </div>
+      ) : isError ? (
+        <div className="p-4 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700">
+          Payment instructions are temporarily unavailable.
+        </div>
+      ) : !accounts || accounts.length === 0 ? (
+        <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600">
+          Payment instructions are not available right now. Contact OrderPilot before sending a payment.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {accounts.map((account) => (
+            <ReceivingAccountItem key={account.id} account={account} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function BillingReminderBanner({
+  reminders,
+  isLoading,
+  isError,
+  onViewStatements,
+  onOpenPayment,
+}: {
+  reminders?: CommercialReminderState;
+  isLoading: boolean;
+  isError: boolean;
+  onViewStatements: () => void;
+  onOpenPayment: () => void;
+}) {
+  if (isLoading) return null;
+
+  if (isError) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 flex items-center gap-2.5">
+        <Info className="w-4 h-4 text-slate-400 shrink-0" />
+        <span>Billing reminder status is temporarily unavailable.</span>
+      </div>
+    );
+  }
+
+  if (!reminders) return null;
+
+  const { state, latest_event, outstanding, pending_verification, currencies } = reminders;
+
+  if (state === 'clear') {
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs text-emerald-800 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
+          <span className="font-medium">Your OrderPilot billing account is up to date.</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (state === 'payment_awaiting_verification') {
+    return (
+      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-900 space-y-1">
+        <div className="flex items-center gap-2 font-bold text-sm text-blue-950">
+          <Clock className="w-4 h-4 text-blue-600 shrink-0" />
+          <span>Payment submitted — awaiting verification</span>
+        </div>
+        <p className="text-blue-800 pl-6 leading-relaxed">
+          OrderPilot has received a payment claim. Outstanding balance remains unchanged until verification completes.
+        </p>
+      </div>
+    );
+  }
+
+  if (state === 'payment_partially_submitted') {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-900 space-y-2">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 font-bold text-sm text-amber-950">
+            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Payment partially submitted</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onViewStatements}
+              className="text-xs h-7 rounded-lg bg-white border-amber-200 text-amber-900 hover:bg-amber-50"
+            >
+              View Weekly Bills
+            </Button>
+            <Button
+              size="sm"
+              onClick={onOpenPayment}
+              className="text-xs h-7 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white"
+            >
+              I Have Paid
+            </Button>
+          </div>
+        </div>
+        <p className="text-amber-800 leading-relaxed">
+          Part of your balance has been submitted for verification. The remaining balance still requires attention.
+        </p>
+        {currencies && currencies.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {currencies.map((c) => (
+              <span key={c.currency} className="px-2 py-1 rounded bg-amber-100/80 text-[11px] font-medium text-amber-900">
+                {c.currency}: Outstanding {c.outstanding.amount_minor !== null ? (c.outstanding.amount_minor / 100).toFixed(2) : '—'} · Pending {c.pending_verification.amount_minor !== null ? (c.pending_verification.amount_minor / 100).toFixed(2) : '—'}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (state === 'action_required') {
+    const title = latest_event?.title || 'Action Required on Weekly Bill';
+    const message = latest_event?.message || 'You have outstanding weekly bills requiring payment.';
+
+    return (
+      <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-2.5">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 font-bold text-sm text-amber-950">
+            <ShieldAlert className="w-4.5 h-4.5 text-amber-700 shrink-0" />
+            <span>{title}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onViewStatements}
+              className="text-xs h-8 rounded-lg bg-white border-amber-200 text-amber-900 hover:bg-amber-50"
+            >
+              View Weekly Bills
+            </Button>
+            <Button
+              size="sm"
+              onClick={onOpenPayment}
+              className="text-xs h-8 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white"
+            >
+              I Have Paid
+            </Button>
+          </div>
+        </div>
+        <p className="text-amber-900 leading-relaxed">{message}</p>
+        {currencies && currencies.length > 0 && !latest_event && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {currencies.map((c) => (
+              <span key={c.currency} className="px-2 py-1 rounded bg-amber-100 text-[11px] font-medium text-amber-900">
+                {c.currency}: Outstanding {c.outstanding.amount_minor !== null ? (c.outstanding.amount_minor / 100).toFixed(2) : '—'}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return null;
 }

@@ -58,6 +58,56 @@ export interface CommercialOrderRow {
   calculation?: Record<string, unknown> | null;
 }
 
+export interface CommercialReceivingAccount {
+  id: string;
+  method: 'bank_transfer' | 'raast' | 'easypaisa' | 'jazzcash' | string;
+  label: string;
+  provider_name: string | null;
+  account_title: string;
+  account_number: string | null;
+  iban: string | null;
+  raast_id: string | null;
+  instructions: string | null;
+}
+
+export interface CommercialReminderMoney {
+  amount_minor: number | null;
+  currency: string;
+}
+
+export interface CommercialReminderCurrencyState {
+  currency: string;
+  state: 'clear' | 'action_required' | 'payment_partially_submitted' | 'payment_awaiting_verification' | string;
+  outstanding: CommercialReminderMoney;
+  pending_verification: CommercialReminderMoney;
+}
+
+export interface CommercialReminderEvent {
+  id: string;
+  statement_id: string;
+  statement_number: string | null;
+  event_type: string;
+  title: string;
+  message: string;
+  currency: string;
+  amount_due: CommercialReminderMoney;
+  amount_due_minor: number;
+  due_at: string | null;
+  payment_coverage_state: string;
+  pending_payment: CommercialReminderMoney;
+  pending_payment_minor: number;
+  created_at: string | null;
+}
+
+export interface CommercialReminderState {
+  state: 'clear' | 'action_required' | 'payment_partially_submitted' | 'payment_awaiting_verification' | string;
+  outstanding: CommercialReminderMoney;
+  pending_verification: CommercialReminderMoney;
+  latest_event: CommercialReminderEvent | null;
+  events: CommercialReminderEvent[];
+  currencies: CommercialReminderCurrencyState[];
+}
+
 export interface StatementPaymentAllocation {
   id: string;
   payment_id: string;
@@ -86,6 +136,12 @@ export interface CommercialStatementRow {
   finalized_at: string | null;
   due_at: string | null;
   currency?: string;
+  receiving_accounts_snapshot?: CommercialReceivingAccount[] | null;
+  pdf?: {
+    status: 'queued' | 'generating' | 'ready' | 'failed';
+    generated_at: string | null;
+    available: boolean;
+  } | null;
   included_orders?: CommercialOrderRow[];
   payment_allocations?: StatementPaymentAllocation[];
 }
@@ -174,6 +230,7 @@ export const commercialBillingApi = {
     return { data: response.data, meta: response.meta || { current_page: page, last_page: page, per_page: 12, total: response.data.length } };
   },
   getStatement: async (id: string): Promise<CommercialStatementRow> => (await apiClient<ApiResponse<CommercialStatementRow>>(`/billing/statements/${id}`)).data,
+  getStatementPdfBlob: async (statementId: string): Promise<Blob> => apiBlob(`/billing/statements/${statementId}/pdf`),
   getPayments: async (page = 1, filters: { status?: string; payment_method?: string } = {}): Promise<Page<CommercialPayment>> => {
     const params = new URLSearchParams({ page: String(page), per_page: '12' });
     Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
@@ -199,5 +256,11 @@ export const commercialBillingApi = {
   },
   getPaymentProofBlob: async (paymentId: string): Promise<Blob> => {
     return apiBlob(`/billing/payments/${paymentId}/proof`);
+  },
+  getReceivingAccounts: async (): Promise<CommercialReceivingAccount[]> => {
+    return (await apiClient<ApiResponse<CommercialReceivingAccount[]>>('/billing/receiving-accounts')).data;
+  },
+  getReminders: async (): Promise<CommercialReminderState> => {
+    return (await apiClient<ApiResponse<CommercialReminderState>>('/billing/reminders')).data;
   },
 };

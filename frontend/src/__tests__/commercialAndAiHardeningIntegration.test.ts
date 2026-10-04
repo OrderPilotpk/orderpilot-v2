@@ -206,6 +206,18 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
       expect(ownerBilling).not.toContain('Gemini API Key');
       expect(ownerBilling).not.toContain('Provider Cost');
       expect(ownerBilling).not.toContain('Input Tokens');
+      expect(ownerBilling).not.toContain('Verify Payment');
+      expect(ownerBilling).not.toContain('Commercial Billing Setup');
+    });
+
+    it('integrates receiving accounts, billing reminders, and weekly bill pdf download', () => {
+      expect(ownerBilling).toContain('Pay OrderPilot');
+      expect(ownerBilling).toContain('getReceivingAccounts');
+      expect(ownerBilling).toContain('getReminders');
+      expect(ownerBilling).toContain('payment_awaiting_verification');
+      expect(ownerBilling).toContain('receiving_accounts_snapshot');
+      expect(ownerBilling).toContain('Download Weekly Bill PDF');
+      expect(ownerBilling).toContain('getStatementPdfBlob');
     });
   });
 });
