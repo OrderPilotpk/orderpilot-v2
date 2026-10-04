@@ -26,6 +26,7 @@ final class CommercialStatementService
         private readonly ?CommercialPlatformPolicyService $policy = null,
         private readonly ?CommercialReceivingAccountService $receivingAccounts = null,
         private readonly ?CommercialStatementPdfService $pdfService = null,
+        private readonly ?CommercialBillingReminderService $reminderService = null,
     ) {}
 
     public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
@@ -153,6 +154,14 @@ final class CommercialStatementService
                     if ($document !== null) {
                         $documentIdToDispatch = $document->id;
                     }
+                }
+
+                $isRemindersEnabled = $this->policy?->isRemindersEnabled()
+                    ?? app(CommercialPlatformPolicyService::class)->isRemindersEnabled();
+
+                if ($isRemindersEnabled) {
+                    $reminderService = $this->reminderService ?? app(CommercialBillingReminderService::class);
+                    $reminderService->createBillReadyEvent($current);
                 }
 
                 $this->audit->record($current->business_id, 'statement_finalized', $current, $actorType, $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot', 'due_at']));

@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
+use App\Domain\CommercialBilling\CommercialBillingReminderService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
 use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
@@ -45,6 +46,7 @@ final class CommercialBillingAdminController
         private readonly CommercialPlatformPolicyService $platformPolicy,
         private readonly CommercialReceivingAccountService $receivingAccounts,
         private readonly CommercialStatementPdfDownloadService $pdfDownload,
+        private readonly CommercialBillingReminderService $reminderService,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -346,7 +348,10 @@ final class CommercialBillingAdminController
 
     public function updatePlatformPolicy(Request $request): JsonResponse
     {
-        $forbidden = ['billing_frequency', 'frequency', 'week_start', 'billing_model', 'charge_trigger', 'billing_cycle'];
+        $forbidden = [
+            'billing_frequency', 'frequency', 'week_start', 'billing_model', 'charge_trigger', 'billing_cycle',
+            'pre_due_days', 'overdue_days', 'due_date', 'bill_ready', 'reminder_schedule', 'schedule', 'editable_schedule', 'automatic_reminders',
+        ];
         foreach ($forbidden as $field) {
             if ($request->has($field)) {
                 return response()->json([
@@ -366,6 +371,7 @@ final class CommercialBillingAdminController
             'default_discount_treatment' => ['nullable', 'string', 'in:before_discount,after_discount'],
             'payment_terms_days' => ['nullable', 'integer', 'min:1', 'max:30'],
             'pdf_generation_enabled' => ['sometimes', 'boolean'],
+            'reminders_enabled' => ['sometimes', 'boolean'],
         ]);
 
         $mutableFields = [
@@ -375,6 +381,7 @@ final class CommercialBillingAdminController
             'default_discount_treatment',
             'payment_terms_days',
             'pdf_generation_enabled',
+            'reminders_enabled',
         ];
 
         $hasMutableField = false;
@@ -470,5 +477,10 @@ final class CommercialBillingAdminController
         } catch (InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
+    }
+
+    public function reminders(Business $business): JsonResponse
+    {
+        return ApiResponse::success($this->reminderService->getDashboardReminderState($business));
     }
 }

@@ -25,6 +25,7 @@ class CommercialBillingPlatformSetting extends Model
         'default_discount_treatment',
         'payment_terms_days',
         'pdf_generation_enabled',
+        'reminders_enabled',
     ];
 
     protected function casts(): array
@@ -35,6 +36,7 @@ class CommercialBillingPlatformSetting extends Model
             'default_eligible_components' => 'array',
             'payment_terms_days' => 'integer',
             'pdf_generation_enabled' => 'boolean',
+            'reminders_enabled' => 'boolean',
         ];
     }
 }

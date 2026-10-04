@@ -413,3 +413,78 @@
 - **Historical Toggle Semantics**:
   - `pdf_generation_enabled` toggle controls automated document creation at statement finalization only.
   - Historical `ready` PDFs remain downloadable even if SuperAdmin subsequently disables the platform toggle (`pdf_generation_enabled = false`).
+
+## Commercial Billing Reminder Engine & Dashboard History (Task 10A.5A)
+
+- **Dedicated Bounded Service**:
+  - `App\Domain\CommercialBilling\CommercialBillingReminderService` encapsulates reminder stage evaluation, business+currency pending payment coverage, idempotent reminder event recording, and dashboard payment/reminder state derivation.
+  - Channel-agnostic event layer: dashboard and backend only for this phase; WhatsApp delivery is strictly deferred to a separate dedicated adapter (never reuse restaurant customer-facing `WhatsAppConnection`).
+
+- **Authoritative Platform Policy**:
+  - `reminders_enabled` boolean added to `commercial_billing_platform_settings` (approved default `true`).
+  - Read-only fixed V1 cadence exposed via `GET /api/v1/superadmin/commercial-billing/setup/policy`:
+    - `bill_ready`: immediate on finalization
+    - `pre_due`: 2 calendar days before due date
+    - `due`: on due date
+    - `overdue_3`: 3 calendar days overdue
+    - `overdue_7`: 7 calendar days overdue
+  - Attempts to mutate cadence fields (`pre_due_days`, `overdue_days`, `due_date`, `bill_ready`, `schedule`, `automatic_reminders`, `editable_schedule`) are rejected with `422 Unprocessable Entity`.
+  - SuperAdmin may toggle `reminders_enabled` with required reason and structured audit logging in `commercial_platform_policy_audits`.
+
+- **Immutable Reminder Event Schema (`commercial_billing_reminder_events`)**:
+  - `id` (UUID primary key), `business_id` (FK -> businesses), `business_billing_statement_id` (FK -> business_billing_statements).
+  - `event_type`: `bill_ready`, `pre_due`, `due`, `overdue_3`, `overdue_7`.
+  - `title`, `message`, `currency` (3), `amount_due_minor`, `due_at` (nullable), `pending_payment_minor` (default 0), `payment_coverage_state` (`none`, `partial`), `created_at`.
+  - Unique constraint: `UNIQUE(business_billing_statement_id, event_type)` ensures strict idempotency and safe concurrent execution.
+  - Indexes: `(business_id, created_at)` and `(business_billing_statement_id, created_at)`.
+  - Immutable: past events are never edited, overwritten, or deleted when payment states change.
+
+- **Bill Ready Event Semantics**:
+  - Integrated directly into `CommercialStatementService::finalize()`.
+  - Evaluates `reminders_enabled`: if true, creates exactly one `bill_ready` event using finalized statement values (statement number, final payable/outstanding-at-issue amount, currency, due date).
+  - Repeated `finalize()` calls are idempotent and never duplicate `bill_ready`.
+  - If reminders are disabled at finalization, `bill_ready` is not created and is NEVER retroactively created when reminders are re-enabled later.
+
+- **Business-Local Calendar Date Semantics**:
+  - Reminder calculations use the restaurant's local timezone (`business.timezone`, fallback `UTC`).
+  - Pre-due triggers when `local_today == local_due_date - 2 days`.
+  - Due triggers when `local_today == local_due_date`.
+  - Overdue 3 triggers when `local_today >= local_due_date + 3 days` and `< local_due_date + 7 days`.
+  - Overdue 7 triggers when `local_today >= local_due_date + 7 days`.
+  - Server UTC time is never accidentally used for stage boundaries.
+
+- **Missed-Run / Current-Stage Semantics**:
+  - The engine determines the single HIGHEST CURRENT APPLICABLE stage for each statement.
+  - If the scheduler was offline and runs on Day +8, only `overdue_7` is created; it does NOT backfill `pre_due`, `due`, and `overdue_3`.
+  - If the highest current stage event already exists, the statement is safely skipped with zero duplicates.
+
+- **Pending Payment Coverage & Suppression**:
+  - Pending payments are evaluated at the BUSINESS + CURRENCY level (never allocated to individual statements until SuperAdmin verification).
+  - `business_outstanding_minor`: sum of `outstanding_minor` for finalized statements in that currency.
+  - `pending_payment_minor`: sum of `amount_minor` for `CommercialPayment` in `pending_verification` for that business/currency.
+  - `FULL PENDING COVERAGE` (`pending >= outstanding`):
+    - Completely suppresses aggressive unpaid reminders (`pre_due`, `due`, `overdue_3`, `overdue_7`).
+    - Dashboard reports `payment_awaiting_verification` with truthful message: "Payment submitted — awaiting verification."
+    - Accounting outstanding is NEVER reduced until payment is verified.
+  - `PARTIAL COVERAGE` (`0 < pending < outstanding`):
+    - Emits current-stage reminder with `payment_coverage_state = 'partial'` and `pending_payment_minor`.
+    - Message explicitly explains payment is submitted for verification, accounting outstanding remains due until verified, and further action may be required.
+    - Never subtracts unverified payment from accounting amount due.
+  - `REJECTION / RESUME`:
+    - When pending payment is rejected after previously suppressing reminders, subsequent engine runs evaluate the current date again and emit only the CURRENT applicable stage (e.g. `overdue_3` or `overdue_7`), never a burst of historical stages.
+
+- **Settled Statements & Reversals**:
+  - Statements with `outstanding_minor <= 0` are excluded from scheduled reminders. Verified payment stopping outstanding stops future reminders.
+  - Reversals restoring positive outstanding allow the next current applicable reminder stage to be created.
+
+- **Read APIs**:
+  - **Tenant Route**: `GET /api/v1/billing/reminders`
+    - Middleware: `tenant`, `business.member`, `business.role:owner,manager`. Operator denied (`403`).
+    - Returns current dashboard payment/reminder state, root amounts (never combined across currencies), per-currency breakdown, `latest_event`, and bounded event history (`limit 50`).
+  - **SuperAdmin Route**: `GET /api/v1/superadmin/commercial-billing/businesses/{business}/reminders`
+    - Middleware: `auth:sanctum`, `EnsureSuperAdmin`.
+    - Returns read-only reminder state and event history for the requested business.
+
+- **Hourly Scheduler**:
+  - Scheduled command: `commercial:process-billing-reminders` running `hourly()`, `withoutOverlapping(15)`, `onOneServer()`, `name('commercial-billing-process-reminders')`.
+  - Chunks eligible businesses (`chunk-size = 100`) and wraps each in an isolated try-catch so one broken business cannot block others.

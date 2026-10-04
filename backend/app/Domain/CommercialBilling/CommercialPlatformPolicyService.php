@@ -44,6 +44,15 @@ final class CommercialPlatformPolicyService
         return $settings !== null ? (bool) $settings->pdf_generation_enabled : false;
     }
 
+    public function isRemindersEnabled(): bool
+    {
+        $settings = $this->getSettings();
+
+        return $settings !== null && $settings->reminders_enabled !== null
+            ? (bool) $settings->reminders_enabled
+            : true;
+    }
+
     /**
      * Returns structured public/admin view of the platform policy.
      *
@@ -80,6 +89,16 @@ final class CommercialPlatformPolicyService
             ],
             'payment_terms_days' => $this->getPaymentTermsDays(),
             'pdf_generation_enabled' => $this->isPdfGenerationEnabled(),
+            'automatic_reminders' => [
+                'enabled' => $this->isRemindersEnabled(),
+                'schedule' => [
+                    'bill_ready' => 'immediate',
+                    'pre_due_days' => 2,
+                    'due_date' => true,
+                    'overdue_days' => [3, 7],
+                ],
+                'editable_schedule' => false,
+            ],
         ];
     }
 
@@ -114,6 +133,7 @@ final class CommercialPlatformPolicyService
                     'default_discount_treatment' => null,
                     'payment_terms_days' => null,
                     'pdf_generation_enabled' => false,
+                    'reminders_enabled' => true,
                 ]);
 
                 $setting = CommercialBillingPlatformSetting::query()
@@ -128,6 +148,7 @@ final class CommercialPlatformPolicyService
                 'default_discount_treatment' => $setting->default_discount_treatment,
                 'payment_terms_days' => $setting->payment_terms_days,
                 'pdf_generation_enabled' => $setting->pdf_generation_enabled,
+                'reminders_enabled' => $setting->reminders_enabled !== null ? (bool) $setting->reminders_enabled : true,
             ];
 
             $setting->fill($validated);
@@ -140,6 +161,7 @@ final class CommercialPlatformPolicyService
                 'default_discount_treatment' => $setting->default_discount_treatment,
                 'payment_terms_days' => $setting->payment_terms_days,
                 'pdf_generation_enabled' => $setting->pdf_generation_enabled,
+                'reminders_enabled' => $setting->reminders_enabled !== null ? (bool) $setting->reminders_enabled : true,
             ];
 
             $this->audit->record(
@@ -233,6 +255,20 @@ final class CommercialPlatformPolicyService
                 throw new InvalidArgumentException('COMMERCIAL_PDF_POLICY_INVALID: pdf_generation_enabled cannot be null.');
             }
             $normalized['pdf_generation_enabled'] = (bool) $attributes['pdf_generation_enabled'];
+        }
+
+        if (array_key_exists('reminders_enabled', $attributes)) {
+            if ($attributes['reminders_enabled'] === null) {
+                throw new InvalidArgumentException('COMMERCIAL_REMINDER_POLICY_INVALID: reminders_enabled cannot be null.');
+            }
+            $normalized['reminders_enabled'] = (bool) $attributes['reminders_enabled'];
+        }
+
+        $forbiddenCadence = ['pre_due_days', 'overdue_days', 'due_date', 'bill_ready', 'reminder_schedule', 'schedule', 'editable_schedule', 'automatic_reminders'];
+        foreach ($forbiddenCadence as $field) {
+            if (array_key_exists($field, $attributes)) {
+                throw new InvalidArgumentException("COMMERCIAL_POLICY_IMMUTABLE: Field '{$field}' is a read-only V1 policy invariant and cannot be modified.");
+            }
         }
 
         return $normalized;

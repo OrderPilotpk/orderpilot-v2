@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialBillingReminderService;
 use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
@@ -32,7 +33,13 @@ class CommercialBillingController extends Controller
         private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialReceivingAccountService $receivingAccounts,
         private readonly CommercialStatementPdfDownloadService $pdfDownload,
+        private readonly CommercialBillingReminderService $reminders,
     ) {}
+
+    public function reminders(): JsonResponse
+    {
+        return ApiResponse::success($this->reminders->getDashboardReminderState($this->business()));
+    }
 
     public function overview(): JsonResponse
     {

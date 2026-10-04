@@ -152,6 +152,11 @@ class Business extends Model
         return $this->hasMany(CommercialPayment::class);
     }
 
+    public function commercialReminderEvents(): HasMany
+    {
+        return $this->hasMany(CommercialBillingReminderEvent::class);
+    }
+
     public function aiProviderCalls(): HasMany
     {
         return $this->hasMany(AiProviderCall::class);

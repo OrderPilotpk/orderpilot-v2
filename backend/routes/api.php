@@ -128,6 +128,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
                 Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
                 Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
+                Route::get('businesses/{business}/reminders', [CommercialBillingAdminController::class, 'reminders']);
             });
 
             // AI usage and billing administration
@@ -166,6 +167,7 @@ Route::prefix('v1')->group(function () {
             Route::middleware('business.role:owner,manager')->prefix('billing')->group(function () {
                 Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
+                Route::get('reminders', [CommercialBillingController::class, 'reminders']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);

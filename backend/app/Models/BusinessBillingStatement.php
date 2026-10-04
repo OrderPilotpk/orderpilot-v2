@@ -79,4 +79,9 @@ class BusinessBillingStatement extends Model
         return $this->hasOne(CommercialStatementDocument::class, 'business_billing_statement_id')
             ->where('document_type', CommercialStatementDocument::TYPE_WEEKLY_BILL_PDF);
     }
+
+    public function reminderEvents(): HasMany
+    {
+        return $this->hasMany(CommercialBillingReminderEvent::class, 'business_billing_statement_id');
+    }
 }
