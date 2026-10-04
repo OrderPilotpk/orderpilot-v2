@@ -322,7 +322,7 @@ class GeminiLlmClient implements AiLlmClient
 
         foreach ($parts as $part) {
             if (isset($part['text']) && is_string($part['text']) && trim($part['text']) !== '') {
-                $replyTextParts[] = trim($part['text']);
+                $replyTextParts[] = $part['text'];
                 $providerMetadata = [];
                 foreach ($part as $key => $val) {
                     if ($key !== 'text') {
@@ -335,21 +335,25 @@ class GeminiLlmClient implements AiLlmClient
             if (isset($part['functionCall'])) {
                 $toolName = (string) ($part['functionCall']['name'] ?? '');
                 $toolArgs = (array) ($part['functionCall']['args'] ?? []);
+                $toolCallId = isset($part['functionCall']['id'])
+                    ? (string) $part['functionCall']['id']
+                    : (isset($part['id']) ? (string) $part['id'] : null);
 
                 $toolCalls[] = new AiToolCallDTO(
                     name: $toolName,
                     args: $toolArgs,
+                    id: $toolCallId,
                 );
 
                 $providerMetadata = [];
                 foreach ($part as $key => $val) {
-                    if (!in_array($key, ['text', 'functionCall'], true)) {
+                    if (!in_array($key, ['text', 'functionCall', 'id'], true)) {
                         $providerMetadata[$key] = $val;
                     }
                 }
                 if (is_array($part['functionCall'])) {
                     foreach ($part['functionCall'] as $fKey => $fVal) {
-                        if (!in_array($fKey, ['name', 'args'], true)) {
+                        if (!in_array($fKey, ['name', 'args', 'id'], true)) {
                             $providerMetadata['functionCall'][$fKey] = $fVal;
                         }
                     }
@@ -358,7 +362,7 @@ class GeminiLlmClient implements AiLlmClient
                 $assistantParts[] = AiMessagePart::toolCall(
                     name: $toolName,
                     args: $toolArgs,
-                    id: null,
+                    id: $toolCallId,
                     providerMetadata: empty($providerMetadata) ? null : $providerMetadata,
                 );
             }
@@ -427,6 +431,9 @@ class GeminiLlmClient implements AiLlmClient
                             'name' => $part->toolName,
                             'args' => empty($part->toolArgs) ? (object) [] : (object) $part->toolArgs,
                         ];
+                        if ($part->toolCallId !== null && trim($part->toolCallId) !== '') {
+                            $funcCallData['id'] = $part->toolCallId;
+                        }
                         if (!empty($part->providerMetadata['functionCall']) && is_array($part->providerMetadata['functionCall'])) {
                             foreach ($part->providerMetadata['functionCall'] as $fKey => $fVal) {
                                 $funcCallData[$fKey] = $fVal;
@@ -446,11 +453,16 @@ class GeminiLlmClient implements AiLlmClient
 
                         $parts[] = $geminiPart;
                     } elseif ($part->type === 'tool_result' && $part->toolName !== null) {
+                        $funcRespData = [
+                            'name' => $part->toolName,
+                            'response' => empty($part->toolResult) ? (object) [] : $part->toolResult,
+                        ];
+                        if ($part->toolCallId !== null && trim($part->toolCallId) !== '') {
+                            $funcRespData['id'] = $part->toolCallId;
+                        }
+
                         $parts[] = [
-                            'functionResponse' => [
-                                'name' => $part->toolName,
-                                'response' => empty($part->toolResult) ? (object) [] : $part->toolResult,
-                            ],
+                            'functionResponse' => $funcRespData,
                         ];
                     }
                 }

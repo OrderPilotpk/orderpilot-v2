@@ -638,4 +638,187 @@ class ProviderNeutralAiRuntimeTest extends TestCase
         $this->assertStringContainsString('@param array<int, AiMessage> $messages', $docComment);
         $this->assertStringContainsString('@param array<int, AiToolDefinition> $tools', $docComment);
     }
+
+    /** Test 7: Gemini functionCall.id end-to-end round-trip preservation into functionResponse.id. */
+    public function test_gemini_function_call_id_end_to_end_preservation(): void
+    {
+        $business = Business::create(['name' => 'Test ID Biz', 'slug' => 'test-id-' . uniqid(), 'phone' => '+923001234572', 'currency' => 'PKR']);
+        $fakeTool = new FakeTool();
+        $registry = new AiToolRegistry();
+        $registry->register($fakeTool);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'id' => 'call_exact_123',
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'biryani'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200)
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    ['text' => 'Found biryani!'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+        $runtime = new AgentRuntime($geminiClient, $registry);
+
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Find biryani',
+            context: ['business_id' => $business->id],
+            meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash')
+        );
+
+        $this->assertEquals('Found biryani!', $result['reply']);
+        Http::assertSentCount(2);
+
+        Http::assertSent(function ($request) {
+            $data = json_decode($request->body(), true);
+            $contents = $data['contents'] ?? [];
+
+            if (count($contents) < 3) {
+                return false;
+            }
+
+            $modelTurnPart = $contents[1]['parts'][0] ?? [];
+            $toolResultPart = $contents[2]['parts'][0] ?? [];
+
+            return ($modelTurnPart['functionCall']['id'] ?? null) === 'call_exact_123'
+                && ($modelTurnPart['functionCall']['name'] ?? null) === 'Fake_Search'
+                && ($toolResultPart['functionResponse']['id'] ?? null) === 'call_exact_123'
+                && ($toolResultPart['functionResponse']['name'] ?? null) === 'Fake_Search';
+        });
+    }
+
+    /** Test 8: Parallel tool calls with distinct IDs preserve matching IDs and order. */
+    public function test_parallel_tool_calls_with_distinct_ids_preservation(): void
+    {
+        $business = Business::create(['name' => 'Test Parallel ID Biz', 'slug' => 'test-par-id-' . uniqid(), 'phone' => '+923001234573', 'currency' => 'PKR']);
+        $fakeTool = new FakeTool();
+        $registry = new AiToolRegistry();
+        $registry->register($fakeTool);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'id' => 'call_id_a',
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'item_a'],
+                                        ],
+                                    ],
+                                    [
+                                        'functionCall' => [
+                                            'id' => 'call_id_b',
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'item_b'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200)
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    ['text' => 'Parallel results retrieved'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+        $runtime = new AgentRuntime($geminiClient, $registry);
+
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Find both items',
+            context: ['business_id' => $business->id],
+            meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash')
+        );
+
+        $this->assertEquals('Parallel results retrieved', $result['reply']);
+        Http::assertSentCount(2);
+
+        Http::assertSent(function ($request) {
+            $data = json_decode($request->body(), true);
+            $contents = $data['contents'] ?? [];
+
+            if (count($contents) < 3) {
+                return false;
+            }
+
+            $modelParts = $contents[1]['parts'] ?? [];
+            $toolResultParts = $contents[2]['parts'] ?? [];
+
+            if (count($modelParts) !== 2 || count($toolResultParts) !== 2) {
+                return false;
+            }
+
+            return ($modelParts[0]['functionCall']['id'] ?? null) === 'call_id_a'
+                && ($modelParts[1]['functionCall']['id'] ?? null) === 'call_id_b'
+                && ($toolResultParts[0]['functionResponse']['id'] ?? null) === 'call_id_a'
+                && ($toolResultParts[1]['functionResponse']['id'] ?? null) === 'call_id_b';
+        });
+    }
+
+    /** Test 9: Multipart text concatenation preserves spaces between parts. */
+    public function test_multipart_text_concatenation_preserves_spaces(): void
+    {
+        $business = Business::create(['name' => 'Test MultiText Biz', 'slug' => 'test-multi-' . uniqid(), 'phone' => '+923001234574', 'currency' => 'PKR']);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'parts' => [
+                                ['text' => 'Hello '],
+                                ['text' => 'world'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash');
+
+        $response = $geminiClient->generateContent([AiMessage::user('Hi')], [], null, $context);
+
+        $this->assertEquals('Hello world', $response->text);
+    }
 }
