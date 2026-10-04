@@ -6,6 +6,7 @@ use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPaymentAllocation;
+use App\Models\CommercialStatementDocument;
 use App\Models\OrderBillingEntry;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -239,12 +240,25 @@ final class CommercialReadService
             ])
             ->values();
 
+        $document = CommercialStatementDocument::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->where('business_billing_statement_id', $statement->id)
+            ->where('document_type', CommercialStatementDocument::TYPE_WEEKLY_BILL_PDF)
+            ->first();
+
+        $pdfMeta = $document ? [
+            'status' => $document->status,
+            'generated_at' => $document->generated_at?->toIso8601String(),
+            'available' => $document->status === CommercialStatementDocument::STATUS_READY,
+        ] : null;
+
         return array_merge($this->statementRow($statement), [
             'included_orders' => $entries,
             'payment_allocations' => $paymentAllocations,
             'receiving_accounts_snapshot' => $statement->statement_status === BusinessBillingStatement::STATUS_FINALIZED
                 ? $statement->receiving_accounts_snapshot
                 : null,
+            'pdf' => $pdfMeta,
         ]);
     }
 

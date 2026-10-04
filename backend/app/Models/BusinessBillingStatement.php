@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class BusinessBillingStatement extends Model
 {
@@ -66,5 +67,16 @@ class BusinessBillingStatement extends Model
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    public function documents(): HasMany
+    {
+        return $this->hasMany(CommercialStatementDocument::class, 'business_billing_statement_id');
+    }
+
+    public function weeklyBillDocument(): HasOne
+    {
+        return $this->hasOne(CommercialStatementDocument::class, 'business_billing_statement_id')
+            ->where('document_type', CommercialStatementDocument::TYPE_WEEKLY_BILL_PDF);
     }
 }

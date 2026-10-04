@@ -2,6 +2,7 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Jobs\GenerateCommercialStatementPdf;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingStatement;
@@ -14,6 +15,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -23,6 +25,7 @@ final class CommercialStatementService
         private readonly CommercialAuditService $audit,
         private readonly ?CommercialPlatformPolicyService $policy = null,
         private readonly ?CommercialReceivingAccountService $receivingAccounts = null,
+        private readonly ?CommercialStatementPdfService $pdfService = null,
     ) {}
 
     public function generateDraft(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd, ?string $actorId = null): BusinessBillingStatement
@@ -134,7 +137,38 @@ final class CommercialStatementService
                     'finalized_by_id' => $actorId,
                     'receiving_accounts_snapshot' => $receivingSnapshot,
                 ]);
+
+                $documentIdToDispatch = null;
+                $isPdfEnabled = $this->policy?->isPdfGenerationEnabled()
+                    ?? app(CommercialPlatformPolicyService::class)->isPdfGenerationEnabled();
+
+                if ($isPdfEnabled) {
+                    $pdfService = $this->pdfService ?? app(CommercialStatementPdfService::class);
+                    $business = Business::query()->whereKey($businessId)->firstOrFail();
+                    $document = $pdfService->createQueuedDocument(
+                        statement: $current,
+                        business: $business,
+                        entries: $entries,
+                    );
+                    if ($document !== null) {
+                        $documentIdToDispatch = $document->id;
+                    }
+                }
+
                 $this->audit->record($current->business_id, 'statement_finalized', $current, $actorType, $actorId, $reason, null, $old, $current->only(['gross_fee_minor', 'adjustments_minor', 'final_payable_minor', 'entry_snapshot', 'due_at']));
+
+                if ($documentIdToDispatch !== null) {
+                    DB::afterCommit(function () use ($documentIdToDispatch): void {
+                        try {
+                            dispatch(new GenerateCommercialStatementPdf($documentIdToDispatch));
+                        } catch (\Throwable $e) {
+                            Log::error('COMMERCIAL_STATEMENT_PDF_DISPATCH_FAILED: Failed to dispatch PDF generation after commit.', [
+                                'document_id' => $documentIdToDispatch,
+                                'error' => $e->getMessage(),
+                            ]);
+                        }
+                    });
+                }
 
                 return $current->fresh();
             });

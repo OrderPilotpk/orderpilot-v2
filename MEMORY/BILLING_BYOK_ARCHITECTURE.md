@@ -263,3 +263,94 @@
     3. Only upon verification, write `orderpilot_business_id`, `orderpilot_impersonating_from_admin`, and `orderpilot_impersonated_business_name` to `localStorage` and navigate to `/dashboard`.
     4. On handshake failure/error, localStorage is untouched, no navigation occurs, and an inline error is surfaced.
   - Destructive actions (Archive, Delete Permanently) are grouped under "More Actions" overflow and retain explicit confirmation modals.
+
+## Weekly bill PDF document & async generation foundation (Task 10A.4A)
+
+- **PDF Generation Pipeline**:
+  - Library: `dompdf/dompdf` (v3.1.6) used directly without external microservices or wrappers. Remote asset fetching is explicitly disabled (`isRemoteEnabled = false`), using standard PDF core fonts (`Helvetica`).
+  - Lifecycle Table: `commercial_statement_documents` decouples generation state and file metadata from the accounting statement.
+    - Schema: `id` (UUID), `business_id` (FK), `business_billing_statement_id` (FK), `document_type` (`weekly_bill_pdf`), `status` (`queued`, `generating`, `ready`, `failed`), `snapshot` (JSON), `storage_disk`, `storage_path`, `content_sha256` (64-char hex), `requested_at`, `generated_at`, `failed_at`, `last_error`.
+    - Constraints: `UNIQUE(business_billing_statement_id, document_type)` enforces one PDF document per finalized statement; indexed on `(business_id, status)`.
+  - Binary PDF bytes are stored on private disk, never in database rows.
+
+- **Platform Policy Integration & Finalization Invariants**:
+  - When `pdf_generation_enabled = false`: statement finalizes normally; zero document rows are created.
+  - When `pdf_generation_enabled = true`: queued document row is created within the SAME accounting transaction as finalization, capturing the issue-time immutable snapshot.
+  - Accounting transaction NEVER renders the PDF.
+  - After-commit dispatch: `GenerateCommercialStatementPdf` job is dispatched only after successful DB commit (`DB::afterCommit`). Dispatch failure is caught and logged safely without invalidating or rolling back statement finalization.
+  - Enabling toggle later does NOT retroactively create document requests for previously-finalized statements.
+
+- **Immutable Issue-Time Snapshot & Pricing Truthfulness**:
+  - Document snapshot captures only issue-time data needed to render the bill:
+    - Statement financial values: `billable_orders`, `eligible_order_value_minor`, `gross_fee_minor`, `adjustments_minor`, `final_payable_minor`, `currency`, `period_start`, `period_end`, `finalized_at`, `due_at`.
+    - Business details: `id`, `name`, `slug`, `timezone`.
+    - Truthful rate snapshot: unique `rate_snapshot_basis_points` from included `OrderBillingEntry` records, sorted ascending.
+    - Exact `receiving_accounts_snapshot` written to statement.
+  - Rendering semantics for pricing:
+    - 0 unique rates: fee rate line omitted.
+    - 1 unique rate: "Fee Rate: X%".
+    - >1 unique rates: "Fee Rates Applied: X%, Y% (applied per order)".
+  - PDF represents AMOUNT DUE AT ISSUE; never includes live settlement, collection status, or fluctuating balance data.
+  - Snapshot is completely immutable: subsequent business name updates, receiving account alterations, or pricing version changes do not affect existing document snapshots.
+
+- **Private Storage Security**:
+  - Deterministic path: `commercial-statements/{business_id}/{statement_id}.pdf`.
+  - Config key: `COMMERCIAL_BILLING_STATEMENT_PDF_DISK` (`statement_pdf_disk` in `config/commercial_billing.php`).
+  - Strict validation: rejects disks named `public` or declaring `visibility = 'public'` with `COMMERCIAL_STATEMENT_PDF_PUBLIC_DISK_FORBIDDEN`.
+  - SHA-256 digest is calculated upon successful render/storage and persisted to `content_sha256`.
+
+- **Lifecycle, Idempotency & Failure Recovery**:
+  - Valid transitions: `queued -> generating -> ready`.
+  - Generation failure: `generating -> failed`, updating `failed_at` and recording sanitized message in `last_error` (no stack traces or secrets). Statement accounting remains completely untouched.
+  - Recovery: `failed -> generating -> ready` upon re-dispatch.
+  - Idempotency: repeated generation of a `ready` document with existing file on disk is an immediate no-op. If file is deleted from disk, generator safely re-creates it from the immutable snapshot.
+  - Repeated statement `finalize()` calls never duplicate documents.
+
+- **Statement Read Contract**:
+  - `CommercialReadService::statement()` exposes safe PDF metadata:
+    - `pdf: null` when no document exists.
+    - `pdf: { status: 'queued|generating|ready|failed', generated_at: string|null, available: bool }`.
+  - Internal filesystem details (`storage_disk`, `storage_path`, `last_error`) are never exposed to clients.
+
+## PDF Pipeline Concurrency, Recovery & Snapshot Hardening (Task 10A.4A1)
+
+- **Exact Receiving Account Snapshot Reuse**:
+  - `snapshot['receiving_accounts']` strictly reuses `statement.receiving_accounts_snapshot` verbatim (`===`).
+  - No live `CommercialReceivingAccount` rows are queried or enriched during document creation or PDF generation.
+  - Mutations or deactivations of live receiving accounts do not affect document snapshot or rendered accounts.
+
+- **Business-Local Date Rendering from Snapshot Timezone**:
+  - Dates (`period_start`, `period_end`, `finalized_at` as issue date, `due_at`) are rendered in the business-local timezone stored in `snapshot.business.timezone` (defaulting to UTC).
+  - The live `Business` model is never queried during rendering; mutating live business timezone does not alter date display.
+  - Inclusive weekly display: exclusive UTC boundary `period_end` (Monday 00:00:00 UTC) is converted to local time and decremented by one second (`subSecond()`) for the user-facing period label (e.g. `28 Sep 2026 – 4 Oct 2026`), matching Monday–Sunday business expectations while preserving exact `[start, end)` timestamps in the snapshot.
+
+- **Atomic Job Claim Algorithm**:
+  - To prevent duplicate concurrent job execution or race conditions across queue workers, `CommercialStatementPdfService::generate` claims the document inside a short DB transaction using `lockForUpdate()`:
+    1. If `READY` and file exists on disk: returns immediately as a no-op without rendering.
+    2. If `GENERATING` and recent ($\le 300$ seconds): another worker owns the generation; returns immediately as a no-op.
+    3. If `QUEUED`, `FAILED`, stale `GENERATING` ($> 300$ seconds), or `READY` with missing file on disk: updates status to `GENERATING`, clears `last_error` and `failed_at`, commits the transaction, and proceeds to render.
+  - The DB row lock is released *before* Dompdf rendering begins, ensuring database connection pools and row locks are not held during PDF rendering or disk I/O.
+
+- **Queue Retry & Safe Error Storage**:
+  - `GenerateCommercialStatementPdf` job configures bounded retries: `$tries = 3`, `$backoff = 30` seconds, `$timeout = 120` seconds.
+  - On render or storage exception:
+    - Sanitizes the error message (`Str::limit(strip_tags(...), 500)`) without stack traces, database credentials, or disk secrets.
+    - Marks document `FAILED`, sets `failed_at = now()`, persists sanitized `last_error`.
+    - Rethrows the exception so Laravel queue retry mechanics remain active.
+    - Statement accounting state is completely untouched.
+
+- **Stranded & Stale Claim Recovery Command & Scheduler (Task 10A.4A2)**:
+  - Artisan command: `commercial:recover-statement-pdfs {--threshold-minutes=2} {--limit=50}`.
+  - Dual recovery scope:
+    1. `QUEUED` PDF documents older than the safety threshold (`requested_at <= now() - threshold_minutes`, default 2 minutes).
+    2. `GENERATING` PDF documents whose worker claim is stale (`updated_at <= now() - STALE_GENERATING_TIMEOUT_SECONDS`, 300 seconds), protecting against hard-crashed or timed-out workers.
+  - `FAILED` documents are intentionally NOT automatically redispatched forever by this periodic command; they participate in bounded queue retries (`$tries = 3`).
+  - Selection is bounded by `--limit` with deterministic ordering (`requested_at ASC, id ASC`).
+  - Dispatches normal `GenerateCommercialStatementPdf` jobs without direct inline status mutations; atomic DB row claims in `generate()` remain the authority.
+  - Does NOT generate PDFs synchronously; does NOT touch accounting statements; does NOT retroactively create document rows for old finalized statements that never had a document request.
+  - Distinct console reporting: `queued_dispatched`, `stale_generating_dispatched`, `failed_dispatches`.
+  - Scheduled in `routes/console.php`:
+    - `everyFiveMinutes()`
+    - `withoutOverlapping(10)`
+    - `onOneServer()`
+    - `name('commercial-statement-pdf-recovery')`
