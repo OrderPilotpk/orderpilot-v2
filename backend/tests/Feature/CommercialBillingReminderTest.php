@@ -690,6 +690,72 @@ class CommercialBillingReminderTest extends TestCase
         $this->assertSame($originalTitle, $fresh->title);
     }
 
+    public function test_business_local_due_date_formatting_for_positive_utc_offset_karachi(): void
+    {
+        // Local due: 2026-10-12 00:00:00 Asia/Karachi (UTC+5)
+        // Equivalent UTC: 2026-10-11 19:00:00 UTC
+        $dueUtc = Carbon::parse('2026-10-11 19:00:00 UTC');
+        $business = $this->createBusiness('Asia/Karachi');
+        $statement = $this->createManualFinalizedStatement($business, 15000, $dueUtc);
+        $reminderService = app(CommercialBillingReminderService::class);
+
+        // A. Bill ready message must contain 2026-10-12 and NOT 2026-10-11
+        $billReady = $reminderService->createBillReadyEvent($statement);
+        $this->assertNotNull($billReady);
+        $this->assertStringContainsString('2026-10-12', $billReady->message);
+        $this->assertStringNotContainsString('2026-10-11', $billReady->message);
+
+        // B. Due reminder on local due date (2026-10-12 10:00:00 Asia/Karachi)
+        Carbon::setTestNow(Carbon::parse('2026-10-12 10:00:00 Asia/Karachi'));
+        Artisan::call('commercial:process-billing-reminders', ['--business' => $business->id]);
+
+        $dueEvent = CommercialBillingReminderEvent::where('business_billing_statement_id', $statement->id)
+            ->where('event_type', CommercialBillingReminderEvent::EVENT_DUE)
+            ->sole();
+        $this->assertStringContainsString('2026-10-12', $dueEvent->message);
+        $this->assertStringNotContainsString('2026-10-11', $dueEvent->message);
+
+        // C. Overdue reminder on day +3 (2026-10-15 10:00:00 Asia/Karachi)
+        Carbon::setTestNow(Carbon::parse('2026-10-15 10:00:00 Asia/Karachi'));
+        Artisan::call('commercial:process-billing-reminders', ['--business' => $business->id]);
+
+        $overdueEvent = CommercialBillingReminderEvent::where('business_billing_statement_id', $statement->id)
+            ->where('event_type', CommercialBillingReminderEvent::EVENT_OVERDUE_3)
+            ->sole();
+        $this->assertStringContainsString('2026-10-12', $overdueEvent->message);
+        $this->assertStringNotContainsString('2026-10-11', $overdueEvent->message);
+
+        // Stored API due_at remains authoritative ISO UTC timestamp
+        $formatted = $reminderService->formatEvent($overdueEvent);
+        $this->assertSame($dueUtc->toIso8601String(), $formatted['due_at']);
+    }
+
+    public function test_business_local_due_date_formatting_for_negative_utc_offset_new_york(): void
+    {
+        // Local due: 2026-10-15 22:00:00 America/New_York (UTC-4 in EDT)
+        // Equivalent UTC: 2026-10-16 02:00:00 UTC
+        $dueUtc = Carbon::parse('2026-10-16 02:00:00 UTC');
+        $business = $this->createBusiness('America/New_York');
+        $statement = $this->createManualFinalizedStatement($business, 25000, $dueUtc, 'USD');
+        $reminderService = app(CommercialBillingReminderService::class);
+
+        // A. Bill ready message must contain local 2026-10-15 and NOT UTC 2026-10-16
+        $billReady = $reminderService->createBillReadyEvent($statement);
+        $this->assertNotNull($billReady);
+        $this->assertStringContainsString('2026-10-15', $billReady->message);
+        $this->assertStringNotContainsString('2026-10-16', $billReady->message);
+
+        // B. Due reminder on local due date (2026-10-15 12:00:00 America/New_York)
+        Carbon::setTestNow(Carbon::parse('2026-10-15 12:00:00 America/New_York'));
+        Artisan::call('commercial:process-billing-reminders', ['--business' => $business->id]);
+
+        $dueEvent = CommercialBillingReminderEvent::where('business_billing_statement_id', $statement->id)
+            ->where('event_type', CommercialBillingReminderEvent::EVENT_DUE)
+            ->sole();
+        $this->assertStringContainsString('2026-10-15', $dueEvent->message);
+        $this->assertStringNotContainsString('2026-10-16', $dueEvent->message);
+    }
+
     /*
     |--------------------------------------------------------------------------
     | READ API TESTS

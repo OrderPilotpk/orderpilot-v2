@@ -121,6 +121,10 @@ final class CommercialBillingReminderService
 
         $amountDueMinor = (int) ($statement->final_payable_minor ?? 0);
 
+        $timezone = $statement->relationLoaded('business') && $statement->business
+            ? $statement->business->timezone
+            : Business::withoutGlobalScopes()->where('id', $statement->business_id)->value('timezone');
+
         return $this->createReminderEvent(
             businessId: $statement->business_id,
             statementId: $statement->id,
@@ -131,6 +135,7 @@ final class CommercialBillingReminderService
             dueAt: $statement->due_at,
             coverageState: $coverageState,
             pendingPaymentMinor: $pendingMinor,
+            timezone: $timezone,
         );
     }
 
@@ -221,6 +226,7 @@ final class CommercialBillingReminderService
                 coverageState: $coverageState,
                 pendingPaymentMinor: $pendingMinor,
                 now: $now,
+                timezone: $business->timezone,
             );
 
             if ($event !== null) {
@@ -252,7 +258,12 @@ final class CommercialBillingReminderService
         string $coverageState,
         int $pendingPaymentMinor = 0,
         ?CarbonInterface $now = null,
+        ?string $timezone = null,
     ): ?CommercialBillingReminderEvent {
+        if ($timezone === null) {
+            $timezone = Business::withoutGlobalScopes()->where('id', $businessId)->value('timezone');
+        }
+
         $content = $this->generateContent(
             eventType: $eventType,
             statementNumber: $statementNumber,
@@ -261,6 +272,7 @@ final class CommercialBillingReminderService
             dueAt: $dueAt,
             coverageState: $coverageState,
             pendingPaymentMinor: $pendingPaymentMinor,
+            timezone: $timezone,
         );
 
         $now = $now ? Carbon::instance($now) : Carbon::now();
@@ -438,11 +450,22 @@ final class CommercialBillingReminderService
         ?CarbonInterface $dueAt,
         string $coverageState,
         int $pendingPaymentMinor,
+        ?string $timezone = null,
     ): array {
         $currency = strtoupper($currency);
         $amountFormatted = CommercialMoney::decimal($amountDueMinor);
         $pendingFormatted = CommercialMoney::decimal($pendingPaymentMinor);
-        $dueDate = $dueAt ? $dueAt->format('Y-m-d') : 'due date';
+
+        if ($dueAt !== null) {
+            try {
+                $tz = new DateTimeZone($timezone ?: 'UTC');
+            } catch (\Throwable) {
+                $tz = new DateTimeZone('UTC');
+            }
+            $dueDate = Carbon::instance($dueAt)->copy()->setTimezone($tz)->format('Y-m-d');
+        } else {
+            $dueDate = 'due date';
+        }
 
         $titles = [
             CommercialBillingReminderEvent::EVENT_BILL_READY => 'Your weekly OrderPilot bill is ready.',

@@ -446,12 +446,12 @@
   - If reminders are disabled at finalization, `bill_ready` is not created and is NEVER retroactively created when reminders are re-enabled later.
 
 - **Business-Local Calendar Date Semantics**:
-  - Reminder calculations use the restaurant's local timezone (`business.timezone`, fallback `UTC`).
+  - Reminder calculations and message text use the restaurant's local timezone (`business.timezone`, fallback `UTC`).
   - Pre-due triggers when `local_today == local_due_date - 2 days`.
   - Due triggers when `local_today == local_due_date`.
   - Overdue 3 triggers when `local_today >= local_due_date + 3 days` and `< local_due_date + 7 days`.
   - Overdue 7 triggers when `local_today >= local_due_date + 7 days`.
-  - Server UTC time is never accidentally used for stage boundaries.
+  - Server UTC time is never accidentally used for stage boundaries or presentation strings; reminder title/message formats the date in the validated business timezone, while API/DB `due_at` remains the authoritative ISO UTC timestamp.
 
 - **Missed-Run / Current-Stage Semantics**:
   - The engine determines the single HIGHEST CURRENT APPLICABLE stage for each statement.
