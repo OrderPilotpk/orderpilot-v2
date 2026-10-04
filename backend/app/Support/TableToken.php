@@ -16,6 +16,7 @@ class TableToken
     public static function generate(string $businessId, string $tableNumber, int $version = 1): string
     {
         $payload = "{$businessId}|table_{$tableNumber}|version_{$version}";
+
         return hash_hmac('sha256', $payload, config('app.key'));
     }
 
@@ -25,6 +26,7 @@ class TableToken
     public static function verify(string $token, string $businessId, string $tableNumber, int $version = 1): bool
     {
         $expected = self::generate($businessId, $tableNumber, $version);
+
         return hash_equals($expected, $token);
     }
 }

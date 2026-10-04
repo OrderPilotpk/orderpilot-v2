@@ -3,6 +3,9 @@
 namespace App\Console\Commands;
 
 use App\Models\Business;
+use App\Models\MenuFlyer;
+use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\User;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +38,7 @@ class PurgeAllBusinessesCommand extends Command
         if (! $this->option('force')) {
             if (! $this->confirm('WARNING: This will permanently delete ALL businesses, orders, messages, connections, and non-superadmin users. Do you wish to continue?')) {
                 $this->info('Operation cancelled.');
+
                 return 1;
             }
         }
@@ -66,7 +70,7 @@ class PurgeAllBusinessesCommand extends Command
             }
 
             // 2. Clean up media & audio files on disk
-            $messages = \App\Models\Message::where('business_id', $business->id)->get();
+            $messages = Message::where('business_id', $business->id)->get();
             foreach ($messages as $msg) {
                 $voicePath = $msg->metadata['voice_file_path'] ?? null;
                 if (! empty($voicePath) && file_exists($voicePath)) {
@@ -74,7 +78,7 @@ class PurgeAllBusinessesCommand extends Command
                 }
             }
 
-            $flyers = \App\Models\MenuFlyer::where('business_id', $business->id)->get();
+            $flyers = MenuFlyer::where('business_id', $business->id)->get();
             foreach ($flyers as $flyer) {
                 if ($flyer->file_path && Storage::disk('public')->exists($flyer->file_path)) {
                     Storage::disk('public')->delete($flyer->file_path);
@@ -82,13 +86,13 @@ class PurgeAllBusinessesCommand extends Command
             }
 
             if ($business->logo_url && str_contains($business->logo_url, 'business-logos/')) {
-                $logoPath = 'business-logos/' . basename($business->logo_url);
+                $logoPath = 'business-logos/'.basename($business->logo_url);
                 if (Storage::disk('public')->exists($logoPath)) {
                     Storage::disk('public')->delete($logoPath);
                 }
             }
 
-            $menuItems = \App\Models\MenuItem::where('business_id', $business->id)->get();
+            $menuItems = MenuItem::where('business_id', $business->id)->get();
             foreach ($menuItems as $item) {
                 if ($item->image_url && str_contains($item->image_url, 'storage/')) {
                     $relativePath = Str::after($item->image_url, 'storage/');
@@ -174,6 +178,7 @@ class PurgeAllBusinessesCommand extends Command
         }
 
         $this->info('✅ All businesses, associated data, and non-superadmin users have been successfully purged.');
+
         return 0;
     }
 }

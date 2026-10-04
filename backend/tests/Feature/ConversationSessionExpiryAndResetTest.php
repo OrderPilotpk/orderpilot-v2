@@ -25,15 +25,25 @@ class ConversationSessionExpiryAndResetTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private ConversationSessionManager $sessionManager;
+
     private RestaurantCartService $cartService;
+
     private CustomerChoiceGrounder $grounder;
+
     private ConversationStateSnapshotService $snapshotService;
+
     private NativeChatbotEngine $engine;
+
     private MenuItem $burger;
+
     private MenuItem $pizza;
+
     private MenuItemVariant $pizzaMedium;
 
     protected function setUp(): void
@@ -141,7 +151,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
 
         $rolledOver = $this->sessionManager->ensureActiveSession($this->conversation, $msg2);
 
-        $this->assertFalse($rolledOver, "Session should NOT roll over within 23 hours");
+        $this->assertFalse($rolledOver, 'Session should NOT roll over within 23 hours');
         $this->assertEquals('active', $cart->fresh()->status);
         $this->assertEquals(1, $cart->fresh()->items()->count());
 
@@ -187,13 +197,13 @@ class ConversationSessionExpiryAndResetTest extends TestCase
 
         $rolledOver = $this->sessionManager->ensureActiveSession($this->conversation, $newMsg);
 
-        $this->assertTrue($rolledOver, "Session MUST roll over after 25 hours of customer inactivity");
-        $this->assertEquals('abandoned', $oldCart->fresh()->status, "Stale cart must be marked abandoned");
+        $this->assertTrue($rolledOver, 'Session MUST roll over after 25 hours of customer inactivity');
+        $this->assertEquals('abandoned', $oldCart->fresh()->status, 'Stale cart must be marked abandoned');
 
         // Fresh cart created now should only contain the new item
         $newCart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
-        $this->assertNotEquals($oldCart->id, $newCart->id, "A brand new cart must be created");
-        $this->assertEquals(0, $newCart->items()->count(), "New cart starts empty before item addition");
+        $this->assertNotEquals($oldCart->id, $newCart->id, 'A brand new cart must be created');
+        $this->assertEquals(0, $newCart->items()->count(), 'New cart starts empty before item addition');
 
         $this->cartService->addItem($newCart, $this->pizza->id, 1);
         $this->assertEquals(1, $newCart->fresh()->items()->count());
@@ -344,7 +354,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
 
         $this->assertNull(
             $this->conversation->fresh()->metadata['pending_clarification'] ?? null,
-            "Pending clarification must be cleared on session rollover"
+            'Pending clarification must be cleared on session rollover'
         );
 
         Carbon::setTestNow();
@@ -486,7 +496,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
 
         $this->engine->respond($this->conversation, $msg);
 
-        $this->assertEquals('pending', $placedOrder->fresh()->status, "Placed order status must not change");
+        $this->assertEquals('pending', $placedOrder->fresh()->status, 'Placed order status must not change');
         $this->assertEquals('pending', $placedOrder->fresh()->payment_status);
     }
 
@@ -604,7 +614,7 @@ class ConversationSessionExpiryAndResetTest extends TestCase
 
         $this->assertFalse(
             $this->grounder->isAlreadyGreeted($this->conversation->fresh()),
-            "Bot must NOT be considered already greeted in a new session"
+            'Bot must NOT be considered already greeted in a new session'
         );
 
         Carbon::setTestNow();

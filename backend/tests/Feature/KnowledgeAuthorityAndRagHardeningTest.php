@@ -30,12 +30,19 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $businessA;
+
     private Business $businessB;
+
     private Conversation $convA;
+
     private Conversation $convB;
+
     private NativeKnowledgeIndexer $indexer;
+
     private VectorSearchService $vectorSearch;
+
     private SearchKnowledgeTool $searchKnowledgeTool;
+
     private SearchCatalogTool $searchCatalogTool;
 
     protected function setUp(): void
@@ -122,7 +129,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $mockIndexer = Mockery::mock(KnowledgeIndexer::class);
         $mockIndexer->shouldReceive('index')
             ->once()
-            ->andThrow(new \RuntimeException("Unexpected upstream network timeout with secret key AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q and postgres://admin:secret123@db.internal:5432/orderpilot"));
+            ->andThrow(new \RuntimeException('Unexpected upstream network timeout with secret key AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q and postgres://admin:secret123@db.internal:5432/orderpilot'));
 
         $job = new IndexKnowledgeSource($source->id);
         $job->handle($mockIndexer);
@@ -164,7 +171,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
         $mockIndexer = Mockery::mock(KnowledgeIndexer::class);
         $mockIndexer->shouldReceive('index')
             ->once()
-            ->andThrow(new \RuntimeException("Connection refused to database postgres://user:pass123@db.internal:5432/orderpilot"));
+            ->andThrow(new \RuntimeException('Connection refused to database postgres://user:pass123@db.internal:5432/orderpilot'));
 
         $job = new IndexKnowledgeSource($source->id);
         $job->handle($mockIndexer);
@@ -182,9 +189,9 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
      */
     public function test_sensitive_data_redactor_scrubs_secrets_from_errors(): void
     {
-        $rawError = "Failed with key AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q and DB postgres://admin:SuperSecret123@10.0.0.5:5432/prod " .
-            "and signed url https://storage.googleapis.com/bucket/doc.pdf?X-Goog-Signature=abcdef1234567890abcdef " .
-            "and header Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.doNotLeakThisToken";
+        $rawError = 'Failed with key AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q and DB postgres://admin:SuperSecret123@10.0.0.5:5432/prod '.
+            'and signed url https://storage.googleapis.com/bucket/doc.pdf?X-Goog-Signature=abcdef1234567890abcdef '.
+            'and header Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.doNotLeakThisToken';
 
         $cleaned = SensitiveDataRedactor::redact($rawError);
 
@@ -206,9 +213,9 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
      */
     public function test_search_queries_only_current_active_generation_never_pending_or_stale(): void
     {
-        $genCurrent = 'gen-current-' . Str::uuid();
-        $genPending = 'gen-pending-' . Str::uuid();
-        $genOld = 'gen-old-' . Str::uuid();
+        $genCurrent = 'gen-current-'.Str::uuid();
+        $genPending = 'gen-pending-'.Str::uuid();
+        $genOld = 'gen-old-'.Str::uuid();
 
         $source = KnowledgeSource::create([
             'business_id' => $this->businessA->id,
@@ -272,7 +279,7 @@ class KnowledgeAuthorityAndRagHardeningTest extends TestCase
      */
     public function test_tenant_isolation_prevents_leakage_even_with_adversarial_generation_spoofing(): void
     {
-        $genA = 'gen-a-' . Str::uuid();
+        $genA = 'gen-a-'.Str::uuid();
 
         // Business A has private knowledge
         $sourceA = KnowledgeSource::create([

@@ -2,16 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Enums\BusinessMemberRole;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
-use App\Models\MenuCategory;
 use App\Models\Conversation;
 use App\Models\Customer;
-use App\Models\KnowledgeFaq;
-use App\Models\MenuItem;
+use App\Models\MenuCategory;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
@@ -24,8 +21,11 @@ class RestaurantRbacTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $ownerUser;
+
     private User $managerUser;
+
     private User $operatorUser;
 
     protected function setUp(): void

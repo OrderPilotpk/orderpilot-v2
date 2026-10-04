@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Domain\Restaurant\Services\CatalogSearchService;
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
@@ -13,11 +13,12 @@ use App\Models\BusinessMember;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
-use App\Models\MenuFlyer;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Http;
@@ -30,10 +31,15 @@ class PresignedUrlLeakingHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $user;
+
     private string $token;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private MenuFlyerService $flyerService;
 
     protected function setUp(): void
@@ -53,7 +59,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'Presigned Leak Protection Cafe',
-            'slug' => 'presigned-protection-' . uniqid(),
+            'slug' => 'presigned-protection-'.uniqid(),
             'type' => 'restaurant',
             'plan' => 'Pro',
             'is_active' => true,
@@ -84,7 +90,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'entry_type' => 'top_up',
             'amount_minor' => 10000000,
             'currency' => 'PKR',
-            'reference' => 'topup_' . uniqid(),
+            'reference' => 'topup_'.uniqid(),
         ]);
 
         $this->customer = Customer::create([
@@ -109,7 +115,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'phone' => '+923009990000',
         ]);
 
-        $this->flyerService = new MenuFlyerService();
+        $this->flyerService = new MenuFlyerService;
     }
 
     private function fakeBrowseCatalogResponse(): void
@@ -167,7 +173,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // 1. Verify Message record has safe content and canonical metadata
@@ -193,6 +199,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         // 3. Verify SendWhatsAppMessage received fresh presigned URL in options
         Queue::assertPushed(SendWhatsAppMessage::class, function ($job) {
             $mediaUrl = $job->options['media_url'] ?? '';
+
             return ($job->options['media_type'] ?? '') === 'image'
                 && (str_contains($mediaUrl, 'X-Amz-Signature') || str_contains($mediaUrl, 'expiration=') || str_contains($mediaUrl, 'menu-flyers/'));
         });
@@ -224,7 +231,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // Two media messages created in DB
@@ -252,14 +259,14 @@ class PresignedUrlLeakingHardeningTest extends TestCase
      */
     public function test_c_unrelated_question_after_flyer_has_no_urls_in_llm_history()
     {
-        \Carbon\Carbon::setTestNow(null);
+        Carbon::setTestNow(null);
         Storage::fake('s3');
         config(['filesystems.default' => 's3']);
 
         $file = UploadedFile::fake()->create('menu.jpg', 300, 'image/jpeg');
         $this->flyerService->storeFlyer($file, $this->business->id, 's3');
 
-        $handler = function (\Illuminate\Http\Client\Request $request) {
+        $handler = function (Request $request) {
             $body = json_decode($request->body(), true);
             $contents = $body['contents'] ?? [];
 
@@ -330,7 +337,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         ]);
 
         $job1 = new ProcessConversationMessage($this->conversation->id, $msg1->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job1->handle($engine);
 
         // Turn 2: Unrelated question (ensure distinct timestamp for chronological lookup)
@@ -372,7 +379,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         $file = UploadedFile::fake()->create('menu.jpg', 300, 'image/jpeg');
         $this->flyerService->storeFlyer($file, $this->business->id, 's3');
 
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
 
         // Request 1
         $msg1 = Message::create([
@@ -436,7 +443,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
         ]);
 
         // Advance time by 45 minutes
-        \Carbon\Carbon::setTestNow(now()->addMinutes(45));
+        Carbon::setTestNow(now()->addMinutes(45));
 
         // Fetch messages via Inbox API
         $response = $this->withHeader('Authorization', "Bearer {$this->token}")
@@ -480,7 +487,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'created_at' => now(),
         ]);
 
-        (new ProcessConversationMessage($this->conversation->id, $msg->id))->handle(app(\App\Domain\AI\Contracts\ChatbotEngine::class));
+        (new ProcessConversationMessage($this->conversation->id, $msg->id))->handle(app(ChatbotEngine::class));
 
         // Query all messages for conversation
         $allMessages = Message::where('conversation_id', $this->conversation->id)->get();
@@ -528,7 +535,7 @@ class PresignedUrlLeakingHardeningTest extends TestCase
             'created_at' => now(),
         ]);
 
-        (new ProcessConversationMessage($this->conversation->id, $msg->id))->handle(app(\App\Domain\AI\Contracts\ChatbotEngine::class));
+        (new ProcessConversationMessage($this->conversation->id, $msg->id))->handle(app(ChatbotEngine::class));
 
         $outbound = Message::where('conversation_id', $this->conversation->id)
             ->where('direction', 'outbound')

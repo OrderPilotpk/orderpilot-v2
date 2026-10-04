@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
+use App\Http\Middleware\ThrottlePublicOrderTracking;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\BusinessStorefrontDomain;
@@ -15,11 +17,12 @@ use App\Models\MenuItemVariant;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\User;
-use App\Http\Middleware\ThrottlePublicOrderTracking;
-use App\Support\TableToken;
 use App\Support\StorefrontHostname;
+use App\Support\TableToken;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class RestaurantTableOrderingTest extends TestCase
@@ -27,9 +30,13 @@ class RestaurantTableOrderingTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $owner;
+
     private User $manager;
+
     private User $operator;
+
     private MenuItem $item;
 
     protected function setUp(): void
@@ -269,7 +276,7 @@ class RestaurantTableOrderingTest extends TestCase
             'is_primary' => true,
         ]);
 
-        $this->expectException(\Illuminate\Database\QueryException::class);
+        $this->expectException(QueryException::class);
         BusinessStorefrontDomain::create([
             'business_id' => $this->business->id,
             'hostname' => 'order.table-test.example.com.',
@@ -423,7 +430,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertArrayNotHasKey('token', $table);
         $this->assertSame('table-test-restaurant.orderpilot.pk', parse_url($table['url'], PHP_URL_HOST));
         $this->assertNotSame('api.orderpilot.pk', parse_url($table['url'], PHP_URL_HOST));
-        $this->assertStringContainsString('table_token=' . $table['tableToken'], $table['url']);
+        $this->assertStringContainsString('table_token='.$table['tableToken'], $table['url']);
         $this->assertStringNotContainsString('&token=', $table['url']);
     }
 
@@ -439,7 +446,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token=wrong')
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
-        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1")
+        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=1')
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
         $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table_token={$tableToken}")
@@ -896,10 +903,10 @@ class RestaurantTableOrderingTest extends TestCase
         $vip = collect($response->json('data.tables'))->firstWhere('number', 'VIP-1');
         $this->assertNotEmpty($vip['tableToken']);
 
-        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=VIP-1&table_token=' . $vip['tableToken'])
+        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=VIP-1&table_token='.$vip['tableToken'])
             ->assertOk()
             ->assertJsonPath('data.table', 'VIP-1');
-        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=vip-1&table_token=' . $vip['tableToken'])
+        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=vip-1&table_token='.$vip['tableToken'])
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
     }
@@ -1148,7 +1155,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $firstToken);
         $this->assertNotSame($first->json('data.id'), $firstToken);
 
-        $this->getJson('/api/v1/storefront/orders/' . $second->json('data.id') . '/status', [
+        $this->getJson('/api/v1/storefront/orders/'.$second->json('data.id').'/status', [
             'X-Order-Tracking-Token' => $firstToken,
         ])->assertNotFound();
     }
@@ -1161,7 +1168,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertSame($first->json('data.id'), $second->json('data.id'));
         $this->assertSame($first->json('data.trackingToken'), $second->json('data.trackingToken'));
 
-        $this->getJson('/api/v1/storefront/orders/' . $first->json('data.id') . '/status', [
+        $this->getJson('/api/v1/storefront/orders/'.$first->json('data.id').'/status', [
             'X-Order-Tracking-Token' => $second->json('data.trackingToken'),
         ])->assertOk();
     }
@@ -1177,7 +1184,7 @@ class RestaurantTableOrderingTest extends TestCase
 
         $order->update(['status' => 'completed']);
 
-        $this->getJson('/api/v1/storefront/orders/' . $order->id . '/status', [
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status', [
             'X-Order-Tracking-Token' => $created->json('data.trackingToken'),
         ])->assertOk()->assertJsonPath('data.status', 'completed');
     }
@@ -1188,7 +1195,7 @@ class RestaurantTableOrderingTest extends TestCase
         $order = RestaurantOrder::findOrFail($created->json('data.id'));
         $order->update(['status' => 'cancelled']);
 
-        $this->getJson('/api/v1/storefront/orders/' . $order->id . '/status', [
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status', [
             'X-Order-Tracking-Token' => $created->json('data.trackingToken'),
         ])->assertOk()->assertJsonPath('data.status', 'cancelled');
     }
@@ -1246,11 +1253,11 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertSame('cod', $order->payment_method);
         $this->assertSame('pending', $order->payment_status);
 
-        $this->postJson('/api/v1/restaurant/orders/' . $order->id . '/settle-cash')
+        $this->postJson('/api/v1/restaurant/orders/'.$order->id.'/settle-cash')
             ->assertUnauthorized();
 
         $settled = $this->actingAsMember($this->owner)
-            ->postJson('/api/v1/restaurant/orders/' . $order->id . '/settle-cash', ['amount' => 1])
+            ->postJson('/api/v1/restaurant/orders/'.$order->id.'/settle-cash', ['amount' => 1])
             ->assertOk();
         $settled->assertJsonPath('data.paymentStatus', 'paid');
         $order->refresh();
@@ -1259,7 +1266,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertNotNull($verifiedAt);
 
         $this->actingAsMember($this->owner)
-            ->postJson('/api/v1/restaurant/orders/' . $order->id . '/settle-cash')
+            ->postJson('/api/v1/restaurant/orders/'.$order->id.'/settle-cash')
             ->assertOk()
             ->assertJsonPath('data.paymentStatus', 'paid');
         $this->assertSame($verifiedAt, $order->fresh()->payment_verified_at?->toISOString());
@@ -1279,7 +1286,7 @@ class RestaurantTableOrderingTest extends TestCase
             'is_active' => true,
         ]);
         $this->actingAsMember($otherOwner, $otherBusiness)
-            ->postJson('/api/v1/restaurant/orders/' . $order->id . '/settle-cash')
+            ->postJson('/api/v1/restaurant/orders/'.$order->id.'/settle-cash')
             ->assertNotFound();
     }
 
@@ -1288,27 +1295,27 @@ class RestaurantTableOrderingTest extends TestCase
         $created = $this->postOrder(['idempotency_key' => 'cash-settlement-002'])->assertCreated();
         $orderId = $created->json('data.id');
 
-        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/' . $orderId . '/status', ['status' => 'preparing'])->assertOk();
-        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/' . $orderId . '/status', ['status' => 'ready'])->assertOk();
+        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'preparing'])->assertOk();
+        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'ready'])->assertOk();
         $this->actingAsMember($this->owner)
-            ->patchJson('/api/v1/restaurant/orders/' . $orderId . '/status', ['status' => 'completed'])
+            ->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'completed'])
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'DINE_IN_PAYMENT_REQUIRED');
 
         $this->actingAsMember($this->owner)
-            ->postJson('/api/v1/restaurant/orders/' . $orderId . '/settle-cash')
+            ->postJson('/api/v1/restaurant/orders/'.$orderId.'/settle-cash')
             ->assertOk();
         $this->actingAsMember($this->owner)
-            ->patchJson('/api/v1/restaurant/orders/' . $orderId . '/status', ['status' => 'completed'])
+            ->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'completed'])
             ->assertOk()
             ->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.paymentStatus', 'paid');
 
         $cancelled = $this->postOrder(['idempotency_key' => 'cash-settlement-003'])->assertCreated();
         $cancelledId = $cancelled->json('data.id');
-        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/' . $cancelledId . '/status', ['status' => 'cancelled'])->assertOk();
+        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$cancelledId.'/status', ['status' => 'cancelled'])->assertOk();
         $this->actingAsMember($this->owner)
-            ->postJson('/api/v1/restaurant/orders/' . $cancelledId . '/settle-cash')
+            ->postJson('/api/v1/restaurant/orders/'.$cancelledId.'/settle-cash')
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'CASH_SETTLEMENT_NOT_ALLOWED');
         $this->assertSame('pending', RestaurantOrder::findOrFail($cancelledId)->payment_status);
@@ -1334,7 +1341,7 @@ class RestaurantTableOrderingTest extends TestCase
             'placed_at' => now(),
         ]);
 
-        \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCanAdvanceStatus($order, 'completed');
+        RestaurantOrderStateMachine::assertCanAdvanceStatus($order, 'completed');
         $this->assertTrue(true);
     }
 
@@ -1344,7 +1351,7 @@ class RestaurantTableOrderingTest extends TestCase
         $order = RestaurantOrder::findOrFail($created->json('data.id'));
         $order->update(['tracking_token_hash' => null]);
 
-        $this->getJson('/api/v1/storefront/orders/' . $order->id . '/status', [
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status', [
             'X-Order-Tracking-Token' => $created->json('data.trackingToken'),
         ])->assertNotFound();
     }
@@ -1481,7 +1488,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->postOrder([
             'idempotency_key' => 'rollback-001',
             'items' => [[
-                'menu_item_id' => (string) \Illuminate\Support\Str::uuid(),
+                'menu_item_id' => (string) Str::uuid(),
                 'quantity' => 1,
             ]],
         ])->assertStatus(409)->assertJsonPath('error.code', 'CART_CHANGED');
@@ -1525,7 +1532,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->postOrder(['items' => [[
             'menu_item_id' => $this->item->id,
             'quantity' => 1,
-            'add_on_ids' => array_map(fn () => (string) \Illuminate\Support\Str::uuid(), range(1, 21)),
+            'add_on_ids' => array_map(fn () => (string) Str::uuid(), range(1, 21)),
         ]]])->assertStatus(422);
         $this->postOrder(['notes' => str_repeat('x', 65537)])->assertStatus(413);
         $this->assertSame($before, $this->counts());
@@ -1626,7 +1633,7 @@ class RestaurantTableOrderingTest extends TestCase
 
         $this->assertEquals('table-test-restaurant.staging.orderpilot.pk', $parsedUrl['host']);
         $this->assertNotEquals('table-test-restaurant.orderpilot.pk', $parsedUrl['host']);
-        $this->assertStringContainsString('table_token=' . $token, $url);
+        $this->assertStringContainsString('table_token='.$token, $url);
     }
 
     public function test_generated_staging_qr_token_validates_on_staging_host(): void

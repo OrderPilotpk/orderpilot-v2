@@ -3,13 +3,13 @@
 namespace App\Jobs;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
-use App\Services\SensitiveDataRedactor;
 
 class CommercialOrderBillingJob implements ShouldQueue
 {

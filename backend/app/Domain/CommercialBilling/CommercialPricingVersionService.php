@@ -55,8 +55,7 @@ final class CommercialPricingVersionService
                 ->orderBy('effective_from')
                 ->lockForUpdate()
                 ->get();
-            $current = $versions->first(fn (BusinessBillingPricingVersion $version): bool =>
-                $version->effective_from->lessThan($normalized['from'])
+            $current = $versions->first(fn (BusinessBillingPricingVersion $version): bool => $version->effective_from->lessThan($normalized['from'])
                 && ($version->effective_until === null || $version->effective_until->greaterThan($normalized['from']))
             );
             if ($current === null) {
@@ -65,8 +64,7 @@ final class CommercialPricingVersionService
             if ($normalized['from']->lessThanOrEqualTo($current->effective_from)) {
                 throw new InvalidArgumentException('COMMERCIAL_PRICING_PERIOD_INVALID: The new effective timestamp must be after the current version start.');
             }
-            if ($versions->contains(fn (BusinessBillingPricingVersion $version): bool =>
-                $version->id !== $current->id && $version->effective_from->greaterThanOrEqualTo($normalized['from']))) {
+            if ($versions->contains(fn (BusinessBillingPricingVersion $version): bool => $version->id !== $current->id && $version->effective_from->greaterThanOrEqualTo($normalized['from']))) {
                 throw new LogicException('COMMERCIAL_PRICING_FUTURE_VERSION_EXISTS: Remove or reschedule the existing future version before changing pricing.');
             }
 
@@ -104,7 +102,7 @@ final class CommercialPricingVersionService
         $from = $attributes['effective_from'] instanceof CarbonInterface
             ? $attributes['effective_from']
             : now()->parse((string) ($attributes['effective_from'] ?? ''));
-        $until = !empty($attributes['effective_until'])
+        $until = ! empty($attributes['effective_until'])
             ? ($attributes['effective_until'] instanceof CarbonInterface ? $attributes['effective_until'] : now()->parse((string) $attributes['effective_until']))
             : null;
         if ($until && $until->lessThanOrEqualTo($from)) {
@@ -129,10 +127,10 @@ final class CommercialPricingVersionService
             throw new InvalidArgumentException('COMMERCIAL_FEE_BOUNDS_INVALID: Fee bounds must be non-negative and ordered.');
         }
         $currency = strtoupper((string) ($attributes['currency'] ?? ''));
-        if (!preg_match('/^[A-Z]{3}$/', $currency)) {
+        if (! preg_match('/^[A-Z]{3}$/', $currency)) {
             throw new InvalidArgumentException('COMMERCIAL_CURRENCY_INVALID: A three-letter currency is required.');
         }
-        if (!in_array(($attributes['discount_treatment'] ?? ''), ['before_discount', 'after_discount'], true)) {
+        if (! in_array(($attributes['discount_treatment'] ?? ''), ['before_discount', 'after_discount'], true)) {
             throw new InvalidArgumentException('COMMERCIAL_DISCOUNT_POLICY_INVALID: Discount treatment is unsupported.');
         }
         if (isset($attributes['billing_model']) && $attributes['billing_model'] !== 'percentage') {
@@ -152,6 +150,7 @@ final class CommercialPricingVersionService
     private function persist(string $businessId, array $attributes, ?string $createdBy): BusinessBillingPricingVersion
     {
         $versionNumber = (int) (BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $businessId)->max('version') ?? 0) + 1;
+
         return BusinessBillingPricingVersion::create([
             'business_id' => $businessId,
             'billing_model' => (string) ($attributes['billing_model'] ?? 'percentage'),

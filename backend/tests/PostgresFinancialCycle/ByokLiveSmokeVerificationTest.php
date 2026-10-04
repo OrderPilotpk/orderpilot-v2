@@ -4,10 +4,8 @@ namespace Tests\PostgresFinancialCycle;
 
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
-use App\Domain\AI\Metering\GeminiProviderCallRecorder;
 use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\AI\Pricing\OfficialGeminiPricingCatalog;
-use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Models\AiModel;
 use App\Models\AiModelPricingVersion;
@@ -17,8 +15,6 @@ use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Models\FxRateSnapshot;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class ByokLiveSmokeVerificationTest extends TestCase
@@ -42,6 +38,7 @@ class ByokLiveSmokeVerificationTest extends TestCase
         $testApiKey = $this->resolveTestApiKey();
         if (empty($testApiKey)) {
             $this->markTestSkipped('Dedicated BYOK smoke credential required.');
+
             return;
         }
 
@@ -153,14 +150,14 @@ class ByokLiveSmokeVerificationTest extends TestCase
         fwrite(STDOUT, "Live HTTP Status: {$response['http_status']}\n");
         fwrite(STDOUT, "Requested Model: {$providerCall->requested_model}\n");
         fwrite(STDOUT, "Live Model Version: {$providerCall->actual_model}\n");
-        fwrite(STDOUT, "Provider Response Text: ".trim($response['text'] ?? '')."\n");
+        fwrite(STDOUT, 'Provider Response Text: '.trim($response['text'] ?? '')."\n");
         fwrite(STDOUT, "Input Tokens: {$providerCall->input_tokens}\n");
         fwrite(STDOUT, "Output Tokens: {$providerCall->output_tokens}\n");
         fwrite(STDOUT, "Total Tokens: {$providerCall->total_tokens}\n");
         fwrite(STDOUT, "Provider Cost USD: {$providerCall->provider_cost_usd}\n");
         fwrite(STDOUT, "Managed Service Fee PKR: {$providerCall->managed_service_fee_pkr}\n");
         fwrite(STDOUT, "Billable AI Total PKR: {$providerCall->billable_ai_total_pkr}\n");
-        fwrite(STDOUT, "Spend Reservation ID: ".($providerCall->spend_reservation_id ?? 'null')."\n");
+        fwrite(STDOUT, 'Spend Reservation ID: '.($providerCall->spend_reservation_id ?? 'null')."\n");
         fwrite(STDOUT, "==================================\n");
 
         // 7. Cleanup disposable credential

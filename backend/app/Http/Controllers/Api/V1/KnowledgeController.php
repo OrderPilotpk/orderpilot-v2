@@ -2,17 +2,18 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
 use App\Jobs\IndexKnowledgeSource;
-use App\Models\KnowledgeFaq;
 use App\Models\KnowledgeChunk;
+use App\Models\KnowledgeFaq;
 use App\Models\KnowledgeSource;
-use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Services\SensitiveDataRedactor;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class KnowledgeController extends Controller
@@ -65,7 +66,7 @@ class KnowledgeController extends Controller
             'compatible_searchable_chunk_count' => $compatibleSearchableChunkCount,
             'last_successful_index_at' => $config['last_indexed_at'] ?? null,
             'last_attempt_at' => $config['last_attempt_at'] ?? null,
-            'last_error' => !empty($config['last_error'])
+            'last_error' => ! empty($config['last_error'])
                 ? preg_replace(
                     '/\b(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/i',
                     '$1=[REDACTED]',
@@ -117,7 +118,7 @@ class KnowledgeController extends Controller
         ]);
 
         $validated['category'] = $validated['category'] ?? 'General';
-        if ($businessId && !isset($validated['business_id'])) {
+        if ($businessId && ! isset($validated['business_id'])) {
             $validated['business_id'] = $businessId;
         }
 
@@ -193,7 +194,7 @@ class KnowledgeController extends Controller
     public function syncWebsite(Request $request): JsonResponse
     {
         $businessId = $this->getBusinessId();
-        if (!$businessId) {
+        if (! $businessId) {
             return ApiResponse::error('FORBIDDEN', 'Business context required.', 403);
         }
 
@@ -205,7 +206,7 @@ class KnowledgeController extends Controller
 
         $url = rtrim($validated['url'], '/');
         $host = parse_url($url, PHP_URL_HOST) ?: $url;
-        $name = $validated['name'] ?? ($host . ' Website');
+        $name = $validated['name'] ?? ($host.' Website');
 
         $source = KnowledgeSource::withoutGlobalScopes()
             ->where('business_id', $businessId)
@@ -216,7 +217,7 @@ class KnowledgeController extends Controller
             'url' => $url,
             'last_synced_at' => now()->toIso8601String(),
         ];
-        if (!empty($validated['content'])) {
+        if (! empty($validated['content'])) {
             $configData['content'] = $validated['content'];
         }
 
@@ -279,7 +280,7 @@ class KnowledgeController extends Controller
             return ApiResponse::error('FORBIDDEN', 'Unauthorized access to this knowledge source.', 403);
         }
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($source) {
+        DB::transaction(function () use ($source) {
             $source->chunks()->delete();
             $source->faqs()->delete();
             $source->delete();

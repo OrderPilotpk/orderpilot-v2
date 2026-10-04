@@ -5,24 +5,24 @@ namespace App\Console\Commands;
 use App\Models\Message;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Log;
 
 class MigrateWhatsAppPrivateMediaCommand extends Command
 {
     protected $signature = 'whatsapp:migrate-private-media {--dry-run : Simulate migration without moving files or updating DB}';
+
     protected $description = 'Idempotently migrate historical public WhatsApp media to private storage';
 
     public function handle(): int
     {
         $dryRun = (bool) $this->option('dry-run');
-        $this->info("Starting WhatsApp private media migration" . ($dryRun ? " (DRY RUN)" : "") . "...");
+        $this->info('Starting WhatsApp private media migration'.($dryRun ? ' (DRY RUN)' : '').'...');
 
         $messages = Message::where(function ($q) {
             $q->whereNotNull('metadata->media_url')
-              ->orWhereNotNull('metadata->voice_file_path')
-              ->orWhereNotNull('metadata->image_base64')
-              ->orWhereNotNull('metadata->audio_base64')
-              ->orWhereNotNull('metadata->doc_base64');
+                ->orWhereNotNull('metadata->voice_file_path')
+                ->orWhereNotNull('metadata->image_base64')
+                ->orWhereNotNull('metadata->audio_base64')
+                ->orWhereNotNull('metadata->doc_base64');
         })->get();
 
         $this->info("Found {$messages->count()} message candidates for inspection/migration.");
@@ -64,8 +64,8 @@ class MigrateWhatsAppPrivateMediaCommand extends Command
                 $privateDestination = "{$privateDir}/{$fileName}";
                 $privateRelativePath = "whatsapp_media/{$businessId}/{$fileName}";
 
-                if (!$dryRun) {
-                    if (!file_exists($privateDir)) {
+                if (! $dryRun) {
+                    if (! file_exists($privateDir)) {
                         mkdir($privateDir, 0755, true);
                     }
 
@@ -88,6 +88,7 @@ class MigrateWhatsAppPrivateMediaCommand extends Command
                     } else {
                         $this->error("Byte size mismatch for message {$message->id}: public={$publicSize}, private={$privateSize}");
                         $failedCount++;
+
                         continue;
                     }
                 } else {
@@ -95,7 +96,7 @@ class MigrateWhatsAppPrivateMediaCommand extends Command
                 }
             }
 
-            if ($modified && !$dryRun) {
+            if ($modified && ! $dryRun) {
                 $message->metadata = $metadata;
                 $message->save();
             }

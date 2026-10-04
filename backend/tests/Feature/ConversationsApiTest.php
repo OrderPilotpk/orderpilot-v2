@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Jobs\SendWhatsAppMessage;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
@@ -19,9 +20,13 @@ class ConversationsApiTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private string $token;
 
     protected function setUp(): void
@@ -103,7 +108,7 @@ class ConversationsApiTest extends TestCase
             'sender_type' => 'operator',
         ]);
 
-        Queue::assertPushed(\App\Jobs\SendWhatsAppMessage::class);
+        Queue::assertPushed(SendWhatsAppMessage::class);
     }
 
     public function test_cross_tenant_conversation_access_denied(): void
@@ -266,7 +271,7 @@ class ConversationsApiTest extends TestCase
         $mockGateway = \Mockery::mock(WhatsAppGateway::class);
         $mockGateway->shouldNotReceive('sendMessage');
 
-        $job = new \App\Jobs\SendWhatsAppMessage(
+        $job = new SendWhatsAppMessage(
             $this->business->id,
             $this->customer->phone,
             'Will fail because disconnected',

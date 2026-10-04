@@ -7,6 +7,7 @@ use App\Domain\AI\Financial\AiProviderCallFinancializer;
 use App\Domain\AI\Financial\ManagedFeePolicyResolver;
 use App\Domain\AI\Pricing\ProviderCallPricingService;
 use App\Models\AiProviderCall;
+use App\Models\AiSpendReservation;
 use App\Models\BusinessAiSetting;
 use App\Services\SensitiveDataRedactor;
 use Carbon\CarbonInterface;
@@ -35,7 +36,7 @@ class GeminiProviderCallRecorder
                 'failure_stage' => 'prepare_failed',
             ]);
 
-            throw new AiMeteringUnavailableException();
+            throw new AiMeteringUnavailableException;
         }
     }
 
@@ -84,6 +85,7 @@ class GeminiProviderCallRecorder
             $call = $call->refresh();
             app(AiProviderCallFinancializer::class)->financialize($call);
             app(AiSpendReservationSettlementService::class)->settleForProviderCall($call->refresh());
+
             return $call->refresh();
         } catch (Throwable $e) {
             $this->markIncomplete($call);
@@ -157,6 +159,7 @@ class GeminiProviderCallRecorder
         }
 
         $message = strtolower($e->getMessage());
+
         return str_contains($message, 'deadlock')
             || str_contains($message, 'database is locked')
             || str_contains($message, 'lock wait timeout')
@@ -181,10 +184,10 @@ class GeminiProviderCallRecorder
             return;
         }
 
-        \App\Models\AiSpendReservation::query()
+        AiSpendReservation::query()
             ->whereKey($reservationId)
-            ->where('status', \App\Models\AiSpendReservation::STATUS_ACTIVE)
-            ->update(['status' => \App\Models\AiSpendReservation::STATUS_RELEASED, 'released_at' => now()]);
+            ->where('status', AiSpendReservation::STATUS_ACTIVE)
+            ->update(['status' => AiSpendReservation::STATUS_RELEASED, 'released_at' => now()]);
     }
 
     /** @param array<string, mixed>|null $usage */

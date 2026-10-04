@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
-use App\Models\MenuItem;
+use App\Models\MenuCategory;
 use App\Services\MenuService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class RestaurantMenuController extends Controller
 {
@@ -31,7 +33,7 @@ class RestaurantMenuController extends Controller
 
     public function storeCategory(Request $request): JsonResponse
     {
-        $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+        $businessId = CurrentBusinessResolver::id()
             ?? auth()->user()?->business_id
             ?? throw new \RuntimeException('Business context required.');
 
@@ -40,7 +42,7 @@ class RestaurantMenuController extends Controller
                 'required',
                 'string',
                 'max:255',
-                \Illuminate\Validation\Rule::unique('menu_categories', 'name')
+                Rule::unique('menu_categories', 'name')
                     ->where('business_id', $businessId),
             ],
             'description' => 'nullable|string',
@@ -57,7 +59,7 @@ class RestaurantMenuController extends Controller
 
     public function updateCategory(Request $request, string $id): JsonResponse
     {
-        $category = \App\Models\MenuCategory::findOrFail($id);
+        $category = MenuCategory::findOrFail($id);
         $businessId = $category->business_id;
 
         $validated = $request->validate([
@@ -65,7 +67,7 @@ class RestaurantMenuController extends Controller
                 'sometimes',
                 'string',
                 'max:255',
-                \Illuminate\Validation\Rule::unique('menu_categories', 'name')
+                Rule::unique('menu_categories', 'name')
                     ->where('business_id', $businessId)
                     ->ignore($category->id),
             ],
@@ -83,7 +85,7 @@ class RestaurantMenuController extends Controller
 
     public function destroyCategory(string $id): JsonResponse
     {
-        $category = \App\Models\MenuCategory::findOrFail($id);
+        $category = MenuCategory::findOrFail($id);
         $this->menuService->deleteCategory($category);
 
         return ApiResponse::success(['message' => 'Category deleted successfully.']);
@@ -136,19 +138,35 @@ class RestaurantMenuController extends Controller
         ]);
 
         if ($request->has('image_url')) {
-            $validated['image_url'] = !empty(trim((string)$request->input('image_url'))) ? trim((string)$request->input('image_url')) : null;
+            $validated['image_url'] = ! empty(trim((string) $request->input('image_url'))) ? trim((string) $request->input('image_url')) : null;
         }
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
-            if (!array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) $validated['aliases'] = $ai['aliases'];
-            if (!array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) $validated['ingredients'] = $ai['ingredients'];
-            if (!array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) $validated['spice_level'] = $ai['spiceLevel'];
-            if (!array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) $validated['dietary_type'] = $ai['dietaryType'];
-            if (!array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) $validated['serving_size'] = $ai['servingSize'];
-            if (!array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
-            if (!array_key_exists('variants', $validated) && array_key_exists('variants', $ai)) $validated['variants'] = $ai['variants'];
-            if (!array_key_exists('add_ons', $validated) && array_key_exists('addOns', $ai)) $validated['add_ons'] = $ai['addOns'];
+            if (! array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) {
+                $validated['aliases'] = $ai['aliases'];
+            }
+            if (! array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) {
+                $validated['ingredients'] = $ai['ingredients'];
+            }
+            if (! array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) {
+                $validated['spice_level'] = $ai['spiceLevel'];
+            }
+            if (! array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) {
+                $validated['dietary_type'] = $ai['dietaryType'];
+            }
+            if (! array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) {
+                $validated['serving_size'] = $ai['servingSize'];
+            }
+            if (! array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) {
+                $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
+            }
+            if (! array_key_exists('variants', $validated) && array_key_exists('variants', $ai)) {
+                $validated['variants'] = $ai['variants'];
+            }
+            if (! array_key_exists('add_ons', $validated) && array_key_exists('addOns', $ai)) {
+                $validated['add_ons'] = $ai['addOns'];
+            }
         }
 
         $item = $this->menuService->createMenuItem($validated);
@@ -193,17 +211,29 @@ class RestaurantMenuController extends Controller
         ]);
 
         if ($request->has('image_url')) {
-            $validated['image_url'] = !empty(trim((string)$request->input('image_url'))) ? trim((string)$request->input('image_url')) : null;
+            $validated['image_url'] = ! empty(trim((string) $request->input('image_url'))) ? trim((string) $request->input('image_url')) : null;
         }
 
         if ($request->has('aiDetails') && is_array($request->input('aiDetails'))) {
             $ai = $request->input('aiDetails');
-            if (!array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) $validated['aliases'] = $ai['aliases'];
-            if (!array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) $validated['ingredients'] = $ai['ingredients'];
-            if (!array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) $validated['spice_level'] = $ai['spiceLevel'];
-            if (!array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) $validated['dietary_type'] = $ai['dietaryType'];
-            if (!array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) $validated['serving_size'] = $ai['servingSize'];
-            if (!array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
+            if (! array_key_exists('aliases', $validated) && array_key_exists('aliases', $ai)) {
+                $validated['aliases'] = $ai['aliases'];
+            }
+            if (! array_key_exists('ingredients', $validated) && array_key_exists('ingredients', $ai)) {
+                $validated['ingredients'] = $ai['ingredients'];
+            }
+            if (! array_key_exists('spice_level', $validated) && array_key_exists('spiceLevel', $ai)) {
+                $validated['spice_level'] = $ai['spiceLevel'];
+            }
+            if (! array_key_exists('dietary_type', $validated) && array_key_exists('dietaryType', $ai)) {
+                $validated['dietary_type'] = $ai['dietaryType'];
+            }
+            if (! array_key_exists('serving_size', $validated) && array_key_exists('servingSize', $ai)) {
+                $validated['serving_size'] = $ai['servingSize'];
+            }
+            if (! array_key_exists('prep_time_minutes', $validated) && array_key_exists('prepTimeMinutes', $ai)) {
+                $validated['prep_time_minutes'] = $ai['prepTimeMinutes'];
+            }
         }
 
         $updated = $this->menuService->updateMenuItem($item, $validated);
@@ -280,7 +310,7 @@ class RestaurantMenuController extends Controller
         $created = $this->menuService->bulkImportMenuItems($validated['items'], $validated['idempotency_key'] ?? null);
 
         return ApiResponse::success([
-            'message' => "Successfully imported " . count($created) . " items.",
+            'message' => 'Successfully imported '.count($created).' items.',
             'items' => $created,
         ]);
     }

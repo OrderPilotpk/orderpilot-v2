@@ -34,27 +34,27 @@ class PhoneNormalizer
 
         // Case 1: Starts with 9203 (e.g. +92 0300... or 920300...)
         if (str_starts_with($digits, '9203') && strlen($digits) === 13) {
-            $digits = '92' . substr($digits, 3);
+            $digits = '92'.substr($digits, 3);
         }
 
         // Case 2: Starts with 923 (e.g. 923001234567 or +923001234567) -> length 12
         if (str_starts_with($digits, '923') && strlen($digits) === 12) {
-            return '+' . $digits;
+            return '+'.$digits;
         }
 
         // Case 3: Starts with 03 (e.g. 03001234567) -> length 11
         if (str_starts_with($digits, '03') && strlen($digits) === 11) {
-            return '+92' . substr($digits, 1);
+            return '+92'.substr($digits, 1);
         }
 
         // Case 4: Starts with 3 (e.g. 3001234567) -> length 10
         if (str_starts_with($digits, '3') && strlen($digits) === 10) {
-            return '+92' . $digits;
+            return '+92'.$digits;
         }
 
         // Fallback for already valid 12-digit 92... without 3 (e.g. landline or other PK code)
         if (str_starts_with($digits, '92') && strlen($digits) >= 11 && strlen($digits) <= 12) {
-            return '+' . $digits;
+            return '+'.$digits;
         }
 
         return null;
@@ -66,7 +66,7 @@ class PhoneNormalizer
     public static function toDigits(?string $phone): ?string
     {
         $normalized = self::normalize($phone);
-        if (!$normalized) {
+        if (! $normalized) {
             return null;
         }
 

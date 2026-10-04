@@ -71,9 +71,7 @@ class RestaurantRbacService
      * Validate whether the user's role can update the given workspace fields.
      * Returns null if allowed, or an error message if disallowed.
      *
-     * @param string $role
-     * @param array<string> $attemptedFields
-     * @return string|null
+     * @param  array<string>  $attemptedFields
      */
     public static function validateWorkspaceUpdateFields(string $role, array $attemptedFields): ?string
     {
@@ -86,8 +84,8 @@ class RestaurantRbacService
         }
 
         $disallowed = array_intersect($attemptedFields, self::OWNER_ONLY_WORKSPACE_FIELDS);
-        if (!empty($disallowed)) {
-            return 'Only business owners can modify ' . implode(', ', $disallowed) . '.';
+        if (! empty($disallowed)) {
+            return 'Only business owners can modify '.implode(', ', $disallowed).'.';
         }
 
         return null;
@@ -107,6 +105,7 @@ class RestaurantRbacService
         }
 
         $allowed = self::PERMISSION_ROLE_MAP[$permission] ?? [];
+
         return in_array($role, $allowed, true);
     }
 
@@ -124,11 +123,12 @@ class RestaurantRbacService
             ->where('is_active', true)
             ->first();
 
-        if (!$member) {
+        if (! $member) {
             return false;
         }
 
         $role = $member->role instanceof BusinessMemberRole ? $member->role->value : (string) $member->role;
+
         return self::roleCan($role, $permission);
     }
 }

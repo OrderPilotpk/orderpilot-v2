@@ -62,6 +62,7 @@ class CommercialOrderBillingReconcileCommand extends Command
         }
 
         $this->info("Processed {$processed} pending commercial billing entries.");
+
         return self::SUCCESS;
     }
 }

@@ -6,6 +6,7 @@ use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
+use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessMember;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
@@ -107,6 +108,7 @@ class CommercialBillingApiTest extends TestCase
         $business = Business::create(['name' => 'Billing API '.$suffix.' '.uniqid(), 'slug' => 'billing-api-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+
         return [$owner, $business];
     }
 
@@ -117,11 +119,14 @@ class CommercialBillingApiTest extends TestCase
 
     private function chargedOrder(Business $business, bool $billable = true, bool $withPricing = true): RestaurantOrder
     {
-        if ($withPricing && !\App\Models\BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) $this->pricing($business);
+        if ($withPricing && ! BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
+            $this->pricing($business);
+        }
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Billing Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
         $order = RestaurantOrder::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'order_number' => 'BILL-'.uniqid(), 'status' => 'completed', 'fulfillment_type' => 'delivery', 'subtotal' => '100.00', 'delivery_fee' => '20.00', 'discount' => '0.00', 'total' => '120.00', 'payment_method' => 'cod', 'payment_status' => 'pending', 'source' => $billable ? 'web' : 'manual', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now()]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Pizza', 'unit_price' => '100.00', 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => '100.00']);
         app(CommercialOrderBillingService::class)->process($order->id);
+
         return $order->fresh('billingEntry');
     }
 

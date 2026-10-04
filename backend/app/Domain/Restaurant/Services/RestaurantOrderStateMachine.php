@@ -44,7 +44,7 @@ class RestaurantOrderStateMachine
 
     public static function assertCanTransition(string $from, string $to): void
     {
-        if (!self::canTransition($from, $to)) {
+        if (! self::canTransition($from, $to)) {
             throw new InvalidArgumentException(
                 "INVALID_ORDER_STATUS_TRANSITION: Order status cannot change from '{$from}' to '{$to}'."
             );
@@ -74,7 +74,7 @@ class RestaurantOrderStateMachine
             && $order->payment_status !== 'paid'
         ) {
             throw new InvalidArgumentException(
-                "DINE_IN_PAYMENT_REQUIRED: Cash must be marked paid before a dine-in order can be completed."
+                'DINE_IN_PAYMENT_REQUIRED: Cash must be marked paid before a dine-in order can be completed.'
             );
         }
     }
@@ -93,7 +93,7 @@ class RestaurantOrderStateMachine
             );
         }
 
-        if (!self::isDineInCashOrder($order)) {
+        if (! self::isDineInCashOrder($order)) {
             throw new InvalidArgumentException(
                 'CASH_SETTLEMENT_NOT_ALLOWED: Cash settlement is only available for dine-in cash orders.'
             );
@@ -110,31 +110,31 @@ class RestaurantOrderStateMachine
 
         if (strtolower((string) $order->payment_method) === 'cod') {
             throw new InvalidArgumentException(
-                "PAYMENT_METHOD_NOT_MANUAL_ONLINE: COD orders do not use the manual online verification workflow."
+                'PAYMENT_METHOD_NOT_MANUAL_ONLINE: COD orders do not use the manual online verification workflow.'
             );
         }
 
         if (in_array($order->payment_status, ['paid', 'verified'], true)) {
             throw new InvalidArgumentException(
-                "PAYMENT_ALREADY_VERIFIED: This order payment has already been verified and marked as paid."
+                'PAYMENT_ALREADY_VERIFIED: This order payment has already been verified and marked as paid.'
             );
         }
 
         if ($order->payment_status === 'rejected') {
             throw new InvalidArgumentException(
-                "PAYMENT_ALREADY_REJECTED: Cannot verify a payment that has already been rejected."
+                'PAYMENT_ALREADY_REJECTED: Cannot verify a payment that has already been rejected.'
             );
         }
 
         if ($order->payment_status === 'awaiting_receipt') {
             throw new InvalidArgumentException(
-                "PAYMENT_VERIFICATION_NOT_ALLOWED: Cannot verify payment while awaiting receipt upload."
+                'PAYMENT_VERIFICATION_NOT_ALLOWED: Cannot verify payment while awaiting receipt upload.'
             );
         }
 
         if ($order->payment_status !== 'verification_pending') {
             throw new InvalidArgumentException(
-                "PAYMENT_VERIFICATION_NOT_ALLOWED: Only payments in verification_pending status can be verified."
+                'PAYMENT_VERIFICATION_NOT_ALLOWED: Only payments in verification_pending status can be verified.'
             );
         }
     }
@@ -149,25 +149,25 @@ class RestaurantOrderStateMachine
 
         if (in_array($order->payment_status, ['paid', 'verified'], true)) {
             throw new InvalidArgumentException(
-                "PAYMENT_ALREADY_PAID: Cannot reject a payment that has already been verified and paid."
+                'PAYMENT_ALREADY_PAID: Cannot reject a payment that has already been verified and paid.'
             );
         }
 
         if ($order->payment_status === 'rejected') {
             throw new InvalidArgumentException(
-                "PAYMENT_ALREADY_REJECTED: This payment has already been rejected."
+                'PAYMENT_ALREADY_REJECTED: This payment has already been rejected.'
             );
         }
 
         if ($order->payment_status === 'awaiting_receipt') {
             throw new InvalidArgumentException(
-                "PAYMENT_REJECTION_NOT_ALLOWED: Cannot reject payment while awaiting receipt upload."
+                'PAYMENT_REJECTION_NOT_ALLOWED: Cannot reject payment while awaiting receipt upload.'
             );
         }
 
         if ($order->payment_status !== 'verification_pending') {
             throw new InvalidArgumentException(
-                "PAYMENT_REJECTION_NOT_ALLOWED: Only payments in verification_pending status can be rejected."
+                'PAYMENT_REJECTION_NOT_ALLOWED: Only payments in verification_pending status can be rejected.'
             );
         }
     }

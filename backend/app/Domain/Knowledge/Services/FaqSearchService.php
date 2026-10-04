@@ -36,7 +36,7 @@ class FaqSearchService
 
         // Prefix OR matching keeps lexical retrieval useful for inflected words
         // and Roman Urdu while remaining intentionally non-semantic.
-        $tsQuery = implode(' | ', array_map(static fn (string $token): string => $token . ':*', $tokens));
+        $tsQuery = implode(' | ', array_map(static fn (string $token): string => $token.':*', $tokens));
         $document = "to_tsvector('simple', coalesce(knowledge_faqs.question, '') || ' ' || coalesce(knowledge_faqs.answer, ''))";
         $queryExpression = "to_tsquery('simple', ?)";
 
@@ -92,7 +92,7 @@ class FaqSearchService
                     && in_array($faq->source->status, ['ready', 'pending', 'indexing', 'processing', 'failed'], true);
             })
             ->map(function (KnowledgeFaq $faq) use ($query, $tokens): array {
-                $text = $this->normalize($faq->question . ' ' . $faq->answer);
+                $text = $this->normalize($faq->question.' '.$faq->answer);
                 $matched = 0;
                 foreach ($tokens as $token) {
                     if (str_contains($text, $token)) {
@@ -113,6 +113,7 @@ class FaqSearchService
             ->filter(static fn (array $row): bool => $row['score'] >= 0.20)
             ->sort(function (array $left, array $right): int {
                 $scoreOrder = $right['score'] <=> $left['score'];
+
                 return $scoreOrder !== 0
                     ? $scoreOrder
                     : ((string) $left['faq']->id <=> (string) $right['faq']->id);
@@ -147,6 +148,7 @@ class FaqSearchService
     {
         $value = mb_substr(trim($value), 0, self::MAX_QUERY_CHARS, 'UTF-8');
         $value = preg_replace('/\s+/u', ' ', $value) ?? $value;
+
         return mb_strtolower(trim($value), 'UTF-8');
     }
 
@@ -154,6 +156,7 @@ class FaqSearchService
     private function tokens(string $value): array
     {
         $tokens = preg_split('/[^\p{L}\p{N}_]+/u', $this->normalize($value), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
         return array_values(array_unique(array_filter($tokens, static fn (string $token): bool => mb_strlen($token, 'UTF-8') > 2)));
     }
 }

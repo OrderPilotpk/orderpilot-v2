@@ -2,7 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\Restaurant\Services\CatalogSearchService;
+use App\Domain\Restaurant\Services\MenuFlyerService;
+use App\Events\ConversationUpdated;
+use App\Events\MessageCreated;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
@@ -11,13 +15,15 @@ use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
 use App\Models\MenuCategory;
-use App\Models\MenuFlyer;
 use App\Models\MenuItem;
+use App\Models\MenuItemVariant;
 use App\Models\Message;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class MenuAndSerializationHardeningTest extends TestCase
@@ -25,7 +31,9 @@ class MenuAndSerializationHardeningTest extends TestCase
     use RefreshDatabase;
 
     protected Business $business;
+
     protected Customer $customer;
+
     protected Conversation $conversation;
 
     protected function setUp(): void
@@ -33,8 +41,8 @@ class MenuAndSerializationHardeningTest extends TestCase
         parent::setUp();
 
         Event::fake([
-            \App\Events\MessageCreated::class,
-            \App\Events\ConversationUpdated::class,
+            MessageCreated::class,
+            ConversationUpdated::class,
         ]);
 
         Artisan::call('ai:sync-pricing-catalog');
@@ -50,7 +58,7 @@ class MenuAndSerializationHardeningTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'Zero Fabrication Cafe',
-            'slug' => 'zero-fab-' . uniqid(),
+            'slug' => 'zero-fab-'.uniqid(),
             'type' => 'restaurant',
             'plan' => 'Pro',
             'is_active' => true,
@@ -72,7 +80,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'entry_type' => 'top_up',
             'amount_minor' => 10000000,
             'currency' => 'PKR',
-            'reference' => 'topup_' . uniqid(),
+            'reference' => 'topup_'.uniqid(),
         ]);
 
         $this->customer = Customer::create([
@@ -123,7 +131,7 @@ class MenuAndSerializationHardeningTest extends TestCase
      * => no flyer media
      * => no "yeh raha menu"
      */
-    public function test_A_empty_catalog_returns_truthful_unavailable_response()
+    public function test_a_empty_catalog_returns_truthful_unavailable_response()
     {
         $catalogService = app(CatalogSearchService::class);
         $browse = $catalogService->browse($this->business->id);
@@ -143,7 +151,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'content' => 'menu dikhao',
         ]);
 
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $res = $engine->respond($this->conversation, $msg);
 
         $this->assertTrue($res['success']);
@@ -156,7 +164,7 @@ class MenuAndSerializationHardeningTest extends TestCase
      * Test B: no flyer + real available items
      * => actual DB text menu
      */
-    public function test_B_no_flyer_with_real_items_returns_canonical_text_menu()
+    public function test_b_no_flyer_with_real_items_returns_canonical_text_menu()
     {
         $cat = MenuCategory::create([
             'business_id' => $this->business->id,
@@ -192,7 +200,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'content' => 'menu dikhao',
         ]);
 
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $res = $engine->respond($this->conversation, $msg);
 
         $this->assertTrue($res['success']);
@@ -204,11 +212,11 @@ class MenuAndSerializationHardeningTest extends TestCase
      * Test C: flyer exists
      * => actual flyer media is sent
      */
-    public function test_C_flyer_exists_returns_short_greeting_and_attaches_media()
+    public function test_c_flyer_exists_returns_short_greeting_and_attaches_media()
     {
-        \Illuminate\Support\Facades\Storage::fake('public');
-        $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
-        $file = \Illuminate\Http\UploadedFile::fake()->create('menu_flyer.jpg', 500, 'image/jpeg');
+        Storage::fake('public');
+        $flyerService = app(MenuFlyerService::class);
+        $file = UploadedFile::fake()->create('menu_flyer.jpg', 500, 'image/jpeg');
         $flyerService->storeFlyer($file, $this->business->id, 'public');
 
         $catalogService = app(CatalogSearchService::class);
@@ -226,7 +234,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'content' => 'menu share krdo',
         ]);
 
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $res = $engine->respond($this->conversation, $msg);
 
         $this->assertTrue($res['success']);
@@ -237,7 +245,7 @@ class MenuAndSerializationHardeningTest extends TestCase
     /**
      * Test D: empty catalog must never fabricate products/deals
      */
-    public function test_D_empty_catalog_never_fabricates_products_or_deals()
+    public function test_d_empty_catalog_never_fabricates_products_or_deals()
     {
         $msg = Message::create([
             'business_id' => $this->business->id,
@@ -247,7 +255,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'content' => 'what deals do you have?',
         ]);
 
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $res = $engine->respond($this->conversation, $msg);
 
         $this->assertTrue($res['success']);
@@ -261,7 +269,7 @@ class MenuAndSerializationHardeningTest extends TestCase
      * Test E: delayed previous conversational turn + newer inbound message
      * => stale non-mutating reply cannot arrive after/compete with current request
      */
-    public function test_E_stale_non_mutating_turn_is_suppressed()
+    public function test_e_stale_non_mutating_turn_is_suppressed()
     {
         // Message 1 (earlier)
         $msg1 = Message::create([
@@ -285,7 +293,7 @@ class MenuAndSerializationHardeningTest extends TestCase
 
         // Execute ProcessConversationMessage job for Message 1 (obsolete turn)
         $job = new ProcessConversationMessage($this->conversation->id, $msg1->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // Assert no outbound reply was dispatched for Message 1
@@ -299,7 +307,7 @@ class MenuAndSerializationHardeningTest extends TestCase
     /**
      * Test F: preserve existing per-conversation serialization and mutation safety
      */
-    public function test_F_mutating_turn_is_preserved_even_with_newer_inbound_message()
+    public function test_f_mutating_turn_is_preserved_even_with_newer_inbound_message()
     {
         $cat = MenuCategory::create([
             'business_id' => $this->business->id,
@@ -317,7 +325,7 @@ class MenuAndSerializationHardeningTest extends TestCase
         ]);
 
         // Variant items
-        \App\Models\MenuItemVariant::create([
+        MenuItemVariant::create([
             'business_id' => $this->business->id,
             'item_id' => $item->id,
             'name' => 'Regular',
@@ -325,7 +333,7 @@ class MenuAndSerializationHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        \App\Models\MenuItemVariant::create([
+        MenuItemVariant::create([
             'business_id' => $this->business->id,
             'item_id' => $item->id,
             'name' => 'Large',
@@ -365,7 +373,7 @@ class MenuAndSerializationHardeningTest extends TestCase
 
         // Process Message 1 (mutating turn)
         $job = new ProcessConversationMessage($this->conversation->id, $msg1->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // Assert mutation reply WAS created and preserved for Message 1

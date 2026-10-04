@@ -2,6 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Events\ConversationUpdated;
+use App\Events\MessageCreated;
+use App\Events\WhatsAppConnectionUpdated;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
@@ -12,10 +17,11 @@ use App\Models\RestaurantOrderItem;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
 use App\Services\GatewayEventProcessor;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class InboxConversationManagementTest extends TestCase
@@ -23,23 +29,32 @@ class InboxConversationManagementTest extends TestCase
     use RefreshDatabase;
 
     private User $owner;
+
     private User $manager;
+
     private User $operator;
+
     private User $otherUser;
+
     private Business $business;
+
     private Business $otherBusiness;
+
     private string $ownerToken;
+
     private string $managerToken;
+
     private string $operatorToken;
+
     private string $otherToken;
 
     protected function setUp(): void
     {
         parent::setUp();
         Event::fake([
-            \App\Events\ConversationUpdated::class,
-            \App\Events\MessageCreated::class,
-            \App\Events\WhatsAppConnectionUpdated::class,
+            ConversationUpdated::class,
+            MessageCreated::class,
+            WhatsAppConnectionUpdated::class,
         ]);
 
         $this->owner = User::factory()->create(['name' => 'Owner']);
@@ -107,8 +122,8 @@ class InboxConversationManagementTest extends TestCase
         $customer = Customer::create([
             'business_id' => $this->business->id,
             'phone' => $phone,
-            'whatsapp_jid' => preg_replace('/\D/', '', $phone) . '@s.whatsapp.net',
-            'name' => 'Customer ' . $phone,
+            'whatsapp_jid' => preg_replace('/\D/', '', $phone).'@s.whatsapp.net',
+            'name' => 'Customer '.$phone,
             'is_test' => false,
         ]);
 
@@ -281,14 +296,14 @@ class InboxConversationManagementTest extends TestCase
         $conv = $this->createCustomerConversation('+923001000006');
 
         // Operator cannot block (RBAC check)
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $opBlockRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/block");
 
         $opBlockRes->assertForbidden();
 
         // Manager can block
-        \Laravel\Sanctum\Sanctum::actingAs($this->manager);
+        Sanctum::actingAs($this->manager);
         $mgrBlockRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/block");
 
@@ -297,7 +312,7 @@ class InboxConversationManagementTest extends TestCase
         $this->assertNotNull($conv->fresh()->blocked_at);
 
         // Operator send attempt is blocked with 422 CONVERSATION_BLOCKED
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $sendRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/messages", [
                 'content' => 'Hello customer',
@@ -307,7 +322,7 @@ class InboxConversationManagementTest extends TestCase
         $sendRes->assertJsonPath('error.code', 'CONVERSATION_BLOCKED');
 
         // Unblock (Manager / Owner)
-        \Laravel\Sanctum\Sanctum::actingAs($this->manager);
+        Sanctum::actingAs($this->manager);
         $unblockRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/unblock");
 
@@ -334,13 +349,13 @@ class InboxConversationManagementTest extends TestCase
         ]);
 
         // Operator cannot clear chat (RBAC check)
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $opClearRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/clear");
         $opClearRes->assertForbidden();
 
         // Owner clears chat
-        \Laravel\Sanctum\Sanctum::actingAs($this->owner);
+        Sanctum::actingAs($this->owner);
         $ownerClearRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/clear");
 
@@ -348,7 +363,7 @@ class InboxConversationManagementTest extends TestCase
         $this->assertNotNull($conv->fresh()->cleared_at);
 
         // Fetching messages returns empty (pre-clear hidden)
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $msgsRes1 = $this->withHeader('X-Business-Id', $this->business->id)
             ->getJson("/api/v1/conversations/{$conv->id}/messages");
 
@@ -356,7 +371,7 @@ class InboxConversationManagementTest extends TestCase
         $this->assertEmpty($msgsRes1->json('data'));
 
         // Post-clear new message arrives (advance time by 1 minute)
-        \Carbon\Carbon::setTestNow(now()->addMinute());
+        Carbon::setTestNow(now()->addMinute());
 
         $msg2 = Message::create([
             'business_id' => $this->business->id,
@@ -404,7 +419,7 @@ class InboxConversationManagementTest extends TestCase
         ]);
 
         // Operator cannot delete messages (RBAC check)
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $opDelRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/messages/bulk-delete", [
                 'message_ids' => [$msg1->id],
@@ -412,7 +427,7 @@ class InboxConversationManagementTest extends TestCase
         $opDelRes->assertForbidden();
 
         // Manager bulk deletes msg1
-        \Laravel\Sanctum\Sanctum::actingAs($this->manager);
+        Sanctum::actingAs($this->manager);
         $mgrDelRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/messages/bulk-delete", [
                 'message_ids' => [$msg1->id],
@@ -423,7 +438,7 @@ class InboxConversationManagementTest extends TestCase
         $this->assertSoftDeleted('messages', ['id' => $msg1->id]);
 
         // Excluded from normal history
-        \Laravel\Sanctum\Sanctum::actingAs($this->operator);
+        Sanctum::actingAs($this->operator);
         $historyRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->getJson("/api/v1/conversations/{$conv->id}/messages");
 
@@ -656,7 +671,7 @@ class InboxConversationManagementTest extends TestCase
             'status' => 'received',
         ]);
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->manager);
+        Sanctum::actingAs($this->manager);
         $smuggleRes = $this->withHeader('X-Business-Id', $this->business->id)
             ->postJson("/api/v1/conversations/{$conv->id}/messages/bulk-delete", [
                 'message_ids' => [$msg1->id, $foreignMsg->id],
@@ -767,8 +782,8 @@ class InboxConversationManagementTest extends TestCase
         // Conversation gets blocked before or while AI job runs
         $conv->update(['blocked_at' => now()]);
 
-        $job = new \App\Jobs\ProcessConversationMessage($conv->id, $msg->id);
-        $mockEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $job = new ProcessConversationMessage($conv->id, $msg->id);
+        $mockEngine = $this->createMock(ChatbotEngine::class);
         $mockEngine->expects($this->never())->method('respond');
 
         $job->handle($mockEngine);

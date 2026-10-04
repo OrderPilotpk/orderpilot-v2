@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
-use App\Models\Message;
+use App\Models\Customer;
+use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\User;
@@ -34,7 +36,7 @@ class AnalyticsTest extends TestCase
         ]);
 
         // Create a menu category and menu item
-        $category = \App\Models\MenuCategory::create([
+        $category = MenuCategory::create([
             'business_id' => $business->id,
             'name' => 'Burgers',
             'sort_order' => 1,
@@ -50,7 +52,7 @@ class AnalyticsTest extends TestCase
         ]);
 
         // Create a customer
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'John Doe',
             'phone' => '923001234567',
@@ -175,13 +177,13 @@ class AnalyticsTest extends TestCase
             'role' => 'owner',
         ]);
 
-        $customer1 = \App\Models\Customer::create([
+        $customer1 = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer Yesterday',
             'phone' => '923001111111',
         ]);
 
-        $customer2 = \App\Models\Customer::create([
+        $customer2 = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer Today',
             'phone' => '923002222222',
@@ -284,7 +286,7 @@ class AnalyticsTest extends TestCase
             'role' => 'owner',
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer MultiDay',
             'phone' => '923009999999',
@@ -417,7 +419,7 @@ class AnalyticsTest extends TestCase
             'role' => 'owner',
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer Ready',
             'phone' => '923008888888',
@@ -466,7 +468,7 @@ class AnalyticsTest extends TestCase
             'role' => 'owner',
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'Customer Scaled',
             'phone' => '923005555555',

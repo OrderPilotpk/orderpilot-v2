@@ -28,7 +28,9 @@ class RestaurantOrdersHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $owner;
+
     private Customer $customer;
 
     protected function setUp(): void
@@ -185,7 +187,7 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         // Store a receipt file (JPEG magic bytes without requiring GD extension)
         $storage = app(PaymentReceiptStorageService::class);
-        $file = UploadedFile::fake()->createWithContent('receipt.jpg', "\xFF\xD8\xFF\xE0" . str_repeat('A', 100));
+        $file = UploadedFile::fake()->createWithContent('receipt.jpg', "\xFF\xD8\xFF\xE0".str_repeat('A', 100));
         $path = $storage->storeUploadedFile($file, $this->business->id);
 
         $order = RestaurantOrder::create([
@@ -667,7 +669,7 @@ class RestaurantOrdersHardeningTest extends TestCase
             RestaurantOrder::create([
                 'business_id' => $this->business->id,
                 'customer_id' => $this->customer->id,
-                'order_number' => sprintf("ORD-PAG-%02d", $i),
+                'order_number' => sprintf('ORD-PAG-%02d', $i),
                 'status' => 'new',
                 'subtotal' => 100 * $i,
                 'total' => 100 * $i,
@@ -704,15 +706,15 @@ class RestaurantOrdersHardeningTest extends TestCase
         $publicDir = storage_path('app/public/payment_receipts');
         $privateDir = storage_path('app/private/payment_receipts');
 
-        if (!file_exists($publicDir)) {
+        if (! file_exists($publicDir)) {
             mkdir($publicDir, 0755, true);
         }
-        if (!file_exists($privateDir)) {
+        if (! file_exists($privateDir)) {
             mkdir($privateDir, 0755, true);
         }
 
         // Create a synthetic legacy public receipt
-        $fileName = 'legacy_test_receipt_' . Str::random(8) . '.jpg';
+        $fileName = 'legacy_test_receipt_'.Str::random(8).'.jpg';
         $publicFilePath = "{$publicDir}/{$fileName}";
         file_put_contents($publicFilePath, "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x01\x00`\x00`\x00\x00\xFF\xDB\x00C\x00test-legacy-content");
 
@@ -913,7 +915,7 @@ class RestaurantOrdersHardeningTest extends TestCase
             'items' => [['menu_item_id' => $item->id, 'quantity' => 1]],
             'idempotency_key' => Str::uuid()->toString(),
         ])->assertStatus(422)
-          ->assertJsonPath('error.code', 'PAYMENT_METHOD_INVALID');
+            ->assertJsonPath('error.code', 'PAYMENT_METHOD_INVALID');
     }
 
     /**

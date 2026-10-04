@@ -34,7 +34,7 @@ class StorefrontTenantResolver
         }
 
         $business = null;
-        $suffix = '.' . $baseDomain;
+        $suffix = '.'.$baseDomain;
         if (str_ends_with($host, $suffix)) {
             $slug = substr($host, 0, -strlen($suffix));
             if (preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug) === 1) {
@@ -47,13 +47,13 @@ class StorefrontTenantResolver
                 ->where('is_verified', true)
                 ->with('business')
                 ->first()?->business;
-            if ($business && !$business->is_active) {
+            if ($business && ! $business->is_active) {
                 $business = null;
             }
         }
 
         if (
-            !$business ||
+            ! $business ||
             (
                 $routeSlug !== null &&
                 strtolower(trim((string) $business->slug)) !== strtolower(trim($routeSlug))

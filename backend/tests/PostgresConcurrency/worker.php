@@ -3,11 +3,15 @@
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\AiSpendReservationSettlementService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
+use App\Domain\AI\Api\AiBillingApiService;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Statements\BillingStatementNumberGenerator;
 use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Domain\AI\Statements\BusinessAiStatementCollectionService;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Models\AiProviderCall;
+use App\Models\Business;
+use App\Models\RestaurantOrder;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 
@@ -53,8 +57,8 @@ try {
         'finalize' => ['statement_id' => app(BusinessAiBillingStatementService::class)->finalize($payload['statement_id'])->id],
         'collect' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->recordCollection($payload['statement_id'], (int) $payload['amount'], $payload['payment_method'] ?? 'cash', $payload['reference'] ?? 'REF-WORKER-'.(string) Str::uuid())->id],
         'budget' => (function () use ($payload) {
-            $business = \App\Models\Business::query()->findOrFail($payload['business_id']);
-            $entry = app(\App\Domain\AI\Api\AiBillingApiService::class)->addBudget(
+            $business = Business::query()->findOrFail($payload['business_id']);
+            $entry = app(AiBillingApiService::class)->addBudget(
                 $business,
                 $payload['amount'],
                 $payload['entry_type'] ?? 'top_up',
@@ -63,6 +67,7 @@ try {
                 'super_admin',
                 $payload['user_id'] ?? null
             );
+
             return ['id' => $entry->id, 'amount_minor' => $entry->amount_minor];
         })(),
         'reverse' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->reverseCollection($payload['collection_id'], 'concurrent validation')->id],
@@ -70,11 +75,11 @@ try {
         'waive' => ['statement_id' => app(BusinessAiStatementCollectionService::class)->waiveOutstanding($payload['statement_id'], 'concurrent validation')->id],
         'order_verify_payment' => (function () use ($payload) {
             return DB::transaction(function () use ($payload) {
-                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                $order = RestaurantOrder::whereKey($payload['order_id'])
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                app(RestaurantOrderStateMachine::class)
                     ->assertPaymentVerificationAllowed($order);
 
                 $order->update([
@@ -88,11 +93,11 @@ try {
         })(),
         'order_reject_payment' => (function () use ($payload) {
             return DB::transaction(function () use ($payload) {
-                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                $order = RestaurantOrder::whereKey($payload['order_id'])
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                app(RestaurantOrderStateMachine::class)
                     ->assertPaymentRejectionAllowed($order);
 
                 $order->update([
@@ -106,20 +111,20 @@ try {
         })(),
         'order_update_status' => (function () use ($payload) {
             return DB::transaction(function () use ($payload) {
-                $order = \App\Models\RestaurantOrder::whereKey($payload['order_id'])
+                $order = RestaurantOrder::whereKey($payload['order_id'])
                     ->lockForUpdate()
                     ->firstOrFail();
 
                 $target = $payload['status'];
-                app(\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::class)
+                app(RestaurantOrderStateMachine::class)
                     ->assertCanAdvanceStatus($order, $target);
 
-                if (!\App\Domain\Restaurant\Services\RestaurantOrderStateMachine::canTransition($order->status, $target)) {
-                    throw new \InvalidArgumentException("INVALID_STATUS_TRANSITION: Cannot transition from {$order->status} to {$target}");
+                if (! RestaurantOrderStateMachine::canTransition($order->status, $target)) {
+                    throw new InvalidArgumentException("INVALID_STATUS_TRANSITION: Cannot transition from {$order->status} to {$target}");
                 }
 
                 $updates = ['status' => $target];
-                if ($target === 'completed' && !$order->completed_at) {
+                if ($target === 'completed' && ! $order->completed_at) {
                     $updates['completed_at'] = now();
                 }
                 $order->update($updates);

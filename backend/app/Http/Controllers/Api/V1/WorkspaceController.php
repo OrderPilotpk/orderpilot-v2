@@ -3,11 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\RestaurantRbacService;
+use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Services\WorkspaceService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class WorkspaceController extends Controller
 {
@@ -86,9 +89,9 @@ class WorkspaceController extends Controller
         $member = $request->attributes->get('business_member');
         $userRole = ($user && $user->isSuperAdmin())
             ? 'owner'
-            : ($member?->role instanceof \App\Enums\BusinessMemberRole ? $member->role->value : (string) ($member?->role ?? 'operator'));
+            : ($member?->role instanceof BusinessMemberRole ? $member->role->value : (string) ($member?->role ?? 'operator'));
 
-        $fieldError = \App\Domain\Restaurant\Services\RestaurantRbacService::validateWorkspaceUpdateFields($userRole, array_keys($validated));
+        $fieldError = RestaurantRbacService::validateWorkspaceUpdateFields($userRole, array_keys($validated));
         if ($fieldError !== null) {
             return ApiResponse::error('FORBIDDEN_ACTION', $fieldError, 403);
         }
@@ -118,9 +121,9 @@ class WorkspaceController extends Controller
 
         $file = $request->file('logo');
         $extension = strtolower($file->getClientOriginalExtension());
-        $filename = 'logo_' . \Illuminate\Support\Str::uuid() . '.' . $extension;
+        $filename = 'logo_'.Str::uuid().'.'.$extension;
         $filePath = $file->storeAs('business-logos', $filename, 'public');
-        $logoUrl = asset('storage/' . $filePath);
+        $logoUrl = asset('storage/'.$filePath);
 
         $business = CurrentBusinessResolver::get();
         $this->workspaceService->updateWorkspace($business, ['logo_url' => $logoUrl]);

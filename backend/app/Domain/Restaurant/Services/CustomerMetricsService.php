@@ -17,7 +17,7 @@ class CustomerMetricsService
     public static function recalculate(Customer|string $customerOrId): void
     {
         $customer = $customerOrId instanceof Customer ? $customerOrId : Customer::find($customerOrId);
-        if (!$customer) {
+        if (! $customer) {
             return;
         }
 
@@ -34,6 +34,7 @@ class CustomerMetricsService
                 return true;
             }
             $isCod = strtolower((string) $order->payment_method) === 'cod';
+
             return $isCod && $order->status === 'completed';
         })->sum('total');
 

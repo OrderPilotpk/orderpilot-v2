@@ -7,11 +7,17 @@ use App\Models\RestaurantOrder;
 final class CommercialSourceNormalizer
 {
     public const WHATSAPP_AI = 'whatsapp_ai';
+
     public const WEB = 'web';
+
     public const TABLE_QR = 'table_qr';
+
     public const MANUAL = 'manual';
+
     public const ADMIN = 'admin';
+
     public const AMBIGUOUS = 'ambiguous';
+
     public const UNSUPPORTED = 'unsupported';
 
     public static function label(string $source): string

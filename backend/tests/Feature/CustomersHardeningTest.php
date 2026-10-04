@@ -5,17 +5,18 @@ namespace Tests\Feature;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
-use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
+use App\Models\BusinessMember;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
+use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Services\CustomerService;
-use App\Support\PhoneNormalizer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CustomersHardeningTest extends TestCase
@@ -23,8 +24,11 @@ class CustomersHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $owner;
+
     private string $token;
+
     private CustomerService $customerService;
 
     protected function setUp(): void
@@ -44,7 +48,7 @@ class CustomersHardeningTest extends TestCase
             'password' => bcrypt('password123'),
         ]);
 
-        \App\Models\BusinessMember::create([
+        BusinessMember::create([
             'business_id' => $this->business->id,
             'user_id' => $this->owner->id,
             'role' => 'owner',
@@ -77,7 +81,7 @@ class CustomersHardeningTest extends TestCase
         ]);
 
         // Run repair logic
-        \Illuminate\Support\Facades\DB::table('customers')
+        DB::table('customers')
             ->whereNotNull('delivery_address')
             ->whereNotNull('notes')
             ->whereColumn('delivery_address', 'notes')
@@ -125,7 +129,7 @@ class CustomersHardeningTest extends TestCase
             'status' => 'open',
         ]);
 
-        $category = \App\Models\MenuCategory::create([
+        $category = MenuCategory::create([
             'business_id' => $this->business->id,
             'name' => 'Main Course',
         ]);
@@ -334,7 +338,7 @@ class CustomersHardeningTest extends TestCase
             Customer::create([
                 'business_id' => $this->business->id,
                 'name' => "Customer {$i}",
-                'phone' => "+92300" . str_pad((string)$i, 7, '0', STR_PAD_LEFT),
+                'phone' => '+92300'.str_pad((string) $i, 7, '0', STR_PAD_LEFT),
             ]);
         }
 
@@ -560,7 +564,7 @@ class CustomersHardeningTest extends TestCase
             'slug' => 'second-restaurant',
             'currency' => 'PKR',
         ]);
-        \App\Models\BusinessMember::create([
+        BusinessMember::create([
             'business_id' => $biz2->id,
             'user_id' => $this->owner->id,
             'role' => 'owner',
@@ -679,7 +683,7 @@ class CustomersHardeningTest extends TestCase
             $c = Customer::create([
                 'business_id' => $this->business->id,
                 'name' => "Patron {$i}",
-                'phone' => "+92300" . str_pad((string)$i, 7, '0', STR_PAD_LEFT),
+                'phone' => '+92300'.str_pad((string) $i, 7, '0', STR_PAD_LEFT),
                 'total_orders' => 2,
                 'total_spend' => 3000.00,
                 'last_active_at' => now(),
@@ -694,15 +698,15 @@ class CustomersHardeningTest extends TestCase
             ]);
         }
 
-        \Illuminate\Support\Facades\DB::flushQueryLog();
-        \Illuminate\Support\Facades\DB::enableQueryLog();
+        DB::flushQueryLog();
+        DB::enableQueryLog();
 
         $res = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Business-Id', $this->business->id)
             ->getJson('/api/v1/customers?per_page=20');
 
         $res->assertStatus(200);
-        $queries = \Illuminate\Support\Facades\DB::getQueryLog();
+        $queries = DB::getQueryLog();
         $queryCount = count($queries);
 
         // Max expected bounded queries: Auth user, Business tenant check, Customers count, Customers page, Eager loaded conversations

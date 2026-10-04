@@ -6,6 +6,8 @@ use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class WorkspaceTest extends TestCase
@@ -134,7 +136,7 @@ class WorkspaceTest extends TestCase
 
     public function test_can_upload_business_logo(): void
     {
-        \Illuminate\Support\Facades\Storage::fake('public');
+        Storage::fake('public');
 
         $user = User::factory()->create();
         $business = Business::create([
@@ -151,7 +153,7 @@ class WorkspaceTest extends TestCase
         ]);
 
         $token = $user->createToken('test')->plainTextToken;
-        $file = \Illuminate\Http\UploadedFile::fake()->create('store_logo.png', 100, 'image/png');
+        $file = UploadedFile::fake()->create('store_logo.png', 100, 'image/png');
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
             ->withHeader('X-Business-Id', $business->id)

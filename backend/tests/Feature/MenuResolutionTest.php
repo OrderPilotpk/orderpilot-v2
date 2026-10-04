@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Tools\BrowseCatalogTool;
 use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Models\Business;
 use App\Models\Conversation;
@@ -10,6 +11,7 @@ use App\Models\MenuCategory;
 use App\Models\MenuFlyer;
 use App\Models\MenuItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class MenuResolutionTest extends TestCase
@@ -17,7 +19,9 @@ class MenuResolutionTest extends TestCase
     use RefreshDatabase;
 
     protected Business $business;
+
     protected Conversation $conversation;
+
     protected CatalogSearchService $catalogService;
 
     protected function setUp(): void
@@ -28,7 +32,7 @@ class MenuResolutionTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'Test Grill & Cafe',
-            'slug' => 'test-grill-' . uniqid(),
+            'slug' => 'test-grill-'.uniqid(),
             'type' => 'restaurant',
         ]);
 
@@ -80,9 +84,9 @@ class MenuResolutionTest extends TestCase
 
     public function test_returns_flyer_images_when_flyers_exist()
     {
-        \Illuminate\Support\Facades\Storage::fake('public');
-        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/main_menu_front.jpg', 'fake-image');
-        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/main_menu_back.pdf', 'fake-pdf');
+        Storage::fake('public');
+        Storage::disk('public')->put('menu-flyers/main_menu_front.jpg', 'fake-image');
+        Storage::disk('public')->put('menu-flyers/main_menu_back.pdf', 'fake-pdf');
 
         // Upload 2 flyers
         $flyer1 = MenuFlyer::create([
@@ -118,8 +122,8 @@ class MenuResolutionTest extends TestCase
 
     public function test_browse_catalog_tool_returns_correct_payload()
     {
-        \Illuminate\Support\Facades\Storage::fake('public');
-        \Illuminate\Support\Facades\Storage::disk('public')->put('menu-flyers/flyer_spec.jpg', 'fake-image');
+        Storage::fake('public');
+        Storage::disk('public')->put('menu-flyers/flyer_spec.jpg', 'fake-image');
 
         MenuFlyer::create([
             'business_id' => $this->business->id,
@@ -132,7 +136,7 @@ class MenuResolutionTest extends TestCase
             'status' => 'ready',
         ]);
 
-        $tool = app(\App\Domain\AI\Tools\BrowseCatalogTool::class);
+        $tool = app(BrowseCatalogTool::class);
         $result = $tool->execute([], ['business_id' => $this->business->id]);
 
         $this->assertTrue($result['has_flyer_images']);

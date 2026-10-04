@@ -5,14 +5,15 @@ namespace App\Models;
 use App\Domain\MultiTenancy\Traits\HasUuid;
 use App\Support\StorefrontHostname;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class BusinessStorefrontDomain extends Model
 {
     use HasFactory, HasUuid;
 
     protected $table = 'business_storefront_domains';
+
     protected $fillable = ['business_id', 'hostname', 'is_active', 'is_verified', 'is_primary', 'verified_at'];
 
     protected static function booted(): void

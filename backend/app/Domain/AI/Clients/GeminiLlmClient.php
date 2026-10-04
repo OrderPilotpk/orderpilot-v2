@@ -4,13 +4,11 @@ namespace App\Domain\AI\Clients;
 
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
-use App\Domain\AI\Metering\AiProviderCallContext;
-use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
+use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
+use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\GeminiProviderCallRecorder;
 use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
-use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Models\AiProviderCall;
 use App\Models\BusinessAiSetting;
 use App\Services\SensitiveDataRedactor;
@@ -95,7 +93,7 @@ class GeminiLlmClient
         ?AiProviderCallContext $meteringContext = null,
     ): array {
         if ($meteringContext === null) {
-            throw new AiMeteringUnavailableException();
+            throw new AiMeteringUnavailableException;
         }
 
         $providerMode = $meteringContext->providerMode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
@@ -338,7 +336,6 @@ class GeminiLlmClient
         ];
     }
 
-    /** @param mixed $data */
     private function safeResponseMetadata(mixed $data): array
     {
         $data = is_array($data) ? $data : [];

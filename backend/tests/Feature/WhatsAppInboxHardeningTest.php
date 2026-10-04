@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Events\WhatsAppConnectionUpdated;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
@@ -22,18 +22,24 @@ class WhatsAppInboxHardeningTest extends TestCase
     use RefreshDatabase;
 
     private User $owner;
+
     private User $operator;
+
     private User $manager;
+
     private Business $business;
+
     private string $ownerToken;
+
     private string $operatorToken;
+
     private string $managerToken;
 
     protected function setUp(): void
     {
         parent::setUp();
         Event::fake([
-            \App\Events\WhatsAppConnectionUpdated::class,
+            WhatsAppConnectionUpdated::class,
         ]);
 
         $this->owner = User::factory()->create(['name' => 'Owner User']);

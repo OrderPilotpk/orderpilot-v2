@@ -23,16 +23,16 @@ class BusinessAiCredentialResolver
             ->first();
 
         if (! $credential) {
-            throw new BusinessApiCredentialRequiredException();
+            throw new BusinessApiCredentialRequiredException;
         }
 
         if (in_array($credential->status, [BusinessAiCredential::STATUS_REVOKED, BusinessAiCredential::STATUS_INVALID], true)) {
-            throw new BusinessApiCredentialRequiredException();
+            throw new BusinessApiCredentialRequiredException;
         }
 
         $secret = $credential->encrypted_secret;
         if (! is_string($secret) || trim($secret) === '') {
-            throw new BusinessApiCredentialRequiredException();
+            throw new BusinessApiCredentialRequiredException;
         }
 
         return trim($secret);

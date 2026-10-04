@@ -14,6 +14,7 @@ use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
+use App\Services\BusinessPaymentMethodService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -22,7 +23,9 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private Conversation $conversation;
+
     private Cart $cart;
 
     protected function setUp(): void
@@ -168,7 +171,8 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
     public function test_payment_phrase_outside_pending_selection_does_not_create_order(): void
     {
         $engineCalled = false;
-        $engine = new class($engineCalled) implements ChatbotEngine {
+        $engine = new class($engineCalled) implements ChatbotEngine
+        {
             public function __construct(private bool &$engineCalled) {}
 
             public function respond(Conversation $conversation, Message $message, array $options = []): array
@@ -189,7 +193,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
     public function test_create_order_tool_records_pending_payment_selection_when_customer_choice_is_missing(): void
     {
         $grounder = app(CustomerChoiceGrounder::class);
-        $methods = app(\App\Services\BusinessPaymentMethodService::class)->getEnabledMethods($this->business);
+        $methods = app(BusinessPaymentMethodService::class)->getEnabledMethods($this->business);
 
         $grounder->storePendingPaymentSelection($this->conversation, $methods);
 
@@ -202,7 +206,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
     {
         app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
             $this->conversation,
-            app(\App\Services\BusinessPaymentMethodService::class)->getEnabledMethods($this->business)
+            app(BusinessPaymentMethodService::class)->getEnabledMethods($this->business)
         );
     }
 
@@ -223,7 +227,8 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
 
     private function failingEngine(): ChatbotEngine
     {
-        return new class implements ChatbotEngine {
+        return new class implements ChatbotEngine
+        {
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 throw new \RuntimeException('Gemini must not run after deterministic payment selection.');

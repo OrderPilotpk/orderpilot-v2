@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\BusinessAiBillingStatement;
 use App\Models\BusinessMember;
 use App\Models\Customer;
 use App\Models\User;
@@ -130,7 +131,7 @@ class TenantIsolationTest extends TestCase
         ]);
 
         // Create statement for Business B
-        $statementB = \App\Models\BusinessAiBillingStatement::create([
+        $statementB = BusinessAiBillingStatement::create([
             'business_id' => $businessB->id,
             'statement_number' => 'STMT-BETA-001',
             'billing_type' => 'managed_postpaid',

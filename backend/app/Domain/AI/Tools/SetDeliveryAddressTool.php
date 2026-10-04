@@ -3,6 +3,7 @@
 namespace App\Domain\AI\Tools;
 
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Models\Business;
 
 class SetDeliveryAddressTool implements AiToolInterface
 {
@@ -35,15 +36,15 @@ class SetDeliveryAddressTool implements AiToolInterface
         $conversationId = $context['conversation_id'] ?? null;
         $address = trim((string) ($args['delivery_address'] ?? ''));
 
-        if (!$businessId || !$conversationId || $address === '') {
+        if (! $businessId || ! $conversationId || $address === '') {
             return ['success' => false, 'error' => 'DELIVERY_ADDRESS_REQUIRED'];
         }
-        if (!empty($context['diagnostic_read_only'])) {
+        if (! empty($context['diagnostic_read_only'])) {
             return ['success' => false, 'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE'];
         }
 
-        $business = \App\Models\Business::find($businessId);
-        if (!$business) {
+        $business = Business::find($businessId);
+        if (! $business) {
             return ['success' => false, 'error' => 'BUSINESS_NOT_FOUND'];
         }
 

@@ -5,12 +5,14 @@ namespace App\Services;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Events\WhatsAppConnectionUpdated;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use App\Models\WhatsAppGatewayEvent;
+use App\Support\PhoneNormalizer;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +23,7 @@ class GatewayEventProcessor
 {
     public function process(array $event): array
     {
-        $eventId = $event['event_id'] ?? ('evt_' . (string) Str::uuid());
+        $eventId = $event['event_id'] ?? ('evt_'.(string) Str::uuid());
         $eventType = $event['event_type'];
         $sessionId = $event['session_id'];
         $payload = $event['payload'] ?? [];
@@ -31,8 +33,9 @@ class GatewayEventProcessor
             ->orWhere('business_id', $sessionId)
             ->first();
 
-        if (!$connection) {
+        if (! $connection) {
             Log::warning("Gateway event for unknown session: {$sessionId}");
+
             return ['status' => 'ignored', 'reason' => 'unknown_session'];
         }
 
@@ -41,8 +44,9 @@ class GatewayEventProcessor
 
         // 2. Data Plane Gate: Feature Revocation Check
         $transportFeature = $connection->isMetaCloud() ? 'meta_cloud_api' : 'baileys_gateway';
-        if ($business && !$business->hasFeature($transportFeature)) {
+        if ($business && ! $business->hasFeature($transportFeature)) {
             Log::info("Gateway event ignored for business {$businessId}: {$transportFeature} feature is disabled");
+
             return ['status' => 'ignored', 'reason' => 'feature_disabled'];
         }
 
@@ -50,12 +54,13 @@ class GatewayEventProcessor
         $existingEvent = WhatsAppGatewayEvent::where('business_id', $businessId)
             ->where(function ($q) use ($eventId) {
                 $q->where('event_id', $eventId)
-                  ->orWhere('gateway_message_id', $eventId);
+                    ->orWhere('gateway_message_id', $eventId);
             })
             ->first();
 
         if ($existingEvent) {
             Log::info("Duplicate gateway event ignored: {$eventId}");
+
             return ['status' => 'duplicate_ignored'];
         }
 
@@ -64,12 +69,13 @@ class GatewayEventProcessor
             $remoteJid = $payload['remote_jid'] ?? $payload['from_jid'] ?? $payload['sender_jid'] ?? $payload['raw']['key']['remoteJid'] ?? null;
             $fromPhone = $payload['from_phone'] ?? $payload['phone'] ?? null;
 
-            if (!$this->isDirectPersonJid($remoteJid, $fromPhone)) {
-                Log::info("Gateway event ignored: non-person JID or broadcast received", [
+            if (! $this->isDirectPersonJid($remoteJid, $fromPhone)) {
+                Log::info('Gateway event ignored: non-person JID or broadcast received', [
                     'remote_jid' => $remoteJid,
                     'phone' => $fromPhone,
                     'event_id' => $eventId,
                 ]);
+
                 return ['status' => 'ignored', 'reason' => 'non_person_jid'];
             }
         }
@@ -80,7 +86,7 @@ class GatewayEventProcessor
             $clientMessageId = $payload['client_message_id'] ?? null;
             $incomingStatus = $payload['status'] ?? null;
 
-            if ((!$whatsappMessageId && !$clientMessageId) || !$incomingStatus) {
+            if ((! $whatsappMessageId && ! $clientMessageId) || ! $incomingStatus) {
                 return ['status' => 'ignored', 'reason' => 'invalid_status_payload'];
             }
 
@@ -98,7 +104,7 @@ class GatewayEventProcessor
 
             $message = $messageQuery->first();
 
-            if (!$message) {
+            if (! $message) {
                 return ['status' => 'ignored', 'reason' => 'unknown_message'];
             }
 
@@ -119,9 +125,10 @@ class GatewayEventProcessor
                 'payload' => $sanitizedPayload,
                 'status' => 'processing',
             ]);
-        } catch (UniqueConstraintViolationException | QueryException $e) {
+        } catch (UniqueConstraintViolationException|QueryException $e) {
             // Concurrent duplicate event caught by DB constraint
             Log::info("Concurrent duplicate gateway event caught: {$eventId}");
+
             return ['status' => 'duplicate_ignored'];
         }
 
@@ -160,7 +167,7 @@ class GatewayEventProcessor
 
                     case 'connection.disconnected':
                     case 'connection.logged_out':
-                        if (!$connection->isMetaCloud()) {
+                        if (! $connection->isMetaCloud()) {
                             $connection->update([
                                 'status' => 'disconnected',
                                 'display_phone_number' => null,
@@ -199,6 +206,7 @@ class GatewayEventProcessor
             });
 
             $audit->update(['status' => 'processed']);
+
             return ['status' => 'processed'];
         } catch (\Throwable $e) {
             $audit->update(['status' => 'failed']);
@@ -215,12 +223,14 @@ class GatewayEventProcessor
 
         if ($jid) {
             $lowerJid = strtolower(trim($jid));
+
             // Strict allowlist: only direct phone JIDs (@s.whatsapp.net) and direct LIDs (@lid)
             return (bool) (preg_match('/^\d+(?::\d+)?@s\.whatsapp\.net$/', $lowerJid) || preg_match('/^\d+(?::\d+)?@lid$/', $lowerJid));
         }
 
         if ($phone) {
             $clean = preg_replace('/[^\d+]/', '', trim($phone));
+
             return (bool) preg_match('/^\+?[1-9]\d{6,14}$/', $clean);
         }
 
@@ -239,17 +249,17 @@ class GatewayEventProcessor
         $messageType = $payload['message_type'] ?? 'text';
         $pushName = $payload['push_name'] ?? '';
 
-        $isOutbound = ($payload['direction'] ?? '') === 'outbound' || !empty($payload['from_me']) || !empty($payload['is_echo']);
+        $isOutbound = ($payload['direction'] ?? '') === 'outbound' || ! empty($payload['from_me']) || ! empty($payload['is_echo']);
         $senderType = $isOutbound ? 'operator' : 'customer';
 
         $targetPhone = $isOutbound ? ($toPhone ?: $fromPhone) : $fromPhone;
 
-        if (!$whatsappMessageId || (!$targetPhone && !$remoteJid)) {
+        if (! $whatsappMessageId || (! $targetPhone && ! $remoteJid)) {
             return;
         }
 
         // Derive canonical reply JID if not explicitly passed
-        if (!$canonicalReplyJid) {
+        if (! $canonicalReplyJid) {
             if ($remoteJid) {
                 $canonicalReplyJid = $remoteJid;
             } elseif ($alternatePnJid) {
@@ -267,19 +277,20 @@ class GatewayEventProcessor
 
         if ($existingMessage) {
             Log::info("Duplicate WhatsApp message ignored: {$whatsappMessageId}");
+
             return;
         }
 
         // Clean and normalize real phone number when available
         $cleanPhone = $targetPhone ? preg_replace('/[^\d+]/', '', $targetPhone) : null;
-        if (!$cleanPhone && $alternatePnJid) {
+        if (! $cleanPhone && $alternatePnJid) {
             $digits = preg_replace('/\D/', '', explode('@', $alternatePnJid)[0]);
             if ($digits) {
                 $cleanPhone = "+{$digits}";
             }
         }
         if ($cleanPhone) {
-            $cleanPhone = \App\Support\PhoneNormalizer::normalize($cleanPhone) ?? $cleanPhone;
+            $cleanPhone = PhoneNormalizer::normalize($cleanPhone) ?? $cleanPhone;
         }
 
         // 2. Resolve or Create Customer
@@ -290,17 +301,17 @@ class GatewayEventProcessor
                 ->first();
         }
 
-        if (!$customer && $remoteJid) {
+        if (! $customer && $remoteJid) {
             $customer = Customer::where('business_id', $businessId)
                 ->where('whatsapp_jid', $remoteJid)
                 ->first();
         }
 
-        $displayName = !empty($pushName) && !$isOutbound
+        $displayName = ! empty($pushName) && ! $isOutbound
             ? $pushName
-            : ($cleanPhone ? "Customer ({$cleanPhone})" : "WhatsApp Customer (" . substr((string)$remoteJid, 0, 15) . ")");
+            : ($cleanPhone ? "Customer ({$cleanPhone})" : 'WhatsApp Customer ('.substr((string) $remoteJid, 0, 15).')');
 
-        if (!$customer) {
+        if (! $customer) {
             $customer = Customer::create([
                 'business_id' => $businessId,
                 'phone' => $cleanPhone,
@@ -316,7 +327,7 @@ class GatewayEventProcessor
             if ($remoteJid && empty($customer->whatsapp_jid)) {
                 $updates['whatsapp_jid'] = $remoteJid;
             }
-            if (!empty($pushName) && !$isOutbound && (empty($customer->name) || str_starts_with($customer->name, 'Customer (') || str_starts_with($customer->name, 'WhatsApp Customer ('))) {
+            if (! empty($pushName) && ! $isOutbound && (empty($customer->name) || str_starts_with($customer->name, 'Customer (') || str_starts_with($customer->name, 'WhatsApp Customer ('))) {
                 $updates['name'] = $pushName;
             }
             $customer->update($updates);
@@ -332,7 +343,7 @@ class GatewayEventProcessor
             })
             ->first();
 
-        if (!$conversation) {
+        if (! $conversation) {
             $conversation = Conversation::create([
                 'business_id' => $businessId,
                 'customer_id' => $customer->id,
@@ -366,13 +377,13 @@ class GatewayEventProcessor
 
         // Private Media Storage Directory
         $privateMediaDir = storage_path("app/private/whatsapp_media/{$businessId}");
-        if (!file_exists($privateMediaDir)) {
+        if (! file_exists($privateMediaDir)) {
             mkdir($privateMediaDir, 0755, true);
         }
 
         // Store Voice Note Audio Data Privately
         $rawAudioBase64 = $payload['audio']['base64'] ?? $payload['audio_base64'] ?? null;
-        if (!empty($rawAudioBase64)) {
+        if (! empty($rawAudioBase64)) {
             try {
                 $audioBytes = base64_decode($rawAudioBase64);
                 $fileName = "voice_{$businessId}_{$whatsappMessageId}.ogg";
@@ -392,7 +403,7 @@ class GatewayEventProcessor
 
         // Store Inbound Images Privately
         $rawImageBase64 = $payload['image']['base64'] ?? $payload['image_base64'] ?? null;
-        if (!empty($rawImageBase64)) {
+        if (! empty($rawImageBase64)) {
             try {
                 $imageBytes = base64_decode($rawImageBase64);
                 $mimeType = $payload['image']['mimeType'] ?? $payload['mime_type'] ?? 'image/jpeg';
@@ -417,7 +428,7 @@ class GatewayEventProcessor
 
         // Store Inbound Document Privately
         $rawDocBase64 = $payload['document']['base64'] ?? $payload['doc_base64'] ?? null;
-        if (!empty($rawDocBase64)) {
+        if (! empty($rawDocBase64)) {
             try {
                 $docBytes = base64_decode($rawDocBase64);
                 $mimeType = $payload['document']['mimeType'] ?? $payload['mime_type'] ?? 'application/pdf';
@@ -464,7 +475,7 @@ class GatewayEventProcessor
             'last_message_preview' => Str::limit($content, 120),
             'last_message_at' => now(),
         ];
-        if (!$isOutbound) {
+        if (! $isOutbound) {
             $convUpdate['unread_count'] = $conversation->unread_count + 1;
             $convUpdate['manually_unread_at'] = null; // Real unread count supersedes manual unread flag
             // Auto-unarchive if a new customer inbound message arrives
@@ -482,8 +493,8 @@ class GatewayEventProcessor
         event(new ConversationUpdated($conversation));
 
         // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
-        if (!$isOutbound && !$conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
-            \App\Jobs\ProcessConversationMessage::dispatch($conversation->id, $message->id);
+        if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
+            ProcessConversationMessage::dispatch($conversation->id, $message->id);
         }
     }
 
@@ -492,7 +503,7 @@ class GatewayEventProcessor
         $whatsappMessageId = $payload['whatsapp_message_id'] ?? null;
         $clientMessageId = $payload['client_message_id'] ?? null;
 
-        if (!$clientMessageId && !$whatsappMessageId) {
+        if (! $clientMessageId && ! $whatsappMessageId) {
             return;
         }
 
@@ -503,7 +514,7 @@ class GatewayEventProcessor
                 ->first();
         }
 
-        if (!$message && $whatsappMessageId) {
+        if (! $message && $whatsappMessageId) {
             $message = Message::where('business_id', $businessId)
                 ->where('whatsapp_message_id', $whatsappMessageId)
                 ->first();
@@ -518,7 +529,7 @@ class GatewayEventProcessor
             if ($message->status === 'queued') {
                 $updates['status'] = 'sent';
             }
-            if (!empty($updates)) {
+            if (! empty($updates)) {
                 $message->update($updates);
                 event(new MessageCreated($message));
             }
@@ -536,13 +547,13 @@ class GatewayEventProcessor
                 ->where('client_message_id', $clientMessageId)
                 ->first();
         }
-        if (!$message && $whatsappMessageId) {
+        if (! $message && $whatsappMessageId) {
             $message = Message::where('business_id', $businessId)
                 ->where('whatsapp_message_id', $whatsappMessageId)
                 ->first();
         }
 
-        if ($message && !in_array($message->status, ['delivered', 'read'])) {
+        if ($message && ! in_array($message->status, ['delivered', 'read'])) {
             $message->update(['status' => 'failed']);
             event(new MessageCreated($message));
         }
@@ -554,7 +565,9 @@ class GatewayEventProcessor
         $clientMessageId = $payload['client_message_id'] ?? null;
         $status = $payload['status'] ?? null;
 
-        if ((!$whatsappMessageId && !$clientMessageId) || !$status) return;
+        if ((! $whatsappMessageId && ! $clientMessageId) || ! $status) {
+            return;
+        }
 
         $message = null;
         if ($whatsappMessageId) {
@@ -562,13 +575,13 @@ class GatewayEventProcessor
                 ->where('whatsapp_message_id', $whatsappMessageId)
                 ->first();
         }
-        if (!$message && $clientMessageId) {
+        if (! $message && $clientMessageId) {
             $message = Message::where('business_id', $businessId)
                 ->where('client_message_id', $clientMessageId)
                 ->first();
         }
 
-        if ($message && !$this->isBackwardStatusTransition($message->status, $status)) {
+        if ($message && ! $this->isBackwardStatusTransition($message->status, $status)) {
             $message->update(['status' => $status]);
             event(new MessageCreated($message));
         }
@@ -614,22 +627,22 @@ class GatewayEventProcessor
         $sanitized = $payload;
 
         if (isset($sanitized['image']['base64'])) {
-            $sanitized['image']['base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['image']['base64']) . ']';
+            $sanitized['image']['base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['image']['base64']).']';
         }
         if (isset($sanitized['image_base64'])) {
-            $sanitized['image_base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['image_base64']) . ']';
+            $sanitized['image_base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['image_base64']).']';
         }
         if (isset($sanitized['audio']['base64'])) {
-            $sanitized['audio']['base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['audio']['base64']) . ']';
+            $sanitized['audio']['base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['audio']['base64']).']';
         }
         if (isset($sanitized['audio_base64'])) {
-            $sanitized['audio_base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['audio_base64']) . ']';
+            $sanitized['audio_base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['audio_base64']).']';
         }
         if (isset($sanitized['document']['base64'])) {
-            $sanitized['document']['base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['document']['base64']) . ']';
+            $sanitized['document']['base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['document']['base64']).']';
         }
         if (isset($sanitized['doc_base64'])) {
-            $sanitized['doc_base64'] = '[sanitized_base64_len_' . strlen((string) $sanitized['doc_base64']) . ']';
+            $sanitized['doc_base64'] = '[sanitized_base64_len_'.strlen((string) $sanitized['doc_base64']).']';
         }
         if (isset($sanitized['qr']) && str_starts_with((string) $sanitized['qr'], 'data:image')) {
             $sanitized['qr'] = '[sanitized_qr_code]';

@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\AI\Clients\GeminiEmbeddingClient;
+use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\Knowledge\Services\FaqSearchService;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Models\Business;
@@ -161,7 +161,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'source_id' => 'source-1',
             'origin' => 'knowledge_chunk',
             'title' => 'Delivery policy',
-            'content' => "Delivery is available in Karachi.",
+            'content' => 'Delivery is available in Karachi.',
             'score' => 0.91,
             'lane_score' => 0.91,
         ];
@@ -170,7 +170,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'source_id' => 'source-1',
             'origin' => 'faq',
             'title' => 'Where do you deliver?',
-            'content' => "  delivery IS available in   karachi. ",
+            'content' => '  delivery IS available in   karachi. ',
             'score' => 0.95,
             'lane_score' => 0.95,
         ];
@@ -204,7 +204,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'name' => $slug,
             'slug' => $slug,
             'type' => 'restaurant',
-            'phone' => '+92300' . random_int(1000000, 9999999),
+            'phone' => '+92300'.random_int(1000000, 9999999),
         ]);
     }
 
@@ -212,6 +212,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
     {
         $vector = array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.0);
         $vector[0] = 1.0;
+
         return $vector;
     }
 }

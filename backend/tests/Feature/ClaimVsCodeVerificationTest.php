@@ -4,22 +4,23 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
+use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
-use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
-use App\Models\User;
-use App\Services\SensitiveDataRedactor;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -31,7 +32,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     {
         return Business::create(array_merge([
             'name' => 'Burger Pilot Test',
-            'slug' => 'burger-pilot-test-' . uniqid(),
+            'slug' => 'burger-pilot-test-'.uniqid(),
             'type' => 'restaurant',
             'phone' => '+923001112233',
             'currency' => 'PKR',
@@ -108,7 +109,7 @@ class ClaimVsCodeVerificationTest extends TestCase
                 'idempotency_key' => $key,
                 'placed_at' => now(),
             ]);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             $duplicateFailed = true;
         }
 
@@ -233,7 +234,7 @@ class ClaimVsCodeVerificationTest extends TestCase
         $source->update([
             'config' => ['content' => 'Generation C: Gourmet Artisan Burgers and Pizza.'],
         ]);
-        $indexer = app(\App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class);
+        $indexer = app(NativeKnowledgeIndexer::class);
         $res = $indexer->index($source);
         $this->assertEquals('ready', $res['status']);
 
@@ -274,7 +275,7 @@ class ClaimVsCodeVerificationTest extends TestCase
         $this->assertContains('Search_Catalog', $allowedTools);
 
         // Physical execution in registry must be rejected
-        $registry = new AiToolRegistry();
+        $registry = new AiToolRegistry;
         $createTool = new CreateOrderTool(app(RestaurantCartService::class), app(RestaurantOrderService::class));
         $registry->register($createTool);
 
@@ -335,8 +336,8 @@ class ClaimVsCodeVerificationTest extends TestCase
             'sent_at' => now(),
         ]);
 
-        $job = new \App\Jobs\ProcessConversationMessage($conv->id, $incomingMsg->id);
-        $job->handle(app(\App\Domain\AI\Services\NativeChatbotEngine::class));
+        $job = new ProcessConversationMessage($conv->id, $incomingMsg->id);
+        $job->handle(app(NativeChatbotEngine::class));
 
         // Neither order should be marked verification_pending silently
         $order1->refresh();
@@ -357,7 +358,7 @@ class ClaimVsCodeVerificationTest extends TestCase
     public function test_restaurant_ai_profile_contains_no_preorder_auto_processing_claims(): void
     {
         $biz = $this->createBusiness();
-        $profile = new RestaurantAiProfile();
+        $profile = new RestaurantAiProfile;
         $systemPrompt = $profile->getSystemInstructions($biz);
 
         $this->assertStringNotContainsStringIgnoringCase('pre-order', $systemPrompt);

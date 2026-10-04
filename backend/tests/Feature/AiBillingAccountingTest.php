@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\AiSpendReservationSettlementService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;

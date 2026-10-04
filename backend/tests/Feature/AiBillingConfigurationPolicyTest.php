@@ -2,15 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
-use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiModel;
@@ -109,7 +106,8 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
         $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
         Queue::fake([SendWhatsAppMessage::class]);
-        $engine = new class implements ChatbotEngine {
+        $engine = new class implements ChatbotEngine
+        {
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return ['success' => false, 'error' => 'AI billing configuration is required before managed AI can run.', 'error_code' => 'billing_configuration_required'];

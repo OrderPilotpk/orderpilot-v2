@@ -4,6 +4,8 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
 
 class SetTokenFromCookie
@@ -14,7 +16,7 @@ class SetTokenFromCookie
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (!$request->bearerToken()) {
+        if (! $request->bearerToken()) {
             $rawToken = $request->cookie('orderpilot_token') ?? $request->cookies->get('orderpilot_token');
             if (is_string($rawToken) && $rawToken !== '') {
                 $token = null;
@@ -22,7 +24,7 @@ class SetTokenFromCookie
                     $token = $rawToken;
                 } else {
                     try {
-                        $decrypted = \Illuminate\Support\Facades\Crypt::decrypt($rawToken, false);
+                        $decrypted = Crypt::decrypt($rawToken, false);
                         if (is_string($decrypted) && str_contains($decrypted, '|')) {
                             $token = $decrypted;
                         }
@@ -32,10 +34,10 @@ class SetTokenFromCookie
                 }
 
                 if ($token) {
-                    $request->headers->set('Authorization', 'Bearer ' . $token);
-                    $request->server->set('HTTP_AUTHORIZATION', 'Bearer ' . $token);
+                    $request->headers->set('Authorization', 'Bearer '.$token);
+                    $request->server->set('HTTP_AUTHORIZATION', 'Bearer '.$token);
 
-                    $accessToken = \Laravel\Sanctum\PersonalAccessToken::findToken($token);
+                    $accessToken = PersonalAccessToken::findToken($token);
                     if ($accessToken && $accessToken->tokenable) {
                         $user = $accessToken->tokenable;
                         $request->setUserResolver(fn () => $user);

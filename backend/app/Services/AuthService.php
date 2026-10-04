@@ -3,19 +3,22 @@
 namespace App\Services;
 
 use App\Exceptions\BusinessSuspendedException;
+use App\Exceptions\RegistrationPendingException;
+use App\Exceptions\RegistrationRejectedException;
+use App\Exceptions\TrialExpiredException;
 use App\Mail\ResetPasswordMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
-use App\Exceptions\RegistrationPendingException;
-use App\Exceptions\RegistrationRejectedException;
-use App\Exceptions\TrialExpiredException;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 class AuthService
 {
@@ -30,7 +33,7 @@ class AuthService
             ]);
 
             // Create default business for user with pending approval
-            $businessName = $data['business_name'] ?? ($data['name'] . "'s Business");
+            $businessName = $data['business_name'] ?? ($data['name']."'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
             $requestedPlan = strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial');
 
@@ -38,7 +41,7 @@ class AuthService
 
             $business = Business::create([
                 'name' => $businessName,
-                'slug' => Str::slug($businessName) . '-' . Str::random(5),
+                'slug' => Str::slug($businessName).'-'.Str::random(5),
                 'type' => $businessType,
                 'phone' => $data['phone'] ?? null,
                 'currency' => $data['currency'] ?? 'PKR',
@@ -68,7 +71,7 @@ class AuthService
             ]);
 
             // Only create business hours if explicitly provided by user
-            if (!empty($data['hours']) && is_array($data['hours'])) {
+            if (! empty($data['hours']) && is_array($data['hours'])) {
                 foreach ($data['hours'] as $hourData) {
                     BusinessHour::create([
                         'business_id' => $business->id,
@@ -93,7 +96,7 @@ class AuthService
     {
         $user = User::where('email', $email)->first();
 
-        if (!$user || !Hash::check($password, $user->password)) {
+        if (! $user || ! Hash::check($password, $user->password)) {
             return null;
         }
 
@@ -118,7 +121,7 @@ class AuthService
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->first(fn ($b) => !$b->isTrialExpired());
+            ->first(fn ($b) => ! $b->isTrialExpired());
 
         // 2. If a valid active business exists, login succeeds immediately
         if ($activeBusiness) {
@@ -169,10 +172,10 @@ class AuthService
             $notes = $metadata['suspension_notes'] ?? null;
 
             $msg = "Your business '{$suspendedBiz->name}' has been suspended by administration.";
-            if (!empty($reason)) {
+            if (! empty($reason)) {
                 $msg .= " Reason: {$reason}.";
             }
-            if (!empty($notes)) {
+            if (! empty($notes)) {
                 $msg .= " Note: {$notes}.";
             }
             $msg .= " Please contact support at {$supportEmail} for assistance.";
@@ -189,7 +192,7 @@ class AuthService
     {
         $user = User::where('email', $email)->first();
 
-        if (!$user) {
+        if (! $user) {
             // Return neutral response to prevent user enumeration
             return [
                 'success' => true,
@@ -212,7 +215,7 @@ class AuthService
         try {
             Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name, $email));
         } catch (\Throwable $e) {
-            Log::error("Failed to send password reset email to {$email}: " . $e->getMessage());
+            Log::error("Failed to send password reset email to {$email}: ".$e->getMessage());
         }
 
         return [
@@ -223,11 +226,11 @@ class AuthService
 
     public function resetPassword(string $email, string $token, string $newPassword): bool
     {
-        $rateLimitKey = 'reset-password-attempts:' . strtolower($email);
+        $rateLimitKey = 'reset-password-attempts:'.strtolower($email);
 
-        if (\Illuminate\Support\Facades\RateLimiter::tooManyAttempts($rateLimitKey, 5)) {
-            $seconds = \Illuminate\Support\Facades\RateLimiter::availableIn($rateLimitKey);
-            throw new \Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException(
+        if (RateLimiter::tooManyAttempts($rateLimitKey, 5)) {
+            $seconds = RateLimiter::availableIn($rateLimitKey);
+            throw new TooManyRequestsHttpException(
                 $seconds,
                 "Too many failed password reset attempts for this email. Please try again in {$seconds} seconds."
             );
@@ -235,31 +238,34 @@ class AuthService
 
         $record = DB::table('password_reset_tokens')->where('email', $email)->first();
 
-        if (!$record) {
-            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900); // 15 min lock
+        if (! $record) {
+            RateLimiter::hit($rateLimitKey, 900); // 15 min lock
+
             return false;
         }
 
         // Token expiry after 15 minutes (hardened from 60 mins)
-        $createdAt = \Illuminate\Support\Carbon::parse($record->created_at);
+        $createdAt = Carbon::parse($record->created_at);
         if ($createdAt->diffInMinutes(now()) > 15) {
             DB::table('password_reset_tokens')->where('email', $email)->delete();
-            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900);
+            RateLimiter::hit($rateLimitKey, 900);
+
             return false;
         }
 
         // Verify token match strictly via Hash::check to prevent raw DB hash reuse
         $isValidToken = Hash::check($token, $record->token);
 
-        if (!$isValidToken) {
-            \Illuminate\Support\Facades\RateLimiter::hit($rateLimitKey, 900);
+        if (! $isValidToken) {
+            RateLimiter::hit($rateLimitKey, 900);
+
             return false;
         }
 
-        \Illuminate\Support\Facades\RateLimiter::clear($rateLimitKey);
+        RateLimiter::clear($rateLimitKey);
 
         $user = User::where('email', $email)->first();
-        if (!$user) {
+        if (! $user) {
             return false;
         }
 
@@ -274,4 +280,3 @@ class AuthService
         return true;
     }
 }
-

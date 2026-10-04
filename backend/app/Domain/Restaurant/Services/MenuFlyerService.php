@@ -17,6 +17,7 @@ class MenuFlyerService
     public function getDefaultDisk(): string
     {
         $default = (string) config('filesystems.default', 'public');
+
         return $default === 'local' ? 'public' : $default;
     }
 
@@ -31,16 +32,16 @@ class MenuFlyerService
         $mimeType = $file->getMimeType() ?: 'application/octet-stream';
         $fileSize = $file->getSize();
 
-        $filename = Str::uuid() . '.' . $extension;
-        $filePath = 'menu-flyers/' . $filename;
+        $filename = Str::uuid().'.'.$extension;
+        $filePath = 'menu-flyers/'.$filename;
 
         // Store file on configured persistent disk
         Storage::disk($targetDisk)->putFileAs('menu-flyers', $file, $filename);
 
         // Store canonical durable URL or path in DB without presigned parameters
         $fileUrl = $targetDisk === 's3'
-            ? 'menu-flyers/' . $filename
-            : asset('storage/' . $filePath);
+            ? 'menu-flyers/'.$filename
+            : asset('storage/'.$filePath);
 
         return MenuFlyer::create([
             'business_id' => $businessId,
@@ -107,12 +108,14 @@ class MenuFlyerService
                         Storage::disk('s3')->put($flyer->file_path, $content);
                         $flyer->update(['storage_disk' => 's3']);
                         Log::info("MenuFlyerService: Migrated legacy local flyer {$flyer->id} to S3 persistent storage.");
+
                         return true;
                     }
                 } catch (\Throwable $e) {
-                    Log::error("MenuFlyerService: Migration of flyer {$flyer->id} to S3 failed: " . $e->getMessage());
+                    Log::error("MenuFlyerService: Migration of flyer {$flyer->id} to S3 failed: ".$e->getMessage());
                 }
             }
+
             return true; // Exists on public disk
         }
 
@@ -130,6 +133,7 @@ class MenuFlyerService
     public function getDeliverableUrl(MenuFlyer $flyer): string
     {
         $disk = $flyer->storage_disk ?: $this->getDefaultDisk();
+
         return $this->generateUrl($disk, $flyer->file_path);
     }
 
@@ -141,8 +145,8 @@ class MenuFlyerService
         if ($disk === 's3') {
             // If custom AWS_URL / CloudFront is configured
             $s3Url = config('filesystems.disks.s3.url');
-            if (!empty($s3Url)) {
-                return rtrim($s3Url, '/') . '/' . ltrim($filePath, '/');
+            if (! empty($s3Url)) {
+                return rtrim($s3Url, '/').'/'.ltrim($filePath, '/');
             }
 
             try {
@@ -152,17 +156,17 @@ class MenuFlyerService
                     now()->addMinutes(30)
                 );
             } catch (\Throwable $e) {
-                Log::error("MenuFlyerService: S3 temporaryUrl generation exception: " . $e->getMessage());
+                Log::error('MenuFlyerService: S3 temporaryUrl generation exception: '.$e->getMessage());
                 try {
                     return Storage::disk('s3')->url($filePath);
                 } catch (\Throwable $ex) {
-                    Log::error("MenuFlyerService: S3 url fallback exception: " . $ex->getMessage());
+                    Log::error('MenuFlyerService: S3 url fallback exception: '.$ex->getMessage());
                 }
             }
         }
 
         // Default local/public storage URL fallback
-        return asset('storage/' . ltrim($filePath, '/'));
+        return asset('storage/'.ltrim($filePath, '/'));
     }
 
     /**
