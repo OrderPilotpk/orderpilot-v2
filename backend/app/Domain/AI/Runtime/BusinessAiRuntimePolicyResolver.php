@@ -24,7 +24,12 @@ class BusinessAiRuntimePolicyResolver
             throw new RuntimeException('AI provider configuration is not supported.');
         }
 
-        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting));
+        if ($mode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
+            $requestedModel = (string) Config::get('ai.bedrock.managed_model', 'apac.amazon.nova-lite-v1:0');
+            return new ManagedAiRuntimeSelection($mode, $requestedModel, 'bedrock');
+        }
+
+        return new ManagedAiRuntimeSelection($mode, $this->selectedOrDefaultModel($setting), 'gemini');
     }
 
     private function selectedOrDefaultModel(?BusinessAiSetting $setting): string

@@ -25,6 +25,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | AWS Bedrock Settings
+    |--------------------------------------------------------------------------
+    */
+    'bedrock' => [
+        'region'        => env('BEDROCK_REGION', env('AWS_DEFAULT_REGION', 'ap-south-1')),
+        'managed_model' => env('BEDROCK_MANAGED_MODEL_ID', 'apac.amazon.nova-lite-v1:0'),
+        'temperature'   => (float) env('BEDROCK_TEMPERATURE', 0.2),
+        'max_tokens'    => (int) env('BEDROCK_MAX_TOKENS', 2048),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Conversation Session Inactivity Timeout
     |--------------------------------------------------------------------------
     |

@@ -41,7 +41,7 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->bind(
             \App\Domain\AI\Contracts\AiLlmClient::class,
-            \App\Domain\AI\Clients\GeminiLlmClient::class
+            \App\Domain\AI\Clients\ModeAwareAiLlmClient::class
         );
 
         $this->app->bind(

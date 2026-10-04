@@ -227,8 +227,8 @@ class NativeChatbotEngine implements ChatbotEngine
                 'intent' => $result['intent'] ?? null,
                 'confidence' => $result['confidence'] ?? null,
                 'used_tools' => $result['used_tools'] ?? [],
-                'provider' => $result['provider'] ?? 'Gemini',
-                'model' => $result['model'] ?? 'gemini-2.0-flash',
+                'provider' => $result['provider'] ?? 'unknown',
+                'model' => $result['model'] ?? 'unknown',
                 'tool_traces' => $result['tool_traces'] ?? [],
             ];
 
