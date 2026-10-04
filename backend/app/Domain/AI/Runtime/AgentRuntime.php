@@ -69,6 +69,8 @@ class AgentRuntime
         $finalReply = '';
         $turns = 0;
         $lastHttpStatus = 200;
+        $lastProvider = null;
+        $lastModel = null;
         $executedCalls = [];
         $lastSuccessfulMutation = null;
         $lastBrowseCatalogResult = null;
@@ -81,6 +83,8 @@ class AgentRuntime
                     ? $this->client->generateContent($messages, $tools, $systemInstruction)
                     : $this->client->generateContent($messages, $tools, $systemInstruction, $meteringContext->forTurn($turns));
                 $lastHttpStatus = $response->httpStatus;
+                $lastProvider = $response->provider ?? $lastProvider;
+                $lastModel = $response->model ?? $lastModel;
             } catch (\Throwable $e) {
                 $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
                 Log::error("AgentRuntime generation failed on turn {$turns}: {$sanitizedError}");
@@ -118,11 +122,15 @@ class AgentRuntime
 
             if ($response->hasToolCalls()) {
                 // Model requested one or more tool calls
-                $assistantParts = [];
-                foreach ($response->toolCalls as $call) {
-                    $assistantParts[] = AiMessagePart::toolCall($call->name, $call->args, $call->id);
+                if ($response->assistantMessage !== null) {
+                    $messages[] = $response->assistantMessage;
+                } else {
+                    $assistantParts = [];
+                    foreach ($response->toolCalls as $call) {
+                        $assistantParts[] = AiMessagePart::toolCall($call->name, $call->args, $call->id);
+                    }
+                    $messages[] = AiMessage::assistant($assistantParts);
                 }
-                $messages[] = AiMessage::assistant($assistantParts);
 
                 $toolResultParts = [];
 
@@ -231,8 +239,8 @@ class AgentRuntime
             'intent' => $intent,
             'confidence' => $confidence,
             'handoff_required' => false,
-            'provider' => 'Gemini',
-            'model' => $meteringContext?->requestedModel ?? $this->client->getModel(),
+            'provider' => $lastProvider ?? 'unknown',
+            'model' => $lastModel ?? $this->client->getModel(),
             'http_status' => $lastHttpStatus,
             'tool_traces' => $toolTraces,
         ];

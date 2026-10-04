@@ -12,8 +12,8 @@ interface AiLlmClient
     /**
      * Generate content using provider-neutral structures.
      *
-     * @param array<int, AiMessage|array<string, mixed>> $messages
-     * @param array<int, AiToolDefinition|array<string, mixed>> $tools
+     * @param array<int, AiMessage> $messages
+     * @param array<int, AiToolDefinition> $tools
      * @param string|null $systemInstruction
      * @param AiProviderCallContext|null $meteringContext
      * @return AiLlmResponse

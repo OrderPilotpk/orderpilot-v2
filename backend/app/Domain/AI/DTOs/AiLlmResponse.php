@@ -12,7 +12,9 @@ class AiLlmResponse implements ArrayAccess
     /**
      * @param string|null $text
      * @param array<int, AiToolCallDTO> $toolCalls
-     * @param array<string, mixed>|null $rawContent
+     * @param AiMessage|null $assistantMessage
+     * @param string|null $provider
+     * @param string|null $model
      * @param array<string, mixed>|null $rawResponse
      * @param int $httpStatus
      * @param int $latencyMs
@@ -20,7 +22,9 @@ class AiLlmResponse implements ArrayAccess
     public function __construct(
         public readonly ?string $text = null,
         public readonly array $toolCalls = [],
-        public readonly ?array $rawContent = null,
+        public readonly ?AiMessage $assistantMessage = null,
+        public readonly ?string $provider = null,
+        public readonly ?string $model = null,
         public readonly ?array $rawResponse = null,
         public readonly int $httpStatus = 200,
         public readonly int $latencyMs = 0,
@@ -33,15 +37,17 @@ class AiLlmResponse implements ArrayAccess
 
     public function offsetExists(mixed $offset): bool
     {
-        return in_array((string) $offset, ['text', 'function_calls', 'tool_calls', 'raw_content', 'raw_response', 'http_status', 'latency_ms'], true);
+        return in_array((string) $offset, ['text', 'tool_calls', 'assistant_message', 'provider', 'model', 'raw_response', 'http_status', 'latency_ms'], true);
     }
 
     public function offsetGet(mixed $offset): mixed
     {
         return match ((string) $offset) {
             'text' => $this->text,
-            'function_calls', 'tool_calls' => array_map(fn (AiToolCallDTO $tc) => $tc->toArray(), $this->toolCalls),
-            'raw_content' => $this->rawContent,
+            'tool_calls' => array_map(fn (AiToolCallDTO $tc) => $tc->toArray(), $this->toolCalls),
+            'assistant_message' => $this->assistantMessage,
+            'provider' => $this->provider,
+            'model' => $this->model,
             'raw_response' => $this->rawResponse,
             'http_status' => $this->httpStatus,
             'latency_ms' => $this->latencyMs,

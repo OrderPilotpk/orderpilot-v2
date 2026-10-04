@@ -26,9 +26,14 @@ class FakeLlmClient implements AiLlmClient
     /** @var array<int, AiLlmResponse> */
     public array $responses = [];
 
-    public function __construct(array $responses = [])
+    public string $providerName;
+    public string $modelName;
+
+    public function __construct(array $responses = [], string $providerName = 'fake-provider', string $modelName = 'fake-neutral-model')
     {
         $this->responses = $responses;
+        $this->providerName = $providerName;
+        $this->modelName = $modelName;
     }
 
     public function generateContent(
@@ -43,12 +48,30 @@ class FakeLlmClient implements AiLlmClient
             'systemInstruction' => $systemInstruction,
         ];
 
-        return array_shift($this->responses) ?? new AiLlmResponse(text: 'Default fake response');
+        $resp = array_shift($this->responses);
+        if ($resp !== null) {
+            return new AiLlmResponse(
+                text: $resp->text,
+                toolCalls: $resp->toolCalls,
+                assistantMessage: $resp->assistantMessage,
+                provider: $resp->provider ?? $this->providerName,
+                model: $resp->model ?? $this->modelName,
+                rawResponse: $resp->rawResponse,
+                httpStatus: $resp->httpStatus,
+                latencyMs: $resp->latencyMs,
+            );
+        }
+
+        return new AiLlmResponse(
+            text: 'Default fake response',
+            provider: $this->providerName,
+            model: $this->modelName,
+        );
     }
 
     public function getModel(): string
     {
-        return 'fake-neutral-model';
+        return $this->modelName;
     }
 }
 
@@ -129,7 +152,7 @@ class ProviderNeutralAiRuntimeTest extends TestCase
     public function test_agent_runtime_works_with_fake_llm_client(): void
     {
         $fakeLlm = new FakeLlmClient([
-            new AiLlmResponse(text: 'Hello from neutral fake LLM!'),
+            new AiLlmResponse(text: 'Hello from neutral fake LLM!', provider: 'custom_provider', model: 'custom_model'),
         ]);
 
         $registry = new AiToolRegistry();
@@ -143,7 +166,8 @@ class ProviderNeutralAiRuntimeTest extends TestCase
         );
 
         $this->assertEquals('Hello from neutral fake LLM!', $result['reply']);
-        $this->assertEquals('fake-neutral-model', $result['model']);
+        $this->assertEquals('custom_provider', $result['provider']);
+        $this->assertEquals('custom_model', $result['model']);
         $this->assertCount(1, $fakeLlm->calls);
 
         /** @var AiMessage $userMsg */
@@ -304,6 +328,8 @@ class ProviderNeutralAiRuntimeTest extends TestCase
         $response = $geminiClient->generateContent($messages, $tools, 'System instructions here', $context);
 
         $this->assertEquals('Hello from fake Gemini endpoint!', $response->text);
+        $this->assertEquals('gemini', $response->provider);
+        $this->assertEquals('gemini-3.6-flash', $response->model);
 
         Http::assertSent(function ($request) {
             $data = json_decode($request->body(), true);
@@ -359,5 +385,257 @@ class ProviderNeutralAiRuntimeTest extends TestCase
                 && $parts[0]['inlineData']['data'] === 'BASE64_AUDIO_PAYLOAD_HERE'
                 && ($parts[1]['text'] ?? null) === 'Please process this audio';
         });
+    }
+
+    /** Test 1: Gemini thoughtSignature round-trip preservation. */
+    public function test_thought_signature_round_trip_preservation(): void
+    {
+        $business = Business::create(['name' => 'Test Thought Biz', 'slug' => 'test-thought-' . uniqid(), 'phone' => '+923001234569', 'currency' => 'PKR']);
+        $fakeTool = new FakeTool();
+        $registry = new AiToolRegistry();
+        $registry->register($fakeTool);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'pizza'],
+                                        ],
+                                        'thoughtSignature' => 'sig_thought_999_secret',
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200)
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    ['text' => 'Here is your pizza!'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+        $runtime = new AgentRuntime($geminiClient, $registry);
+
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Find pizza',
+            context: ['business_id' => $business->id],
+            meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash')
+        );
+
+        $this->assertEquals('Here is your pizza!', $result['reply']);
+        Http::assertSentCount(2);
+
+        // Verify that in turn 2 HTTP request, the model turn contains the exact thoughtSignature back
+        Http::assertSent(function ($request) {
+            $data = json_decode($request->body(), true);
+            $contents = $data['contents'] ?? [];
+
+            // We look for turn 2 request which has 3 messages (user, model with toolCall, tool result)
+            if (count($contents) < 3) {
+                return false;
+            }
+
+            $modelTurn = $contents[1] ?? [];
+            if (($modelTurn['role'] ?? '') !== 'model') {
+                return false;
+            }
+
+            $part0 = $modelTurn['parts'][0] ?? [];
+
+            return ($part0['functionCall']['name'] ?? '') === 'Fake_Search'
+                && ($part0['thoughtSignature'] ?? '') === 'sig_thought_999_secret';
+        });
+    }
+
+    /** Test 2: Parallel function-call order and state preservation. */
+    public function test_parallel_function_call_order_and_state_preservation(): void
+    {
+        $business = Business::create(['name' => 'Test Parallel Biz', 'slug' => 'test-par-' . uniqid(), 'phone' => '+923001234570', 'currency' => 'PKR']);
+        $fakeTool = new FakeTool();
+        $registry = new AiToolRegistry();
+        $registry->register($fakeTool);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    [
+                                        'functionCall' => [
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'burger'],
+                                        ],
+                                        'thoughtSignature' => 'sig_parallel_1',
+                                    ],
+                                    [
+                                        'functionCall' => [
+                                            'name' => 'Fake_Search',
+                                            'args' => ['query' => 'fries'],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200)
+                ->push([
+                    'candidates' => [
+                        [
+                            'content' => [
+                                'parts' => [
+                                    ['text' => 'Found burger and fries!'],
+                                ],
+                            ],
+                        ],
+                    ],
+                ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+        $runtime = new AgentRuntime($geminiClient, $registry);
+
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Find burger and fries',
+            context: ['business_id' => $business->id],
+            meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash')
+        );
+
+        $this->assertEquals('Found burger and fries!', $result['reply']);
+        Http::assertSentCount(2);
+
+        Http::assertSent(function ($request) {
+            $data = json_decode($request->body(), true);
+            $contents = $data['contents'] ?? [];
+
+            if (count($contents) < 3) {
+                return false;
+            }
+
+            $modelTurn = $contents[1] ?? [];
+            $parts = $modelTurn['parts'] ?? [];
+
+            if (count($parts) !== 2) {
+                return false;
+            }
+
+            return ($parts[0]['functionCall']['name'] ?? '') === 'Fake_Search'
+                && ($parts[0]['functionCall']['args']['query'] ?? '') === 'burger'
+                && ($parts[0]['thoughtSignature'] ?? '') === 'sig_parallel_1'
+                && ($parts[1]['functionCall']['name'] ?? '') === 'Fake_Search'
+                && ($parts[1]['functionCall']['args']['query'] ?? '') === 'fries'
+                && !isset($parts[1]['thoughtSignature']);
+        });
+    }
+
+    /** Test 3: Actual fallback model identity in response and runtime. */
+    public function test_actual_fallback_model_identity_returned_in_response_and_runtime(): void
+    {
+        $business = Business::create(['name' => 'Test Fallback Biz', 'slug' => 'test-fallback-' . uniqid(), 'phone' => '+923001234571', 'currency' => 'PKR']);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent' => Http::response(['error' => ['code' => 404, 'message' => 'model not found']], 404),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' => Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'parts' => [
+                                ['text' => 'Response from fallback model!'],
+                            ],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $geminiClient = new GeminiLlmClient('testing_key_123');
+
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'gemini-3.6-flash');
+        $response = $geminiClient->generateContent([AiMessage::user('Hello')], [], null, $context);
+
+        $this->assertEquals('Response from fallback model!', $response->text);
+        $this->assertEquals('gemini', $response->provider);
+        $this->assertEquals('gemini-3.1-flash-lite', $response->model);
+
+        // Verify AgentRuntime captures actual fallback model
+        $runtime = new AgentRuntime($geminiClient, new AiToolRegistry());
+        $runResult = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Hello',
+            context: ['business_id' => $business->id],
+            meteringContext: $context
+        );
+
+        $this->assertEquals('gemini-3.1-flash-lite', $runResult['model']);
+        $this->assertEquals('gemini', $runResult['provider']);
+    }
+
+    /** Test 4: AgentRuntime provider value comes from provider response, not a literal string. */
+    public function test_agent_runtime_provider_value_comes_from_provider_response(): void
+    {
+        $fakeLlm = new FakeLlmClient([
+            new AiLlmResponse(text: 'Response from provider Y', provider: 'provider_y_cloud', model: 'y-model-pro'),
+        ]);
+
+        $runtime = new AgentRuntime($fakeLlm, new AiToolRegistry());
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: [],
+            incomingText: 'Hello',
+            context: ['business_id' => 'b123']
+        );
+
+        $this->assertEquals('provider_y_cloud', $result['provider']);
+        $this->assertEquals('y-model-pro', $result['model']);
+    }
+
+    /** Test 5: Static assertion — AgentRuntime contains NO provider literal names or payload keys. */
+    public function test_agent_runtime_contains_no_provider_literal_names(): void
+    {
+        $code = file_get_contents(app_path('Domain/AI/Runtime/AgentRuntime.php'));
+
+        $this->assertStringNotContainsString('Gemini', $code);
+        $this->assertStringNotContainsString('gemini', $code);
+        $this->assertStringNotContainsString('Bedrock', $code);
+        $this->assertStringNotContainsString('bedrock', $code);
+        $this->assertStringNotContainsString('inlineData', $code);
+        $this->assertStringNotContainsString('functionCall', $code);
+        $this->assertStringNotContainsString('functionResponse', $code);
+        $this->assertStringNotContainsString('functionDeclarations', $code);
+        $this->assertStringNotContainsString('x-goog-api-key', $code);
+    }
+
+    /** Test 6: Canonical contract callers use AiMessage and AiToolDefinition only. */
+    public function test_canonical_contract_callers_use_aimessage_and_aitooldefinition_only(): void
+    {
+        $reflection = new \ReflectionMethod(AiLlmClient::class, 'generateContent');
+        $params = $reflection->getParameters();
+
+        $this->assertEquals('messages', $params[0]->getName());
+        $this->assertEquals('tools', $params[1]->getName());
+
+        $docComment = $reflection->getDocComment();
+        $this->assertStringContainsString('@param array<int, AiMessage> $messages', $docComment);
+        $this->assertStringContainsString('@param array<int, AiToolDefinition> $tools', $docComment);
     }
 }
