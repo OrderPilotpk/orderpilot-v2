@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\CommercialBilling\CommercialAccountExposureService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialAccountLimitService;
 use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
@@ -47,6 +49,8 @@ final class CommercialBillingAdminController
         private readonly CommercialReceivingAccountService $receivingAccounts,
         private readonly CommercialStatementPdfDownloadService $pdfDownload,
         private readonly CommercialBillingReminderService $reminderService,
+        private readonly CommercialAccountExposureService $exposureService,
+        private readonly CommercialAccountLimitService $limitService,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -482,5 +486,30 @@ final class CommercialBillingAdminController
     public function reminders(Business $business): JsonResponse
     {
         return ApiResponse::success($this->reminderService->getDashboardReminderState($business));
+    }
+
+    public function accountLimit(Business $business): JsonResponse
+    {
+        return ApiResponse::success($this->exposureService->getAccountLimitPayload($business));
+    }
+
+    public function updateAccountLimit(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate([
+            'account_limit_minor' => ['present', 'nullable', 'integer', 'min:1'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+        ]);
+
+        try {
+            $payload = $this->limitService->update(
+                $business->id,
+                $data,
+                (string) $request->user()->id
+            );
+
+            return ApiResponse::success($payload);
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
     }
 }

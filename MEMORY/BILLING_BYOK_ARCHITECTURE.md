@@ -488,3 +488,85 @@
 - **Hourly Scheduler**:
   - Scheduled command: `commercial:process-billing-reminders` running `hourly()`, `withoutOverlapping(15)`, `onOneServer()`, `name('commercial-billing-process-reminders')`.
   - Chunks eligible businesses (`chunk-size = 100`) and wraps each in an isolated try-catch so one broken business cannot block others.
+
+---
+
+### Commercial Account Limit & Exposure Foundation (Task 10A.6A)
+
+- **Dedicated Control Schema**:
+  - Table: `commercial_billing_account_controls`
+  - Columns:
+    - `id` UUID primary key
+    - `business_id` UUID FK `businesses`, cascade delete, UNIQUE (strictly one control per restaurant)
+    - `account_limit_minor` unsignedBigInteger nullable (null indicates unconfigured limit; zero rejected)
+    - `currency` string(3) snapshots business currency at time of configuration
+    - `created_at`, `updated_at` timestamps
+  - Model: `CommercialBillingAccountControl` (`BelongsToBusiness`, `HasUuid`, `HasFactory`).
+  - Relationship: `Business::commercialBillingAccountControl()`.
+
+- **Exposure Definition (`CommercialAccountExposureService`)**:
+  - Calculated **PER CURRENCY**. Currencies are NEVER added together mathematically.
+  - Core formula:
+    `exposure_minor = finalized_outstanding_minor + unbilled_accrued_minor`
+  - **Finalized Outstanding Component**:
+    - Sum of `business_billing_statements.outstanding_minor` where `business_id` matches, `statement_status = 'finalized'`, `currency` matches, and `outstanding_minor > 0`.
+    - Verified payments reduce statement outstanding via canonical accounting; pending or rejected payments never reduce finalized outstanding; reversals restore outstanding.
+  - **Unbilled Accrued Fees Component**:
+    - Sum of `order_billing_entries.fee_amount_minor` where `business_id` matches, `billing_status = 'charged'`, `currency` matches, and `whereDoesntHave('statementItem')`.
+    - Canonical statement-item membership check prevents double-counting charged entries already claimed into finalized statements.
+    - Pending or excluded entries do not contribute.
+  - **Unbilled Adjustments Component**:
+    - Sum of `billing_adjustments.amount_minor` where `business_id` matches, `currency` matches, and:
+      - (A) Adjustment is linked to an OPEN commercial statement, OR
+      - (B) Adjustment is linked to a CHARGED entry not claimed by any statement item (`whereDoesntHave('statementItem')`).
+    - Handled via single query with `OR` grouping so each row is counted exactly once even if linked to both.
+    - Reversals naturally reduce via signed `amount_minor`.
+    - Clamped: `unbilled_accrued_minor = max(0, unbilled_charged_fee_minor + unbilled_adjustments_minor)`.
+    - Clamping ensures negative future adjustments never erode or reduce finalized debt.
+
+- **Limit State Semantics**:
+  - When no control exists or `account_limit_minor === null`:
+    - `state = "not_configured"`, `configured = false`, `account_limit = null`, `remaining_headroom_minor = null`, `over_limit_minor = null`.
+  - When control exists with non-null `account_limit_minor`:
+    - `configured = true`.
+    - `exposure_minor <= account_limit_minor` => `state = "within_limit"`, `remaining_headroom_minor = max(0, limit - exposure)`, `over_limit_minor = 0`.
+    - `exposure_minor > account_limit_minor` => `state = "limit_exceeded"`, `remaining_headroom_minor = 0`, `over_limit_minor = exposure - limit`.
+    - Exact rule: Equality (`exposure == limit`) is `within_limit`. Exceeded requires strictly `exposure > limit`.
+
+- **Multi-Currency Reporting**:
+  - Account limit evaluation applies to the control's snapshot currency.
+  - Any exposure in other currencies across statements, entries, or adjustments is reported separately in `other_currency_exposure` array and never merged mathematically.
+
+- **SuperAdmin APIs**:
+  - `GET /api/v1/superadmin/commercial-billing/businesses/{business}/account-limit`
+  - `PATCH /api/v1/superadmin/commercial-billing/businesses/{business}/account-limit`
+    - Input: `account_limit_minor` (nullable, integer >= 1), `reason` (required, string, 1-500 chars).
+    - Setting positive value creates/updates control row, snapshots business currency, records `account_limit_updated` audit.
+    - Setting `null` sets `account_limit_minor = null`, records `account_limit_cleared` audit.
+    - Also exposed in `GET /api/v1/superadmin/commercial-billing/businesses/{business}` under `account_limit`.
+    - List endpoint `GET /api/v1/superadmin/commercial-billing/businesses` deliberately avoids per-row exposure queries in this task to prevent N+1 overhead.
+
+- **Atomicity & Currency Hardening (Task 10A.6A1)**:
+  - Dedicated service: `CommercialAccountLimitService::update()`.
+  - **Transaction & Lock Ordering**:
+    - Atomic `DB::transaction` wraps target Business lock (`whereKey($businessId)->lockForUpdate()`), existing control row lock (`where('business_id', $businessId)->lockForUpdate()`), control create/update, and `CommercialAuditRecord` creation.
+    - If audit creation fails or any exception occurs, the account-limit mutation completely rolls back.
+  - **Currency Snapshot & Preservation Invariants**:
+    - *First configuration*: Snapshots restaurant's current `business.currency` (e.g. PKR).
+    - *Existing configured control*: When updating an existing configured limit (e.g. 6,000,000 -> 8,000,000), `control.currency` is strictly PRESERVED, even if `business.currency` was changed to another currency later.
+    - *Clear + Reconfigure*: Setting `account_limit_minor = null` clears the configured limit (`not_configured`). A subsequent configuration after clearing is a fresh configuration that snapshots the restaurant's CURRENT business currency.
+  - **Limit Evaluation Currency**:
+    - Account limit comparison is strictly evaluated against `control.currency`, NEVER a mutated `business.currency`.
+  - **Multi-Currency Discovery**:
+    - Currency discovery explicitly collects `primaryCurrency`, `business.currency`, `control.currency`, and all currencies from finalized statements, charged order entries, and billing adjustments. Real exposures in any currency are always surfaced in `other_currency_exposure` and never mathematically combined.
+
+- **Tenant Read API**:
+  - `GET /api/v1/billing/overview` exposes read-only `account_protection`:
+    - `configured`, `state`, `account_limit`, `exposure`, `remaining_headroom_minor`, `over_limit_minor`.
+    - Internal audit details are strictly excluded from tenant visibility.
+    - Protected by `business.role:owner,manager` middleware (operator denied `403`).
+
+- **Strict No-Enforcement Invariant**:
+  - `limit_exceeded` is purely a financial calculation state in Task 10A.6A.
+  - Exceeding limit does NOT mutate `business.is_active` or `commercial_billing_status`.
+  - It does NOT block login, order placement, order completion, statements, payments, or owner dashboard. Enforcement is strictly reserved for Task 10A.6B.

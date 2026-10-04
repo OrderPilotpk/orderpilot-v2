@@ -14,7 +14,10 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 final class CommercialReadService
 {
-    public function __construct(private readonly CommercialPricingVersionService $pricing) {}
+    public function __construct(
+        private readonly CommercialPricingVersionService $pricing,
+        private readonly CommercialAccountExposureService $exposureService,
+    ) {}
 
     /** @return array<string, mixed> */
     public function overview(Business $business): array
@@ -53,6 +56,7 @@ final class CommercialReadService
                 : 'Pay As You Go pricing is not configured yet. No fee rate or estimated charge is fabricated.',
             'current_week' => $this->currentWeekSummary($business),
             'receivables' => $this->receivablesSummary($business),
+            'account_protection' => $this->exposureService->getAccountProtectionOverview($business),
         ];
     }
 

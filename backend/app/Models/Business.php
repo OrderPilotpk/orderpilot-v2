@@ -345,6 +345,11 @@ class Business extends Model
         return $this->hasMany(KnowledgeFaq::class);
     }
 
+    public function commercialBillingAccountControl(): HasOne
+    {
+        return $this->hasOne(CommercialBillingAccountControl::class);
+    }
+
     /**
      * Get all active capabilities for this business based on its vertical and metadata overrides.
      */

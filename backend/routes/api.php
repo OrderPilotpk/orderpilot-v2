@@ -112,6 +112,8 @@ Route::prefix('v1')->group(function () {
                 Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
+                Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
+                Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
                 Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
                 Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
                 Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);

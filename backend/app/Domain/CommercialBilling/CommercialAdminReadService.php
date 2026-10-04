@@ -16,7 +16,10 @@ use Illuminate\Support\Collection;
 
 final class CommercialAdminReadService
 {
-    public function __construct(private readonly CommercialReadService $read) {}
+    public function __construct(
+        private readonly CommercialReadService $read,
+        private readonly CommercialAccountExposureService $exposureService,
+    ) {}
 
     public function overview(array $filters = []): array
     {
@@ -191,6 +194,7 @@ final class CommercialAdminReadService
         return [
             'business' => ['id' => $business->id, 'name' => $business->name, 'slug' => $business->slug, 'currency' => $business->currency],
             'billing_status' => $business->commercial_billing_status ?? 'active',
+            'account_limit' => $this->exposureService->getAccountLimitPayload($business),
             'overview' => $this->read->overview($business),
             'current_pricing_version' => $this->formatPricingVersion($currentPricing),
             'pricing_versions' => $this->pricingVersions($business),
