@@ -841,6 +841,55 @@ describe('FinanceSetup Component', () => {
       });
     });
 
+    it('allows creating an inactive receiving account by toggling Active Status in Add modal', async () => {
+      api.receivingAccounts.mockResolvedValue([]);
+      api.createReceivingAccount.mockResolvedValue({
+        ...mockReceivingAccounts[2],
+        is_active: false,
+      });
+
+      await renderComponent();
+
+      const addBtn = document.querySelector('[data-testid="add-receiving-account-btn"]')!;
+      await click(addBtn);
+
+      const easypaisaMethodBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Easypaisa'))!;
+      await click(easypaisaMethodBtn);
+
+      const labelInput = document.querySelector('#receiving-account-label') as HTMLInputElement;
+      const titleInput = document.querySelector('#receiving-account-title') as HTMLInputElement;
+      const numberInput = document.querySelector('#receiving-account-number') as HTMLInputElement;
+      const reasonInput = document.querySelector('#receiving-account-reason') as HTMLInputElement;
+
+      await input(labelInput, 'Secondary Easypaisa Wallet');
+      await input(titleInput, 'OrderPilot Technologies Pvt Ltd');
+      await input(numberInput, '03007654321');
+      await input(reasonInput, 'Add backup wallet in inactive state');
+
+      // Toggle Active status switch to false
+      const activeSwitch = document.querySelector('#receiving-account-is-active') as HTMLButtonElement;
+      expect(activeSwitch).toBeTruthy();
+      expect(activeSwitch.getAttribute('data-state')).toBe('checked');
+      await click(activeSwitch);
+
+      const submitBtn = document.querySelector('[data-testid="receiving-account-submit-btn"]') as HTMLButtonElement;
+      await click(submitBtn);
+
+      expect(api.createReceivingAccount).toHaveBeenCalledWith({
+        method: 'easypaisa',
+        label: 'Secondary Easypaisa Wallet',
+        account_title: 'OrderPilot Technologies Pvt Ltd',
+        provider_name: null,
+        account_number: '03007654321',
+        iban: null,
+        raast_id: null,
+        instructions: null,
+        display_order: 0,
+        is_active: false,
+        reason: 'Add backup wallet in inactive state',
+      });
+    });
+
     it('hydrates real values into edit modal and saves partial changes with reason', async () => {
       api.receivingAccounts.mockResolvedValue(mockReceivingAccounts);
       api.updateReceivingAccount.mockResolvedValue({
@@ -969,6 +1018,43 @@ describe('FinanceSetup Component', () => {
       expect(patchPayload).not.toHaveProperty('account_number');
       expect(patchPayload).not.toHaveProperty('provider_name');
       expect(patchPayload).not.toHaveProperty('iban');
+      expect(patchPayload).not.toHaveProperty('is_active');
+    });
+
+    it('hides Active Status switch in Edit modal and does not accidentally reactivate an inactive account', async () => {
+      const inactiveAccount = mockReceivingAccounts[2]; // is_active: false
+      expect(inactiveAccount.is_active).toBe(false);
+      api.receivingAccounts.mockResolvedValue([inactiveAccount]);
+      api.updateReceivingAccount.mockResolvedValue({
+        ...inactiveAccount,
+        label: 'OrderPilot Updated Wallet',
+      });
+
+      await renderComponent();
+
+      const card = document.querySelector(`[data-testid="receiving-account-card-${inactiveAccount.id}"]`)!;
+      const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
+      await click(editBtn);
+
+      // Assert Active Status switch is NOT rendered in Edit modal
+      expect(document.querySelector('#receiving-account-is-active')).toBeNull();
+
+      const labelInput = document.querySelector('#receiving-account-label') as HTMLInputElement;
+      await input(labelInput, 'OrderPilot Updated Wallet');
+
+      const reasonInput = document.querySelector('#receiving-account-reason') as HTMLInputElement;
+      await input(reasonInput, 'Update wallet account label');
+
+      const saveBtn = document.querySelector('[data-testid="receiving-account-submit-btn"]') as HTMLButtonElement;
+      expect(saveBtn.disabled).toBe(false);
+      await click(saveBtn);
+
+      expect(api.updateReceivingAccount).toHaveBeenCalledWith('rec-acc-3', {
+        reason: 'Update wallet account label',
+        label: 'OrderPilot Updated Wallet',
+      });
+      const patchPayload = api.updateReceivingAccount.mock.calls[0][1];
+      expect(patchPayload).not.toHaveProperty('is_active');
     });
 
     it('clears bank identifiers when switching from bank_transfer to easypaisa and submits clean PATCH', async () => {

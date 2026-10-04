@@ -212,7 +212,6 @@ export function ReceivingAccountsSection() {
     const titleChanged = form.account_title.trim() !== account.account_title;
     const instructionsChanged = (form.instructions.trim() || null) !== (account.instructions ?? null);
     const orderChanged = Number(form.display_order) !== (account.display_order ?? 0);
-    const activeChanged = form.is_active !== account.is_active;
 
     let destinationChanged = false;
     if (!methodChanged) {
@@ -223,7 +222,7 @@ export function ReceivingAccountsSection() {
       destinationChanged = providerChanged || numberChanged || ibanChanged || raastChanged;
     }
 
-    const isDirty = methodChanged || labelChanged || titleChanged || instructionsChanged || orderChanged || activeChanged || destinationChanged;
+    const isDirty = methodChanged || labelChanged || titleChanged || instructionsChanged || orderChanged || destinationChanged;
 
     const payload: UpdateReceivingAccountPayload = {
       reason: form.reason.trim(),
@@ -266,7 +265,6 @@ export function ReceivingAccountsSection() {
     if (titleChanged) payload.account_title = form.account_title.trim();
     if (instructionsChanged) payload.instructions = form.instructions.trim() || null;
     if (orderChanged) payload.display_order = Number(form.display_order) || 0;
-    if (activeChanged) payload.is_active = form.is_active;
 
     return { isDirty, payload };
   };
@@ -734,8 +732,8 @@ export function ReceivingAccountsSection() {
               </div>
             )}
 
-            {/* Display Order & Active status */}
-            <div className="grid grid-cols-2 gap-3 items-center">
+            {/* Display Order & Active status (Active status in ADD mode only) */}
+            <div className={`grid ${!editingAccount ? 'grid-cols-2' : 'grid-cols-1'} gap-3 items-center`}>
               <div className="space-y-1">
                 <label htmlFor="receiving-account-display-order" className="text-xs font-semibold text-slate-800">
                   Display Order
@@ -750,16 +748,18 @@ export function ReceivingAccountsSection() {
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-5">
-                <label htmlFor="receiving-account-is-active" className="text-xs font-semibold text-slate-800 cursor-pointer">
-                  Active Status
-                </label>
-                <Switch
-                  id="receiving-account-is-active"
-                  checked={formState.is_active}
-                  onCheckedChange={(checked) => setFormState({ ...formState, is_active: checked })}
-                />
-              </div>
+              {!editingAccount && (
+                <div className="flex items-center justify-between gap-2 pt-5">
+                  <label htmlFor="receiving-account-is-active" className="text-xs font-semibold text-slate-800 cursor-pointer">
+                    Active Status
+                  </label>
+                  <Switch
+                    id="receiving-account-is-active"
+                    checked={formState.is_active}
+                    onCheckedChange={(checked) => setFormState({ ...formState, is_active: checked })}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Instructions */}
