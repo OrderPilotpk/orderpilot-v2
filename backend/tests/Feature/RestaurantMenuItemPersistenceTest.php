@@ -2,12 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
-use App\Models\MenuItemVariant;
 use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -17,8 +18,11 @@ class RestaurantMenuItemPersistenceTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Business $business;
+
     private string $token;
+
     private MenuCategory $category;
 
     protected function setUp(): void
@@ -79,9 +83,9 @@ class RestaurantMenuItemPersistenceTest extends TestCase
         $variants = $reopenRes->json('data.variants');
         $this->assertCount(2, $variants);
         $this->assertEquals('Single', $variants[0]['name']);
-        $this->assertEquals(650.00, (float)$variants[0]['price_override']);
+        $this->assertEquals(650.00, (float) $variants[0]['price_override']);
         $this->assertEquals('Double', $variants[1]['name']);
-        $this->assertEquals(900.00, (float)$variants[1]['price_override']);
+        $this->assertEquals(900.00, (float) $variants[1]['price_override']);
 
         $singleVariantId = $variants[0]['id'];
 
@@ -158,7 +162,7 @@ class RestaurantMenuItemPersistenceTest extends TestCase
         $addOns = $reopenRes->json('data.add_ons');
         $this->assertCount(1, $addOns);
         $this->assertEquals('Extra Cheese', $addOns[0]['name']);
-        $this->assertEquals(80.00, (float)$addOns[0]['price']);
+        $this->assertEquals(80.00, (float) $addOns[0]['price']);
 
         // 4. Remove it: update with empty add_ons array
         $removeRes = $this->withHeader('Authorization', "Bearer {$this->token}")
@@ -384,10 +388,10 @@ class RestaurantMenuItemPersistenceTest extends TestCase
                 'prep_time_minutes' => 10,
             ]);
 
-        $catalogService = app(\App\Domain\Restaurant\Services\CatalogSearchService::class);
-        $searchItems = $catalogService->search((string)$this->business->id, 'dragon');
+        $catalogService = app(CatalogSearchService::class);
+        $searchItems = $catalogService->search((string) $this->business->id, 'dragon');
 
-        $found = collect($searchItems)->firstWhere('id', (string)$itemId);
+        $found = collect($searchItems)->firstWhere('id', (string) $itemId);
         $this->assertNotNull($found, 'Item must be found in catalog via alias');
         $this->assertEquals(['dragon zinger'], $found['aliases']);
         $this->assertEquals(['Chicken', 'Dragon Sauce'], $found['ingredients']);

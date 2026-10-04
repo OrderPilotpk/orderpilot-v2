@@ -2,15 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
-use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiModel;
@@ -92,14 +89,14 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $this->assertSame('0.000000000000', $unlimitedResult->reservedAmount);
     }
 
-    public function test_legacy_business_api_mode_is_normalized_to_managed_runtime(): void
+    public function test_business_api_mode_remains_business_api_at_runtime(): void
     {
         $business = $this->business(['ai_enabled' => true]);
         BusinessAiSetting::create(['business_id' => $business->id, 'provider_mode' => 'business_api']);
 
         $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
 
-        $this->assertSame(BusinessAiSetting::PROVIDER_MODE_MANAGED, $selection->providerMode);
+        $this->assertSame(BusinessAiSetting::PROVIDER_MODE_BUSINESS_API, $selection->providerMode);
     }
 
     public function test_configuration_denial_marks_attention_without_customer_fallback_or_retry_work(): void
@@ -109,7 +106,8 @@ class AiBillingConfigurationPolicyTest extends TestCase
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
         $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
         Queue::fake([SendWhatsAppMessage::class]);
-        $engine = new class implements ChatbotEngine {
+        $engine = new class implements ChatbotEngine
+        {
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return ['success' => false, 'error' => 'AI billing configuration is required before managed AI can run.', 'error_code' => 'billing_configuration_required'];
@@ -123,7 +121,7 @@ class AiBillingConfigurationPolicyTest extends TestCase
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 
-    public function test_owner_reads_required_status_and_super_admin_can_explicitly_create_billing_configuration(): void
+    public function test_legacy_ai_customer_billing_configuration_is_read_only_and_retired(): void
     {
         $business = $this->business(['ai_enabled' => true]);
         $owner = User::factory()->create();
@@ -143,9 +141,9 @@ class AiBillingConfigurationPolicyTest extends TestCase
             'billing_type' => 'postpaid', 'postpaid_spend_limit' => '100.00', 'hard_stop_enabled' => true,
             'alert_thresholds' => [80, 100], 'managed_fee_mode' => 'global', 'managed_fee_percent' => null,
             'billing_cycle_anchor' => 1,
-        ])->assertOk()->assertJsonPath('data.billing_configuration_status', 'configured');
+        ])->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_RETIRED');
 
-        $this->assertTrue($business->aiBillingSetting()->firstOrFail()->isValidManagedConfiguration());
+        $this->assertNull($business->aiBillingSetting()->first());
     }
 
     public function test_billing_readiness_command_lists_only_ai_enabled_managed_businesses_without_valid_configuration(): void

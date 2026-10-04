@@ -37,11 +37,17 @@ const PlansBillingPage = lazy(() =>
 const WhatsAppMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/WhatsAppMonitoringPage').then((m) => ({ default: m.WhatsAppMonitoringPage }))
 );
+const AiUsageLegacyRedirect = lazy(() =>
+  import('../features/superadmin/pages/AiUsageLegacyRedirect').then((m) => ({ default: m.AiUsageLegacyRedirect }))
+);
 const AiUsageMonitoringPage = lazy(() =>
   import('../features/superadmin/pages/AiUsageMonitoringPage').then((m) => ({ default: m.AiUsageMonitoringPage }))
 );
-const CommercialBillingPage = lazy(() =>
-  import('../features/superadmin/pages/CommercialBillingPage').then((m) => ({ default: m.CommercialBillingPage }))
+const CommercialBillingLegacyRedirect = lazy(() =>
+  import('../features/superadmin/pages/CommercialBillingLegacyRedirect').then((m) => ({ default: m.CommercialBillingLegacyRedirect }))
+);
+const FinancePage = lazy(() =>
+  import('../features/superadmin/pages/FinancePage').then((m) => ({ default: m.FinancePage }))
 );
 const ActivityLogsPage = lazy(() =>
   import('../features/superadmin/pages/ActivityLogsPage').then((m) => ({ default: m.ActivityLogsPage }))
@@ -665,6 +671,14 @@ export const router = createBrowserRouter([
         path: 'ai-usage',
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
+            <AiUsageLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'ai-monitoring',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
             <AiUsageMonitoringPage />
           </Suspense>
         ),
@@ -673,7 +687,15 @@ export const router = createBrowserRouter([
         path: 'commercial-billing',
         element: (
           <Suspense fallback={<RouteLoadingFallback />}>
-            <CommercialBillingPage />
+            <CommercialBillingLegacyRedirect />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'finance',
+        element: (
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <FinancePage />
           </Suspense>
         ),
       },

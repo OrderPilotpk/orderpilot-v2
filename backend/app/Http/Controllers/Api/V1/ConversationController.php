@@ -3,14 +3,17 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\WhatsApp\Services\BaileysWhatsAppGateway;
 use App\Http\Controllers\Controller;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use App\Services\ConversationService;
 use App\Support\ApiResponse;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ConversationController extends Controller
@@ -27,9 +30,10 @@ class ConversationController extends Controller
         $filter = $request->input('filter', 'all');
 
         // If explicitly requested without pagination parameters, return collection of summaries
-        if (!$request->has('page') && !$request->has('per_page') && !$request->has('search')) {
+        if (! $request->has('page') && ! $request->has('per_page') && ! $request->has('search')) {
             $conversations = $this->conversationService->getConversations($filter);
             $formatted = $conversations->map(fn (Conversation $c) => $this->conversationService->formatForFrontend($c));
+
             return ApiResponse::success($formatted);
         }
 
@@ -56,9 +60,10 @@ class ConversationController extends Controller
         $perPage = min(100, max(1, (int) $request->input('per_page', 50)));
         $page = max(1, (int) $request->input('page', 1));
 
-        if (!$request->has('page') && !$request->has('per_page')) {
+        if (! $request->has('page') && ! $request->has('per_page')) {
             $conversation = $this->conversationService->getConversation($id);
             $formatted = $this->conversationService->formatForFrontend($conversation);
+
             return ApiResponse::success($formatted['messages']);
         }
 
@@ -113,7 +118,7 @@ class ConversationController extends Controller
             $isMeta = ($connection && $connection->isMetaCloud()) || ($conversation->metadata['transport'] ?? '') === 'meta_cloud';
             $requiredFeature = $isMeta ? 'meta_cloud_api' : 'baileys_gateway';
 
-            if (!$business->hasFeature($requiredFeature)) {
+            if (! $business->hasFeature($requiredFeature)) {
                 return ApiResponse::error(
                     'FEATURE_DISABLED',
                     $isMeta
@@ -192,7 +197,7 @@ class ConversationController extends Controller
             $validated['image_base64'] ?? null
         );
 
-        $hasMedia = !empty($message->media_path) || !empty($message->metadata['media_path']);
+        $hasMedia = ! empty($message->media_path) || ! empty($message->metadata['media_path']);
 
         return ApiResponse::success([
             'id' => $message->id,
@@ -216,7 +221,7 @@ class ConversationController extends Controller
             ->findOrFail($messageId);
 
         $mediaPath = $message->metadata['media_path'] ?? null;
-        if (!$mediaPath) {
+        if (! $mediaPath) {
             return ApiResponse::error('MEDIA_NOT_FOUND', 'Media not found for this message.', 404);
         }
 
@@ -235,7 +240,7 @@ class ConversationController extends Controller
             }
         }
 
-        if (!$filePath) {
+        if (! $filePath) {
             return ApiResponse::error('FILE_NOT_FOUND', 'Media file not found on disk.', 404);
         }
 
@@ -418,7 +423,7 @@ class ConversationController extends Controller
         $connection = WhatsAppConnection::where('business_id', $business->id)->first();
 
         // Meta Cloud does not expose direct consumer presence
-        if (!$connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
+        if (! $connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
             return ApiResponse::success([
                 'presence' => 'unsupported',
                 'last_seen' => null,
@@ -430,9 +435,9 @@ class ConversationController extends Controller
         $target = $conversation->canonical_reply_jid
             ?: $conversation->remote_jid
             ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
-        if (!$target) {
+        if (! $target) {
             return ApiResponse::success([
                 'presence' => 'unavailable',
                 'last_seen' => null,
@@ -441,7 +446,7 @@ class ConversationController extends Controller
             ]);
         }
 
-        $gateway = app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class);
+        $gateway = app(BaileysWhatsAppGateway::class);
         $result = $gateway->getPresence($connection, (string) $target);
         $presenceState = $result['presence'] ?? 'unavailable';
         $lastSeen = $result['lastSeen'] ?? null;
@@ -450,7 +455,7 @@ class ConversationController extends Controller
             'available' => 'Online',
             'composing' => 'Typing...',
             'recording' => 'Recording audio...',
-            default => $lastSeen ? ('Last seen ' . \Carbon\Carbon::createFromTimestampMs($lastSeen)->diffForHumans()) : null,
+            default => $lastSeen ? ('Last seen '.Carbon::createFromTimestampMs($lastSeen)->diffForHumans()) : null,
         };
 
         return ApiResponse::success([
@@ -475,7 +480,7 @@ class ConversationController extends Controller
 
         $connection = WhatsAppConnection::where('business_id', $business->id)->first();
 
-        if (!$connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
+        if (! $connection || $connection->isMetaCloud() || ($conversation->metadata['transport'] ?? '') === 'meta_cloud') {
             return ApiResponse::success([
                 'url' => null,
                 'fallback' => strtoupper(substr($conversation->customer?->name ?? 'C', 0, 2)),
@@ -485,18 +490,19 @@ class ConversationController extends Controller
         $target = $conversation->canonical_reply_jid
             ?: $conversation->remote_jid
             ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
-        if (!$target) {
+        if (! $target) {
             return ApiResponse::success([
                 'url' => null,
                 'fallback' => strtoupper(substr($conversation->customer?->name ?? 'C', 0, 2)),
             ]);
         }
 
-        $cacheKey = "whatsapp_avatar:{$business->id}:" . md5((string) $target);
-        $url = \Illuminate\Support\Facades\Cache::remember($cacheKey, 3600, function () use ($connection, $target) {
-            $gateway = app(\App\Domain\WhatsApp\Services\BaileysWhatsAppGateway::class);
+        $cacheKey = "whatsapp_avatar:{$business->id}:".md5((string) $target);
+        $url = Cache::remember($cacheKey, 3600, function () use ($connection, $target) {
+            $gateway = app(BaileysWhatsAppGateway::class);
+
             return $gateway->getProfilePicture($connection, (string) $target);
         });
 

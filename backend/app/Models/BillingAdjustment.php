@@ -13,9 +13,13 @@ class BillingAdjustment extends Model
     use BelongsToBusiness, HasFactory, HasUuid;
 
     public const TYPE_REFUND = 'refund';
+
     public const TYPE_WAIVER = 'waiver';
+
     public const TYPE_MANUAL = 'manual_adjustment';
+
     public const TYPE_CORRECTION = 'correction';
+
     public const TYPE_REVERSAL = 'reversal';
 
     protected $fillable = [

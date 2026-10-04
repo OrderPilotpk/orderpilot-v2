@@ -15,8 +15,11 @@ class MetaAssetOwnershipTest extends TestCase
     use RefreshDatabase;
 
     private User $userA;
+
     private Business $businessA;
+
     private User $userB;
+
     private Business $businessB;
 
     protected function setUp(): void

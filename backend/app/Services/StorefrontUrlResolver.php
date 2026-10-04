@@ -11,17 +11,17 @@ class StorefrontUrlResolver
     public function baseUrl(Business $business): string
     {
         $slug = strtolower(trim((string) $business->slug));
-        if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug)) {
+        if (! preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug)) {
             throw new InvalidArgumentException('Business does not have a valid storefront slug.');
         }
 
         $domain = strtolower(trim((string) config('storefront.base_domain', 'orderpilot.pk')));
-        if ($domain === '' || $domain === 'api.orderpilot.pk' || str_contains($domain, '/') || str_contains($domain, ':') || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $domain)) {
+        if ($domain === '' || $domain === 'api.orderpilot.pk' || str_contains($domain, '/') || str_contains($domain, ':') || ! preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $domain)) {
             throw new InvalidArgumentException('Storefront base domain is invalid.');
         }
 
         $scheme = strtolower(trim((string) config('storefront.scheme', 'https')));
-        if (!in_array($scheme, ['http', 'https'], true)) {
+        if (! in_array($scheme, ['http', 'https'], true)) {
             throw new InvalidArgumentException('Storefront URL scheme is invalid.');
         }
 
@@ -33,7 +33,7 @@ class StorefrontUrlResolver
             ->where('is_primary', true)
             ->first()?->hostname;
 
-        return "{$scheme}://" . ($customDomain ?: "{$slug}.{$domain}");
+        return "{$scheme}://".($customDomain ?: "{$slug}.{$domain}");
     }
 
     public function tableQrUrl(Business $business, string $tableNumber, string $tableToken): string
@@ -43,6 +43,6 @@ class StorefrontUrlResolver
             'table_token' => $tableToken,
         ], '', '&', PHP_QUERY_RFC3986);
 
-        return $this->baseUrl($business) . '/?' . $query;
+        return $this->baseUrl($business).'/?'.$query;
     }
 }

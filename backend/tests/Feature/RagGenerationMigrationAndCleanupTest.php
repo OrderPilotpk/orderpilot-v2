@@ -17,7 +17,9 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private KnowledgeSource $source;
+
     private NativeKnowledgeIndexer $indexer;
 
     protected function setUp(): void
@@ -129,7 +131,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
 
     public function test_native_indexing_retires_old_generation_chunks_only_after_new_generation_succeeds(): void
     {
-        $genA = 'gen-A-' . Str::uuid();
+        $genA = 'gen-A-'.Str::uuid();
 
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,
@@ -180,7 +182,7 @@ class RagGenerationMigrationAndCleanupTest extends TestCase
 
     public function test_native_indexing_failed_new_generation_preserves_old_generation_chunks(): void
     {
-        $genA = 'gen-A-' . Str::uuid();
+        $genA = 'gen-A-'.Str::uuid();
 
         $source = KnowledgeSource::create([
             'business_id' => $this->business->id,

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialCollectionService;
+use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\BillingAdjustment;
@@ -14,7 +15,6 @@ use App\Models\BusinessBillingStatement;
 use App\Models\CommercialAuditRecord;
 use App\Models\CommercialBillingCollection;
 use App\Models\Customer;
-use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -204,16 +204,122 @@ class CommercialAccountingTest extends TestCase
         ]);
     }
 
+    public function test_finalized_statement_membership_freezes_entry_linked_adjustments_and_preserves_idempotency(): void
+    {
+        [$business, $entry] = $this->chargedOrder('freeze-test');
+        [$otherBusiness, $otherEntry] = $this->chargedOrder('other-tenant');
+        [$business, $unclaimedEntry] = $this->chargedOrder('unclaimed', $business);
+        $unclaimedEntry->order->update(['completed_at' => now()->addDays(2)]);
+
+        $start = now()->subHours(2);
+        $end = now()->addHours(2);
+        $statements = app(CommercialStatementService::class);
+        $adjustments = app(CommercialAdjustmentService::class);
+
+        // 1. Entry-linked adjustment before finalization is allowed
+        $preAdjustment = $adjustments->add($business->id, [
+            'order_billing_entry_id' => $entry->id,
+            'amount_minor' => -300,
+            'reason' => 'Pre-finalization credit',
+            'idempotency_key' => 'pre-freeze-idempotent-key',
+        ]);
+        $this->assertInstanceOf(BillingAdjustment::class, $preAdjustment);
+        $this->assertSame(-300, $preAdjustment->amount_minor);
+
+        // 2. Generated/open statement reflects the adjustment through normal refresh/finalization accounting
+        $statement = $statements->generateDraft($business->id, $start, $end);
+        $this->assertSame(1, $statement->billable_orders);
+        $this->assertSame(-300, $statement->adjustments_minor);
+        $this->assertSame($entry->fee_amount_minor - 300, $statement->final_payable_minor);
+
+        $finalized = $statements->finalize($statement, 'admin-1', 'Period close');
+        $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, $finalized->statement_status);
+        $this->assertSame(-300, $finalized->adjustments_minor);
+        $this->assertSame($entry->fee_amount_minor - 300, $finalized->final_payable_minor);
+        $this->assertSame($finalized->final_payable_minor, $finalized->outstanding_minor);
+
+        $origAdjustmentsMinor = $finalized->adjustments_minor;
+        $origFinalPayableMinor = $finalized->final_payable_minor;
+        $origOutstandingMinor = $finalized->outstanding_minor;
+        $initialAdjustmentCount = BillingAdjustment::withoutGlobalScopes()->count();
+
+        // 3. After statement finalization, a new entry-linked adjustment is rejected
+        try {
+            $adjustments->add($business->id, [
+                'order_billing_entry_id' => $entry->id,
+                'amount_minor' => -100,
+                'reason' => 'Post-freeze late adjustment',
+            ]);
+            $this->fail('Expected COMMERCIAL_STATEMENT_FROZEN exception was not thrown for finalized entry.');
+        } catch (CommercialAccountingException $e) {
+            $this->assertStringContainsString('COMMERCIAL_STATEMENT_FROZEN', $e->getMessage());
+        }
+
+        // 4. No new BillingAdjustment row is created on rejection
+        $this->assertSame($initialAdjustmentCount, BillingAdjustment::withoutGlobalScopes()->count());
+
+        // 5. Finalized adjustments_minor, final_payable_minor, outstanding_minor remain unchanged
+        $finalized->refresh();
+        $this->assertSame($origAdjustmentsMinor, $finalized->adjustments_minor);
+        $this->assertSame($origFinalPayableMinor, $finalized->final_payable_minor);
+        $this->assertSame($origOutstandingMinor, $finalized->outstanding_minor);
+
+        // 6. Direct finalized-statement adjustment remains rejected as before
+        try {
+            $adjustments->add($business->id, [
+                'business_billing_statement_id' => $finalized->id,
+                'amount_minor' => -50,
+                'reason' => 'Direct to finalized statement',
+            ]);
+            $this->fail('Expected COMMERCIAL_STATEMENT_FROZEN exception for direct statement adjustment.');
+        } catch (CommercialAccountingException $e) {
+            $this->assertStringContainsString('COMMERCIAL_STATEMENT_FROZEN', $e->getMessage());
+        }
+        $this->assertSame($initialAdjustmentCount, BillingAdjustment::withoutGlobalScopes()->count());
+
+        // 7. Unrelated unclaimed entry adjustment remains allowed
+        $unclaimedAdjustment = $adjustments->add($business->id, [
+            'order_billing_entry_id' => $unclaimedEntry->id,
+            'amount_minor' => -150,
+            'reason' => 'Adjustment on unclaimed entry',
+        ]);
+        $this->assertInstanceOf(BillingAdjustment::class, $unclaimedAdjustment);
+        $this->assertSame(-150, $unclaimedAdjustment->amount_minor);
+
+        // 8. Cross-business protection remains intact
+        try {
+            $adjustments->add($business->id, [
+                'order_billing_entry_id' => $otherEntry->id,
+                'amount_minor' => -50,
+                'reason' => 'Cross business adjustment',
+            ]);
+            $this->fail('Expected COMMERCIAL_CROSS_TENANT_REFERENCE exception.');
+        } catch (CommercialAccountingException $e) {
+            $this->assertStringContainsString('COMMERCIAL_CROSS_TENANT_REFERENCE', $e->getMessage());
+        }
+
+        // 9. Same existing idempotency-key retry created before freeze still returns original adjustment after finalization
+        $retried = $adjustments->add($business->id, [
+            'order_billing_entry_id' => $entry->id,
+            'amount_minor' => -300,
+            'reason' => 'Pre-finalization credit retry',
+            'idempotency_key' => 'pre-freeze-idempotent-key',
+        ]);
+        $this->assertSame($preAdjustment->id, $retried->id);
+        $this->assertSame($preAdjustment->amount_minor, $retried->amount_minor);
+        $this->assertSame(1, BillingAdjustment::withoutGlobalScopes()->where('idempotency_key', 'pre-freeze-idempotent-key')->count());
+    }
+
     private function chargedOrder(string $suffix = 'x', ?Business $business = null): array
     {
         $business ??= $this->business($suffix);
-        if (!BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
+        if (! BusinessBillingPricingVersion::withoutGlobalScopes()->where('business_id', $business->id)->exists()) {
             app(CommercialPricingVersionService::class)->create($business->id, [
-            'billing_model' => 'percentage', 'rate_basis_points' => 1000,
-            'billable_sources' => ['web', 'table_qr', 'whatsapp_ai'],
-            'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount',
-            'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR',
-            'effective_from' => now()->subDays(2),
+                'billing_model' => 'percentage', 'rate_basis_points' => 1000,
+                'billable_sources' => ['web', 'table_qr', 'whatsapp_ai'],
+                'eligible_value_components' => ['items', 'delivery'], 'discount_treatment' => 'after_discount',
+                'charge_trigger' => 'completed', 'billing_cycle' => 'per_order', 'currency' => 'PKR',
+                'effective_from' => now()->subDays(2),
             ]);
         }
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Accounting Customer', 'phone' => '+92300'.random_int(1000000, 9999999)]);
@@ -225,7 +331,8 @@ class CommercialAccountingTest extends TestCase
         ]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Pizza', 'unit_price' => '100.00', 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => '100.00']);
         $order = $order->fresh('items');
-        $entry = app(\App\Domain\CommercialBilling\CommercialOrderBillingService::class)->process($order->id);
+        $entry = app(CommercialOrderBillingService::class)->process($order->id);
+
         return [$business, $entry];
     }
 
@@ -239,6 +346,7 @@ class CommercialAccountingTest extends TestCase
             'source' => 'manual', 'is_test' => false, 'placed_at' => now()->subHour(), 'completed_at' => now(),
         ]);
         RestaurantOrderItem::create(['restaurant_order_id' => $order->id, 'item_name_snapshot' => 'Manual', 'unit_price' => '100.00', 'quantity' => 1, 'variant_price_adjustment' => '0.00', 'line_total' => '100.00']);
+
         return $order;
     }
 

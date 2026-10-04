@@ -6,6 +6,7 @@ use App\Models\MenuDeal;
 use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class MenuDealService
 {
@@ -44,28 +45,29 @@ class MenuDealService
                     : [],
             ]);
 
-            if (!empty($data['items']) && is_array($data['items'])) {
+            if (! empty($data['items']) && is_array($data['items'])) {
                 foreach ($data['items'] as $itemData) {
                     $menuItemId = $itemData['menu_item_id'] ?? null;
-                    if (!$menuItemId) continue;
+                    if (! $menuItemId) {
+                        continue;
+                    }
 
                     $menuItem = MenuItem::where('business_id', $businessId)->with('variants')->find($menuItemId);
-                    if (!$menuItem) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
-                            'items' => ["The selected menu item does not belong to this business."],
+                    if (! $menuItem) {
+                        throw ValidationException::withMessages([
+                            'items' => ['The selected menu item does not belong to this business.'],
                         ]);
                     }
 
-                    if (!$menuItem->is_available) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                    if (! $menuItem->is_available) {
+                        throw ValidationException::withMessages([
                             'items' => ["The menu item '{$menuItem->name}' is sold out / unavailable and cannot be added to a deal."],
                         ]);
                     }
 
                     $variantId = $itemData['variant_id'] ?? null;
-                    if (!$variantId && !empty($itemData['special_instructions'])) {
-                        $matchedVariant = $menuItem->variants->first(fn($v) =>
-                            (string)$v->id === (string)$itemData['special_instructions'] ||
+                    if (! $variantId && ! empty($itemData['special_instructions'])) {
+                        $matchedVariant = $menuItem->variants->first(fn ($v) => (string) $v->id === (string) $itemData['special_instructions'] ||
                             mb_strtolower($v->name) === mb_strtolower($itemData['special_instructions'])
                         );
                         if ($matchedVariant) {
@@ -113,25 +115,26 @@ class MenuDealService
                 $deal->items()->delete();
                 foreach ($data['items'] as $itemData) {
                     $menuItemId = $itemData['menu_item_id'] ?? null;
-                    if (!$menuItemId) continue;
+                    if (! $menuItemId) {
+                        continue;
+                    }
 
                     $menuItem = MenuItem::where('business_id', $businessId)->with('variants')->find($menuItemId);
-                    if (!$menuItem) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
-                            'items' => ["The selected menu item does not belong to this business."],
+                    if (! $menuItem) {
+                        throw ValidationException::withMessages([
+                            'items' => ['The selected menu item does not belong to this business.'],
                         ]);
                     }
 
-                    if (!$menuItem->is_available) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                    if (! $menuItem->is_available) {
+                        throw ValidationException::withMessages([
                             'items' => ["The menu item '{$menuItem->name}' is sold out / unavailable and cannot be added to a deal."],
                         ]);
                     }
 
                     $variantId = $itemData['variant_id'] ?? null;
-                    if (!$variantId && !empty($itemData['special_instructions'])) {
-                        $matchedVariant = $menuItem->variants->first(fn($v) =>
-                            (string)$v->id === (string)$itemData['special_instructions'] ||
+                    if (! $variantId && ! empty($itemData['special_instructions'])) {
+                        $matchedVariant = $menuItem->variants->first(fn ($v) => (string) $v->id === (string) $itemData['special_instructions'] ||
                             mb_strtolower($v->name) === mb_strtolower($itemData['special_instructions'])
                         );
                         if ($matchedVariant) {
@@ -159,6 +162,7 @@ class MenuDealService
     public function deleteDeal(string $businessId, string $dealId): bool
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
+
         return (bool) $deal->delete();
     }
 
@@ -178,7 +182,8 @@ class MenuDealService
     public function toggleAvailability(string $businessId, string $dealId): array
     {
         $deal = MenuDeal::where('business_id', $businessId)->findOrFail($dealId);
-        $deal->update(['is_available' => !$deal->is_available]);
+        $deal->update(['is_available' => ! $deal->is_available]);
+
         return $this->formatDeal($deal->fresh(['items.menuItem.variants', 'items.variant']));
     }
 
@@ -215,22 +220,21 @@ class MenuDealService
     {
         $items = $deal->items->map(function (MenuDealItem $item) {
             $baseName = (string) ($item->menuItem?->name ?? 'Menu Item');
-            
+
             // Prefer stable variant relation if present
             $variant = $item->variant;
-            if (!$variant && $item->variant_id && $item->menuItem) {
+            if (! $variant && $item->variant_id && $item->menuItem) {
                 $variant = $item->menuItem->variants?->firstWhere('id', $item->variant_id);
             }
-            if (!$variant && $item->special_instructions && $item->menuItem) {
+            if (! $variant && $item->special_instructions && $item->menuItem) {
                 $rawVariants = $item->menuItem->variants ?? collect();
-                $variant = $rawVariants->first(fn($v) =>
-                    mb_strtolower($v->name) === mb_strtolower($item->special_instructions)
-                    || (string)$v->id === (string)$item->special_instructions
+                $variant = $rawVariants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($item->special_instructions)
+                    || (string) $v->id === (string) $item->special_instructions
                 );
             }
 
             $variantName = $variant ? $variant->name : ($item->special_instructions ? trim($item->special_instructions) : null);
-            $displayName = $variantName && !str_contains($baseName, "({$variantName})")
+            $displayName = $variantName && ! str_contains($baseName, "({$variantName})")
                 ? "{$baseName} ({$variantName})"
                 : $baseName;
 

@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -17,9 +18,10 @@ class BusinessSuspensionTest extends TestCase
     private function createBusiness(array $attributes = []): Business
     {
         $name = $attributes['name'] ?? 'Test Store';
+
         return Business::create(array_merge([
             'name' => $name,
-            'slug' => Str::slug($name) . '-' . Str::random(5),
+            'slug' => Str::slug($name).'-'.Str::random(5),
             'type' => 'restaurant',
             'currency' => 'PKR',
             'timezone' => 'Asia/Karachi',
@@ -135,7 +137,7 @@ class BusinessSuspensionTest extends TestCase
         $token = $user->createToken('test-token')->plainTextToken;
 
         $response = $this->withHeaders([
-            'Authorization' => 'Bearer ' . $token,
+            'Authorization' => 'Bearer '.$token,
             'X-Business-Id' => $business->id,
         ])->getJson('/api/v1/workspace');
 
@@ -169,7 +171,7 @@ class BusinessSuspensionTest extends TestCase
 
         // Suspend business via SuperAdmin endpoint
         $response = $this->withHeaders([
-            'Authorization' => 'Bearer ' . $adminToken,
+            'Authorization' => 'Bearer '.$adminToken,
         ])->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status");
 
         $response->assertStatus(200);
@@ -194,7 +196,7 @@ class BusinessSuspensionTest extends TestCase
         $token = $user->createToken('test-token')->plainTextToken;
 
         $response = $this->withHeaders([
-            'Authorization' => 'Bearer ' . $token,
+            'Authorization' => 'Bearer '.$token,
         ])->getJson('/api/v1/auth/me');
 
         $response->assertStatus(403);
@@ -226,7 +228,7 @@ class BusinessSuspensionTest extends TestCase
 
         // Suspend business with reason and custom notes
         $response = $this->withHeaders([
-            'Authorization' => 'Bearer ' . $adminToken,
+            'Authorization' => 'Bearer '.$adminToken,
         ])->postJson("/api/v1/superadmin/businesses/{$business->id}/toggle-status", [
             'reason' => 'Payment Issue',
             'notes' => 'Invoice #9928 unpaid for over 30 days',
@@ -255,7 +257,7 @@ class BusinessSuspensionTest extends TestCase
 
     public function test_suspended_business_login_uses_dynamic_support_email(): void
     {
-        \Illuminate\Support\Facades\DB::table('system_settings')->updateOrInsert(
+        DB::table('system_settings')->updateOrInsert(
             ['key' => 'platform_settings'],
             ['value' => json_encode(['general' => ['supportEmail' => 'helpdesk@custom-domain.com']])]
         );

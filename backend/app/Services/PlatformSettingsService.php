@@ -39,6 +39,13 @@ class PlatformSettingsService
         return null;
     }
 
+    public function getTrialDays(): int
+    {
+        $days = $this->getSettings()['defaults']['trialDays'] ?? 14;
+
+        return is_numeric($days) ? min(365, max(0, (int) $days)) : 14;
+    }
+
     /**
      * Get configured support email for platform notifications and error messages.
      * Defaults to 'support@orderpilot.ai'.

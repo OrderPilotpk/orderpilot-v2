@@ -7,6 +7,28 @@
 
 ## 📜 DECISION RECORDS
 
+### ADR-067: Restaurant-to-OrderPilot Commercial Payment Lifecycle
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-02
+- **Scope**: Task 3A backend payment submission, verification, allocation, rejection, reversal, reads, APIs, and concurrency only. No proof upload, automated provider verification, receiving accounts, reminders, limits, enforcement, Finance UI, or Task 3B behavior.
+- **Submission boundary**: Owner/Manager submission creates a tenant-scoped `commercial_payments` record in `pending_verification`. External references and notes are evidence only; submission creates no allocation and changes no statement balance.
+- **Verification boundary**: A SuperAdmin verifies a pending payment with explicit positive allocations whose sum exactly equals the payment. Target statements must be finalized, same-business, same-currency, and have sufficient locked outstanding balance. No unallocated credit exists in V1.
+- **Settlement rule**: Statement settled value equals the signed legacy `commercial_billing_collections` total plus allocation amounts whose parent payment is currently `verified`. Pending, rejected, and reversed payments contribute zero.
+- **History and reversal**: Allocation rows are immutable and unique per payment/statement. Reversal preserves them, marks the payment `reversed`, and recalculates affected statements. Rejected payments cannot later be verified; a new submission is required.
+- **Concurrency rule**: Verification locks the payment, then locks all target statements in deterministic UUID order inside one transaction. Concurrent verification of the same payment produces one allocation set; competing payments cannot over-consume the same statement balance.
+- **Compatibility**: `commercial_billing_collections` and `CommercialCollectionService` remain supported as the legacy/manual receipt ledger. The new restaurant-submitted lifecycle uses `commercial_payments` and `commercial_payment_allocations`.
+
+### ADR-066: Weekly Commercial Statements and Relational Finalized Membership
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-01
+- **Scope**: Commercial statement lifecycle hardening only; no payment submission, verification, reminders, receiving accounts, limits, service restriction, or Finance aggregation.
+- **Decision**: Commercial fees remain immutable per eligible completed order. Settlement statements cover the most recently completed business-local Monday-to-Monday week using `[start,end)` boundaries and are finalized idempotently by the weekly scheduler.
+- **Ownership invariant**: `business_billing_statement_items.order_billing_entry_id` is database-unique. Membership rows are created only inside the statement finalization transaction, so one order billing entry can belong to at most one finalized payable statement even when statement periods overlap or finalization races.
+- **Compatibility**: `entry_snapshot` remains a frozen audit/API compatibility snapshot. Open statements are refreshable candidate views that exclude relationally claimed entries; finalized statement reads use relational membership. Existing period/status/collection fields are unchanged.
+- **Due dates**: Finalization sets `due_at` deterministically from the exclusive period end plus the configurable platform default `COMMERCIAL_BILLING_PAYMENT_TERMS_DAYS` (default 7). Open statements keep `due_at = null`.
+- **Migration rule**: The additive migration preflights and backfills existing finalized snapshots. It aborts rather than guessing if historical finalized snapshots duplicate, omit, or cross-reference an order billing entry.
+- **Validation**: Commercial focused tests passed 45 / 331; PostgreSQL commercial concurrency passed 5 / 65; full backend passed 955 / 4,778; frontend passed 39 files / 263 and production build passed.
+
 ### ADR-059: Business 360 Commercial Billing Hook Order Fix
 - **Status**: `FIXED_LOCALLY_PENDING_BROWSER_RETEST`
 - **Valid-From**: 2026-09-30
@@ -31,6 +53,18 @@
 - **Migration result**: Disposable SQLite apply and rollback of migrations 008/007/006 passed. Migration 008 drops its generated index before its column for SQLite compatibility. Historical AI, plan, subscription, provider-metering data and pricing history remain preserved; no default commercial percentage or historical backfill exists.
 - **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
 - **Next**: final human code review and explicit local commit decision. No push or deployment performed.
+
+### ADR-062: Gemini discovery is metadata-only and fail-safe
+
+Google Models API discovery persists provider metadata and explicit approval/runtime/business-selectability classification without modifying the checked-in pricing catalog or historical provider pricing snapshots. Unknown models remain disabled until approved; incompatible models cannot become global defaults; provider failures preserve local state.
+
+### ADR-061: Commercial Billing and SuperAdmin BYOK Completion
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-09-30
+- **Supersedes where inconsistent**: Earlier Task 1-12 preview/billing decisions and the temporary SuperAdmin BYOK disablement.
+- **Decision**: Commercial Billing is the only current customer-billing system. AI & Platform Costs remains internal provider-cost observability. Owner AI provider/model/BYOK writes are disabled; SuperAdmin provider mode, BYOK credential and global managed-model controls are live, audited and affect runtime. Managed credentials remain AWS Secrets Manager runtime inputs. A separate ECS scheduler task runs exactly one Laravel scheduler and does not schedule legacy AI statement generation.
+- **Safety**: Commercial figures are persisted/snapshotted and server-filtered; malformed source totals are not charged. Secrets are neither serialized nor written to audit records. Historical AI financial records remain read-only archival data.
+- **Validation**: Focused commercial, AI/security/runtime, frontend, CI/task-definition validation and broad project validation are recorded with the implementation completion report.
 
 ### ADR-060: Billing / AI / Commercial Refactor - Final Manual Acceptance
 - **Status**: `READY_FOR_LOCAL_COMMIT`
@@ -1262,3 +1296,20 @@
 - **Migration result**: Disposable SQLite apply and rollback of migrations 008/007/006 passed. Migration 008 drops its generated index before its column for SQLite compatibility. Historical AI, plan, subscription, provider-metering data and pricing history remain preserved; no default commercial percentage or historical backfill exists.
 - **UI/security result**: Restaurant Billing & Usage remains read-only and tenant-scoped; SuperAdmin commercial APIs are explicit-business and protected; internal AI cost remains separate. No local browser tab was available for live click-through; source/API tests and builds pass.
 - **Next**: final human code review and explicit local commit decision. No push or deployment performed.
+
+---
+
+### ADR-065: Commercial Billing & AI Observability Hardening Final Remediation
+- **Status**: `ACTIVE`
+- **Valid-From**: 2026-10-01
+- **Scope**: Final remediation pass closing Commercial Billing and AI operations integration gaps.
+- **Decisions**:
+  1. **Unified [start, end) Custom Period Contract**: SuperAdmin Commercial Billing page and backend query services (`CommercialAdminReadService`) use a single consistent contract: `period_start` at UTC 00:00:00Z and `period_end` at exclusive UTC 00:00:00Z (next day 00:00:00Z). Developer-facing `[start, end)` text was removed from UI headers and dialogs.
+  2. **Real Statement Detail Sheet**: Statement View triggers live detail query `commercialBillingAdminApi.statement(businessId, statementId)` displaying loading Skeletons, error Retry, and full breakdown of `included_orders`, `collections`, and `adjustment_history` without fabricated values.
+  3. **AI Diagnostics Filters**: Fixed frontend parameter from `fallback_only` to `fallback`, exposed `requested_model`, `actual_model`, `unresolved_cost`, `incomplete_metering`, `date_from`, and `date_to`, and enforced 36-char UUID validation before querying by business ID.
+  4. **AI Businesses Filters**: Exposed `effective_model` and date range filters alongside existing server-side filters.
+  5. **Truthful BYOK Encryption Copy**: Replaced hardcoded `AES-256-GCM` claim with truthful copy stating API key is encrypted at rest using OrderPilot application encryption.
+  6. **Retired AI Billing Mutations Removal**: Safely removed dead mutation methods (`updateBilling`, `addBudget`, `recordCollection`, `reverseCollection`, `waive`, `voidStatement`) and unused types from `adminAiApi.ts`.
+  7. **Runtime Safety — Gemini Model Discovery Stale Models**: Stale models no longer returned by Gemini are marked disabled and non-selectable without deleting historical records; an active fallback default model is safely elected if the stale model was default.
+  8. **Runtime Safety — BYOK Setting Upsert**: When saving or verifying a BYOK credential, `BusinessAiSetting` is safely created/updated (`firstOrNew`) and its connection state (`connected`, `error`, `unverified`) is persisted.
+  9. **Zero-Fabrication Metric Cleanup**: Removed synthetic customer multipliers (`total * 0.2 / 0.8`) and fake `"Recently"` timestamp fallbacks across SuperAdmin controllers and UI components.

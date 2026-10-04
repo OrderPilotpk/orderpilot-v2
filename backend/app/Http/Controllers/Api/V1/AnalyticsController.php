@@ -44,10 +44,10 @@ class AnalyticsController extends Controller
         // Allowed presets
         $allowedPresets = ['today', 'yesterday', '7days', '30days', 'thisMonth', 'all', 'custom'];
 
-        if ($preset !== null && !in_array($preset, $allowedPresets, true)) {
+        if ($preset !== null && ! in_array($preset, $allowedPresets, true)) {
             return ApiResponse::error(
                 'VALIDATION_ERROR',
-                "Invalid preset '{$preset}'. Allowed presets: " . implode(', ', $allowedPresets),
+                "Invalid preset '{$preset}'. Allowed presets: ".implode(', ', $allowedPresets),
                 422
             );
         }
@@ -130,6 +130,7 @@ class AnalyticsController extends Controller
         $calcComparison = function (float $current, float $previous): array {
             if ($previous > 0.0) {
                 $pct = round((($current - $previous) / $previous) * 100, 1);
+
                 return [
                     'change_pct' => $pct,
                     'changePct' => $pct,
@@ -179,10 +180,10 @@ class AnalyticsController extends Controller
             ->where('status', '!=', 'cancelled')
             ->where(function ($q) {
                 $q->where('payment_status', 'paid')
-                  ->orWhere(function ($sub) {
-                      $sub->whereRaw("LOWER(payment_method) = 'cod'")
-                          ->where('status', 'completed');
-                  });
+                    ->orWhere(function ($sub) {
+                        $sub->whereRaw("LOWER(payment_method) = 'cod'")
+                            ->where('status', 'completed');
+                    });
             })
             ->whereRaw("({$revenueEarningExpr}) >= ?", [$currentStartUtc->format('Y-m-d H:i:s')])
             ->whereRaw("({$revenueEarningExpr}) < ?", [$currentEndUtc->format('Y-m-d H:i:s')])
@@ -197,10 +198,10 @@ class AnalyticsController extends Controller
             ->where('status', '!=', 'cancelled')
             ->where(function ($q) {
                 $q->where('payment_status', 'paid')
-                  ->orWhere(function ($sub) {
-                      $sub->whereRaw("LOWER(payment_method) = 'cod'")
-                          ->where('status', 'completed');
-                  });
+                    ->orWhere(function ($sub) {
+                        $sub->whereRaw("LOWER(payment_method) = 'cod'")
+                            ->where('status', 'completed');
+                    });
             })
             ->whereRaw("({$revenueEarningExpr}) >= ?", [$prevStartUtc->format('Y-m-d H:i:s')])
             ->whereRaw("({$revenueEarningExpr}) < ?", [$prevEndUtc->format('Y-m-d H:i:s')])
@@ -227,7 +228,7 @@ class AnalyticsController extends Controller
             ->where('conversations.channel', '!=', 'test')
             ->where(function ($q) {
                 $q->where('messages.direction', 'inbound')
-                  ->orWhere('messages.sender_type', 'customer');
+                    ->orWhere('messages.sender_type', 'customer');
             })
             ->whereNotNull('conversations.customer_id')
             ->where('messages.created_at', '>=', $currentStartUtc)
@@ -253,7 +254,7 @@ class AnalyticsController extends Controller
             ->where('conversations.channel', '!=', 'test')
             ->where(function ($q) {
                 $q->where('messages.direction', 'inbound')
-                  ->orWhere('messages.sender_type', 'customer');
+                    ->orWhere('messages.sender_type', 'customer');
             })
             ->whereNotNull('conversations.customer_id')
             ->where('messages.created_at', '>=', $prevStartUtc)
@@ -290,10 +291,11 @@ class AnalyticsController extends Controller
         if ($completedToday > 0) {
             $validDurations = $completedOrders->map(function ($order) {
                 $start = $order->placed_at ?? $order->created_at;
-                if (!$start || !$order->completed_at) {
+                if (! $start || ! $order->completed_at) {
                     return null;
                 }
                 $diff = (int) $start->diffInMinutes($order->completed_at, false);
+
                 return $diff >= 0 ? $diff : null;
             })->filter(fn ($d) => $d !== null);
 
@@ -423,7 +425,7 @@ class AnalyticsController extends Controller
 
                 $label = $stepDays === 1
                     ? $cursor->format('M d')
-                    : ($cursor->format('M d') . ' - ' . $slotEnd->copy()->subDay()->format('M d'));
+                    : ($cursor->format('M d').' - '.$slotEnd->copy()->subDay()->format('M d'));
 
                 $buckets[] = [
                     $cursor->copy()->setTimezone('UTC'),
@@ -473,10 +475,10 @@ class AnalyticsController extends Controller
             ->where('restaurant_orders.status', '!=', 'cancelled')
             ->where(function ($q) {
                 $q->where('restaurant_orders.payment_status', 'paid')
-                  ->orWhere(function ($sub) {
-                      $sub->whereRaw("LOWER(restaurant_orders.payment_method) = 'cod'")
-                          ->where('restaurant_orders.status', 'completed');
-                  });
+                    ->orWhere(function ($sub) {
+                        $sub->whereRaw("LOWER(restaurant_orders.payment_method) = 'cod'")
+                            ->where('restaurant_orders.status', 'completed');
+                    });
             })
             ->whereRaw("(CASE WHEN LOWER(restaurant_orders.payment_method) = 'cod' AND (restaurant_orders.payment_status IS NULL OR restaurant_orders.payment_status != 'paid') THEN restaurant_orders.completed_at ELSE restaurant_orders.payment_verified_at END) >= ?", [$currentStartUtc->format('Y-m-d H:i:s')])
             ->whereRaw("(CASE WHEN LOWER(restaurant_orders.payment_method) = 'cod' AND (restaurant_orders.payment_status IS NULL OR restaurant_orders.payment_status != 'paid') THEN restaurant_orders.completed_at ELSE restaurant_orders.payment_verified_at END) < ?", [$currentEndUtc->format('Y-m-d H:i:s')])

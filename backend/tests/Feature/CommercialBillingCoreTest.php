@@ -4,9 +4,9 @@ namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
-use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
+use App\Models\CommercialAuditRecord;
 use App\Models\Customer;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
@@ -54,6 +54,27 @@ class CommercialBillingCoreTest extends TestCase
 
         $this->expectException(LogicException::class);
         $pricing->update(['rate_basis_points' => 750]);
+    }
+
+    public function test_open_ended_pricing_can_be_atomically_superseded_without_changing_historical_rate(): void
+    {
+        $business = $this->business('supersede');
+        $old = $this->pricing($business, ['effective_from' => Carbon::parse('2026-09-01 00:00:00')]);
+        $effective = Carbon::parse('2026-10-05 00:00:00');
+        $new = app(CommercialPricingVersionService::class)->supersede($business->id, $this->pricingAttributes([
+            'effective_from' => $effective, 'rate_basis_points' => 800,
+        ]), 'Contract renewal');
+
+        $this->assertSame(1000, $old->fresh()->rate_basis_points);
+        $this->assertTrue($old->fresh()->effective_until->equalTo($effective));
+        $this->assertSame(800, $new->rate_basis_points);
+        $this->assertNull($new->effective_until);
+        $this->assertSame($old->id, app(CommercialPricingVersionService::class)->resolve($business->id, $effective->copy()->subSecond())->id);
+        $this->assertSame($new->id, app(CommercialPricingVersionService::class)->resolve($business->id, $effective)->id);
+        $audit = CommercialAuditRecord::withoutGlobalScopes()->where('business_id', $business->id)->where('action', 'pricing_changed')->firstOrFail();
+        $this->assertSame($old->id, $audit->old_values['id']);
+        $this->assertSame($new->id, $audit->new_values['id']);
+        $this->assertSame('Contract renewal', $audit->reason);
     }
 
     public function test_exact_value_and_round_half_up_fee_are_snapshot_based(): void
@@ -114,6 +135,28 @@ class CommercialBillingCoreTest extends TestCase
         $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $charged->billing_status);
         $this->assertSame($charged->id, $again->id);
         $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+    }
+
+    public function test_inconsistent_order_financial_snapshots_require_review_instead_of_charging(): void
+    {
+        $business = $this->business('reconciliation');
+        $this->pricing($business);
+        $billing = app(CommercialOrderBillingService::class);
+
+        $itemMismatch = $this->order($business, 'web', 'completed', false, ['subtotal' => '99.00']);
+        $entry = $billing->process($itemMismatch->id);
+        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $entry->billing_status);
+        $this->assertSame('data_inconsistent', $entry->exclusion_reason);
+        $this->assertSame('order_total_mismatch', $entry->calculation_breakdown['review_reason']);
+        $this->assertSame(0, $entry->fee_amount_minor);
+
+        $badDiscount = $this->order($business, 'web', 'completed', false, ['discount' => '130.00', 'total' => '0.00']);
+        $entry = $billing->process($badDiscount->id);
+        $this->assertSame('discount_exceeds_base', $entry->calculation_breakdown['review_reason']);
+
+        $pickupWithDelivery = $this->order($business, 'web', 'completed', false, ['fulfillment_type' => 'pickup']);
+        $entry = $billing->process($pickupWithDelivery->id);
+        $this->assertSame('non_delivery_order_has_delivery_fee', $entry->calculation_breakdown['review_reason']);
     }
 
     public function test_pricing_and_entries_are_business_scoped(): void

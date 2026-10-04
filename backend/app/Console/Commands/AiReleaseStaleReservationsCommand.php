@@ -2,8 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Models\AiSpendReservation;
 use App\Models\AiProviderCall;
+use App\Models\AiSpendReservation;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -25,7 +26,7 @@ class AiReleaseStaleReservationsCommand extends Command
                 ->update(['status' => AiSpendReservation::STATUS_EXPIRED, 'released_at' => now()]);
         } catch (\Throwable $exception) {
             Log::error('AI billing stale reservation cleanup failed', [
-                'error' => \App\Services\SensitiveDataRedactor::redact($exception->getMessage()),
+                'error' => SensitiveDataRedactor::redact($exception->getMessage()),
             ]);
             $this->error('Stale reservation cleanup failed. See application logs for safe diagnostics.');
 

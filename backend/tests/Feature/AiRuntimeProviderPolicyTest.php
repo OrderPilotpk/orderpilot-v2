@@ -7,16 +7,13 @@ use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
-use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiModel;
 use App\Models\AiProviderCall;
-use App\Models\AiSpendReservation;
 use App\Models\Business;
-use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Models\Conversation;
 use App\Models\Customer;
@@ -24,14 +21,13 @@ use App\Models\Message;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use RuntimeException;
 use Tests\TestCase;
 
 class AiRuntimeProviderPolicyTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_managed_runtime_ignores_historical_tenant_model_and_uses_approved_catalog_default(): void
+    public function test_managed_runtime_uses_superadmin_business_override_before_global_default(): void
     {
         $business = $this->business();
         BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
@@ -52,11 +48,11 @@ class AiRuntimeProviderPolicyTest extends TestCase
         );
 
         $call = AiProviderCall::query()->firstOrFail();
-        $this->assertSame($approvedDefault->provider_model_id, $selection->requestedModel);
+        $this->assertSame($selected->provider_model_id, $selection->requestedModel);
         $this->assertSame('managed', $call->provider_mode);
-        $this->assertSame($approvedDefault->provider_model_id, $call->requested_model);
+        $this->assertSame($selected->provider_model_id, $call->requested_model);
         Http::assertSent(function ($request): bool {
-            return str_contains($request->url(), '/models/gemini-approved-default:generateContent')
+            return str_contains($request->url(), '/models/gemini-selected:generateContent')
                 && $request->header('x-goog-api-key') === ['platform-managed-key'];
         });
     }
@@ -90,7 +86,7 @@ class AiRuntimeProviderPolicyTest extends TestCase
         $this->assertNotSame($fallbackOnly->provider_model_id, $selection->requestedModel);
     }
 
-    public function test_legacy_business_api_mode_uses_managed_runtime_without_tenant_credential(): void
+    public function test_business_api_mode_requires_business_credential_before_provider_request(): void
     {
         $business = $this->business();
         BusinessAiSetting::create([
@@ -100,15 +96,11 @@ class AiRuntimeProviderPolicyTest extends TestCase
         ]);
         Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->successPayload(), 200)]);
 
-        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Blocked Runtime Customer', 'phone' => '+923009999999']);
-        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
-        $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
-        $runtimeResult = app(NativeChatbotEngine::class)->respond($conversation, $message);
-        $this->assertTrue($runtimeResult['success']);
-        $this->assertSame('managed', app(BusinessAiRuntimePolicyResolver::class)->resolve($business)->providerMode);
-        $this->assertSame(1, AiProviderCall::query()->count());
-        $this->assertSame(0, AiSpendReservation::query()->count());
-        $this->assertTrue($business->fresh()->isAiEnabled());
+        $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
+        $this->assertSame('business_api', $selection->providerMode);
+        $this->expectException(BusinessApiCredentialRequiredException::class);
+        (new GeminiLlmClient('platform-key', $selection->requestedModel))->generateContent([], [], null,
+            new AiProviderCallContext($business->id, null, null, $selection->providerMode, null, null, $selection->requestedModel));
     }
 
     public function test_business_api_with_credential_resolves_and_encrypts_secret(): void
@@ -129,7 +121,7 @@ class AiRuntimeProviderPolicyTest extends TestCase
         ]);
 
         $selection = app(BusinessAiRuntimePolicyResolver::class)->resolve($business);
-        $this->assertSame('managed', $selection->providerMode);
+        $this->assertSame('business_api', $selection->providerMode);
 
         $credential = $business->aiCredential()->firstOrFail();
         $this->assertNotSame('business-owned-secret', $credential->getRawOriginal('encrypted_secret'));
@@ -143,7 +135,8 @@ class AiRuntimeProviderPolicyTest extends TestCase
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
         $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
         Queue::fake([SendWhatsAppMessage::class]);
-        $engine = new class implements ChatbotEngine {
+        $engine = new class implements ChatbotEngine
+        {
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return [
@@ -182,6 +175,9 @@ class AiRuntimeProviderPolicyTest extends TestCase
             'provider_model_id' => $providerModelId,
             'display_name' => $providerModelId,
             'status' => 'active',
+            'approval_status' => 'approved',
+            'runtime_compatible' => true,
+            'business_selectable' => true,
             'enabled_for_businesses' => $enabledForBusinesses,
             'is_default' => $isDefault,
         ]);

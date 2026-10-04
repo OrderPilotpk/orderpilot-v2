@@ -50,7 +50,7 @@ export function DashboardPage() {
   // Real API Queries
   const { data: overviewData, isLoading: isOverviewLoading } = useSuperAdminOverview();
   const { data: healthData } = useSuperAdminHealth();
-  const { data: commercialOverview } = useQuery({ queryKey: ['admin-commercial-overview'], queryFn: commercialBillingAdminApi.overview });
+  const { data: commercialOverview } = useQuery({ queryKey: ['admin-commercial-overview'], queryFn: () => commercialBillingAdminApi.overview() });
 
   const apiKpis = overviewData?.kpis;
   const apiTypeCounts = (overviewData as any)?.businesses_by_type;
@@ -232,7 +232,7 @@ export function DashboardPage() {
           subtitle="Open OrderPilot commercial revenue ledger"
           icon={CircleDollarSign}
           iconColor="text-emerald-600"
-          onClick={() => navigate('/admin/commercial-billing')}
+          onClick={() => navigate('/admin/finance?section=overview')}
         />
 
         <AdminStatCard

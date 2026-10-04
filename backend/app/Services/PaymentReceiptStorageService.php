@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\RestaurantOrder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -10,6 +11,7 @@ use InvalidArgumentException;
 class PaymentReceiptStorageService
 {
     public const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+
     public const ALLOWED_MIME_TYPES = [
         'image/jpeg',
         'image/png',
@@ -23,20 +25,20 @@ class PaymentReceiptStorageService
     public function storeUploadedFile(UploadedFile $file, string $businessId, ?string $identifier = null): string
     {
         if ($file->getSize() > self::MAX_FILE_SIZE_BYTES) {
-            throw new InvalidArgumentException("FILE_TOO_LARGE: Payment receipt must not exceed 10MB.");
+            throw new InvalidArgumentException('FILE_TOO_LARGE: Payment receipt must not exceed 10MB.');
         }
 
         $clientMime = $file->getMimeType();
-        if (!in_array($clientMime, self::ALLOWED_MIME_TYPES, true)) {
-            throw new InvalidArgumentException("UNSUPPORTED_RECEIPT_TYPE: Allowed formats are JPEG, PNG, WebP, and PDF.");
+        if (! in_array($clientMime, self::ALLOWED_MIME_TYPES, true)) {
+            throw new InvalidArgumentException('UNSUPPORTED_RECEIPT_TYPE: Allowed formats are JPEG, PNG, WebP, and PDF.');
         }
 
         $realPath = $file->getRealPath();
         $fileBytes = file_get_contents($realPath);
         $detectedMime = $this->detectMimeFromSignature($fileBytes);
 
-        if (!in_array($detectedMime, self::ALLOWED_MIME_TYPES, true)) {
-            throw new InvalidArgumentException("INVALID_FILE_SIGNATURE: File content does not match allowed payment receipt types.");
+        if (! in_array($detectedMime, self::ALLOWED_MIME_TYPES, true)) {
+            throw new InvalidArgumentException('INVALID_FILE_SIGNATURE: File content does not match allowed payment receipt types.');
         }
 
         $ext = $this->mimeToExtension($detectedMime);
@@ -44,7 +46,7 @@ class PaymentReceiptStorageService
         $fileName = "receipt_{$businessId}_{$id}.{$ext}";
 
         $privateDir = storage_path('app/private/payment_receipts');
-        if (!file_exists($privateDir)) {
+        if (! file_exists($privateDir)) {
             mkdir($privateDir, 0755, true);
         }
 
@@ -63,16 +65,16 @@ class PaymentReceiptStorageService
         $bytes = base64_decode($cleanBase64, true);
 
         if ($bytes === false || $bytes === '') {
-            throw new InvalidArgumentException("MALFORMED_BASE64: Invalid base64 encoded receipt payload.");
+            throw new InvalidArgumentException('MALFORMED_BASE64: Invalid base64 encoded receipt payload.');
         }
 
         if (strlen($bytes) > self::MAX_FILE_SIZE_BYTES) {
-            throw new InvalidArgumentException("FILE_TOO_LARGE: Payment receipt must not exceed 10MB.");
+            throw new InvalidArgumentException('FILE_TOO_LARGE: Payment receipt must not exceed 10MB.');
         }
 
         $detectedMime = $this->detectMimeFromSignature($bytes);
-        if (!in_array($detectedMime, self::ALLOWED_MIME_TYPES, true)) {
-            throw new InvalidArgumentException("UNSUPPORTED_RECEIPT_TYPE: File content does not match allowed payment receipt types (JPEG, PNG, WebP, PDF).");
+        if (! in_array($detectedMime, self::ALLOWED_MIME_TYPES, true)) {
+            throw new InvalidArgumentException('UNSUPPORTED_RECEIPT_TYPE: File content does not match allowed payment receipt types (JPEG, PNG, WebP, PDF).');
         }
 
         $ext = $this->mimeToExtension($detectedMime);
@@ -80,7 +82,7 @@ class PaymentReceiptStorageService
         $fileName = "receipt_{$businessId}_{$id}.{$ext}";
 
         $privateDir = storage_path('app/private/payment_receipts');
-        if (!file_exists($privateDir)) {
+        if (! file_exists($privateDir)) {
             mkdir($privateDir, 0755, true);
         }
 
@@ -103,21 +105,21 @@ class PaymentReceiptStorageService
         $clean = ltrim(str_replace(['/storage/', 'storage/'], '', $relativePath), '/\\');
 
         // Check private path
-        $privatePath = storage_path('app/' . ltrim($clean, '/\\'));
+        $privatePath = storage_path('app/'.ltrim($clean, '/\\'));
         if (file_exists($privatePath)) {
             return $privatePath;
         }
 
         // Direct private payment receipts path check
-        if (!str_starts_with($clean, 'private/')) {
-            $candidatePrivate = storage_path('app/private/' . $clean);
+        if (! str_starts_with($clean, 'private/')) {
+            $candidatePrivate = storage_path('app/private/'.$clean);
             if (file_exists($candidatePrivate)) {
                 return $candidatePrivate;
             }
         }
 
         // Historical public directory fallback
-        $publicPath = storage_path('app/public/' . $clean);
+        $publicPath = storage_path('app/public/'.$clean);
         if (file_exists($publicPath)) {
             return $publicPath;
         }
@@ -135,7 +137,7 @@ class PaymentReceiptStorageService
      */
     public function detectMimeFromSignature(string $bytes): ?string
     {
-        if (str_starts_with($bytes, "%PDF-")) {
+        if (str_starts_with($bytes, '%PDF-')) {
             return 'application/pdf';
         }
 
@@ -147,7 +149,7 @@ class PaymentReceiptStorageService
             return 'image/png';
         }
 
-        if (strlen($bytes) >= 12 && str_starts_with($bytes, "RIFF") && substr($bytes, 8, 4) === "WEBP") {
+        if (strlen($bytes) >= 12 && str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP') {
             return 'image/webp';
         }
 
@@ -183,7 +185,7 @@ class PaymentReceiptStorageService
         $publicDir = storage_path('app/public/payment_receipts');
         $privateDir = storage_path('app/private/payment_receipts');
 
-        if (!file_exists($privateDir)) {
+        if (! file_exists($privateDir)) {
             mkdir($privateDir, 0755, true);
         }
 
@@ -198,14 +200,14 @@ class PaymentReceiptStorageService
                 $publicFile = "{$publicDir}/{$file}";
                 $privateFile = "{$privateDir}/{$file}";
 
-                if (!is_file($publicFile)) {
+                if (! is_file($publicFile)) {
                     continue;
                 }
 
                 try {
                     // Copy to private destination
-                    if (!file_exists($privateFile) || filesize($privateFile) !== filesize($publicFile)) {
-                        if (!copy($publicFile, $privateFile)) {
+                    if (! file_exists($privateFile) || filesize($privateFile) !== filesize($publicFile)) {
+                        if (! copy($publicFile, $privateFile)) {
                             throw new \RuntimeException("Failed to copy {$publicFile} to {$privateFile}");
                         }
                     }
@@ -219,21 +221,21 @@ class PaymentReceiptStorageService
                         throw new \RuntimeException("Integrity check failed after copy for {$file}");
                     }
                 } catch (\Throwable $e) {
-                    Log::error("[ReceiptMigration] Error migrating file {$file}: " . $e->getMessage());
-                    $errors[] = "File {$file}: " . $e->getMessage();
+                    Log::error("[ReceiptMigration] Error migrating file {$file}: ".$e->getMessage());
+                    $errors[] = "File {$file}: ".$e->getMessage();
                 }
             }
         }
 
         // 2. Scan and update database records in restaurant_orders
         try {
-            $ordersWithPublicReceipts = \App\Models\RestaurantOrder::whereNotNull('payment_receipt_path')
+            $ordersWithPublicReceipts = RestaurantOrder::whereNotNull('payment_receipt_path')
                 ->where('payment_receipt_path', '!=', '')
                 ->where(function ($q) {
                     $q->where('payment_receipt_path', 'like', 'public/%')
-                      ->orWhere('payment_receipt_path', 'like', 'payment_receipts/%')
-                      ->orWhere('payment_receipt_path', 'like', '/storage/%')
-                      ->orWhere('payment_receipt_path', 'like', 'storage/%');
+                        ->orWhere('payment_receipt_path', 'like', 'payment_receipts/%')
+                        ->orWhere('payment_receipt_path', 'like', '/storage/%')
+                        ->orWhere('payment_receipt_path', 'like', 'storage/%');
                 })
                 ->get();
 
@@ -250,8 +252,8 @@ class PaymentReceiptStorageService
                 }
             }
         } catch (\Throwable $e) {
-            Log::error("[ReceiptMigration] Error updating database records: " . $e->getMessage());
-            $errors[] = "Database update error: " . $e->getMessage();
+            Log::error('[ReceiptMigration] Error updating database records: '.$e->getMessage());
+            $errors[] = 'Database update error: '.$e->getMessage();
         }
 
         return [
@@ -261,4 +263,3 @@ class PaymentReceiptStorageService
         ];
     }
 }
-

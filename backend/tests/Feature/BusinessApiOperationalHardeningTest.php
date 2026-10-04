@@ -2,13 +2,14 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Accounting\BillingCycleResolver;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
-use App\Domain\AI\Metering\GeminiProviderCallRecorder;
-use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
+use App\Domain\AI\Runtime\BusinessAiCredentialVerificationService;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
+use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\AiModel;
 use App\Models\AiModelPricingVersion;
@@ -16,18 +17,16 @@ use App\Models\AiProviderCall;
 use App\Models\Business;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
+use App\Models\BusinessMember;
 use App\Models\Conversation;
+use App\Models\Customer;
 use App\Models\FxRateSnapshot;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\SensitiveDataRedactor;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Config;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -36,8 +35,11 @@ class BusinessApiOperationalHardeningTest extends TestCase
     use RefreshDatabase;
 
     private const PLATFORM_KEY = 'platform-managed-gemini-key-12345';
+
     private const BUSINESS_KEY_OLD = 'AIzaSyA_old_business_key_9999';
+
     private const BUSINESS_KEY_NEW = 'AIzaSyA_new_business_key_8888';
+
     private const MODEL_ID = 'gemini-2.5-flash';
 
     protected function setUp(): void
@@ -130,6 +132,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
                 $requestCount++;
                 // Verify request sent business key and NOT platform key
                 $this->assertSame(self::BUSINESS_KEY_OLD, $request->header('x-goog-api-key')[0] ?? null);
+
                 return Http::response([
                     'error' => [
                         'code' => 401,
@@ -175,6 +178,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
             'generativelanguage.googleapis.com/*' => function ($request) use (&$requestCount) {
                 $requestCount++;
                 $this->assertSame(self::BUSINESS_KEY_OLD, $request->header('x-goog-api-key')[0] ?? null);
+
                 return Http::response([
                     'error' => [
                         'code' => 403,
@@ -208,6 +212,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
             'generativelanguage.googleapis.com/*' => function ($request) use (&$requestCount) {
                 $requestCount++;
                 $this->assertSame(self::BUSINESS_KEY_OLD, $request->header('x-goog-api-key')[0] ?? null);
+
                 return Http::response([
                     'error' => [
                         'code' => 403,
@@ -255,11 +260,13 @@ class BusinessApiOperationalHardeningTest extends TestCase
             'generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:*' => function ($request) use (&$keysUsed, &$modelsRequested) {
                 $keysUsed[] = $request->header('x-goog-api-key')[0] ?? null;
                 $modelsRequested[] = 'gemini-2.5-flash';
+
                 return Http::response(['error' => ['code' => 404, 'message' => 'Model not found']], 404);
             },
             'generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:*' => function ($request) use (&$keysUsed, &$modelsRequested) {
                 $keysUsed[] = $request->header('x-goog-api-key')[0] ?? null;
                 $modelsRequested[] = 'gemini-3.1-flash-lite';
+
                 return Http::response($this->geminiSuccessPayload(100, 50, 'gemini-3.1-flash-lite'), 200);
             },
         ]);
@@ -298,6 +305,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
                 if ($attemptCount < 2) {
                     return Http::response(['error' => ['code' => 429, 'message' => 'RESOURCE_EXHAUSTED: Rate limit exceeded']], 429);
                 }
+
                 return Http::response($this->geminiSuccessPayload(100, 50), 200);
             },
         ]);
@@ -354,6 +362,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
         Http::fake([
             'generativelanguage.googleapis.com/*' => function ($request) use (&$keysSeen) {
                 $keysSeen[] = $request->header('x-goog-api-key')[0] ?? null;
+
                 return Http::response($this->geminiSuccessPayload(50, 25), 200);
             },
         ]);
@@ -418,7 +427,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
         $business = $this->createBusiness('business_api', true);
         // No credential attached
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $business->id,
             'name' => 'Test Customer',
             'phone' => '+923001234567',
@@ -447,15 +456,15 @@ class BusinessApiOperationalHardeningTest extends TestCase
         // Execute conversation job
         $job = new ProcessConversationMessage($conversation->id, $message->id);
         $job->handle(
-            app(\App\Domain\AI\Services\NativeChatbotEngine::class),
-            app(\App\Domain\Restaurant\Services\RestaurantOrderService::class),
-            app(\App\Domain\Restaurant\Services\RestaurantCartService::class)
+            app(NativeChatbotEngine::class),
+            app(RestaurantOrderService::class),
+            app(RestaurantCartService::class)
         );
 
-        // Historical business_api mode is normalized to managed runtime.
-        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
-        Http::assertSentCount(1);
-        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
+        // A live BYOK business without a valid credential fails before any provider request.
+        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertNothingSent();
+        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('sender_type', 'ai')->exists());
     }
 
     // =========================================================================
@@ -468,14 +477,14 @@ class BusinessApiOperationalHardeningTest extends TestCase
         $credential = $this->attachBusinessCredential($business, self::BUSINESS_KEY_OLD, BusinessAiCredential::STATUS_VALID);
 
         $owner = User::factory()->create();
-        \App\Models\BusinessMember::create([
+        BusinessMember::create([
             'business_id' => $business->id,
             'user_id' => $owner->id,
             'role' => 'owner',
             'is_active' => true,
         ]);
 
-        $response = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson("/api/v1/ai/provider");
+        $response = $this->actingAs($owner)->withHeader('X-Business-Id', $business->id)->getJson('/api/v1/ai/provider');
         $response->assertOk();
         $response->assertJsonPath('data.credential.status', 'valid');
         $response->assertJsonPath('data.credential.last_four', '9999');
@@ -507,7 +516,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
 
     public function test_sensitive_data_redactor_redacts_api_keys_and_auth_headers_in_logs(): void
     {
-        $sampleLog = "Error calling Gemini with header x-goog-api-key: " . self::BUSINESS_KEY_OLD . " and query ?key=" . self::BUSINESS_KEY_OLD;
+        $sampleLog = 'Error calling Gemini with header x-goog-api-key: '.self::BUSINESS_KEY_OLD.' and query ?key='.self::BUSINESS_KEY_OLD;
         $redacted = SensitiveDataRedactor::redact($sampleLog);
 
         $this->assertStringNotContainsString(self::BUSINESS_KEY_OLD, $redacted);
@@ -538,11 +547,11 @@ class BusinessApiOperationalHardeningTest extends TestCase
     private function createBusiness(string $mode = 'business_api', bool $aiEnabled = true): Business
     {
         $business = Business::create([
-            'name' => 'Op Hardening Test ' . uniqid(),
-            'slug' => 'op-hardening-test-' . uniqid(),
+            'name' => 'Op Hardening Test '.uniqid(),
+            'slug' => 'op-hardening-test-'.uniqid(),
             'type' => 'restaurant',
             'currency' => 'PKR',
-            'phone' => '+92300' . rand(1000000, 9999999),
+            'phone' => '+92300'.rand(1000000, 9999999),
             'plan' => 'Business',
             'ai_enabled' => $aiEnabled,
             'is_active' => true,
@@ -575,7 +584,7 @@ class BusinessApiOperationalHardeningTest extends TestCase
     private function geminiSuccessPayload(int $promptTokens = 100, int $candidateTokens = 50, ?string $modelVersion = null): array
     {
         return [
-            'responseId' => 'resp-' . uniqid(),
+            'responseId' => 'resp-'.uniqid(),
             'modelVersion' => $modelVersion ?? self::MODEL_ID,
             'usageMetadata' => [
                 'promptTokenCount' => $promptTokens,
@@ -593,5 +602,33 @@ class BusinessApiOperationalHardeningTest extends TestCase
                 ],
             ],
         ];
+    }
+
+    public function test_byok_verification_creates_or_updates_setting_and_persists_state_safely(): void
+    {
+        $business = Business::create([
+            'name' => 'Settingless BYOK Store',
+            'slug' => 'settingless-byok-store',
+            'type' => 'restaurant',
+            'phone' => '+923001239999',
+            'is_active' => true,
+        ]);
+        $credential = $this->attachBusinessCredential($business, 'AIzaSyA_test_valid_key_1234', 'unverified');
+
+        $this->assertNull($business->aiSetting);
+
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response(['models' => [['name' => 'models/gemini-2.5-flash']]], 200),
+        ]);
+
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $verified = app(BusinessAiCredentialVerificationService::class)->verify($business, (string) $admin->id);
+
+        $this->assertSame('valid', $verified->status);
+        $setting = $business->aiSetting()->first();
+        $this->assertNotNull($setting);
+        $this->assertSame('business_api', $setting->provider_mode);
+        $this->assertSame('connected', $setting->connection_status);
+        $this->assertNotNull($setting->last_verified_at);
     }
 }

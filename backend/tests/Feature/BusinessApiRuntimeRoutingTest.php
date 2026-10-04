@@ -2,14 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Api\AiBillingApiService;
 use App\Domain\AI\Clients\GeminiLlmClient;
-use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\GeminiProviderCallRecorder;
-use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
-use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Statements\BusinessAiBillingStatementService;
@@ -44,7 +42,9 @@ class BusinessApiRuntimeRoutingTest extends TestCase
     use RefreshDatabase;
 
     private const PLATFORM_KEY = 'platform-managed-gemini-key-12345';
+
     private const BUSINESS_KEY = 'business-owned-gemini-key-99999';
+
     private const MODEL_ID = 'gemini-2.5-flash';
 
     protected function setUp(): void
@@ -102,6 +102,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
             $this->assertSame(self::PLATFORM_KEY, $request->header('x-goog-api-key')[0] ?? null);
             $this->assertStringNotContainsString(self::PLATFORM_KEY, $request->url());
             $this->assertStringNotContainsString('key=', $request->url());
+
             return true;
         });
     }
@@ -124,6 +125,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
             $this->assertNotSame(self::PLATFORM_KEY, $sentKey);
             $this->assertStringNotContainsString(self::BUSINESS_KEY, $request->url());
             $this->assertStringNotContainsString('key=', $request->url());
+
             return true;
         });
     }
@@ -391,7 +393,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
 
         // First call to primary model fails with 404 (load / deprecated), triggers candidate failover
         Http::fake([
-            'generativelanguage.googleapis.com/v1beta/models/' . self::MODEL_ID . ':generateContent' => Http::response(['error' => ['code' => 404, 'message' => 'model not found']], 404),
+            'generativelanguage.googleapis.com/v1beta/models/'.self::MODEL_ID.':generateContent' => Http::response(['error' => ['code' => 404, 'message' => 'model not found']], 404),
             'generativelanguage.googleapis.com/v1beta/models/*' => Http::response($this->geminiSuccessPayload(), 200),
         ]);
 
@@ -412,7 +414,8 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $business = $this->createBusiness('business_api', true);
         $this->attachBusinessCredential($business, self::BUSINESS_KEY);
 
-        $failingRecorder = new class extends GeminiProviderCallRecorder {
+        $failingRecorder = new class extends GeminiProviderCallRecorder
+        {
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
             {
                 throw new RuntimeException('DB write failure during finalize');
@@ -472,10 +475,10 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $job = new ProcessConversationMessage($conversation->id, $message->id);
         $job->handle(app(NativeChatbotEngine::class));
 
-        // Historical business_api mode is normalized to managed runtime.
-        $this->assertNotSame('needs_attention', $conversation->fresh()->ai_status);
-        Http::assertSentCount(1);
-        $this->assertTrue(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
+        // BYOK now fails closed; it must never fall back to the platform credential.
+        $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
+        Http::assertNothingSent();
+        $this->assertFalse(Message::where('conversation_id', $conversation->id)->where('direction', 'outbound')->exists());
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 
@@ -491,7 +494,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $this->attachBusinessCredential($businessA, 'business-a-secret-1111');
         // Business B has no credential
 
-        $resolver = new BusinessAiCredentialResolver();
+        $resolver = new BusinessAiCredentialResolver;
 
         $this->assertSame('business-a-secret-1111', $resolver->resolve($businessA->id));
 
@@ -521,7 +524,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
         $owner = User::factory()->create();
         $admin = User::factory()->create();
 
-        $apiService = app(\App\Domain\AI\Api\AiBillingApiService::class);
+        $apiService = app(AiBillingApiService::class);
 
         // 1. Owner saves credential
         $ownerCred = $apiService->saveCredential($business, 'owner-secret-key-8888', 'owner', (string) $owner->id);
@@ -571,7 +574,7 @@ class BusinessApiRuntimeRoutingTest extends TestCase
 
         try {
             $client->generateContent([], [], null, new AiProviderCallContext($business->id, null, null, 'business_api', null, null, self::MODEL_ID));
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             // Exception message must NOT contain raw secret
             $this->assertStringNotContainsString($secret, $e->getMessage());
         }

@@ -3,57 +3,60 @@ import { readFileSync } from 'node:fs';
 
 const sidebar = readFileSync(new URL('../features/superadmin/components/AdminSidebar.tsx', import.meta.url), 'utf8');
 const router = readFileSync(new URL('../app/router.tsx', import.meta.url), 'utf8');
-const commercialPage = readFileSync(new URL('../features/superadmin/pages/CommercialBillingPage.tsx', import.meta.url), 'utf8');
-const businessPanel = readFileSync(new URL('../features/superadmin/components/BusinessCommercialBillingPanel.tsx', import.meta.url), 'utf8');
+const financeOverview = readFileSync(new URL('../features/superadmin/finance/FinanceOverview.tsx', import.meta.url), 'utf8');
+const financeRestaurantBilling = readFileSync(new URL('../features/superadmin/finance/FinanceRestaurantBilling.tsx', import.meta.url), 'utf8');
+const restaurantSheet = readFileSync(new URL('../features/superadmin/finance/RestaurantBillingDetailSheet.tsx', import.meta.url), 'utf8');
+const weeklyBillDialog = readFileSync(new URL('../features/superadmin/finance/WeeklyBillDetailDialog.tsx', import.meta.url), 'utf8');
+const financeSetup = readFileSync(new URL('../features/superadmin/finance/FinanceSetup.tsx', import.meta.url), 'utf8');
+const financePayments = readFileSync(new URL('../features/superadmin/finance/FinancePayments.tsx', import.meta.url), 'utf8');
 const aiPage = readFileSync(new URL('../features/superadmin/pages/AiUsageMonitoringPage.tsx', import.meta.url), 'utf8');
 const plans = readFileSync(new URL('../features/superadmin/pages/PlansBillingPage.tsx', import.meta.url), 'utf8');
-const aiModels = readFileSync(new URL('../features/superadmin/ai/AiModelsPricing.tsx', import.meta.url), 'utf8');
 const aiApi = readFileSync(new URL('../features/superadmin/ai/api/adminAiApi.ts', import.meta.url), 'utf8');
 const commercialApi = readFileSync(new URL('../features/superadmin/api/commercialBillingAdminApi.ts', import.meta.url), 'utf8');
+const platformSettings = readFileSync(new URL('../features/superadmin/pages/PlatformSettingsPage.tsx', import.meta.url), 'utf8');
 
 describe('billing refactor phase 6 product surface', () => {
-  it('separates Commercial Billing from AI & Platform Costs in navigation and routing', () => {
-    expect(sidebar).toContain('Commercial Billing');
-    expect(sidebar).toContain('AI & Platform Costs');
+  it('separates Commercial Billing from AI Monitoring in navigation and routing', () => {
+    expect(sidebar).toContain('Finance');
+    expect(sidebar).toContain('AI Monitoring');
     expect(router).toContain("path: 'commercial-billing'");
-    expect(aiPage).toContain('AI & Platform Costs');
+    expect(router).toContain("path: 'finance'");
+    expect(aiPage).toContain('AI Monitoring');
   });
 
-  it('renders real commercial KPI and Business 360 accounting concepts', () => {
-    expect(commercialPage).toContain('active_billed_businesses');
-    expect(commercialPage).toContain('Gross OrderPilot Revenue');
-    expect(commercialPage).toContain('Outstanding');
-    expect(businessPanel).toContain('Pricing Versions');
-    expect(businessPanel).toContain('Statements & Collections');
-    expect(businessPanel).toContain('Commercial Audit History');
-    expect(businessPanel).toContain('Finalize');
+  it('renders real commercial KPI and Finance workspace accounting concepts', () => {
+    expect(financeOverview).toContain('active_billed_businesses');
+    expect(financeOverview).toContain('accrued_gross_fee');
+    expect(financeOverview).toContain('finalized_payable');
+    expect(weeklyBillDialog).toContain('finalized');
+    expect(restaurantSheet).toContain('admin-commercial-business');
+    expect(restaurantSheet).toContain('Pricing Version');
+    expect(financeSetup).toContain('Commercial Billing Setup');
+    expect(financePayments).toContain('Verify Payment');
   });
 
-  it('keeps plans read-only and does not reintroduce active BYOK controls', () => {
+  it('keeps plans read-only and isolates BYOK controls from commercial billing panel', () => {
     expect(plans).toContain('Read-only');
     expect(plans).toContain('Disabled');
     expect(plans).not.toContain('EditPlanModal');
     expect(plans).not.toContain('ChangePlanModal');
-    expect(businessPanel).not.toContain('Gemini API Key');
-    expect(businessPanel).not.toContain('business_api');
-    expect(aiModels).not.toContain('Save');
-    expect(aiModels).toContain('read-only internal context');
+    expect(restaurantSheet).not.toContain('Gemini API Key');
+    expect(restaurantSheet).not.toContain('business_api');
+    expect(platformSettings).toContain('Apply Global Model Change');
     expect(aiApi).not.toContain('updateManagedFee');
   });
 
-  it('declares Business 360 mutations before loading and error returns', () => {
-    const loadingReturn = businessPanel.indexOf('if (detail.isLoading)');
-    const errorReturn = businessPanel.indexOf('if (detail.isError');
-    expect(businessPanel.indexOf('const collectMutation = useMutation')).toBeLessThan(loadingReturn);
-    expect(businessPanel.indexOf('const adjustmentMutation = useMutation')).toBeLessThan(loadingReturn);
-    expect(loadingReturn).toBeLessThan(errorReturn);
+  it('uses scoped query keys and structured financial mutations', () => {
+    expect(financeOverview).toContain('finance-overview');
+    expect(financeRestaurantBilling).toContain('admin-commercial-businesses');
+    expect(financeOverview).not.toContain('window.prompt');
+    expect(restaurantSheet).not.toContain('window.prompt');
   });
 
   it('uses the read-only SuperAdmin order detail contract and pricing metadata', () => {
     expect(commercialApi).toContain('/businesses/${businessId}/orders/${entryId}');
     expect(commercialApi).toContain('created_at: string | null');
     expect(commercialApi).toContain('OrderItemSnapshot');
-    expect(businessPanel).toContain('admin-commercial-order');
-    expect(businessPanel).toContain('Created At');
+    expect(restaurantSheet).toContain('admin-commercial-order');
   });
 });

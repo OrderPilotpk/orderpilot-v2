@@ -4,11 +4,9 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\BusinessInfoTool;
-use App\Domain\AI\Tools\SearchCatalogTool;
 use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
-use App\Jobs\IndexKnowledgeSource;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessHour;
@@ -19,13 +17,10 @@ use App\Models\KnowledgeSource;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Message;
-use App\Services\DeliveryZoneService;
 use App\Services\SafeExternalUrlValidator;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -34,12 +29,19 @@ class RagResidualHardeningAndConflictTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private NativeKnowledgeIndexer $indexer;
+
     private VectorSearchService $vectorSearch;
+
     private SearchKnowledgeTool $searchKnowledgeTool;
+
     private BusinessInfoTool $businessInfoTool;
+
     private NativeChatbotEngine $engine;
 
     protected function setUp(): void
@@ -164,7 +166,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
      */
     public function test_failed_reindex_preserves_valid_active_generation_and_cleans_partial_chunks(): void
     {
-        $genN = 'gen-n-' . Str::uuid();
+        $genN = 'gen-n-'.Str::uuid();
 
         // 1. Existing source with active Generation N
         $source = KnowledgeSource::create([
@@ -274,7 +276,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
     private function fakeGeminiToolFlow(string $toolName, array $toolArgs, callable $replyGenerator): void
     {
         Http::fake([
-            'generativelanguage.googleapis.com/*' => function (\Illuminate\Http\Client\Request $request) use ($toolName, $toolArgs, $replyGenerator) {
+            'generativelanguage.googleapis.com/*' => function (Request $request) use ($toolName, $toolArgs, $replyGenerator) {
                 $contents = $request->data()['contents'] ?? [];
                 $functionResponse = null;
 
@@ -297,7 +299,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
                                         [
                                             'functionCall' => [
                                                 'name' => $toolName,
-                                                'args' => !empty($toolArgs) ? $toolArgs : (object) [],
+                                                'args' => ! empty($toolArgs) ? $toolArgs : (object) [],
                                             ],
                                         ],
                                     ],
@@ -380,6 +382,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $items = $output['items'] ?? [];
                 $price = $items[0]['price'] ?? 650;
+
                 return "Zinger Burger price is PKR {$price}.";
             }
         );
@@ -387,13 +390,13 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('650', $reply, "AI response must quote canonical PKR 650 price");
-        $this->assertStringNotContainsString('500', $reply, "AI response must NEVER quote stale RAG 500 price");
+        $this->assertStringContainsString('650', $reply, 'AI response must quote canonical PKR 650 price');
+        $this->assertStringNotContainsString('500', $reply, 'AI response must NEVER quote stale RAG 500 price');
     }
 
     /**
@@ -450,17 +453,18 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $paymentSettings = $output['payment_settings'] ?? [];
                 $bankTransferEnabled = $paymentSettings['bank_transfer']['enabled'] ?? false;
-                if (!$bankTransferEnabled) {
-                    return "Bank transfer is currently not available / disabled. We accept Cash on Delivery and JazzCash.";
+                if (! $bankTransferEnabled) {
+                    return 'Bank transfer is currently not available / disabled. We accept Cash on Delivery and JazzCash.';
                 }
-                return "Bank transfer is accepted.";
+
+                return 'Bank transfer is accepted.';
             }
         );
 
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = strtolower($response['reply']);
@@ -525,6 +529,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             [],
             function (array $output) {
                 $closingTime = $output['today_close_time'] ?? ($output['closing_time'] ?? '11:00 PM');
+
                 return "Hum aaj raat {$closingTime} close hote hain.";
             }
         );
@@ -532,13 +537,13 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('11', $reply, "AI response must quote structured 11 PM closing time");
-        $this->assertStringNotContainsString('midnight', strtolower($reply), "AI response must NOT claim open until midnight");
+        $this->assertStringContainsString('11', $reply, 'AI response must quote structured 11 PM closing time');
+        $this->assertStringNotContainsString('midnight', strtolower($reply), 'AI response must NOT claim open until midnight');
     }
 
     /**
@@ -603,6 +608,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             ['area' => 'Latifabad'],
             function (array $output) {
                 $fee = $output['area_delivery_fee'] ?? 100.00;
+
                 return "Delivery charges for Latifabad are PKR {$fee}.";
             }
         );
@@ -610,11 +616,11 @@ class RagResidualHardeningAndConflictTest extends TestCase
         $response = $this->engine->respond($this->conversation, $msg);
         $this->assertTrue(
             $response['success'] ?? false,
-            'NativeChatbotEngine failed: ' . ($response['error'] ?? 'unknown error')
+            'NativeChatbotEngine failed: '.($response['error'] ?? 'unknown error')
         );
         $this->assertArrayHasKey('reply', $response);
         $reply = $response['reply'];
 
-        $this->assertStringContainsString('100', $reply, "AI must state delivery fee for Latifabad is PKR 100");
+        $this->assertStringContainsString('100', $reply, 'AI must state delivery fee for Latifabad is PKR 100');
     }
 }

@@ -50,13 +50,15 @@ final class CommercialCollectionService
                     'idempotency_key' => $key,
                 ]);
             } catch (QueryException $exception) {
-                if (!$key || !$this->isUniqueViolation($exception)) {
+                if (! $key || ! $this->isUniqueViolation($exception)) {
                     throw $exception;
                 }
+
                 return CommercialBillingCollection::withoutGlobalScopes()->where('business_id', $businessId)->where('idempotency_key', $key)->firstOrFail();
             }
             $this->statements->recalculateCollectionTotals($statement);
             $this->audit->record($businessId, 'collection_recorded', $collection, $collection->recorded_by_type, $collection->recorded_by_id, $collection->notes, $collection->reference, null, ['amount_minor' => $amountMinor], $key);
+
             return $collection;
         });
     }
@@ -97,6 +99,7 @@ final class CommercialCollectionService
             ]);
             $this->statements->recalculateCollectionTotals($statement);
             $this->audit->record($businessId, 'collection_reversed', $reversal, $reversal->recorded_by_type, $reversal->recorded_by_id, $reason, $reversal->reference, ['original_collection_id' => $original->id], ['amount_minor' => $reversal->amount_minor]);
+
             return $reversal;
         });
     }

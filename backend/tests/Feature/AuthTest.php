@@ -2,9 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ResetPasswordMail;
 use App\Models\Business;
+use App\Models\BusinessMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -89,8 +94,8 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->addDays(3),
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -145,8 +150,8 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->addDays(3),
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -183,7 +188,7 @@ class AuthTest extends TestCase
 
     public function test_user_can_request_forgot_password_and_reset_password(): void
     {
-        \Illuminate\Support\Facades\Mail::fake();
+        Mail::fake();
 
         $this->postJson('/api/v1/auth/signup', [
             'name' => 'Tariq Mehmood',
@@ -206,15 +211,16 @@ class AuthTest extends TestCase
         $forgotRes->assertStatus(200);
 
         $resetCode = null;
-        \Illuminate\Support\Facades\Mail::assertSent(\App\Mail\ResetPasswordMail::class, function ($mail) use (&$resetCode) {
+        Mail::assertSent(ResetPasswordMail::class, function ($mail) use (&$resetCode) {
             $resetCode = $mail->resetCode;
+
             return $mail->hasTo('tariq@example.com');
         });
 
         $this->assertNotEmpty($resetCode);
 
         // Security assertion: Verify that using the raw DB hash directly as a token is rejected
-        $dbHash = \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', 'tariq@example.com')->value('token');
+        $dbHash = DB::table('password_reset_tokens')->where('email', 'tariq@example.com')->value('token');
         $this->postJson('/api/v1/auth/reset-password', [
             'email' => 'tariq@example.com',
             'token' => $dbHash,
@@ -252,7 +258,7 @@ class AuthTest extends TestCase
         for ($i = 1; $i <= 5; $i++) {
             $this->postJson('/api/v1/auth/reset-password', [
                 'email' => 'brute_force_target@example.com',
-                'token' => '99999' . $i,
+                'token' => '99999'.$i,
                 'password' => 'NewPassword123!',
             ])->assertStatus(422);
         }
@@ -263,7 +269,7 @@ class AuthTest extends TestCase
             'token' => '123456',
             'password' => 'NewPassword123!',
         ])->assertStatus(429)
-          ->assertJsonPath('error.code', 'TOO_MANY_REQUESTS');
+            ->assertJsonPath('error.code', 'TOO_MANY_REQUESTS');
     }
 
     public function test_httponly_cookie_authenticates_requests_and_is_cleared_on_logout(): void
@@ -282,8 +288,8 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->addDays(3),
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -330,8 +336,8 @@ class AuthTest extends TestCase
             'is_active' => true,
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -378,8 +384,8 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->subDays(5), // Trial expired
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $expiredBiz->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -396,8 +402,8 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->addDays(3), // Active trial
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $activeBiz->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -436,16 +442,16 @@ class AuthTest extends TestCase
             'trial_ends_at' => now()->addDays(5),
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $activeBiz->id,
             'user_id' => $user->id,
             'role' => 'owner',
             'is_active' => true,
         ]);
 
-        \App\Models\BusinessMember::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
             'business_id' => $inactiveBiz->id,
             'user_id' => $user->id,
             'role' => 'owner',
@@ -459,11 +465,8 @@ class AuthTest extends TestCase
 
         $response->assertStatus(200);
         $businesses = $response->json('data.businesses');
-        
+
         $this->assertCount(1, $businesses);
         $this->assertEquals($activeBiz->id, $businesses[0]['id']);
     }
 }
-
-
-

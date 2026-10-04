@@ -6,9 +6,9 @@ use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
 use App\Models\Customer;
-use App\Models\Message;
-use App\Models\MenuItem;
 use App\Models\MenuCategory;
+use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
 use App\Models\User;
@@ -26,7 +26,7 @@ class AnalyticsHardeningTest extends TestCase
         $user = User::factory()->create();
         $business = Business::create([
             'name' => 'Hardened Analytics Restaurant',
-            'slug' => 'hardened-analytics-' . uniqid(),
+            'slug' => 'hardened-analytics-'.uniqid(),
             'type' => 'restaurant',
             'timezone' => $timezone,
         ]);
@@ -759,7 +759,7 @@ class AnalyticsHardeningTest extends TestCase
             RestaurantOrder::create([
                 'business_id' => $business->id,
                 'customer_id' => $customer->id,
-                'order_number' => 'OP-ACT-' . $status,
+                'order_number' => 'OP-ACT-'.$status,
                 'status' => $status,
                 'subtotal' => 100,
                 'total' => 100,
@@ -858,7 +858,7 @@ class AnalyticsHardeningTest extends TestCase
         $user = User::factory()->create();
         $clinicBusiness = Business::create([
             'name' => 'Lahore Dental Clinic',
-            'slug' => 'lahore-dental-clinic-' . uniqid(),
+            'slug' => 'lahore-dental-clinic-'.uniqid(),
             'type' => 'clinic',
         ]);
 
@@ -1342,7 +1342,7 @@ class AnalyticsHardeningTest extends TestCase
 
         $response->assertStatus(200);
         $period = $response->json('data.period');
-        
+
         $start = Carbon::parse($period['start']);
         $end = Carbon::parse($period['end']);
 
@@ -1422,4 +1422,3 @@ class AnalyticsHardeningTest extends TestCase
         $this->assertEquals($data['pending_orders_count'], $data['pendingOrdersCount']);
     }
 }
-

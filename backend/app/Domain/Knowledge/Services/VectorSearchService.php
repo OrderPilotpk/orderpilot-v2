@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Schema;
 class VectorSearchService
 {
     public const VECTOR_DIMENSION = 768;
+
     public const MAX_QUERY_CHARS = 4000;
 
     public function __construct(
@@ -43,6 +44,7 @@ class VectorSearchService
     public function generateEmbeddingResult(string $text, ?string $businessId = null): array
     {
         $boundedText = mb_substr(trim($text), 0, self::MAX_QUERY_CHARS, 'UTF-8');
+
         return $this->embeddingClient->embedResult($boundedText, $businessId, GeminiEmbeddingClient::TASK_RETRIEVAL_QUERY);
     }
 
@@ -76,7 +78,8 @@ class VectorSearchService
             $embeddingResult = $queryEmbedding ? null : $this->generateEmbeddingResult($boundedQuery, $businessId);
         } catch (\Throwable $e) {
             $redacted = SensitiveDataRedactor::redact($e->getMessage());
-            Log::warning('VectorSearchService query embedding failed, failing closed: ' . $redacted);
+            Log::warning('VectorSearchService query embedding failed, failing closed: '.$redacted);
+
             return [];
         }
 
@@ -125,9 +128,9 @@ class VectorSearchService
         foreach ($chunks as $chunk) {
             // Strict defense-in-depth: chunk MUST belong to business, source must be supported & ready/indexing, and generation must match current_generation_id
             if (
-                !$chunk->source
+                ! $chunk->source
                 || (string) $chunk->source->business_id !== (string) $businessId
-                || !in_array($chunk->source->type, ['website', 'manual', 'faq'], true)
+                || ! in_array($chunk->source->type, ['website', 'manual', 'faq'], true)
                 || empty($chunk->source->current_generation_id)
                 || (string) $chunk->generation_id !== (string) $chunk->source->current_generation_id
             ) {
@@ -135,7 +138,7 @@ class VectorSearchService
             }
 
             $chunkEmbedding = $chunk->embedding;
-            if (empty($chunkEmbedding) || !is_array($chunkEmbedding) || count($chunkEmbedding) !== self::VECTOR_DIMENSION) {
+            if (empty($chunkEmbedding) || ! is_array($chunkEmbedding) || count($chunkEmbedding) !== self::VECTOR_DIMENSION) {
                 continue;
             }
 
@@ -168,6 +171,7 @@ class VectorSearchService
 
         usort($scoredChunks, static function (array $left, array $right): int {
             $scoreOrder = $right['score'] <=> $left['score'];
+
             return $scoreOrder !== 0 ? $scoreOrder : ((string) $left['id'] <=> (string) $right['id']);
         });
 
@@ -199,7 +203,7 @@ class VectorSearchService
                 ->join('knowledge_sources', 'knowledge_chunks.source_id', '=', 'knowledge_sources.id')
                 ->where('knowledge_chunks.business_id', $businessId)
                 ->where('knowledge_sources.business_id', $businessId)
-                    ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
+                ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
                 ->whereNotNull('knowledge_sources.current_generation_id')
                 ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
                 ->where('knowledge_chunks.embedding_provider', $provider)
@@ -260,7 +264,7 @@ class VectorSearchService
     public static function toPgVectorLiteral(array $vector): string
     {
         if (count($vector) !== self::VECTOR_DIMENSION) {
-            throw new \InvalidArgumentException('Embedding vector must contain exactly ' . self::VECTOR_DIMENSION . ' values.');
+            throw new \InvalidArgumentException('Embedding vector must contain exactly '.self::VECTOR_DIMENSION.' values.');
         }
 
         foreach ($vector as $value) {
@@ -269,7 +273,7 @@ class VectorSearchService
             }
         }
 
-        return '[' . implode(',', array_map(static fn ($value): string => sprintf('%.17g', (float) $value), $vector)) . ']';
+        return '['.implode(',', array_map(static fn ($value): string => sprintf('%.17g', (float) $value), $vector)).']';
     }
 
     /**
@@ -278,7 +282,9 @@ class VectorSearchService
     private function calculateLexicalSimilarity(string $query, string $content): float
     {
         $qTokens = array_filter(preg_split('/\s+/u', mb_strtolower(trim($query), 'UTF-8')));
-        if (empty($qTokens)) return 0.0;
+        if (empty($qTokens)) {
+            return 0.0;
+        }
 
         $lowerContent = mb_strtolower($content, 'UTF-8');
         $matches = 0;
@@ -298,7 +304,9 @@ class VectorSearchService
     public function cosineSimilarity(array $vecA, array $vecB): float
     {
         $len = min(count($vecA), count($vecB));
-        if ($len === 0) return 0.0;
+        if ($len === 0) {
+            return 0.0;
+        }
 
         $dot = 0.0;
         $normA = 0.0;

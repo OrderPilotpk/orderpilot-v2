@@ -2,13 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Profiles\AiProfileResolver;
 use App\Domain\AI\Profiles\RestaurantAiProfile;
-use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
+use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
 use App\Domain\AI\Tools\BusinessInfoTool;
+use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\SetDeliveryAddressTool;
+use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
+use App\Domain\Restaurant\Services\OrderAuthorizationContext;
+use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
+use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
@@ -16,9 +23,9 @@ use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\User;
-use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
-use App\Services\BusinessProfileService;
+use App\Services\DeliveryZoneService;
+use App\Services\SafeExternalUrlValidator;
 use App\Services\SensitiveDataRedactor;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -33,7 +40,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $user;
+
     private MenuItem $menuItem;
 
     protected function setUp(): void
@@ -42,7 +51,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'The Authoritative Grill',
-            'slug' => 'authoritative-grill-' . uniqid(),
+            'slug' => 'authoritative-grill-'.uniqid(),
             'phone' => '+923001234567',
             'type' => 'restaurant',
             'is_active' => true,
@@ -102,7 +111,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->expectException(\Throwable::class);
         $this->expectExceptionMessage('NO_PAYMENT_METHODS_CONFIGURED');
 
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
             'fulfillment_type' => 'delivery',
@@ -188,7 +197,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->assertTrue($blocked, 'Order must be blocked when business is closed');
 
         // 2. With authorized manual override from trusted context -> succeeds
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         $order = $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
             'fulfillment_type' => 'delivery',
@@ -232,7 +241,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->expectException(\Throwable::class);
         $this->expectExceptionMessage('DELIVERY_ADDRESS_REQUIRED');
 
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
             'fulfillment_type' => 'delivery',
@@ -257,7 +266,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'delivery_area' => null,
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -345,9 +354,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
         ]);
 
         $orderService = app(RestaurantOrderService::class);
-        $idempotencyKey = 'idem-key-uniq-' . uniqid();
+        $idempotencyKey = 'idem-key-uniq-'.uniqid();
 
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         $payload = [
             'customer_id' => $customer->id,
             'fulfillment_type' => 'delivery',
@@ -458,39 +467,39 @@ class AdversarialArchitectureHardeningTest extends TestCase
     /**
      * Invariant 18: NativeKnowledgeIndexer handles empty content failure without corrupting ready status.
      */
-     public function test_native_indexer_handles_empty_content_failure_safely(): void
-     {
-         $source = KnowledgeSource::create([
-             'business_id' => $this->business->id,
-             'type' => 'manual',
-             'name' => 'Menu Spec',
-             'status' => 'ready',
-             'current_generation_id' => 'gen_1',
-             'config' => ['content' => 'Existing valid menu content'],
-         ]);
+    public function test_native_indexer_handles_empty_content_failure_safely(): void
+    {
+        $source = KnowledgeSource::create([
+            'business_id' => $this->business->id,
+            'type' => 'manual',
+            'name' => 'Menu Spec',
+            'status' => 'ready',
+            'current_generation_id' => 'gen_1',
+            'config' => ['content' => 'Existing valid menu content'],
+        ]);
 
-         KnowledgeChunk::create([
-             'business_id' => $this->business->id,
-             'source_id' => $source->id,
-             'generation_id' => 'gen_1',
-             'content' => 'Existing valid menu content',
-             'embedding' => array_fill(0, 768, 0.05),
-             'chunk_index' => 0,
-         ]);
+        KnowledgeChunk::create([
+            'business_id' => $this->business->id,
+            'source_id' => $source->id,
+            'generation_id' => 'gen_1',
+            'content' => 'Existing valid menu content',
+            'embedding' => array_fill(0, 768, 0.05),
+            'chunk_index' => 0,
+        ]);
 
-         // Trigger reindex with empty content
-         $source->config = ['content' => '   '];
-         $source->save();
+        // Trigger reindex with empty content
+        $source->config = ['content' => '   '];
+        $source->save();
 
-         $indexer = app(\App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class);
-         $indexer->index($source);
+        $indexer = app(NativeKnowledgeIndexer::class);
+        $indexer->index($source);
 
-         $source->refresh();
-         // Previous ready generation is preserved
-         $this->assertEquals('ready', $source->status);
-         $this->assertEquals('gen_1', $source->current_generation_id);
-         $this->assertNull($source->pending_generation_id);
-     }
+        $source->refresh();
+        // Previous ready generation is preserved
+        $this->assertEquals('ready', $source->status);
+        $this->assertEquals('gen_1', $source->current_generation_id);
+        $this->assertNull($source->pending_generation_id);
+    }
 
     /**
      * Invariant 19: Obsolete n8n internal HTTP callback/tool endpoints are completely removed (HTTP 404).
@@ -541,7 +550,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->business->metadata = $meta;
         $this->business->save();
 
-        $zoneService = app(\App\Services\DeliveryZoneService::class);
+        $zoneService = app(DeliveryZoneService::class);
         $quote = $zoneService->quote($this->business, 'Gulberg, Lahore');
 
         $this->assertEquals('not_configured', $quote['status']);
@@ -550,7 +559,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->assertNull($quote['matched_zone_id']);
 
         // Profile should also reflect not_configured
-        $profileService = app(\App\Domain\AI\Profiles\RestaurantAiProfile::class);
+        $profileService = app(RestaurantAiProfile::class);
         $profileText = $profileService->getSystemInstructions($this->business);
         $this->assertStringContainsString('No delivery zones or base delivery fee configured', $profileText);
         $this->assertStringContainsString('Delivery rates will be confirmed by staff', $profileText);
@@ -581,7 +590,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
 
         $orderService = app(RestaurantOrderService::class);
 
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         // Client attempts to pass fake delivery_fee = 0 and fake discount = 500
         $order = $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
@@ -634,7 +643,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->expectException(\Throwable::class);
         $this->expectExceptionMessage('ZONE_MINIMUM_ORDER_NOT_MET');
 
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($this->user, $this->business);
+        $authContext = OrderAuthorizationContext::forUser($this->user, $this->business);
         // Order total is 1500 (less than zone min 2500)
         $orderService->createManualOrder((string) $this->business->id, [
             'customer_id' => $customer->id,
@@ -660,7 +669,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'delivery_address' => null,
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -668,11 +677,11 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'handling_mode' => 'ai',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart((string) $this->business->id, (string) $conversation->id);
         $cartService->addItem($cart, (string) $this->menuItem->id, 1);
 
-        $tool = app(\App\Domain\AI\Tools\SetDeliveryAddressTool::class);
+        $tool = app(SetDeliveryAddressTool::class);
         $result = $tool->execute([
             'delivery_address' => 'House 42, Street 7, Gulberg III, Lahore',
         ], [
@@ -710,7 +719,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'embedding' => array_fill(0, 768, 0.01),
         ]);
 
-        $indexer = app(\App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class);
+        $indexer = app(NativeKnowledgeIndexer::class);
         $res = $indexer->index($source);
 
         $this->assertEquals('ready', $res['status']);
@@ -789,7 +798,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         foreach ($blockedUrls as $url) {
             $caught = false;
             try {
-                \App\Services\SafeExternalUrlValidator::validate($url);
+                SafeExternalUrlValidator::validate($url);
             } catch (\InvalidArgumentException $e) {
                 $caught = true;
                 $this->assertStringContainsString('SSRF_BLOCKED', $e->getMessage(), "URL {$url} must trigger SSRF_BLOCKED");
@@ -805,16 +814,16 @@ class AdversarialArchitectureHardeningTest extends TestCase
     {
         $clinicBusiness = Business::create([
             'name' => 'Care Clinic',
-            'slug' => 'care-clinic-' . uniqid(),
+            'slug' => 'care-clinic-'.uniqid(),
             'phone' => '+923007654321',
             'type' => 'clinic',
             'is_active' => true,
             'plan' => 'Pro',
         ]);
 
-        $profile = app(\App\Domain\AI\Profiles\AiProfileResolver::class)->resolve($clinicBusiness);
+        $profile = app(AiProfileResolver::class)->resolve($clinicBusiness);
         $profileTools = $profile->getAllowedTools($clinicBusiness);
-        $effectiveResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver();
+        $effectiveResolver = new EffectiveCapabilitiesResolver;
         $allowedTools = $effectiveResolver->filterAllowedTools($clinicBusiness, $profileTools);
 
         $this->assertNotContains('Create_Order', $allowedTools);
@@ -846,7 +855,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'delivery_address' => 'Model Town, Lahore',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -854,11 +863,11 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'handling_mode' => 'ai',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart((string) $this->business->id, (string) $conversation->id);
         $cartService->addItem($cart, (string) $this->menuItem->id, 2);
 
-        $tool = app(\App\Domain\AI\Tools\CreateOrderTool::class);
+        $tool = app(CreateOrderTool::class);
         $context = [
             'business_id' => (string) $this->business->id,
             'customer_id' => (string) $customer->id,
@@ -874,7 +883,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'payment_method' => 'cod',
         ], $context);
 
-        $this->assertTrue($res1['success'] ?? false, 'First order creation attempt must succeed: ' . ($res1['error'] ?? ''));
+        $this->assertTrue($res1['success'] ?? false, 'First order creation attempt must succeed: '.($res1['error'] ?? ''));
         $orderId1 = $res1['order_id'];
 
         // Second attempt with exact same conversation + message context (retry)
@@ -916,7 +925,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'delivery_address' => 'Gulberg, Lahore',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -924,11 +933,11 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'handling_mode' => 'ai',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart((string) $this->business->id, (string) $conversation->id);
         $cartService->addItem($cart, (string) $this->menuItem->id, 1);
 
-        $tool = app(\App\Domain\AI\Tools\CreateOrderTool::class);
+        $tool = app(CreateOrderTool::class);
         $res = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',

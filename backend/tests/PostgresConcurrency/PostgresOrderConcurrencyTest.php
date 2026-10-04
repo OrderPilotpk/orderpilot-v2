@@ -6,7 +6,6 @@ use App\Models\Business;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -14,6 +13,7 @@ use Tests\TestCase;
 class PostgresOrderConcurrencyTest extends TestCase
 {
     private Business $business;
+
     private Customer $customer;
 
     protected function setUp(): void
@@ -22,7 +22,7 @@ class PostgresOrderConcurrencyTest extends TestCase
         $this->assertSame('pgsql', config('database.default'), 'PostgreSQL suite refused a non-pgsql connection.');
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
 
-        if (!Schema::hasTable('task_115b_worker_barriers')) {
+        if (! Schema::hasTable('task_115b_worker_barriers')) {
             Schema::create('task_115b_worker_barriers', function (Blueprint $table) {
                 $table->string('barrier');
                 $table->uuid('worker_id');

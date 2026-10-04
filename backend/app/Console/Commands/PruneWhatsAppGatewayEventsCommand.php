@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 class PruneWhatsAppGatewayEventsCommand extends Command
 {
     protected $signature = 'whatsapp:prune-gateway-events {--days= : Number of days of audit events to retain (default: 14)}';
+
     protected $description = 'Prune old processed and duplicate WhatsApp gateway audit events';
 
     public function handle(): int

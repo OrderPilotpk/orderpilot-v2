@@ -160,7 +160,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create(['name' => 'Idempotent Bakery', 'slug' => 'idempotent-bakery', 'type' => 'restaurant']);
-        
+
         // Test Waiver Idempotency / Single-Application
         $statementForWaive = BusinessAiBillingStatement::create([
             'business_id' => $business->id,
@@ -229,7 +229,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
         $this->assertEquals($voided1->id, $voided2->id);
     }
 
-    public function test_api_endpoints_require_mandatory_reference_and_reject_missing_keys(): void
+    public function test_legacy_ai_customer_billing_write_endpoints_are_retired(): void
     {
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
         $token = $superAdmin->createToken('admin')->plainTextToken;
@@ -268,9 +268,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
                 'amount' => 1000,
                 'entry_type' => 'top_up',
             ]);
-        $resBudgetMissing->assertStatus(422)
-            ->assertJsonPath('error.code', 'VALIDATION_ERROR')
-            ->assertJsonPath('error.details.reference.0', 'The reference field is required.');
+        $resBudgetMissing->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_RETIRED');
 
         // 2. Collection without reference is rejected with 422
         $resCollectMissing = $this->withHeader('Authorization', "Bearer {$token}")
@@ -278,9 +276,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
                 'amount_minor' => 500,
                 'payment_method' => 'cash',
             ]);
-        $resCollectMissing->assertStatus(422)
-            ->assertJsonPath('error.code', 'VALIDATION_ERROR')
-            ->assertJsonPath('error.details.reference.0', 'The reference field is required.');
+        $resCollectMissing->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_RETIRED');
 
         // 3. Collection with valid reference succeeds
         $resCollectValid = $this->withHeader('Authorization', "Bearer {$token}")
@@ -289,7 +285,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
                 'payment_method' => 'cash',
                 'reference' => 'TXN-API-COLLECT-001',
             ]);
-        $resCollectValid->assertStatus(200);
+        $resCollectValid->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_RETIRED');
 
         // 4. Duplicate collection with SAME reference succeeds idempotently without double-reducing
         $resCollectDuplicate = $this->withHeader('Authorization', "Bearer {$token}")
@@ -298,8 +294,6 @@ class AiFinancialWriteIdempotencyTest extends TestCase
                 'payment_method' => 'cash',
                 'reference' => 'TXN-API-COLLECT-001',
             ]);
-        $resCollectDuplicate->assertStatus(200);
-        $this->assertEquals(500, $resCollectDuplicate->json('data.settled_amount.display_minor'));
-        $this->assertEquals(600, $resCollectDuplicate->json('data.outstanding_amount.display_minor'));
+        $resCollectDuplicate->assertStatus(410)->assertJsonPath('error.code', 'FEATURE_RETIRED');
     }
 }

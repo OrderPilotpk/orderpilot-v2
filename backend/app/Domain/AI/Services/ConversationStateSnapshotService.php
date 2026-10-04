@@ -8,14 +8,15 @@ use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\RestaurantOrder;
 use App\Services\BusinessOperatingHoursService;
+use Illuminate\Support\Carbon;
 
 class ConversationStateSnapshotService
 {
     public function __construct(
-        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService(),
-        private readonly EffectiveCapabilitiesResolver $capabilitiesResolver = new EffectiveCapabilitiesResolver(),
-        private readonly RestaurantCartService $cartService = new RestaurantCartService(),
-        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder()
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService,
+        private readonly EffectiveCapabilitiesResolver $capabilitiesResolver = new EffectiveCapabilitiesResolver,
+        private readonly RestaurantCartService $cartService = new RestaurantCartService,
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder
     ) {}
 
     /**
@@ -43,8 +44,7 @@ class ConversationStateSnapshotService
             ?? $customer?->area
             ?? ($conversation->metadata['area'] ?? null);
 
-
-        $hasSavedAddress = !empty($savedAddress);
+        $hasSavedAddress = ! empty($savedAddress);
 
         // 2. Active Cart State
         $cart = Cart::where('business_id', $business->id)
@@ -88,7 +88,7 @@ class ConversationStateSnapshotService
             $sessionStart = $conversation->metadata['ai_session_started_at'] ?? null;
             $idleHours = (int) config('ai.conversation_idle_hours', 24);
             $isRecentSession = $sessionStart
-                ? $latestOrder->created_at->gte(\Illuminate\Support\Carbon::parse($sessionStart))
+                ? $latestOrder->created_at->gte(Carbon::parse($sessionStart))
                 : $latestOrder->created_at->gte(now()->subHours($idleHours));
 
             if ($isRecentSession) {
@@ -100,7 +100,7 @@ class ConversationStateSnapshotService
                     'payment_status' => $latestOrder->payment_status,
                     'total' => (float) $latestOrder->total,
                     'delivery_address' => $latestOrder->delivery_address,
-                    'has_payment_receipt' => !empty($latestOrder->payment_receipt_path),
+                    'has_payment_receipt' => ! empty($latestOrder->payment_receipt_path),
                     'placed_at' => $latestOrder->placed_at?->toIso8601String(),
                 ];
             }
@@ -114,7 +114,7 @@ class ConversationStateSnapshotService
 
         // 6. Greeting State, Pending Clarification & Fulfillment State
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
-        $isDiagnostic = !empty($options['diagnostic_read_only']);
+        $isDiagnostic = ! empty($options['diagnostic_read_only']);
         if ($isDiagnostic) {
             $peek = $this->grounder->peekPendingClarification($conversation);
             $pendingClarification = ($peek && ($peek['_validity'] ?? '') === 'active') ? $peek : null;

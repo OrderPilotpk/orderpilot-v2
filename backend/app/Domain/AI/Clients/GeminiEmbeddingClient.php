@@ -10,10 +10,8 @@ use App\Domain\AI\Financial\ManagedFeePolicyResolver;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Pricing\ProviderCallPricingService;
 use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
-use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Models\AiProviderCall;
 use App\Models\Business;
-use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Services\SensitiveDataRedactor;
 use Carbon\Carbon;
@@ -24,10 +22,13 @@ use Illuminate\Support\Facades\Log;
 class GeminiEmbeddingClient
 {
     public const VECTOR_DIMENSION = 768;
+
     public const DEFAULT_MODEL = 'gemini-embedding-001';
+
     public const BATCH_SIZE = 20;
 
     public const TASK_RETRIEVAL_DOCUMENT = 'RETRIEVAL_DOCUMENT';
+
     public const TASK_RETRIEVAL_QUERY = 'RETRIEVAL_QUERY';
 
     public const MAX_INPUT_TOKENS_PER_TEXT = 2048;
@@ -41,12 +42,13 @@ class GeminiEmbeddingClient
 
     public static function isTestSemanticFallbackEnabled(): bool
     {
-        if (!app()->runningUnitTests()) {
+        if (! app()->runningUnitTests()) {
             return false;
         }
         if (self::$testModeSemanticFallback !== null) {
             return self::$testModeSemanticFallback;
         }
+
         return (bool) Config::get('ai.test_semantic_fallback', false);
     }
 
@@ -70,6 +72,7 @@ class GeminiEmbeddingClient
     public function embedResult(string $text, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
     {
         $batch = $this->batchEmbedResults([$text], $businessId, $taskType);
+
         return $batch[0];
     }
 
@@ -86,7 +89,7 @@ class GeminiEmbeddingClient
     /**
      * Generate embeddings for multiple texts using bounded batch requests.
      *
-     * @param array<int, string> $texts
+     * @param  array<int, string>  $texts
      * @return array<int, array{vector: array<float>, provider: string, model: string, dimension: int}>
      */
     public function batchEmbedResults(array $texts, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
@@ -100,7 +103,7 @@ class GeminiEmbeddingClient
         $providerMode = $aiSetting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
 
         // If AI is explicitly disabled for business, fail closed immediately
-        if ($business && isset($business->ai_enabled) && !$business->ai_enabled) {
+        if ($business && isset($business->ai_enabled) && ! $business->ai_enabled) {
             throw new \RuntimeException('AI_DISABLED: AI is explicitly disabled for this business.');
         }
 
@@ -114,7 +117,7 @@ class GeminiEmbeddingClient
         // Production fail closed on missing credentials. Test-only deterministic semantic vector is allowed solely if explicitly enabled.
         if (empty($activeApiKey)) {
             if (self::isTestSemanticFallbackEnabled()) {
-                return array_map(fn($t) => [
+                return array_map(fn ($t) => [
                     'vector' => $this->generateLocalSemanticVector($t),
                     'provider' => 'local_semantic',
                     'model' => 'semantic_ngram_768',
@@ -141,7 +144,7 @@ class GeminiEmbeddingClient
     /**
      * Execute a single batch embedding request against Gemini API.
      *
-     * @param array<int, string> $texts
+     * @param  array<int, string>  $texts
      * @return array<int, array{vector: array<float>, provider: string, model: string, dimension: int}>
      */
     private function executeBatchRequest(array $texts, string $apiKey, ?string $businessId, string $providerMode, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
@@ -156,7 +159,7 @@ class GeminiEmbeddingClient
         if ($businessId && $providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
             $estimatedMaxTokens = $count * self::MAX_INPUT_TOKENS_PER_TEXT;
             $auth = $this->spendAuth->authorizeManagedRuntime($context, $this->model, $estimatedMaxTokens);
-            if (!$auth->authorized) {
+            if (! $auth->authorized) {
                 throw new AiSpendAuthorizationDeniedException($auth);
             }
         }
@@ -195,7 +198,7 @@ class GeminiEmbeddingClient
                 'outputDimensionality' => self::VECTOR_DIMENSION,
             ]
             : [
-                'requests' => array_map(fn($t) => [
+                'requests' => array_map(fn ($t) => [
                     'model' => "models/{$this->model}",
                     'content' => [
                         'parts' => [['text' => $t]],
@@ -218,7 +221,7 @@ class GeminiEmbeddingClient
             $completedAt = Carbon::now();
             $httpStatus = $response->status();
 
-            if (!$response->successful()) {
+            if (! $response->successful()) {
                 $errorBody = $response->body();
                 $sanitized = SensitiveDataRedactor::redact($errorBody);
                 $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, null, null, (string) $httpStatus, $sanitized);
@@ -235,21 +238,21 @@ class GeminiEmbeddingClient
 
             if ($count === 1) {
                 $vals = $data['embedding']['values'] ?? null;
-                if (!is_array($vals) || count($vals) !== self::VECTOR_DIMENSION) {
+                if (! is_array($vals) || count($vals) !== self::VECTOR_DIMENSION) {
                     $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, null, null, 'MALFORMED_RESPONSE', 'Invalid embedding vector dimension');
-                    throw new \RuntimeException("MALFORMED_EMBEDDING_RESPONSE: Expected " . self::VECTOR_DIMENSION . " dimensions.");
+                    throw new \RuntimeException('MALFORMED_EMBEDDING_RESPONSE: Expected '.self::VECTOR_DIMENSION.' dimensions.');
                 }
                 $vectors[] = $vals;
             } else {
                 $embeddings = $data['embeddings'] ?? null;
-                if (!is_array($embeddings) || count($embeddings) !== $count) {
+                if (! is_array($embeddings) || count($embeddings) !== $count) {
                     $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, null, null, 'BATCH_COUNT_MISMATCH', 'Batch response count mismatch');
-                    throw new \RuntimeException("MALFORMED_EMBEDDING_BATCH_RESPONSE: Expected {$count} embeddings, received " . (is_array($embeddings) ? count($embeddings) : 0));
+                    throw new \RuntimeException("MALFORMED_EMBEDDING_BATCH_RESPONSE: Expected {$count} embeddings, received ".(is_array($embeddings) ? count($embeddings) : 0));
                 }
 
                 foreach ($embeddings as $idx => $emb) {
                     $vals = $emb['values'] ?? null;
-                    if (!is_array($vals) || count($vals) !== self::VECTOR_DIMENSION) {
+                    if (! is_array($vals) || count($vals) !== self::VECTOR_DIMENSION) {
                         $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, null, null, 'MALFORMED_VECTOR', "Invalid vector at index {$idx}");
                         throw new \RuntimeException("MALFORMED_EMBEDDING_BATCH_RESPONSE: Invalid vector at index {$idx}");
                     }
@@ -263,11 +266,11 @@ class GeminiEmbeddingClient
             // Finalize provider call
             $this->finalizeCall($call, 'success', $httpStatus, $latencyMs, $completedAt, $usage, null, $this->model);
 
-            if (!$hasUsage && $providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
-                throw new \RuntimeException("INCOMPLETE_PROVIDER_METERING: Provider response omitted usageMetadata.promptTokenCount. Embedding cannot be verified for managed spend settlement.");
+            if (! $hasUsage && $providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
+                throw new \RuntimeException('INCOMPLETE_PROVIDER_METERING: Provider response omitted usageMetadata.promptTokenCount. Embedding cannot be verified for managed spend settlement.');
             }
 
-            return array_map(fn($v) => [
+            return array_map(fn ($v) => [
                 'vector' => $v,
                 'provider' => 'gemini',
                 'model' => $this->model,
@@ -296,7 +299,7 @@ class GeminiEmbeddingClient
         ?string $errorCode = null,
         ?string $errorMessage = null
     ): void {
-        if (!$call || $call->metering_state === AiProviderCall::METERING_STATE_FINALIZED) {
+        if (! $call || $call->metering_state === AiProviderCall::METERING_STATE_FINALIZED) {
             return;
         }
 
@@ -304,7 +307,7 @@ class GeminiEmbeddingClient
             && isset($usageMetadata['promptTokenCount'])
             && is_numeric($usageMetadata['promptTokenCount']);
 
-        if ($status === 'success' && !$hasAuthoritativeUsage) {
+        if ($status === 'success' && ! $hasAuthoritativeUsage) {
             // Incomplete metering: provider returned successful response but omitted authoritative token counts.
             // Do NOT fabricate zero usage or finalize financial settlement as zero.
             $call->forceFill([
@@ -363,7 +366,7 @@ class GeminiEmbeddingClient
             app(AiProviderCallFinancializer::class)->financialize($call);
             app(AiSpendReservationSettlementService::class)->settleForProviderCall($call->refresh());
         } catch (\Throwable $e) {
-            Log::warning('Embedding provider call finalization warning: ' . SensitiveDataRedactor::redact($e->getMessage()));
+            Log::warning('Embedding provider call finalization warning: '.SensitiveDataRedactor::redact($e->getMessage()));
         }
     }
 
@@ -373,6 +376,7 @@ class GeminiEmbeddingClient
             return true;
         }
         $upper = strtoupper($body);
+
         return str_contains($upper, 'API_KEY_INVALID')
             || str_contains($upper, 'API_KEY_SERVICE_BLOCKED')
             || str_contains($upper, 'CONSUMER_INVALID');
@@ -400,7 +404,7 @@ class GeminiEmbeddingClient
 
         $wordCount = count($words);
         for ($i = 0; $i < $wordCount - 1; $i++) {
-            $bi = $words[$i] . '_' . $words[$i + 1];
+            $bi = $words[$i].'_'.$words[$i + 1];
             $idx = abs(crc32($bi)) % $dim;
             $vector[$idx] += 2.0;
         }

@@ -1,5 +1,83 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-02] Entry ID: OWNER-BILLING-UI-HARDENING-001 | Component: @w-frontend / @w-commercial-billing
+- **Task**: Task 3 / 3B.2B: Redesign Owner/Manager OrderPilot Commercial Billing UI with 5-second clarity, authoritative weekly estimates, receivables hierarchy, four sub-tabs (Overview, Orders, Weekly Bills, Payments), and resilient payment claims + evidence flow.
+- **Resolution [SUCCESS]**:
+  - Renamed visible Settings tab to "OrderPilot Billing" while strictly preserving internal key `billing_usage` and gating to Owner/Manager roles. Customer-facing `Settings -> Payments` remains completely untouched and isolated.
+  - Implemented 5-second Overview hierarchy using authoritative backend `current_week.estimated_fee` (never legacy monthly `estimated_charges`), `receivables.amount_due`, and `receivables.overdue`.
+  - Added full tenant Payments workspace with backend pagination, status filtering, and "I Have Paid" dialog/modal supporting integer minor-unit conversion (`decimalToMinor`), stable idempotency keys, and state machine isolating payment creation from proof upload.
+  - Failure recovery: if payment creation succeeds but proof upload fails, UI enters `proof_failed` state providing "Retry Proof Upload" targeting only `POST /billing/payments/{id}/proof` without resubmitting the payment claim.
+  - Hardened Payment Detail drawer with authenticated private blob streaming, safe object URL lifecycle revocation on switch/close/unmount, and in-place proof upload for pending payments lacking proof.
+  - Renamed Statements tab to "Weekly Bills", exposing billable orders, sales, fee, amount due, and verified payment allocations.
+- **Validation [PASS]**:
+  - Full frontend suite: 43 test files, 292 tests passed (including new `commercialBillingApi.test.ts` and `OrderPilotBilling.interaction.test.tsx`).
+  - Production build: `npm run build` succeeded cleanly in 17.17s.
+  - Zero backend files modified.
+
+### [2026-10-02] Entry ID: COMMERCIAL-ADJUSTMENT-FINALIZED-MEMBERSHIP-FREEZE-001 | Component: @w-backend / @w-commercial-billing / @w-postgresql
+- **Task**: Freeze entry-linked adjustment creation against OrderBillingEntry claimed by a finalized statement item and harden concurrency invariants.
+- **Vulnerability confirmed**: `CommercialAdjustmentService::add()` rejected adjustments against finalized statements when `business_billing_statement_id` was supplied, but the entry-only path (`order_billing_entry_id`) did not check `business_billing_statement_items` membership, allowing late adjustments against already finalized entries without updating the frozen snapshot/totals.
+- **Resolution [SUCCESS]**: In `CommercialAdjustmentService::add()`, after locking the entry and verifying tenant ownership, check `BusinessBillingStatementItem::withoutGlobalScopes()->where('order_billing_entry_id', $entry->id)->exists()`. If claimed, reject with `COMMERCIAL_STATEMENT_FROZEN: Finalized statement entries cannot receive in-place adjustments.` Pre-finalization idempotent replay lookup occurs prior to freeze checks, safely preserving retries. Locked `Business::query()->whereKey($businessId)->lockForUpdate()` at the transaction root to enforce canonical lock ordering (`Business` -> `BusinessBillingStatement` -> `OrderBillingEntry`), eliminating foreign key checks deadlock (`SELECT FOR KEY SHARE` on `businesses` vs `SELECT FOR UPDATE` on `businesses`).
+- **Validation [PASS]**: Focused feature test suite passed 8 tests / 72 assertions; weekly statement and summary suites passed 25 tests / 240 assertions; full Commercial suite passed 93 tests / 682 assertions; PostgreSQL commercial accounting and billing concurrency suites passed 9 tests / 97 assertions; Pint passed; `git diff --check` passed.
+
+### [2026-10-02] Entry ID: COMMERCIAL-TENANT-WEEKLY-OVERVIEW-CONTRACT-001 | Component: @w-backend / @w-commercial-billing
+- **Task**: Added Task 3B.2B.0 Tenant Weekly Billing Summary Contract to `GET /api/v1/billing/overview`.
+- **Resolution [SUCCESS]**: Preserved historical monthly overview fields (`period`, `orders_handled`, `eligible_order_value`, `current_fee_rate`, `estimated_charges`, `pricing_explanation`). Added additive `current_week` summary using business-local Monday 00:00 to next Monday 00:00 `[start,end)` semantics, converted to UTC for database queries, returning charged-only `billable_orders`, `billable_sales`, `gross_fee`, attributable adjustments, and `estimated_fee`. Added `receivables` summary returning `amount_due` (sum of `outstanding_minor` from finalized statements with `outstanding_minor > 0`), `overdue` (subset where `due_at < now`), statement counts, and earliest non-overdue `next_due_at`. Open statements and pending payment submissions do not reduce or contribute to receivables.
+- **Validation [PASS]**: Focused weekly billing summary feature suite passed 10 tests / 116 assertions; commercial suite passed 90 tests / 651 assertions; PostgreSQL commercial concurrency passed 8 tests / 87 assertions; Pint passed; `git diff --check` passed. No frontend UI, migrations, or accounting mutation changes were added.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-PROOF-PRODUCTION-STORAGE-001 | Component: @w-backend / @w-commercial-billing / @w-deployment
+- **Deployment gap confirmed**: Proof configuration defaulted to `local` while production ECS uses `FILESYSTEM_DISK=s3` and does not inject a dedicated proof-disk variable. An omitted override would have placed evidence on Fargate ephemeral storage.
+- **Resolution [SUCCESS]**: `COMMERCIAL_BILLING_PAYMENT_PROOF_DISK` is now optional. Proof storage resolves an explicit private override first, otherwise `filesystems.default`; production therefore follows `FILESYSTEM_DISK=s3` without a new secret. Default and explicit public disks remain rejected.
+- **Validation [SUCCESS]**: Replaced synthetic accepted image bytes with valid tiny JPEG/PNG/WebP fixtures. After magic-byte identification, `getimagesizefromstring()` must structurally recognize the image and report the matching MIME; malformed JPEG/PNG/WebP prefixes now fail. PDF remains signature-only by design.
+- **Validation [PASS]**: Proof suite 7 / 66; focused payment/commercial suite 55 / 348; PostgreSQL commercial concurrency 5 / 48; full backend 992 / 4,991; scoped Pint and `git diff --check` passed. No accounting, frontend, Task 3B.2, provider, or deployment-secret changes were added.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-PROOF-EVIDENCE-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
+- **Task**: Added Task 3B.1 private payment-proof evidence for the existing Restaurant-to-OrderPilot commercial payment lifecycle.
+- **Resolution [SUCCESS]**: Added an additive one-proof-per-payment immutable evidence table/model, signature-verified JPEG/PNG/WebP/PDF private filesystem storage (10 MB maximum), tenant Owner/Manager upload, tenant/SuperAdmin authenticated streaming retrieval, safe payment read metadata, and a single `payment_proof_uploaded` audit record. Upload remains evidence only and does not verify, allocate, or change settlement.
+- **Security [PASS]**: The proof service refuses the public disk/public visibility, generates UUID object names beneath an isolated private prefix, stores trusted MIME/SHA-256 metadata, exposes no storage internals in JSON, and returns a controlled error for missing objects. Identical retry returns the immutable record; changed content fails without overwrite.
+- **PostgreSQL environment correction [SUCCESS]**: The first concurrency run failed because the disposable `orderpilot_concurrency_test` schema predated proof migration 000013 (`relation "commercial_payment_proofs" does not exist`). Applied only that additive migration to the explicitly configured disposable test database; the concurrency suite then passed. No developer database was migrated.
+- **Validation [PASS]**: Proof suite 6 / 56; focused payment/commercial suite 53 / 332; PostgreSQL commercial concurrency 5 / 48; full backend 991 / 4,981; scoped Pint and `git diff --check` passed. No frontend, OCR, provider verification, receiving-account, reminder, limit, or Task 3B.2 work was added.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-INTEGRITY-HARDENING-001 | Component: @w-backend / @w-commercial-billing / @w-postgresql
+- **Gap confirmed**: Payment submission accepted a reused tenant idempotency key without proving the request matched the original payment intent; verified-payment retries accepted any allocation payload; allocation models permitted normal Eloquent mutation/deletion.
+- **Resolution [SUCCESS]**: A tenant payment key now binds normalized `amount_minor`, uppercase `currency`, lowercase `payment_method`, and trimmed nullable `external_reference` (blank becomes `null`). Notes remain descriptive submission context and are deliberately excluded from immutable payment intent. Existing verified payments accept only an order-independent exact match of the stored statement/amount allocation set. Allocation model writes after creation and deletion now throw explicit append-only accounting errors; payment reversal preserves allocations.
+- **Production-path review [PASS]**: No existing production update or delete path for `commercial_payment_allocations` exists; verification remains its only creation path.
+- **Validation [PASS]**: Payment/commercial focused tests 49 / 289; dedicated PostgreSQL commercial concurrency 5 / 48; full backend 985 / 4,925; scoped Pint and `git diff --check` passed. No migration, frontend, proof upload, receiving account, reminder, limit, provider integration, or Task 3B work was added.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENT-LIFECYCLE-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
+- **Task**: Added the restaurant-to-OrderPilot commercial payment lifecycle without conflating submission evidence with verification.
+- **Resolution [SUCCESS]**: Added tenant-idempotent pending submissions, SuperAdmin verification/rejection/reversal, immutable multi-statement allocation records, verified-only settlement contribution, tenant/admin read APIs, audit attribution, and legacy collection compatibility.
+- **Concurrency [PASS]**: Payment verification locks the payment and deterministically ordered statement rows. PostgreSQL proves concurrent verification of one payment creates one effective allocation set and competing payments cannot over-consume one statement.
+- **Compatibility [PASS]**: Statement settlement is the signed legacy `commercial_billing_collections` total plus allocations from currently verified commercial payments. Pending, rejected, and reversed payments contribute zero; allocation history remains present after reversal.
+- **Validation [PASS]**: Focused commercial/payment tests 43 / 311; PostgreSQL commercial concurrency 8 / 87; full backend 981 / 4,904. No frontend, proof upload, automated provider verification, receiving-account, reminder, limit, enforcement, or Finance UI work was added.
+
+### [2026-10-02] Entry ID: COMMERCIAL-STATEMENT-MIGRATION-INTEGRATION-001 | Component: @w-backend / @w-commercial-billing / @w-db
+- **Gap confirmed**: The original membership migration tests reflected into `validatedLegacyFinalizedItems()`, proving preflight rules but not the migration's actual DDL/backfill path.
+- **Attempt [FAILED]**: `DatabaseMigrations` was used to isolate the legacy schema. Its global SQLite rollback failed on unrelated existing migration index metadata: `SQLSTATE[HY000]: General error: 1 no such index: ai_models_ai_models_provider_approval_status_status_index_index`.
+- **Resolution [SUCCESS]**: Kept the repository-standard `RefreshDatabase` path and, within the test database only, called migration 000011 `down()` to establish the pre-migration schema, seeded a real finalized statement, then invoked its actual `up()`. The invalid-data path confirms preflight aborts before DDL; the test restores valid totals and runs `up()` before exit to preserve the shared test schema.
+- **Validation**: `CommercialStatementMembershipMigrationTest` passed 9 tests / 27 assertions. No production accounting, scheduler, command, API, or frontend code changed.
+
+### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-BATCH-ISOLATION-TEST-001 | Component: @w-backend / @w-commercial-billing
+- **Symptom**: The new per-business weekly command isolation test initially failed to observe a failed business, then failed to observe a successful business.
+- **Attempt [FAILED]**: Used an overlapping finalized-statement fixture to force the first business failure. The command returned success because that setup did not produce the intended command-path conflict.
+- **Attempt [FAILED]**: Replaced it with an invalid timezone fixture; the command correctly returned failure, but the test reused `Artisan::output()` after it had been consumed and then used the still-open explicit week `2026-10-05` under the frozen `2026-10-07` clock. Raw output: `Skipped ...: the requested week is still open in UTC.`, `Failed ...: Unknown or bad timezone (Invalid/Timezone)`, and `Weekly commercial statements: success=0, reused=0, skipped=1, failed=1.`
+- **Root cause & correction**: The production command correctly refuses open weeks. The test must use the completed Monday-to-Monday period beginning `2026-09-28` and capture the console output once before assertions. This is a test-fixture correction only; no financial conflict is fabricated or repaired.
+
+### [2026-10-01] Entry ID: COMMERCIAL-WEEKLY-STATEMENT-MEMBERSHIP-001 | Component: @w-backend / @w-commercial-billing / @w-db / @w-postgresql
+- **Defect confirmed**: Commercial statements were unique only by `(business_id, period_start, period_end)`. Overlapping finalized periods could snapshot and charge the same `order_billing_entries` row more than once because `entry_snapshot` JSON had no relational ownership constraint.
+- **Resolution [SUCCESS]**: Added relational finalized statement items with a database-unique `order_billing_entry_id`, atomic business/statement/entry locking during finalization, immutable item/snapshot freezing from one canonical entry set, open-candidate exclusion, weekly closed-period generation, configurable deterministic `due_at`, and tenant/admin read fields.
+- **Attempt [FAILED]**: Initial focused test bootstrap stopped with `The use statement with non-compound name 'RuntimeException' has no effect` in migration `2026_10_01_000011`. Root cause was importing a global PHP class in a global-scope migration while test error conversion treats the warning as fatal.
+- **Fix [SUCCESS]**: Removed the ineffective import and used the global runtime exception directly; the focused accounting suite then passed.
+- **PostgreSQL environment blocker**: A full pending migration run on disposable `orderpilot_concurrency_test` stopped at the pre-existing pgvector migration with `SQLSTATE[42704]: type "vector" does not exist`. The new table was therefore absent on the first concurrency attempt.
+- **Distinct recovery [SUCCESS]**: Applied only the new additive migration to the already established disposable PostgreSQL schema, matching the repository's prior commercial concurrency convention, then reran the commercial concurrency suites successfully. No developer SQLite database was migrated.
+- **Validation [PASS]**: Commercial focused tests 45 / 331; PostgreSQL commercial concurrency 5 / 65; full backend 955 / 4,778; frontend 39 files / 263; frontend production build; scoped Pint; scheduler listing; and `git diff --check`.
+
+### [2026-10-01] Entry ID: FINANCE-WORKSPACE-SIDEBAR-IMPORT-001 | Component: @w-superadmin / @w-frontend
+- **Symptom**: The initial Finance workspace build failed with `TS2304: Cannot find name 'WalletCards'` after adding the new sidebar item.
+- **Attempted fix [SUCCESS]**: Imported the existing Lucide `WalletCards` icon and positioned Finance before Commercial Billing in the PLATFORM navigation.
+- **Root cause & anti-pattern**: A newly referenced UI icon was not added to the component import list. Confirm imports whenever adding a navigation icon.
+- **Validation**: Focused Finance surface test passed 3 / 3; full frontend Vitest passed 39 files / 263 tests; production build passed.
+
 ### [2026-09-30] Entry ID: VOICE-NOTE-PAYMENT-INTERCEPTOR-FIX-001 | Component: @w-backend / @w-ai / @w-whatsapp / @w-voice
 - **Defect Description**: WhatsApp audio messages were misclassified as manual payment receipts because the interceptor relied only on `metadata.media_path`.
 - **Authoritative Fix**: Audio/voice types are excluded from the payment interceptor, and the AI engine supports `media_path`/`file_path` fallbacks for voice files.
@@ -2943,6 +3021,25 @@
 - **Database proof**: PostgreSQL reported `UNIQUE (business_id, restaurant_order_id)` on `order_billing_entries`; application existence checks are not the sole protection.
 - **Validation**: PostgreSQL commercial concurrency test passed 3 / 39; `CommercialBillingCoreTest` passed 6 / 40. No production code or money logic changed. No uncaught unique violation, duplicate entry, duplicate fee, or operational completion rollback was observed.
 - **Next**: Phase 4 remains pending. No commit, push, deployment, historical backfill, or developer DB mutation performed.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-QUERY-CONTRACT | Component: @w-frontend
+- **Symptom**: The shared commercial query serializer emitted `outstanding_only=true`, which Laravel boolean validation does not accept; date-only payment end filters could exclude submissions later on the selected calendar day.
+- **Resolution [SUCCESS]**: The shared serializer now emits `true` as `1` and continues omitting `false`. Payment-only date values in `YYYY-MM-DD` form are serialized as UTC `00:00:00.000Z` for `submitted_from` and `23:59:59.999Z` for `submitted_to`; already non-date-only values remain unchanged. Contract tests assert the complete serialized URLs, including page size/page number and unchanged search/status/method filters.
+- **Validation [PASS]**: Focused commercial/Finance tests: 36 passed. Full frontend suite: 41 files / 275 tests. Production build and `git diff --check` pass. No backend or accounting behavior changed.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-RENDERED-TEST-HARNESS | Component: @w-frontend
+- **Symptom**: Initial rendered FinancePayments Vitest run failed because React Query list data had not committed before DOM assertions, causing empty table/button lookups. The first harness adjustment used a zero-delay `act` flush but the rerun still showed the uncommitted list plus `Invalid Chai property: hasProperty` and an ambiguous portal-button lookup.
+- **Attempts [FAILED]**: (1) microtask-only React Query flush; (2) zero-delay `act` flush and wrapped root unmount. Neither changes production code.
+- **Further diagnosis**: Using `vi.waitFor` correctly committed the list and resolved the list/filter test. The remaining interaction failures are specific to clicking `View Proof`, `Verify Payment`, or `Reject` immediately after `Review`; the selected-payment React Query request has not yet rendered the Radix Sheet portal. Assertion syntax was corrected separately.
+- **Root cause / next hypothesis**: Wait for each named detail-sheet action/input to exist after selection before dispatching its event. Do not alter payment production behavior to satisfy the harness.
+- **Final harness distinction**: After portal/input fixes, 5/6 rendered tests pass. The remaining test selected the enabled Sheet opener rather than the allocation-dialog submit button because both are labelled `Verify Payment`; assertions must target the latter button. Production verification enablement remains correct.
+- **Resolution [SUCCESS]**: Added the minimal `jsdom` development dependency and a real React DOM/Vitest interaction suite. Tests now wait for selected Sheet/Dialog content, use the element-local controlled-input setter, and scope duplicate button labels to the allocation dialog. The focused payment suite and the complete frontend suite pass; this is test-only hardening and does not change backend/accounting behavior.
+
+### [2026-10-02] Entry ID: COMMERCIAL-PAYMENTS-FINANCE-UI | Component: @w-superadmin / @w-frontend
+- **Request**: Deliver the narrow SuperAdmin Finance Payments operational workspace using the existing commercial-payment lifecycle and private-proof APIs only.
+- **Resolution [SUCCESS]**: Replaced the Payments placeholder with a paginated, filterable payment-claim review queue, detail sheet, authenticated binary proof preview, explicit full-payment minor-unit allocations, and reason-required verify/reject/reverse workflows. The UI uses the existing verified allocation and immutable history model; proof remains evidence only.
+- **Safety**: No backend production, accounting, cadence, payment-term, owner-billing, provider, reminder, limit, or receiving-account configuration changed. Private proofs are fetched through the shared authenticated blob client with the same base URL, credentials, session-failure handling, and no public URLs.
+- **Validation [PASS]**: Focused payment/finance/commercial frontend tests: 28 tests. Full frontend suite: 40 files / 267 tests. Production build and `git diff --check` passed (existing large-chunk warning only). No commit, push, deployment, or developer database mutation is authorized by this entry.
 
 ### [2026-09-30] Entry ID: BILLING-REFACTOR-PHASE-6 | Component: @w-commercial-billing / @w-superadmin
 - **Request**: Implement Phase 6 SuperAdmin Commercial Billing and AI & Platform Costs only.

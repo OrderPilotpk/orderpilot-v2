@@ -17,7 +17,7 @@ class AiGenerateBillingStatementsCommand extends Command
         {--period-end= : Explicit period end}
         {--finalize : Finalize closed periods after draft generation}';
 
-    protected $description = 'Generate draft AI billing statements or explicitly finalize closed periods';
+    protected $description = 'Deprecated historical AI statement operation; not part of commercial customer billing and never scheduled';
 
     public function handle(BusinessAiBillingStatementService $statements): int
     {

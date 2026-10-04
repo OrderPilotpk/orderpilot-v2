@@ -9,6 +9,7 @@ use App\Models\WhatsAppConnection;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -28,11 +29,11 @@ class MetaConnectController extends Controller
         ]);
 
         $business = CurrentBusinessResolver::get();
-        if (!$business) {
+        if (! $business) {
             return ApiResponse::error('TENANT_NOT_FOUND', 'No active business context', 400);
         }
 
-        if (!$business->hasFeature('meta_cloud_api')) {
+        if (! $business->hasFeature('meta_cloud_api')) {
             return ApiResponse::error('FEATURE_DISABLED', 'WhatsApp Cloud API (Meta) is not enabled for this workspace. Please contact administrator.', 403);
         }
 
@@ -43,7 +44,7 @@ class MetaConnectController extends Controller
         $accessToken = $validated['access_token'] ?? $validated['accessToken'] ?? null;
 
         // 1. Exchange auth code for long-lived access token if code provided
-        if (empty($accessToken) && !empty($validated['code'])) {
+        if (empty($accessToken) && ! empty($validated['code'])) {
             try {
                 $tokenResponse = Http::timeout(10)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
                     'client_id' => $appId,
@@ -53,7 +54,7 @@ class MetaConnectController extends Controller
 
                 if ($tokenResponse->successful()) {
                     $shortLivedToken = $tokenResponse->json('access_token');
-                    
+
                     // Exchange short-lived token for long-lived token (60-day token)
                     $longLivedRes = Http::timeout(10)->get("https://graph.facebook.com/{$graphApiVersion}/oauth/access_token", [
                         'grant_type' => 'fb_exchange_token',
@@ -105,7 +106,7 @@ class MetaConnectController extends Controller
             );
         }
 
-        if (!empty($validated['phone_number_id'])) {
+        if (! empty($validated['phone_number_id'])) {
             $activePhoneOwner = WhatsAppConnection::withoutGlobalScopes()
                 ->where('meta_phone_number_id', $validated['phone_number_id'])
                 ->where('business_id', '!=', $business->id)
@@ -131,7 +132,7 @@ class MetaConnectController extends Controller
                     ->withToken($accessToken)
                     ->get("https://graph.facebook.com/{$graphApiVersion}/{$validated['waba_id']}/phone_numbers");
 
-                if ($wabaPhoneRes->successful() && !empty($wabaPhoneRes->json('data.0.id'))) {
+                if ($wabaPhoneRes->successful() && ! empty($wabaPhoneRes->json('data.0.id'))) {
                     $phoneNumberId = $wabaPhoneRes->json('data.0.id');
                     $displayPhoneNumber = $wabaPhoneRes->json('data.0.display_phone_number') ?? $wabaPhoneRes->json('data.0.verified_name');
                     Log::info('Meta Cloud API auto-resolved phone_number_id from WABA', [
@@ -184,9 +185,10 @@ class MetaConnectController extends Controller
                 }
             } catch (\Throwable $e) {
                 Log::error('Meta phone number validation exception', ['error' => $e->getMessage()]);
+
                 return ApiResponse::error(
                     'META_API_ERROR',
-                    'Could not connect to Meta Graph API: ' . $e->getMessage(),
+                    'Could not connect to Meta Graph API: '.$e->getMessage(),
                     422
                 );
             }
@@ -194,13 +196,13 @@ class MetaConnectController extends Controller
 
         // 3. Concurrency-Safe Asset Ownership Verification & Connection Persistence
         try {
-            $connection = \Illuminate\Support\Facades\DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber) {
+            $connection = DB::transaction(function () use ($business, $validated, $phoneNumberId, $accessToken, $displayPhoneNumber) {
                 // Lock rows for this WABA or Phone ID across other business workspaces
                 $otherConnections = WhatsAppConnection::withoutGlobalScopes()
                     ->where('business_id', '!=', $business->id)
                     ->where(function ($q) use ($validated, $phoneNumberId) {
                         $q->where('meta_waba_id', $validated['waba_id'])
-                          ->orWhere('meta_phone_number_id', $phoneNumberId);
+                            ->orWhere('meta_phone_number_id', $phoneNumberId);
                     })
                     ->lockForUpdate()
                     ->get();
@@ -236,7 +238,7 @@ class MetaConnectController extends Controller
                     ->lockForUpdate()
                     ->first();
 
-                if (!$conn) {
+                if (! $conn) {
                     $conn = WhatsAppConnection::create([
                         'business_id' => $business->id,
                         'session_id' => $business->id,
@@ -316,7 +318,7 @@ class MetaConnectController extends Controller
     public function switchToBaileys(Request $request): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        if (!$business) {
+        if (! $business) {
             return response()->json(['error' => 'No active business context'], 400);
         }
 

@@ -3,10 +3,10 @@
 namespace App\Domain\AI\Pricing;
 
 use App\Models\AiModel;
-use App\Models\AiModelPricingVersion;
 use App\Models\AiProviderCall;
-use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 
 class AiPricingCatalogSyncService
 {
@@ -54,11 +54,13 @@ class AiPricingCatalogSyncService
                     if (! $version) {
                         $model->pricingVersions()->create($versionData);
                         $summary['pricing_versions']['created']++;
+
                         continue;
                     }
 
                     if (AiProviderCall::query()->where('pricing_version_id', $version->id)->exists()) {
                         $summary['pricing_versions']['protected']++;
+
                         continue;
                     }
 
@@ -86,7 +88,7 @@ class AiPricingCatalogSyncService
     private function sameValue(mixed $current, mixed $expected): bool
     {
         if ($current instanceof CarbonInterface && is_string($expected)) {
-            return $current->toIso8601String() === (new \Carbon\Carbon($expected))->toIso8601String();
+            return $current->toIso8601String() === (new Carbon($expected))->toIso8601String();
         }
 
         return $current === $expected;

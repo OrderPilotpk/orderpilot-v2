@@ -2,13 +2,26 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\Restaurant\Services\MenuDealService;
+use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Models\Business;
+use App\Models\BusinessHour;
 use App\Models\BusinessMember;
+use App\Models\Conversation;
+use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuDeal;
 use App\Models\MenuDealItem;
 use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
+use App\Models\RestaurantOrder;
 use App\Models\User;
+use App\Services\MenuService;
+use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -17,8 +30,11 @@ class RestaurantMenuHardeningTest extends TestCase
     use RefreshDatabase;
 
     private User $owner;
+
     private Business $businessA;
+
     private Business $businessB;
+
     private string $token;
 
     protected function setUp(): void
@@ -398,7 +414,7 @@ class RestaurantMenuHardeningTest extends TestCase
     public function test_menu_item_addon_relational_pricing_and_tamper_proofing(): void
     {
         $category = MenuCategory::create(['business_id' => $this->businessA->id, 'name' => 'Main Courses']);
-        
+
         // Raita is a normal MenuItem with canonical price = 50
         $raita = MenuItem::create([
             'business_id' => $this->businessA->id,
@@ -417,7 +433,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $addOn = \App\Models\MenuItemAddOn::create([
+        $addOn = MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $biryani->id,
             'addon_item_id' => $raita->id,
@@ -426,13 +442,13 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $this->businessA->id,
             'name' => 'Biryani Fan',
             'phone' => '+923001234567',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->businessA->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -440,7 +456,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'ai_status' => 'active',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart($this->businessA->id, $conversation->id);
 
         // Customer requests 4 x Beef Biryani + 4 x Raita, attempting to pass a spoofed price of 5 PKR
@@ -460,10 +476,10 @@ class RestaurantMenuHardeningTest extends TestCase
         // 4 x (1 Raita @ 50 canonical) = 200
         // Total line_total = 1400
         $this->assertNotNull($cartItem);
-        $this->assertEquals(1400.00, (float)$cartItem->line_total);
-        $this->assertEquals(1400.00, (float)$cart->subtotal);
-        $this->assertEquals(50.00, (float)$cartItem->add_ons_snapshot[0]['price']);
-        $this->assertEquals(4, (int)$cartItem->add_ons_snapshot[0]['quantity']);
+        $this->assertEquals(1400.00, (float) $cartItem->line_total);
+        $this->assertEquals(1400.00, (float) $cart->subtotal);
+        $this->assertEquals(50.00, (float) $cartItem->add_ons_snapshot[0]['price']);
+        $this->assertEquals(4, (int) $cartItem->add_ons_snapshot[0]['quantity']);
     }
 
     /** 12. DETACH ADD-ON BY ID IS SAFE AND NON-FUZZY */
@@ -481,9 +497,9 @@ class RestaurantMenuHardeningTest extends TestCase
         $sauceItem = MenuItem::create(['business_id' => $this->businessA->id, 'category_id' => $category->id, 'name' => 'Cheese Sauce', 'price' => 70]);
         $sliceItem = MenuItem::create(['business_id' => $this->businessA->id, 'category_id' => $category->id, 'name' => 'Cheese Slice', 'price' => 40]);
 
-        $addOn1 = \App\Models\MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $cheeseItem->id, 'name' => 'Cheese', 'price' => 50]);
-        $addOn2 = \App\Models\MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $sauceItem->id, 'name' => 'Cheese Sauce', 'price' => 70]);
-        $addOn3 = \App\Models\MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $sliceItem->id, 'name' => 'Cheese Slice', 'price' => 40]);
+        $addOn1 = MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $cheeseItem->id, 'name' => 'Cheese', 'price' => 50]);
+        $addOn2 = MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $sauceItem->id, 'name' => 'Cheese Sauce', 'price' => 70]);
+        $addOn3 = MenuItemAddOn::create(['business_id' => $this->businessA->id, 'item_id' => $burger->id, 'addon_item_id' => $sliceItem->id, 'name' => 'Cheese Slice', 'price' => 40]);
 
         $response = $this->withHeaders($this->authHeaders($this->businessA->id))
             ->postJson('/api/v1/restaurant/menu/add-ons/detach', [
@@ -508,7 +524,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'price' => 800,
         ]);
 
-        $variant = \App\Models\MenuItemVariant::create([
+        $variant = MenuItemVariant::create([
             'business_id' => $this->businessA->id,
             'item_id' => $pizza->id,
             'name' => 'Large',
@@ -534,20 +550,20 @@ class RestaurantMenuHardeningTest extends TestCase
         $variant->update(['name' => 'Family Size']);
 
         // Verify Deal Service resolves the new variant name and variant price without fallback issues
-        $dealService = app(\App\Domain\Restaurant\Services\MenuDealService::class);
+        $dealService = app(MenuDealService::class);
         $formatted = $dealService->formatDeal($deal->fresh(['items.menuItem.variants', 'items.variant']));
-        
+
         $this->assertEquals('Chicken Tikka Pizza (Family Size)', $formatted['items'][0]['name']);
         $this->assertEquals(1400.00, $formatted['items'][0]['price']);
 
         // Add deal to cart and prove no undefined variable errors
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $this->businessA->id,
             'name' => 'Deal Customer',
             'phone' => '+923009876543',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->businessA->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -555,13 +571,13 @@ class RestaurantMenuHardeningTest extends TestCase
             'ai_status' => 'active',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart($this->businessA->id, $conversation->id);
         $cart = $cartService->addDeal($cart, $deal->id, 1);
         $cartItem = $cart->items()->first();
 
         $this->assertNotNull($cartItem);
-        $this->assertEquals(1200.00, (float)$cartItem->line_total);
+        $this->assertEquals(1200.00, (float) $cartItem->line_total);
     }
 
     /** 14. BULK CATEGORY DELETE IS ALL-OR-NOTHING */
@@ -643,18 +659,18 @@ class RestaurantMenuHardeningTest extends TestCase
         $attached = $response->json('data.add_ons');
         $this->assertCount(1, $attached);
         $this->assertEquals($raita->id, $attached[0]['addon_item_id']);
-        $this->assertEquals(60.00, (float)$attached[0]['price']);
+        $this->assertEquals(60.00, (float) $attached[0]['price']);
 
         // Reopen / reload item via API
         $reloadRes = $this->withHeaders($this->authHeaders($this->businessA->id))
-            ->getJson("/api/v1/restaurant/menu/items");
-        
+            ->getJson('/api/v1/restaurant/menu/items');
+
         $reloadRes->assertStatus(200);
         $items = collect($reloadRes->json('data'));
         $reloadedBiryani = $items->firstWhere('id', $biryani->id);
         $this->assertNotNull($reloadedBiryani);
         $this->assertEquals($raita->id, $reloadedBiryani['add_ons'][0]['addon_item_id']);
-        $this->assertEquals(60.00, (float)$reloadedBiryani['add_ons'][0]['price']);
+        $this->assertEquals(60.00, (float) $reloadedBiryani['add_ons'][0]['price']);
     }
 
     /** 17. UNATTACHED ADD-ON REJECTED IN CART */
@@ -669,13 +685,13 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $this->businessA->id,
             'name' => 'Test Customer',
             'phone' => '+923001112233',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->businessA->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -683,7 +699,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'ai_status' => 'active',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart($this->businessA->id, $conversation->id);
 
         $this->expectException(\InvalidArgumentException::class);
@@ -719,7 +735,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $addOn = \App\Models\MenuItemAddOn::create([
+        $addOn = MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $biryani->id,
             'addon_item_id' => $raita->id,
@@ -728,7 +744,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $this->businessA->id,
             'name' => 'Order Customer',
             'phone' => '+923004445566',
@@ -745,7 +761,7 @@ class RestaurantMenuHardeningTest extends TestCase
             ],
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->businessA->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -754,9 +770,9 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         $tz = 'Asia/Karachi';
-        $now = \Carbon\Carbon::now($tz);
+        $now = Carbon::now($tz);
         $dayOfWeek = (int) $now->format('w');
-        \App\Models\BusinessHour::create([
+        BusinessHour::create([
             'business_id' => $this->businessA->id,
             'day_of_week' => $dayOfWeek,
             'is_closed' => false,
@@ -764,7 +780,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'close_time' => '23:59',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart($this->businessA->id, $conversation->id);
         $cart = $cartService->addItem($cart, $biryani->id, 2, null, [
             [
@@ -777,7 +793,7 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         // Create order via RestaurantOrderService
-        $orderService = app(\App\Domain\Restaurant\Services\RestaurantOrderService::class);
+        $orderService = app(RestaurantOrderService::class);
         $orderData = $orderService->createFromCart($this->businessA->id, $conversation->id, [
             'fulfillment_type' => 'delivery',
             'customer_name' => 'Order Customer',
@@ -785,18 +801,18 @@ class RestaurantMenuHardeningTest extends TestCase
             'delivery_address' => 'House 12, Street 3',
         ]);
 
-        $order = \App\Models\RestaurantOrder::find($orderData['order_id'] ?? $orderData['id']);
+        $order = RestaurantOrder::find($orderData['order_id'] ?? $orderData['id']);
         $this->assertNotNull($order);
         // 2 Biryani @ 250 = 500. 2 Raita @ 50 = 100. Subtotal = 600.
-        $this->assertEquals(600.00, (float)$order->subtotal);
+        $this->assertEquals(600.00, (float) $order->subtotal);
 
         $orderItem = $order->items()->first();
         $this->assertNotNull($orderItem);
         $this->assertEquals('Chicken Biryani Single', $orderItem->item_name_snapshot);
         $this->assertIsArray($orderItem->add_ons_snapshot);
         $this->assertEquals('Zeera Raita', $orderItem->add_ons_snapshot[0]['name']);
-        $this->assertEquals(50.00, (float)$orderItem->add_ons_snapshot[0]['price']);
-        $this->assertEquals(2, (int)$orderItem->add_ons_snapshot[0]['quantity']);
+        $this->assertEquals(50.00, (float) $orderItem->add_ons_snapshot[0]['price']);
+        $this->assertEquals(2, (int) $orderItem->add_ons_snapshot[0]['quantity']);
     }
 
     /** 19. CSV IMPORT RETRY IDEMPOTENCY */
@@ -856,7 +872,7 @@ class RestaurantMenuHardeningTest extends TestCase
         $sauce = MenuItem::create(['business_id' => $this->businessA->id, 'category_id' => $category->id, 'name' => 'Secret Sauce', 'price' => 80]);
 
         // First attachment succeeds
-        \App\Models\MenuItemAddOn::create([
+        MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $burger->id,
             'addon_item_id' => $sauce->id,
@@ -866,8 +882,8 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         // Second duplicate attachment fails with DB unique violation exception
-        $this->expectException(\Illuminate\Database\QueryException::class);
-        \App\Models\MenuItemAddOn::create([
+        $this->expectException(QueryException::class);
+        MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $burger->id,
             'addon_item_id' => $sauce->id,
@@ -886,7 +902,7 @@ class RestaurantMenuHardeningTest extends TestCase
         $unattachedSalad = MenuItem::create(['business_id' => $this->businessA->id, 'category_id' => $category->id, 'name' => 'Fresh Salad', 'price' => 100, 'is_available' => true]);
 
         // Attach Mint Raita to Special Biryani
-        $addOn = \App\Models\MenuItemAddOn::create([
+        $addOn = MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $biryani->id,
             'addon_item_id' => $raita->id,
@@ -895,13 +911,13 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'business_id' => $this->businessA->id,
             'name' => 'AI Customer',
             'phone' => '+923009998877',
         ]);
 
-        $conversation = \App\Models\Conversation::create([
+        $conversation = Conversation::create([
             'business_id' => $this->businessA->id,
             'customer_id' => $customer->id,
             'channel' => 'whatsapp',
@@ -923,9 +939,9 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         $tz = 'Asia/Karachi';
-        $now = \Carbon\Carbon::now($tz);
+        $now = Carbon::now($tz);
         $dayOfWeek = (int) $now->format('w');
-        \App\Models\BusinessHour::create([
+        BusinessHour::create([
             'business_id' => $this->businessA->id,
             'day_of_week' => $dayOfWeek,
             'is_closed' => false,
@@ -933,7 +949,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'close_time' => '23:59',
         ]);
 
-        $cartService = app(\App\Domain\Restaurant\Services\RestaurantCartService::class);
+        $cartService = app(RestaurantCartService::class);
         $cart = $cartService->getOrCreateCart($this->businessA->id, $conversation->id);
 
         // 1. Attempting to add unattached add-on is strictly rejected
@@ -949,7 +965,7 @@ class RestaurantMenuHardeningTest extends TestCase
             ]);
             $this->fail('Expected InvalidArgumentException for unattached add-on');
         } catch (\InvalidArgumentException $e) {
-            $this->assertStringContainsString("invalid add-ons specified", $e->getMessage());
+            $this->assertStringContainsString('invalid add-ons specified', $e->getMessage());
         }
 
         // 2. Adding valid attached add-on succeeds with canonical price overriding spoofed price
@@ -964,7 +980,7 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         // 3. AI CreateOrderTool execution converts cart to order preserving stable identity snapshot
-        $createOrderTool = app(\App\Domain\AI\Tools\CreateOrderTool::class);
+        $createOrderTool = app(CreateOrderTool::class);
         $toolResult = $createOrderTool->execute([
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 123, Street 4',
@@ -976,24 +992,24 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_trusted' => true,
         ]);
 
-        $this->assertNull($toolResult['error'] ?? null, 'Tool failed: ' . json_encode($toolResult));
+        $this->assertNull($toolResult['error'] ?? null, 'Tool failed: '.json_encode($toolResult));
         $this->assertTrue($toolResult['success'] ?? false);
 
-        $order = \App\Models\RestaurantOrder::where('business_id', $this->businessA->id)
+        $order = RestaurantOrder::where('business_id', $this->businessA->id)
             ->where('conversation_id', $conversation->id)
             ->first();
 
         $this->assertNotNull($order);
         // 2 Biryani @ 400 = 800. 2 Raita @ 60 = 120. Total = 920.
-        $this->assertEquals(920.00, (float)$order->total);
+        $this->assertEquals(920.00, (float) $order->total);
 
         $orderItem = $order->items()->first();
         $this->assertNotNull($orderItem);
         $this->assertEquals('Special Biryani', $orderItem->item_name_snapshot);
         $this->assertCount(1, $orderItem->add_ons_snapshot);
         $this->assertEquals('Mint Raita', $orderItem->add_ons_snapshot[0]['name']);
-        $this->assertEquals(60.00, (float)$orderItem->add_ons_snapshot[0]['price']);
-        $this->assertEquals(2, (int)$orderItem->add_ons_snapshot[0]['quantity']);
+        $this->assertEquals(60.00, (float) $orderItem->add_ons_snapshot[0]['price']);
+        $this->assertEquals(2, (int) $orderItem->add_ons_snapshot[0]['quantity']);
     }
 
     /** 22. LEGACY ADD-ON PRESERVATION DURING RE-SAVE & EXPLICIT RETIREMENT ONLY */
@@ -1015,7 +1031,7 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         // Create 2 legacy add-on rows (addon_item_id = null)
-        $legacyRaita = \App\Models\MenuItemAddOn::create([
+        $legacyRaita = MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $biryani->id,
             'addon_item_id' => null,
@@ -1024,7 +1040,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $legacySalad = \App\Models\MenuItemAddOn::create([
+        $legacySalad = MenuItemAddOn::create([
             'business_id' => $this->businessA->id,
             'item_id' => $biryani->id,
             'addon_item_id' => null,
@@ -1033,7 +1049,7 @@ class RestaurantMenuHardeningTest extends TestCase
             'is_available' => true,
         ]);
 
-        $menuService = app(\App\Services\MenuService::class);
+        $menuService = app(MenuService::class);
 
         // 1. Ordinary item re-save (e.g. updating description without touching add-ons or adding unrelated add-on)
         $menuService->updateMenuItem($biryani, [

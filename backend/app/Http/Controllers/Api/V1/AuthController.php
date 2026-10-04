@@ -2,11 +2,15 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\BusinessSuspendedException;
 use App\Http\Controllers\Controller;
+use App\Models\Business;
 use App\Services\AuthService;
+use App\Services\PlatformSettingsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -49,7 +53,7 @@ class AuthController extends Controller
 
         $result = $this->authService->signup($validated);
 
-        if (!empty($result['approval_pending'])) {
+        if (! empty($result['approval_pending'])) {
             return ApiResponse::success([
                 'user' => [
                     'id' => $result['user']->id,
@@ -88,7 +92,7 @@ class AuthController extends Controller
             'token' => $result['token'],
         ], [], 201);
 
-        if (!empty($result['token'])) {
+        if (! empty($result['token'])) {
             $response->cookie(
                 'orderpilot_token',
                 $result['token'],
@@ -117,7 +121,7 @@ class AuthController extends Controller
 
         try {
             $result = $this->authService->login($validated['email'], $validated['password'], $rememberMe);
-        } catch (\App\Exceptions\BusinessSuspendedException $e) {
+        } catch (BusinessSuspendedException $e) {
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
                 $e->getMessage(),
@@ -125,7 +129,7 @@ class AuthController extends Controller
             );
         }
 
-        if (!$result) {
+        if (! $result) {
             return ApiResponse::error(
                 'INVALID_CREDENTIALS',
                 'Invalid email or password.',
@@ -160,7 +164,7 @@ class AuthController extends Controller
             'token' => $result['token'],
         ]);
 
-        if (!empty($result['token'])) {
+        if (! empty($result['token'])) {
             $cookieMinutes = $rememberMe ? 60 * 24 * 7 : 0;
             $response->cookie(
                 'orderpilot_token',
@@ -182,13 +186,13 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user->isSuperAdmin()) {
+        if (! $user->isSuperAdmin()) {
             $hasActiveBusiness = $user->businesses()
                 ->wherePivot('is_active', true)
                 ->where('businesses.is_active', true)
                 ->exists();
 
-            if (!$hasActiveBusiness) {
+            if (! $hasActiveBusiness) {
                 $suspendedBusiness = $user->businesses()->where('businesses.is_active', false)->first();
                 $metadata = $suspendedBusiness?->metadata ?? [];
                 if (is_string($metadata)) {
@@ -197,13 +201,13 @@ class AuthController extends Controller
                 $reason = $metadata['suspension_reason'] ?? null;
                 $notes = $metadata['suspension_notes'] ?? null;
 
-                $supportEmail = app(\App\Services\PlatformSettingsService::class)->getSupportEmail();
+                $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
 
-                $msg = "Your business " . ($suspendedBusiness ? "'{$suspendedBusiness->name}' " : "") . "has been suspended by administration.";
-                if (!empty($reason)) {
+                $msg = 'Your business '.($suspendedBusiness ? "'{$suspendedBusiness->name}' " : '').'has been suspended by administration.';
+                if (! empty($reason)) {
                     $msg .= " Reason: {$reason}.";
                 }
-                if (!empty($notes)) {
+                if (! empty($notes)) {
                     $msg .= " Note: {$notes}.";
                 }
                 $msg .= " Please contact support at {$supportEmail} for assistance.";
@@ -221,17 +225,17 @@ class AuthController extends Controller
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->filter(fn ($b) => !$b->isTrialExpired() || $user->isSuperAdmin())
+            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin())
             ->values();
 
         // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business
-        $targetBusinessId = $request->header('X-Business-Id') 
-            ?? $request->header('X-Workspace-Id') 
+        $targetBusinessId = $request->header('X-Business-Id')
+            ?? $request->header('X-Workspace-Id')
             ?? $request->query('business_id');
 
         if ($user->isSuperAdmin() && $targetBusinessId) {
-            $targetBusiness = \App\Models\Business::find($targetBusinessId);
-            if ($targetBusiness && !$businesses->contains('id', $targetBusiness->id)) {
+            $targetBusiness = Business::find($targetBusinessId);
+            if ($targetBusiness && ! $businesses->contains('id', $targetBusiness->id)) {
                 $businesses->prepend($targetBusiness);
             }
         }
@@ -275,11 +279,11 @@ class AuthController extends Controller
             'new_password' => ['nullable', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
         ]);
 
-        if (!empty($validated['new_password'])) {
-            if (!\Illuminate\Support\Facades\Hash::check($validated['current_password'], $user->password)) {
+        if (! empty($validated['new_password'])) {
+            if (! Hash::check($validated['current_password'], $user->password)) {
                 return ApiResponse::error('INVALID_PASSWORD', 'Current password does not match.', 422);
             }
-            $user->password = \Illuminate\Support\Facades\Hash::make($validated['new_password']);
+            $user->password = Hash::make($validated['new_password']);
 
             // Security: Revoke all other active sessions/tokens when password changes
             $currentToken = $user->currentAccessToken();
@@ -290,8 +294,12 @@ class AuthController extends Controller
             }
         }
 
-        if (isset($validated['name'])) $user->name = $validated['name'];
-        if (array_key_exists('phone', $validated)) $user->phone = $validated['phone'];
+        if (isset($validated['name'])) {
+            $user->name = $validated['name'];
+        }
+        if (array_key_exists('phone', $validated)) {
+            $user->phone = $validated['phone'];
+        }
 
         $user->save();
 
@@ -341,7 +349,7 @@ class AuthController extends Controller
             $validated['password']
         );
 
-        if (!$success) {
+        if (! $success) {
             return ApiResponse::error(
                 'INVALID_RESET_TOKEN',
                 'Invalid or expired password reset code.',
@@ -352,4 +360,3 @@ class AuthController extends Controller
         return ApiResponse::success(['message' => 'Password reset successfully. You can now log in with your new password.']);
     }
 }
-

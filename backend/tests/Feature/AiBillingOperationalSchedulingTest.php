@@ -17,13 +17,14 @@ class AiBillingOperationalSchedulingTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_only_safe_billing_recovery_and_draft_commands_are_scheduled_with_mutexes(): void
+    public function test_only_safe_internal_and_commercial_recovery_commands_are_scheduled_with_mutexes(): void
     {
         $events = collect(app(Schedule::class)->events());
         $scheduled = [
             'ai:financialize-provider-calls',
             'ai:release-stale-reservations',
-            'ai:generate-billing-statements',
+            'commercial:reconcile-order-billing',
+            'commercial:generate-statements',
         ];
 
         foreach ($scheduled as $command) {
@@ -34,8 +35,11 @@ class AiBillingOperationalSchedulingTest extends TestCase
             $this->assertSame(config('app.timezone'), (string) $event->timezone);
         }
 
-        $statementEvent = $events->first(fn ($event) => str_contains($event->command, 'ai:generate-billing-statements'));
+        $statementEvent = $events->first(fn ($event) => str_contains($event->command, 'commercial:generate-statements'));
         $this->assertStringNotContainsString('--finalize', $statementEvent->command);
+        $this->assertSame('15 0 * * *', $statementEvent->expression);
+        $this->assertSame(1, $events->filter(fn ($event) => str_contains($event->command, 'commercial:generate-statements'))->count());
+        $this->assertNull($events->first(fn ($event) => str_contains($event->command, 'ai:generate-billing-statements')), 'Legacy AI customer statement generation must remain unscheduled.');
         foreach (['fx:record-rate', 'ai:sync-pricing-catalog', 'ai:pricing-readiness', 'ai:list-incomplete-provider-calls', 'ai:billing-readiness'] as $manual) {
             $this->assertNull($events->first(fn ($event) => str_contains($event->command, $manual)), "{$manual} must remain unscheduled.");
         }

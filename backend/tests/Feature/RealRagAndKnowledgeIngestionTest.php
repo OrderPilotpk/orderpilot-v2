@@ -21,11 +21,17 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
     use RefreshDatabase;
 
     private Business $restaurantA;
+
     private Business $restaurantB;
+
     private Conversation $convA;
+
     private Conversation $convB;
+
     private VectorSearchService $vectorService;
+
     private SearchKnowledgeTool $searchKnowledgeTool;
+
     private SearchCatalogTool $searchCatalogTool;
 
     protected function setUp(): void

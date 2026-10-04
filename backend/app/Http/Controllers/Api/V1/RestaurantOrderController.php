@@ -3,6 +3,10 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\CustomerMetricsService;
+use App\Domain\Restaurant\Services\OrderAuthorizationContext;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Http\Controllers\Controller;
@@ -12,7 +16,8 @@ use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
-use App\Models\RestaurantOrderItem;
+use App\Services\DeliveryZoneService;
+use App\Services\PaymentReceiptStorageService;
 use App\Support\ApiResponse;
 use App\Support\PhoneNormalizer;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +25,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class RestaurantOrderController extends Controller
 {
@@ -38,7 +44,7 @@ class RestaurantOrderController extends Controller
 
         if ($status && $status !== 'all') {
             if ($status === 'active') {
-                $query->whereIn('status', \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::activeStatuses());
+                $query->whereIn('status', RestaurantOrderStateMachine::activeStatuses());
             } else {
                 $query->where('status', $status);
             }
@@ -47,11 +53,11 @@ class RestaurantOrderController extends Controller
         if ($search) {
             $query->where(function ($q) use ($search) {
                 $q->where('order_number', 'like', "%{$search}%")
-                  ->orWhere('delivery_address', 'like', "%{$search}%")
-                  ->orWhereHas('customer', function ($cq) use ($search) {
-                      $cq->where('name', 'like', "%{$search}%")
-                         ->orWhere('phone', 'like', "%{$search}%");
-                  });
+                    ->orWhere('delivery_address', 'like', "%{$search}%")
+                    ->orWhereHas('customer', function ($cq) use ($search) {
+                        $cq->where('name', 'like', "%{$search}%")
+                            ->orWhere('phone', 'like', "%{$search}%");
+                    });
             });
         }
 
@@ -65,6 +71,7 @@ class RestaurantOrderController extends Controller
             $perPage = $perPage ?: 25;
             $paginator = $query->latest()->paginate($perPage);
             $data = collect($paginator->items())->map(fn ($order) => $this->transformOrder($order))->values()->all();
+
             return ApiResponse::success($data, [
                 'current_page' => $paginator->currentPage(),
                 'last_page' => $paginator->lastPage(),
@@ -93,6 +100,7 @@ class RestaurantOrderController extends Controller
         $order = RestaurantOrder::where('business_id', $business->id)
             ->with(['customer', 'items'])
             ->findOrFail($id);
+
         return ApiResponse::success($this->transformOrder($order));
     }
 
@@ -100,7 +108,7 @@ class RestaurantOrderController extends Controller
      * Authenticated endpoint to view or download a private payment receipt.
      * GET /api/v1/restaurant/orders/{id}/receipt
      */
-    public function showReceipt(Request $request, string $id): \Symfony\Component\HttpFoundation\BinaryFileResponse|JsonResponse
+    public function showReceipt(Request $request, string $id): BinaryFileResponse|JsonResponse
     {
         $business = CurrentBusinessResolver::get();
         $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
@@ -109,10 +117,10 @@ class RestaurantOrderController extends Controller
             return ApiResponse::error('RECEIPT_NOT_FOUND', 'No payment receipt is attached to this order.', 404);
         }
 
-        $storage = app(\App\Services\PaymentReceiptStorageService::class);
+        $storage = app(PaymentReceiptStorageService::class);
         $fullPath = $storage->resolveReceiptPath($order->payment_receipt_path);
 
-        if (!$fullPath || !file_exists($fullPath)) {
+        if (! $fullPath || ! file_exists($fullPath)) {
             return ApiResponse::error('RECEIPT_NOT_FOUND', 'Payment receipt file not found.', 404);
         }
 
@@ -135,7 +143,7 @@ class RestaurantOrderController extends Controller
 
         $business = CurrentBusinessResolver::get();
 
-        return DB::transaction(function () use ($request, $id, $business, $validated) {
+        return DB::transaction(function () use ($id, $business, $validated) {
             $order = RestaurantOrder::where('business_id', $business->id)
                 ->with(['customer', 'items', 'conversation'])
                 ->lockForUpdate()
@@ -145,8 +153,8 @@ class RestaurantOrderController extends Controller
             $newStatus = $validated['status'];
 
             try {
-                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCanTransition($oldStatus, $newStatus);
-                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCanAdvanceStatus($order, $newStatus);
+                RestaurantOrderStateMachine::assertCanTransition($oldStatus, $newStatus);
+                RestaurantOrderStateMachine::assertCanAdvanceStatus($order, $newStatus);
             } catch (\InvalidArgumentException $e) {
                 $code = 'INVALID_ORDER_STATUS_TRANSITION';
                 $msg = $e->getMessage();
@@ -155,6 +163,7 @@ class RestaurantOrderController extends Controller
                     $code = trim($parts[0]);
                     $msg = trim($parts[1]);
                 }
+
                 return ApiResponse::error($code, $msg, 422);
             }
 
@@ -163,7 +172,7 @@ class RestaurantOrderController extends Controller
             }
 
             $updateData = ['status' => $newStatus];
-            if ($newStatus === 'completed' && !$order->completed_at) {
+            if ($newStatus === 'completed' && ! $order->completed_at) {
                 $updateData['completed_at'] = now();
             }
 
@@ -186,7 +195,7 @@ class RestaurantOrderController extends Controller
 
             // Update Customer metrics (Fix 18)
             if ($order->customer_id) {
-                \App\Domain\Restaurant\Services\CustomerMetricsService::recalculate($order->customer_id);
+                CustomerMetricsService::recalculate($order->customer_id);
             }
 
             // Send WhatsApp notification if status changed (Fix 22)
@@ -221,7 +230,7 @@ class RestaurantOrderController extends Controller
             }
 
             try {
-                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertPaymentVerificationAllowed($order);
+                RestaurantOrderStateMachine::assertPaymentVerificationAllowed($order);
             } catch (\InvalidArgumentException $e) {
                 $code = 'PAYMENT_VERIFICATION_NOT_ALLOWED';
                 $msg = $e->getMessage();
@@ -230,6 +239,7 @@ class RestaurantOrderController extends Controller
                     $code = trim($parts[0]);
                     $msg = trim($parts[1]);
                 }
+
                 return ApiResponse::error($code, $msg, 422);
             }
 
@@ -245,7 +255,7 @@ class RestaurantOrderController extends Controller
                     );
                 }
             } else {
-                if (!in_array($order->payment_status, ['verification_pending', 'pending'], true)) {
+                if (! in_array($order->payment_status, ['verification_pending', 'pending'], true)) {
                     return ApiResponse::error(
                         'INVALID_PAYMENT_STATUS',
                         "Order payment cannot be verified from status '{$order->payment_status}'.",
@@ -264,7 +274,7 @@ class RestaurantOrderController extends Controller
                 'payment_rejection_reason' => null,
             ];
 
-            $nextStatus = \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::statusAfterPaymentVerification((string) $order->status);
+            $nextStatus = RestaurantOrderStateMachine::statusAfterPaymentVerification((string) $order->status);
             if ($nextStatus !== null) {
                 $updateData['status'] = $nextStatus;
             }
@@ -273,7 +283,7 @@ class RestaurantOrderController extends Controller
 
             // Update Customer metrics (Fix 18)
             if ($order->customer_id) {
-                \App\Domain\Restaurant\Services\CustomerMetricsService::recalculate($order->customer_id);
+                CustomerMetricsService::recalculate($order->customer_id);
             }
 
             // Dispatch transactional notification to customer (Fix 22)
@@ -298,9 +308,10 @@ class RestaurantOrderController extends Controller
                 ->findOrFail($id);
 
             try {
-                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertCashSettlementAllowed($order);
+                RestaurantOrderStateMachine::assertCashSettlementAllowed($order);
             } catch (\InvalidArgumentException $e) {
                 $parts = explode(':', $e->getMessage(), 2);
+
                 return ApiResponse::error(
                     trim($parts[0]),
                     trim($parts[1] ?? $e->getMessage()),
@@ -321,7 +332,7 @@ class RestaurantOrderController extends Controller
             ]);
 
             if ($order->customer_id) {
-                \App\Domain\Restaurant\Services\CustomerMetricsService::recalculate($order->customer_id);
+                CustomerMetricsService::recalculate($order->customer_id);
             }
 
             return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
@@ -340,13 +351,13 @@ class RestaurantOrderController extends Controller
 
         $business = CurrentBusinessResolver::get();
 
-        return DB::transaction(function () use ($request, $id, $business, $validated) {
+        return DB::transaction(function () use ($id, $business, $validated) {
             $order = RestaurantOrder::where('business_id', $business->id)
                 ->lockForUpdate()
                 ->findOrFail($id);
 
             try {
-                \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::assertPaymentRejectionAllowed($order);
+                RestaurantOrderStateMachine::assertPaymentRejectionAllowed($order);
             } catch (\InvalidArgumentException $e) {
                 $code = 'PAYMENT_REJECTION_NOT_ALLOWED';
                 $msg = $e->getMessage();
@@ -355,6 +366,7 @@ class RestaurantOrderController extends Controller
                     $code = trim($parts[0]);
                     $msg = trim($parts[1]);
                 }
+
                 return ApiResponse::error($code, $msg, 422);
             }
 
@@ -405,7 +417,7 @@ class RestaurantOrderController extends Controller
                 ],
             };
 
-            if (!isset($statusMessages[$newStatus])) {
+            if (! isset($statusMessages[$newStatus])) {
                 return;
             }
 
@@ -422,7 +434,7 @@ class RestaurantOrderController extends Controller
                 $message = Message::create([
                     'business_id' => $order->business_id,
                     'conversation_id' => $conversation->id,
-                    'client_message_id' => 'msg_' . (string) Str::uuid(),
+                    'client_message_id' => 'msg_'.(string) Str::uuid(),
                     'direction' => 'outbound',
                     'sender_type' => 'operator',
                     'content' => $notificationText,
@@ -448,25 +460,25 @@ class RestaurantOrderController extends Controller
                 $targetJid = $conversation->canonical_reply_jid
                     ?: $conversation->remote_jid
                     ?: ($order->customer?->whatsapp_jid)
-                    ?: ($order->customer?->phone ? (PhoneNormalizer::toDigits($order->customer->phone) . '@s.whatsapp.net') : null);
+                    ?: ($order->customer?->phone ? (PhoneNormalizer::toDigits($order->customer->phone).'@s.whatsapp.net') : null);
 
-                if ($targetJid && !$conversation->isTest()) {
+                if ($targetJid && ! $conversation->isTest()) {
                     SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
                         'client_message_id' => $message->client_message_id,
                         'to_jid' => (string) $targetJid,
                     ])->afterCommit();
                 }
-            } elseif ($order->customer?->phone && !str_starts_with($order->customer->phone, 'TEST-')) {
+            } elseif ($order->customer?->phone && ! str_starts_with($order->customer->phone, 'TEST-')) {
                 $cleanPhone = PhoneNormalizer::toDigits($order->customer->phone);
                 if ($cleanPhone) {
-                    $targetJid = $cleanPhone . '@s.whatsapp.net';
+                    $targetJid = $cleanPhone.'@s.whatsapp.net';
                     SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
                         'to_jid' => (string) $targetJid,
                     ])->afterCommit();
                 }
             }
         } catch (\Throwable $e) {
-            Log::error("[OrderStatusNotification] Failed to dispatch status notification for order {$order->id}: " . $e->getMessage(), [
+            Log::error("[OrderStatusNotification] Failed to dispatch status notification for order {$order->id}: ".$e->getMessage(), [
                 'exception' => $e,
             ]);
         }
@@ -489,7 +501,7 @@ class RestaurantOrderController extends Controller
                 $message = Message::create([
                     'business_id' => $order->business_id,
                     'conversation_id' => $conversation->id,
-                    'client_message_id' => 'msg_' . (string) Str::uuid(),
+                    'client_message_id' => 'msg_'.(string) Str::uuid(),
                     'direction' => 'outbound',
                     'sender_type' => 'operator',
                     'content' => $notificationText,
@@ -512,11 +524,11 @@ class RestaurantOrderController extends Controller
                 event(new MessageCreated($message));
                 event(new ConversationUpdated($conversation));
 
-                if (!$conversation->isTest()) {
+                if (! $conversation->isTest()) {
                     $targetJid = $conversation->canonical_reply_jid
                         ?: $conversation->remote_jid
                         ?: ($order->customer?->whatsapp_jid)
-                        ?: ($order->customer?->phone ? (PhoneNormalizer::toDigits($order->customer->phone) . '@s.whatsapp.net') : null);
+                        ?: ($order->customer?->phone ? (PhoneNormalizer::toDigits($order->customer->phone).'@s.whatsapp.net') : null);
 
                     if ($targetJid) {
                         SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
@@ -527,10 +539,10 @@ class RestaurantOrderController extends Controller
                         Log::warning("[PaymentNotification] No valid WhatsApp target JID for order {$order->id}, customer {$order->customer_id}");
                     }
                 }
-            } elseif ($order->customer?->phone && !str_starts_with($order->customer->phone, 'TEST-')) {
+            } elseif ($order->customer?->phone && ! str_starts_with($order->customer->phone, 'TEST-')) {
                 $cleanPhone = PhoneNormalizer::toDigits($order->customer->phone);
                 if ($cleanPhone) {
-                    $targetJid = $cleanPhone . '@s.whatsapp.net';
+                    $targetJid = $cleanPhone.'@s.whatsapp.net';
                     SendWhatsAppMessage::dispatch($order->business_id, (string) $targetJid, $notificationText, [
                         'to_jid' => (string) $targetJid,
                     ])->afterCommit();
@@ -542,7 +554,7 @@ class RestaurantOrderController extends Controller
             }
 
         } catch (\Throwable $e) {
-            Log::error("[PaymentNotification] Failed to dispatch payment notification for order {$order->id}: " . $e->getMessage(), [
+            Log::error("[PaymentNotification] Failed to dispatch payment notification for order {$order->id}: ".$e->getMessage(), [
                 'exception' => $e,
             ]);
         }
@@ -591,11 +603,12 @@ class RestaurantOrderController extends Controller
 
         $business = CurrentBusinessResolver::get();
         $user = auth()->user();
-        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($user, $business);
+        $authContext = OrderAuthorizationContext::forUser($user, $business);
 
-        $orderService = app(\App\Domain\Restaurant\Services\RestaurantOrderService::class);
+        $orderService = app(RestaurantOrderService::class);
         try {
             $order = $orderService->createManualOrder($business->id, $validated, $authContext);
+
             return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])), [], 201);
         } catch (\InvalidArgumentException $e) {
             $msg = $e->getMessage();
@@ -604,6 +617,7 @@ class RestaurantOrderController extends Controller
                 $parts = explode(':', $msg, 2);
                 $code = trim($parts[0]);
             }
+
             return ApiResponse::error($code, $msg, 422);
         }
     }
@@ -618,7 +632,7 @@ class RestaurantOrderController extends Controller
         $area = $request->input('area');
         $address = $request->input('delivery_address');
 
-        $quote = (new \App\Services\DeliveryZoneService())->quote($business, $area ?: $address);
+        $quote = (new DeliveryZoneService)->quote($business, $area ?: $address);
 
         return ApiResponse::success([
             'status' => $quote['status'],

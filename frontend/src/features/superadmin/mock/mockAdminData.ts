@@ -169,10 +169,10 @@ export interface AiUsage {
   messagesCount: number;
   failedCount: number;
   toolCallsCount: number;
-  avgResponseTimeMs: number;
+  avgResponseTimeMs: number | null;
   lastUsedAt: string;
   humanTakeoversCount: number;
-  tokensUsed: number;
+  tokensUsed: number | null;
   toolBreakdown: AiToolUsage[];
   recentErrors: AiErrorItem[];
   knowledgeSources: KnowledgeItem[];

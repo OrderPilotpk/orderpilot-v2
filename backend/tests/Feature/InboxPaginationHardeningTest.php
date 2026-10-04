@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
@@ -17,9 +16,13 @@ class InboxPaginationHardeningTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $user;
+
     private string $token;
+
     private Customer $customer;
+
     private Conversation $conversation;
 
     protected function setUp(): void
@@ -28,7 +31,7 @@ class InboxPaginationHardeningTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'Pagination Hardened Cafe',
-            'slug' => 'pagination-hardened-' . uniqid(),
+            'slug' => 'pagination-hardened-'.uniqid(),
             'type' => 'restaurant',
             'plan' => 'Pro',
             'is_active' => true,

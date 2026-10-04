@@ -2,12 +2,11 @@
 
 namespace App\Services;
 
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
 use App\Events\WhatsAppConnectionUpdated;
 use App\Models\Business;
 use App\Models\WhatsAppConnection;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Log;
 
 class WhatsAppService
 {
@@ -116,7 +115,7 @@ class WhatsAppService
         try {
             $this->gateway->disconnect($connection);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('WhatsApp gateway disconnect call failed', ['error' => $e->getMessage()]);
+            Log::warning('WhatsApp gateway disconnect call failed', ['error' => $e->getMessage()]);
         }
 
         $connection->update([

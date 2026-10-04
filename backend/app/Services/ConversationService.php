@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
+use App\Domain\Restaurant\Services\MenuFlyerService;
+use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Jobs\ProcessConversationMessage;
@@ -10,9 +12,11 @@ use App\Jobs\SendWhatsAppMessage;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\Message;
-use App\Models\WhatsAppConnection;
+use App\Models\RestaurantOrder;
+use App\Models\RestaurantOrderItem;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ConversationService
@@ -38,14 +42,14 @@ class ConversationService
 
         $this->applyConversationFilter($query, $filter);
 
-        if (!empty($search)) {
+        if (! empty($search)) {
             $trimmed = trim($search);
             $query->where(function ($q) use ($trimmed) {
                 $q->where('last_message_preview', 'like', "%{$trimmed}%")
-                  ->orWhereHas('customer', function ($cq) use ($trimmed) {
-                      $cq->where('name', 'like', "%{$trimmed}%")
-                         ->orWhere('phone', 'like', "%{$trimmed}%");
-                  });
+                    ->orWhereHas('customer', function ($cq) use ($trimmed) {
+                        $cq->where('name', 'like', "%{$trimmed}%")
+                            ->orWhere('phone', 'like', "%{$trimmed}%");
+                    });
             });
         }
 
@@ -59,22 +63,22 @@ class ConversationService
         switch (strtolower(trim($filter))) {
             case 'unread':
                 $query->whereNull('archived_at')
-                      ->whereNull('blocked_at')
-                      ->where(function ($q) {
-                          $q->where('unread_count', '>', 0)
+                    ->whereNull('blocked_at')
+                    ->where(function ($q) {
+                        $q->where('unread_count', '>', 0)
                             ->orWhereNotNull('manually_unread_at');
-                      });
+                    });
                 break;
 
             case 'pinned':
                 $query->whereNull('archived_at')
-                      ->whereNull('blocked_at')
-                      ->whereNotNull('pinned_at');
+                    ->whereNull('blocked_at')
+                    ->whereNotNull('pinned_at');
                 break;
 
             case 'archived':
                 $query->whereNotNull('archived_at')
-                      ->whereNull('blocked_at');
+                    ->whereNull('blocked_at');
                 break;
 
             case 'blocked':
@@ -84,7 +88,7 @@ class ConversationService
             case 'all':
             default:
                 $query->whereNull('archived_at')
-                      ->whereNull('blocked_at');
+                    ->whereNull('blocked_at');
                 break;
         }
     }
@@ -100,7 +104,7 @@ class ConversationService
         } else {
             // Pinned conversations first, then newest activity
             $query->orderByRaw('CASE WHEN pinned_at IS NOT NULL THEN 0 ELSE 1 END ASC')
-                  ->orderByDesc('last_message_at');
+                ->orderByDesc('last_message_at');
         }
     }
 
@@ -160,7 +164,7 @@ class ConversationService
             ]
         );
 
-        if (!$testCustomer->is_test) {
+        if (! $testCustomer->is_test) {
             $testCustomer->update(['is_test' => true]);
         }
 
@@ -199,7 +203,7 @@ class ConversationService
         }
 
         $businessId = $conversation->business_id;
-        $clientMessageId = 'msg_' . (string) Str::uuid();
+        $clientMessageId = 'msg_'.(string) Str::uuid();
 
         $metadata = [
             'sender_name' => 'Test Customer',
@@ -213,7 +217,7 @@ class ConversationService
         $messageType = 'text';
 
         if ($imageFile) {
-            $storage = app(\App\Services\PaymentReceiptStorageService::class);
+            $storage = app(PaymentReceiptStorageService::class);
             $receiptPath = $storage->storeUploadedFile($imageFile, $businessId);
             $metadata['media_path'] = $receiptPath;
             $messageType = 'image';
@@ -221,7 +225,7 @@ class ConversationService
                 $content = 'Payment receipt image uploaded';
             }
         } elseif ($imageBase64) {
-            $storage = app(\App\Services\PaymentReceiptStorageService::class);
+            $storage = app(PaymentReceiptStorageService::class);
             $receiptPath = $storage->storeBase64($imageBase64, $businessId);
             $metadata['media_path'] = $receiptPath;
             $messageType = 'image';
@@ -260,10 +264,10 @@ class ConversationService
     public function sendMessage(Conversation $conversation, string $content, string $sender = 'operator'): Message
     {
         $businessId = $conversation->business_id;
-        $clientMessageId = 'msg_' . (string) Str::uuid();
+        $clientMessageId = 'msg_'.(string) Str::uuid();
 
         // Enforce staff sender type to operator server-side
-        $senderType = ($sender === 'operator' || !$conversation->isTest()) ? 'operator' : 'ai';
+        $senderType = ($sender === 'operator' || ! $conversation->isTest()) ? 'operator' : 'ai';
 
         // Persist message record with canonical initial status 'queued' (or 'sent' for internal test simulation)
         $message = Message::create([
@@ -288,16 +292,16 @@ class ConversationService
         ]);
 
         // Dispatch outbound sending job ONLY for real WhatsApp conversations
-        if (!$conversation->isTest()) {
+        if (! $conversation->isTest()) {
             $target = $conversation->canonical_reply_jid
                 ?: $conversation->remote_jid
                 ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone) . '@s.whatsapp.net') : null);
+                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
             if ($target) {
-                SendWhatsAppMessage::dispatch($businessId, (string)$target, $content, [
+                SendWhatsAppMessage::dispatch($businessId, (string) $target, $content, [
                     'client_message_id' => $clientMessageId,
-                    'to_jid' => (string)$target,
+                    'to_jid' => (string) $target,
                 ]);
             }
         }
@@ -373,7 +377,7 @@ class ConversationService
         $message = Message::create([
             'business_id' => $conversation->business_id,
             'conversation_id' => $conversation->id,
-            'client_message_id' => 'sys_' . (string) Str::uuid(),
+            'client_message_id' => 'sys_'.(string) Str::uuid(),
             'direction' => 'outbound',
             'sender_type' => 'system',
             'content' => $eventText,
@@ -482,7 +486,7 @@ class ConversationService
     {
         $trimmed = trim($query);
         if ($trimmed === '') {
-            return new Collection();
+            return new Collection;
         }
 
         $messagesQuery = Message::where('conversation_id', $conversation->id)
@@ -566,7 +570,7 @@ class ConversationService
             return 0;
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($conversation, $uniqueIds, $userId) {
+        return DB::transaction(function () use ($conversation, $uniqueIds, $userId) {
             $messages = Message::where('conversation_id', $conversation->id)
                 ->where('business_id', $conversation->business_id)
                 ->whereIn('id', $uniqueIds)
@@ -593,9 +597,9 @@ class ConversationService
         $customerId = $conversation->customer_id;
         $isTest = $conversation->isTest();
 
-        $activeStatuses = \App\Domain\Restaurant\Services\RestaurantOrderStateMachine::activeStatuses();
+        $activeStatuses = RestaurantOrderStateMachine::activeStatuses();
 
-        $ordersQuery = \App\Models\RestaurantOrder::with(['items'])
+        $ordersQuery = RestaurantOrder::with(['items'])
             ->where('business_id', $business->id)
             ->whereIn('status', $activeStatuses);
 
@@ -609,11 +613,11 @@ class ConversationService
             });
         } else {
             // Real customer: strictly is_test = false, match by customer_id
-            if (!$customerId) {
+            if (! $customerId) {
                 return null;
             }
             $ordersQuery->where('customer_id', $customerId)
-                        ->where('is_test', false);
+                ->where('is_test', false);
         }
 
         $activeOrders = $ordersQuery->orderByDesc('created_at')->get();
@@ -625,7 +629,7 @@ class ConversationService
         $primaryOrder = $activeOrders->first();
         $totalActiveCount = $activeOrders->count();
 
-        $items = $primaryOrder->items->map(function (\App\Models\RestaurantOrderItem $item) {
+        $items = $primaryOrder->items->map(function (RestaurantOrderItem $item) {
             return [
                 'id' => $item->id,
                 'name' => $item->item_name_snapshot,
@@ -697,21 +701,21 @@ class ConversationService
             ? 'customer'
             : ($m->sender_type === 'system' ? 'system' : ($m->sender_type === 'operator' ? 'operator' : 'ai'));
 
-        $isSystemEvent = $m->message_type === 'system_event' || !empty($m->metadata['is_system_event']);
+        $isSystemEvent = $m->message_type === 'system_event' || ! empty($m->metadata['is_system_event']);
 
         $mediaPath = $m->metadata['media_path'] ?? null;
         $mediaUrl = null;
 
-        if (!empty($mediaPath)) {
+        if (! empty($mediaPath)) {
             $mediaUrl = "/api/v1/conversations/{$m->conversation_id}/messages/{$m->id}/media";
-        } elseif (!empty($m->metadata['file_path'])) {
+        } elseif (! empty($m->metadata['file_path'])) {
             // Canonical menu flyer storage reference: generate fresh presigned URL at API response time
-            $flyerService = app(\App\Domain\Restaurant\Services\MenuFlyerService::class);
+            $flyerService = app(MenuFlyerService::class);
             $disk = $m->metadata['storage_disk'] ?? $flyerService->getDefaultDisk();
             $mediaUrl = $flyerService->generateUrl($disk, $m->metadata['file_path']);
-        } elseif (!empty($m->metadata['media_url'])) {
+        } elseif (! empty($m->metadata['media_url'])) {
             $mediaUrl = $m->metadata['media_url'];
-        } elseif (str_starts_with((string)$m->content, 'http')) {
+        } elseif (str_starts_with((string) $m->content, 'http')) {
             $mediaUrl = $m->content;
         }
 
@@ -727,7 +731,7 @@ class ConversationService
             'timestamp' => $m->created_at->format('h:i A'),
             'createdAt' => $m->created_at->toIso8601String(),
             'status' => in_array($m->status, ['queued', 'sent', 'delivered', 'read', 'failed', 'received']) ? $m->status : ($m->status ?: 'sent'),
-            'isSystemAlert' => ($m->sender_type === 'system' || !empty($m->metadata['is_system_alert'])) && !$isSystemEvent,
+            'isSystemAlert' => ($m->sender_type === 'system' || ! empty($m->metadata['is_system_alert'])) && ! $isSystemEvent,
             'isSystemEvent' => $isSystemEvent,
         ];
     }

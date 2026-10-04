@@ -1,23 +1,28 @@
 <?php
 
-use App\Http\Controllers\Api\V1\AnalyticsController;
-use App\Http\Controllers\Api\V1\AiBillingController;
 use App\Http\Controllers\Api\Internal\WhatsAppEventWebhookController;
+use App\Http\Controllers\Api\V1\AiBillingController;
+use App\Http\Controllers\Api\V1\AnalyticsController;
 use App\Http\Controllers\Api\V1\AuthController;
-use App\Http\Controllers\Api\V1\ConversationController;
-use App\Http\Controllers\Api\V1\CommercialBillingController;
 use App\Http\Controllers\Api\V1\CommercialBillingAdminController;
+use App\Http\Controllers\Api\V1\CommercialBillingController;
+use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
+use App\Http\Controllers\Api\V1\RestaurantDealController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
+use App\Http\Controllers\Api\V1\StorefrontController;
+use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
 use App\Http\Middleware\EnsureSuperAdmin;
+use App\Http\Middleware\RejectOversizedPublicOrderRequest;
+use App\Http\Middleware\ThrottlePublicOrderTracking;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -43,13 +48,13 @@ Route::prefix('v1')->group(function () {
 
     // Public Customer Storefront
     Route::prefix('storefront')->group(function () {
-        Route::get('resolve', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'resolveHost']);
-        Route::get('{slug}/menu', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'menu']);
-        Route::get('{slug}/table/validate', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
-        Route::post('{slug}/orders', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'placeOrder'])
-            ->middleware([\App\Http\Middleware\RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
-        Route::get('orders/{orderId}/status', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'orderStatus'])
-            ->middleware(\App\Http\Middleware\ThrottlePublicOrderTracking::class);
+        Route::get('resolve', [StorefrontController::class, 'resolveHost']);
+        Route::get('{slug}/menu', [StorefrontController::class, 'menu']);
+        Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
+        Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
+            ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+        Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
+            ->middleware(ThrottlePublicOrderTracking::class);
     });
 
     // Authenticated Routes
@@ -91,29 +96,55 @@ Route::prefix('v1')->group(function () {
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
+                Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
+                Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
+                Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);
+                Route::post('setup/receiving-accounts', [CommercialBillingAdminController::class, 'createReceivingAccount']);
+                Route::patch('setup/receiving-accounts/{account}', [CommercialBillingAdminController::class, 'updateReceivingAccount'])->whereUuid('account');
+                Route::get('setup/audit', [CommercialBillingAdminController::class, 'setupAudit']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
+                Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
+                Route::get('payments', [CommercialBillingAdminController::class, 'payments']);
+                Route::get('payments/{payment}', [CommercialBillingAdminController::class, 'payment'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [CommercialBillingAdminController::class, 'paymentProof'])->whereUuid('payment');
+                Route::post('payments/{payment}/verify', [CommercialBillingAdminController::class, 'verifyPayment'])->whereUuid('payment');
+                Route::post('payments/{payment}/reject', [CommercialBillingAdminController::class, 'rejectPayment'])->whereUuid('payment');
+                Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
+                Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
+                Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
+                Route::patch('businesses/{business}/restriction', [CommercialBillingAdminController::class, 'updateRestriction']);
                 Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
                 Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
+                Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);
                 Route::get('businesses/{business}/orders', [CommercialBillingAdminController::class, 'orders']);
                 Route::get('businesses/{business}/orders/{entry}', [CommercialBillingAdminController::class, 'order']);
                 Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
+                Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
                 Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
+                Route::get('businesses/{business}/statements/{statement}/pdf', [CommercialBillingAdminController::class, 'statementPdf'])->whereUuid('statement');
                 Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
                 Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
                 Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
+                Route::post('businesses/{business}/adjustments/{adjustment}/reverse', [CommercialBillingAdminController::class, 'reverseAdjustment']);
                 Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
                 Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
                 Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
+                Route::get('businesses/{business}/reminders', [CommercialBillingAdminController::class, 'reminders']);
             });
 
             // AI usage and billing administration
             Route::prefix('ai')->group(function () {
                 Route::get('overview', [AiBillingController::class, 'adminOverview']);
                 Route::get('businesses', [AiBillingController::class, 'adminBusinesses']);
+                Route::get('diagnostics', [AiBillingController::class, 'adminDiagnostics']);
                 Route::get('models', [AiBillingController::class, 'adminModels']);
+                Route::post('models/discover', [AiBillingController::class, 'adminDiscoverModels']);
+                Route::patch('models/{model}/default', [AiBillingController::class, 'adminSetDefaultModel']);
+                Route::get('managed-credential', [AiBillingController::class, 'managedCredentialStatus']);
+                Route::post('managed-credential/test', [AiBillingController::class, 'testManagedCredential'])->middleware('throttle:5,1');
                 Route::get('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::patch('settings/managed-fee', [AiBillingController::class, 'adminFee']);
                 Route::get('fx', [AiBillingController::class, 'adminFx']);
@@ -125,6 +156,7 @@ Route::prefix('v1')->group(function () {
             Route::patch('businesses/{business}/ai/billing', [AiBillingController::class, 'adminUpdateBilling']);
             Route::put('businesses/{business}/ai/credential', [AiBillingController::class, 'adminCredential']);
             Route::delete('businesses/{business}/ai/credential', [AiBillingController::class, 'adminRemoveCredential']);
+            Route::post('businesses/{business}/ai/credential/test', [AiBillingController::class, 'adminVerifyCredential'])->middleware('throttle:5,1');
             Route::post('businesses/{business}/ai/budget-entries', [AiBillingController::class, 'adminBudget']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections', [AiBillingController::class, 'adminRecordCollection']);
             Route::post('businesses/{business}/ai/statements/{statement}/collections/{collection}/reverse', [AiBillingController::class, 'adminReverseCollection']);
@@ -135,13 +167,21 @@ Route::prefix('v1')->group(function () {
         // Tenant-Scoped Workspace Routes
         Route::middleware(['tenant', 'business.member'])->group(function () {
 
-            // Restaurant commercial Billing & Usage is read-only; accounting mutations remain outside tenant APIs.
+            // Restaurant commercial Billing & Usage reads plus payment submission.
             Route::middleware('business.role:owner,manager')->prefix('billing')->group(function () {
+                Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
+                Route::get('reminders', [CommercialBillingController::class, 'reminders']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');
+                Route::get('statements/{statement}/pdf', [CommercialBillingController::class, 'statementPdf'])->whereUuid('statement');
+                Route::get('payments', [CommercialBillingController::class, 'payments']);
+                Route::post('payments', [CommercialBillingController::class, 'submitPayment']);
+                Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
+                Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
             });
 
             // Owner and manager AI usage/billing reads; owner-only mutations.
@@ -163,8 +203,8 @@ Route::prefix('v1')->group(function () {
 
             // Subscription & Plans (Owner & Manager)
             Route::middleware('business.role:owner,manager')->group(function () {
-                Route::get('subscription', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'show']);
-                Route::get('subscription/plans', [\App\Http\Controllers\Api\V1\SubscriptionController::class, 'plans']);
+                Route::get('subscription', [SubscriptionController::class, 'show']);
+                Route::get('subscription/plans', [SubscriptionController::class, 'plans']);
             });
 
             // Workspace
@@ -173,12 +213,12 @@ Route::prefix('v1')->group(function () {
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
 
             // Table Ordering Settings (Restaurant QR Menu)
-            Route::get('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'tableSettings']);
-            Route::get('table-ordering/domain', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'storefrontDomain']);
-            Route::put('table-ordering/domain', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateStorefrontDomain'])->middleware('business.role:owner,manager');
-            Route::post('table-ordering/domain/verify', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'verifyStorefrontDomain'])->middleware('business.role:owner,manager');
-            Route::put('table-ordering/settings', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
-            Route::post('table-ordering/tables/{tableNumber}/rotate-token', [\App\Http\Controllers\Api\V1\StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
+            Route::get('table-ordering/settings', [StorefrontController::class, 'tableSettings']);
+            Route::get('table-ordering/domain', [StorefrontController::class, 'storefrontDomain']);
+            Route::put('table-ordering/domain', [StorefrontController::class, 'updateStorefrontDomain'])->middleware('business.role:owner,manager');
+            Route::post('table-ordering/domain/verify', [StorefrontController::class, 'verifyStorefrontDomain'])->middleware('business.role:owner,manager');
+            Route::put('table-ordering/settings', [StorefrontController::class, 'updateTableSettings'])->middleware('business.role:owner,manager');
+            Route::post('table-ordering/tables/{tableNumber}/rotate-token', [StorefrontController::class, 'rotateTableToken'])->middleware('business.role:owner,manager');
 
             // WhatsApp Gateway Connection
             Route::prefix('whatsapp')->group(function () {
@@ -245,7 +285,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('menu/categories', [RestaurantMenuController::class, 'categories']);
 
                 // Deals & Combos Management (Must precede wildcard menu/{id} routes)
-                Route::get('menu/deals', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'index']);
+                Route::get('menu/deals', [RestaurantDealController::class, 'index']);
                 Route::get('menu/{id}', [RestaurantMenuController::class, 'show']);
 
                 // Menu Flyers / Documents Upload
@@ -253,13 +293,13 @@ Route::prefix('v1')->group(function () {
 
                 // Catalog Mutations (Owner & Manager only)
                 Route::middleware('business.role:owner,manager')->group(function () {
-                    Route::post('menu/deals', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'store']);
-                    Route::post('menu/deals/bulk-delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'bulkDestroy']);
-                    Route::post('menu/deals/groups/rename', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'renameGroup']);
-                    Route::post('menu/deals/groups/delete', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'deleteGroup']);
-                    Route::patch('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'update']);
-                    Route::delete('menu/deals/{id}', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'destroy']);
-                    Route::patch('menu/deals/{id}/availability', [\App\Http\Controllers\Api\V1\RestaurantDealController::class, 'toggleAvailability']);
+                    Route::post('menu/deals', [RestaurantDealController::class, 'store']);
+                    Route::post('menu/deals/bulk-delete', [RestaurantDealController::class, 'bulkDestroy']);
+                    Route::post('menu/deals/groups/rename', [RestaurantDealController::class, 'renameGroup']);
+                    Route::post('menu/deals/groups/delete', [RestaurantDealController::class, 'deleteGroup']);
+                    Route::patch('menu/deals/{id}', [RestaurantDealController::class, 'update']);
+                    Route::delete('menu/deals/{id}', [RestaurantDealController::class, 'destroy']);
+                    Route::patch('menu/deals/{id}/availability', [RestaurantDealController::class, 'toggleAvailability']);
 
                     Route::post('menu/categories/bulk-delete', [RestaurantMenuController::class, 'bulkDestroyCategories']);
                     Route::post('menu/items/bulk-delete', [RestaurantMenuController::class, 'bulkDestroy']);

@@ -4,6 +4,7 @@ namespace Tests\PostgresVectorRetrieval;
 
 use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Domain\Knowledge\Services\FaqSearchService;
+use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Models\Business;
 use App\Models\KnowledgeFaq;
@@ -104,7 +105,7 @@ class PostgresVectorRetrievalTest extends TestCase
             return str_contains($sql, 'knowledge_chunks')
                 && str_contains($sql, 'embedding_vector')
                 && str_contains($sql, '<=>')
-                && preg_match('/\blimit\s+' . preg_quote((string) $candidateLimit, '/') . '\b/i', $sql) === 1;
+                && preg_match('/\blimit\s+'.preg_quote((string) $candidateLimit, '/').'\b/i', $sql) === 1;
         });
         $this->assertNotNull($vectorQuery, 'Vector retrieval must apply the configured bounded candidate LIMIT in SQL.');
         $this->assertLessThanOrEqual($finalLimit, count($results));
@@ -180,7 +181,7 @@ class PostgresVectorRetrievalTest extends TestCase
     public function test_vector_serialization_failure_preserves_previous_generation_and_prevents_activation(): void
     {
         foreach ([array_fill(0, 767, 0.0), $this->nonnumericVector()] as $invalidVector) {
-            $business = $this->business('serialization-failure-' . Str::lower(Str::random(5)));
+            $business = $this->business('serialization-failure-'.Str::lower(Str::random(5)));
             $currentGeneration = (string) Str::uuid();
             $source = KnowledgeSource::create([
                 'business_id' => $business->id,
@@ -198,7 +199,7 @@ class PostgresVectorRetrievalTest extends TestCase
                 'model' => GeminiEmbeddingClient::DEFAULT_MODEL,
                 'dimension' => GeminiEmbeddingClient::VECTOR_DIMENSION,
             ]]);
-            $indexer = new \App\Domain\Knowledge\Services\NativeKnowledgeIndexer(app(VectorSearchService::class), $embeddingClient);
+            $indexer = new NativeKnowledgeIndexer(app(VectorSearchService::class), $embeddingClient);
 
             $result = $indexer->index($source);
 
@@ -243,7 +244,7 @@ class PostgresVectorRetrievalTest extends TestCase
             'name' => $slug,
             'slug' => $slug,
             'type' => 'restaurant',
-            'phone' => '+92300' . random_int(1000000, 9999999),
+            'phone' => '+92300'.random_int(1000000, 9999999),
         ]);
     }
 
@@ -271,6 +272,7 @@ class PostgresVectorRetrievalTest extends TestCase
     {
         $vector = array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.0);
         $vector[$axis] = 1.0;
+
         return $vector;
     }
 
@@ -278,6 +280,7 @@ class PostgresVectorRetrievalTest extends TestCase
     {
         $vector = $this->unitVector();
         $vector[10] = 'not-a-number';
+
         return $vector;
     }
 }

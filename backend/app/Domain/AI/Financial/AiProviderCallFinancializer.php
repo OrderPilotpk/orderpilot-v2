@@ -69,8 +69,8 @@ class AiProviderCallFinancializer
             // explicitly marking the call as internal-only when no fee
             // snapshot is available.
             if ($mode === BusinessAiSetting::PROVIDER_MODE_MANAGED
-                && (!in_array($call->managed_fee_mode_snapshot, ['global', 'custom'], true)
-                    || !$this->feeResolver->validPercent($call->managed_fee_percent_snapshot))) {
+                && (! in_array($call->managed_fee_mode_snapshot, ['global', 'custom'], true)
+                    || ! $this->feeResolver->validPercent($call->managed_fee_percent_snapshot))) {
                 return $this->update($call, $this->values($call, $fx, $providerCostPkr, 'not_applicable', '0.000', '0.000000000000', '0.000000000000', self::STATUS_INTERNAL_ONLY, false));
             }
 

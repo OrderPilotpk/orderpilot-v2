@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Financial\AiProviderCallFinancializer;
@@ -24,7 +25,9 @@ use App\Models\BusinessAiBudgetEntry;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
+use App\Models\Message;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -62,8 +65,9 @@ class AiDurableMeteringLifecycleTest extends TestCase
     public function test_prepare_failure_blocks_http_without_creating_a_restaurant_reservation(): void
     {
         $business = $this->readyBusiness();
-        $recorder = new class extends GeminiProviderCallRecorder {
-            protected function createPreparedCall(AiProviderCallContext $context, string $requestedModel, int $attemptIndex, \Carbon\CarbonInterface $startedAt): AiProviderCall
+        $recorder = new class extends GeminiProviderCallRecorder
+        {
+            protected function createPreparedCall(AiProviderCallContext $context, string $requestedModel, int $attemptIndex, CarbonInterface $startedAt): AiProviderCall
             {
                 throw new RuntimeException('simulated durable ledger outage');
             }
@@ -83,7 +87,8 @@ class AiDurableMeteringLifecycleTest extends TestCase
     public function test_successful_provider_response_with_finalize_failure_stays_incomplete_and_is_not_retried(): void
     {
         $business = $this->readyBusiness();
-        $recorder = new class extends GeminiProviderCallRecorder {
+        $recorder = new class extends GeminiProviderCallRecorder
+        {
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
             {
                 throw new RuntimeException('simulated finalization failure');
@@ -108,7 +113,8 @@ class AiDurableMeteringLifecycleTest extends TestCase
     public function test_provider_failure_with_finalize_failure_does_not_fallback_or_retry_http(): void
     {
         $business = $this->readyBusiness();
-        $recorder = new class extends GeminiProviderCallRecorder {
+        $recorder = new class extends GeminiProviderCallRecorder
+        {
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
             {
                 throw new RuntimeException('simulated finalization failure');
@@ -128,7 +134,8 @@ class AiDurableMeteringLifecycleTest extends TestCase
     public function test_transient_finalize_persistence_failure_is_retried_once_without_repeating_provider_http(): void
     {
         $business = $this->readyBusiness();
-        $recorder = new class extends GeminiProviderCallRecorder {
+        $recorder = new class extends GeminiProviderCallRecorder
+        {
             public int $finalizeWrites = 0;
 
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
@@ -184,7 +191,7 @@ class AiDurableMeteringLifecycleTest extends TestCase
 
         $this->assertSame('pending', app(ProviderCallPricingService::class)->price($call)->cost_status);
         $this->assertSame('pending', app(AiProviderCallFinancializer::class)->financialize($call)->financial_status);
-        app(\App\Domain\AI\Accounting\BusinessAiBillingAccountService::class)->releaseExpired($business->id);
+        app(BusinessAiBillingAccountService::class)->releaseExpired($business->id);
         Artisan::call('ai:release-stale-reservations');
         $this->assertSame(AiSpendReservation::STATUS_ACTIVE, $reservation->refresh()->status);
 
@@ -199,7 +206,8 @@ class AiDurableMeteringLifecycleTest extends TestCase
     public function test_incomplete_attempt_command_exposes_safe_reconciliation_fields_and_critical_logs_redact_secrets(): void
     {
         $business = $this->readyBusiness();
-        $recorder = new class extends GeminiProviderCallRecorder {
+        $recorder = new class extends GeminiProviderCallRecorder
+        {
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
             {
                 throw new RuntimeException('x-goog-api-key: secret-ledger-key');
@@ -230,10 +238,11 @@ class AiDurableMeteringLifecycleTest extends TestCase
         $business->update(['plan' => 'Business', 'ai_enabled' => true]);
         $customer = Customer::create(['business_id' => $business->id, 'name' => 'Durable Customer', 'phone' => '+923008888888']);
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
-        $message = \App\Models\Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
+        $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
         Queue::fake([SendWhatsAppMessage::class]);
-        $engine = new class implements ChatbotEngine {
-            public function respond(Conversation $conversation, \App\Models\Message $message, array $options = []): array
+        $engine = new class implements ChatbotEngine
+        {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return ['success' => false, 'error' => 'AI provider attempt finalization failed.', 'error_code' => AiProviderAttemptFinalizationException::ERROR_CODE];
             }
@@ -242,7 +251,7 @@ class AiDurableMeteringLifecycleTest extends TestCase
         (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
 
         $this->assertSame('needs_attention', $conversation->fresh()->ai_status);
-        $this->assertSame(0, \App\Models\Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+        $this->assertSame(0, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 

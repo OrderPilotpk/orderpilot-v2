@@ -25,18 +25,18 @@ final class CommercialOrderEligibilityService
         if ($order->completed_at === null) {
             return $this->result(false, 'completed_at_missing', $source, null);
         }
-        if (!$source['billable']) {
+        if (! $source['billable']) {
             return $this->result(false, (string) $source['reason'], $source, null);
         }
 
         $pricing = $this->pricing->resolve((string) $order->business_id, $order->completed_at);
-        if (!$pricing) {
+        if (! $pricing) {
             return $this->result(false, 'missing_pricing', $source, null);
         }
         if ($pricing->charge_trigger !== 'completed') {
             return $this->result(false, 'charge_trigger_not_supported', $source, $pricing);
         }
-        if (!in_array($source['source'], $pricing->billable_sources ?? [], true)) {
+        if (! in_array($source['source'], $pricing->billable_sources ?? [], true)) {
             return $this->result(false, 'source_not_billable_by_policy', $source, $pricing);
         }
 

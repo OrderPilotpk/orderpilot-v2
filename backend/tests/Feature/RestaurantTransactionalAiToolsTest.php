@@ -2,13 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\GetCartTool;
 use App\Domain\AI\Tools\RemoveFromCartTool;
 use App\Domain\AI\Tools\UpdateQuantityTool;
-use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
@@ -27,19 +27,33 @@ class RestaurantTransactionalAiToolsTest extends TestCase
     use RefreshDatabase;
 
     private Business $restaurantA;
+
     private Business $restaurantB;
+
     private Customer $customerA1;
+
     private Customer $customerA2;
+
     private Conversation $convA1;
+
     private Conversation $convA2;
+
     private MenuItem $zinger;
+
     private MenuItemVariant $zingerBreast;
+
     private MenuItemAddOn $extraCheese;
+
     private MenuItem $unavailablePizza;
+
     private GetCartTool $getCartTool;
+
     private AddToCartTool $addToCartTool;
+
     private UpdateQuantityTool $updateQuantityTool;
+
     private RemoveFromCartTool $removeFromCartTool;
+
     private CreateOrderTool $createOrderTool;
 
     protected function setUp(): void
@@ -422,16 +436,19 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         ]);
 
         $called = false;
-        $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
+        $mockEngine = new class($called) implements ChatbotEngine
+        {
             public function __construct(public bool &$called) {}
+
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->called = true;
+
                 return ['success' => true, 'reply' => 'Should not be called'];
             }
         };
 
-        $job = new \App\Jobs\ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
+        $job = new ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
         $job->handle($mockEngine);
 
         $this->assertFalse($called, 'AI engine must not be invoked when handling_mode is human');
@@ -452,16 +469,19 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         ]);
 
         $called = false;
-        $mockEngine = new class($called) implements \App\Domain\AI\Contracts\ChatbotEngine {
+        $mockEngine = new class($called) implements ChatbotEngine
+        {
             public function __construct(public bool &$called) {}
+
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 $this->called = true;
+
                 return ['success' => true, 'reply' => 'Should not be called'];
             }
         };
 
-        $job = new \App\Jobs\ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
+        $job = new ProcessConversationMessage($this->convA1->id, $incomingMsg->id);
         $job->handle($mockEngine);
 
         $this->assertFalse($called, 'AI engine must not be invoked when business AI is disabled');
