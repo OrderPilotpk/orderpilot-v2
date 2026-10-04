@@ -49,6 +49,7 @@ import {
   parseDecimalToMinor,
   type CommercialBusiness,
   type BusinessDetailResponse,
+  type CommercialAccountLimitPayload,
   type OrderEntry,
   type OrderDetail,
   type Statement,
@@ -56,6 +57,10 @@ import {
   type CommercialPayment,
 } from '../api/commercialBillingAdminApi';
 import { CommercialOrderDrawer } from '../components/CommercialOrderDrawer';
+import {
+  AccountProtectionOverviewCard,
+  AccountProtectionSettingsSection,
+} from './AccountProtectionSection';
 
 interface RestaurantBillingDetailSheetProps {
   businessId: string | null;
@@ -78,6 +83,12 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
   const businessQuery = useQuery({
     queryKey: ['admin-commercial-business', businessId],
     queryFn: () => commercialBillingAdminApi.business(businessId!),
+    enabled: !!businessId,
+  });
+
+  const accountLimitQuery = useQuery({
+    queryKey: ['admin-commercial-account-limit', businessId],
+    queryFn: () => commercialBillingAdminApi.accountLimit(businessId!),
     enabled: !!businessId,
   });
 
@@ -161,7 +172,10 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
           ) : (
             <>
               {activeTab === 'overview' && businessData && (
-                <DetailOverviewTab data={businessData} />
+                <DetailOverviewTab
+                  data={businessData}
+                  accountLimitQuery={accountLimitQuery}
+                />
               )}
               {activeTab === 'orders' && (
                 <DetailOrdersTab
@@ -188,8 +202,10 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                 <DetailSettingsTab
                   businessId={businessId}
                   data={businessData}
+                  accountLimitQuery={accountLimitQuery}
                   onUpdateSuccess={() => {
                     businessQuery.refetch();
+                    accountLimitQuery.refetch();
                     queryClient.invalidateQueries({ queryKey: ['admin-commercial-businesses'] });
                   }}
                 />
@@ -221,7 +237,18 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
 // ==========================================
 // 1. DETAIL OVERVIEW TAB
 // ==========================================
-function DetailOverviewTab({ data }: { data: BusinessDetailResponse }) {
+function DetailOverviewTab({
+  data,
+  accountLimitQuery,
+}: {
+  data: BusinessDetailResponse;
+  accountLimitQuery: {
+    data?: CommercialAccountLimitPayload;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+  };
+}) {
   const { overview, billing_status } = data;
   const currentWeek = overview.current_week;
   const receivables = overview.receivables;
@@ -273,6 +300,14 @@ function DetailOverviewTab({ data }: { data: BusinessDetailResponse }) {
           </p>
         </div>
       </div>
+
+      {/* Account Protection Compact Summary */}
+      <AccountProtectionOverviewCard
+        payload={accountLimitQuery.data}
+        isLoading={accountLimitQuery.isLoading}
+        isError={accountLimitQuery.isError}
+        onRetry={() => accountLimitQuery.refetch()}
+      />
 
       {/* Secondary Parameters */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
@@ -790,10 +825,17 @@ function DetailPaymentsTab({
 function DetailSettingsTab({
   businessId,
   data,
+  accountLimitQuery,
   onUpdateSuccess,
 }: {
   businessId: string;
   data: BusinessDetailResponse;
+  accountLimitQuery: {
+    data?: CommercialAccountLimitPayload;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+  };
   onUpdateSuccess: () => void;
 }) {
   const { billing_status, current_pricing_version, pricing_versions } = data;
@@ -1081,6 +1123,20 @@ function DetailSettingsTab({
           </table>
         </div>
       </div>
+
+      {/* 4. Account Limit & Collection Protection Section */}
+      <AccountProtectionSettingsSection
+        businessId={businessId}
+        businessCurrency={data.business?.currency || 'PKR'}
+        payload={accountLimitQuery.data}
+        isLoading={accountLimitQuery.isLoading}
+        isError={accountLimitQuery.isError}
+        onRetry={() => accountLimitQuery.refetch()}
+        onUpdated={() => {
+          accountLimitQuery.refetch();
+          onUpdateSuccess();
+        }}
+      />
 
       {/* Dialog: Billing Status Change */}
       <Dialog open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>

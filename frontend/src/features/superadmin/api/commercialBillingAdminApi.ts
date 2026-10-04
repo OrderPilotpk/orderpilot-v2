@@ -92,9 +92,62 @@ export interface BusinessDetailOverview {
   };
 }
 
+export type CommercialAccountLimitState =
+  | 'not_configured'
+  | 'within_limit'
+  | 'limit_exceeded';
+
+export interface CommercialAccountRestriction {
+  state: 'restricted' | 'unrestricted';
+  is_restricted: boolean;
+  new_billable_orders_allowed: boolean;
+  restricted_at: string | null;
+  reason: string | null;
+  restricted_by_id: string | null;
+}
+
+export interface CommercialAccountMoney {
+  amount_minor: number;
+  currency: string;
+}
+
+export interface CommercialExposureBreakdown {
+  finalized_outstanding_minor: number;
+  unbilled_fee_minor: number;
+  unbilled_adjustments_minor: number;
+  unbilled_accrued_minor: number;
+}
+
+export interface CommercialOtherCurrencyExposure {
+  currency: string;
+  amount_minor: number;
+  exposure: CommercialAccountMoney;
+  breakdown: CommercialExposureBreakdown;
+  exposure_minor: number;
+}
+
+export interface CommercialAccountLimitPayload {
+  configured: boolean;
+  account_limit: CommercialAccountMoney | null;
+  state: CommercialAccountLimitState;
+  restriction: CommercialAccountRestriction;
+  exposure: CommercialAccountMoney;
+  breakdown: CommercialExposureBreakdown;
+  remaining_headroom_minor: number | null;
+  over_limit_minor: number | null;
+  other_currency_exposure: CommercialOtherCurrencyExposure[];
+}
+
+export interface UpdateAccountLimitPayload {
+  account_limit_minor: number | null;
+  reason: string;
+}
+
 export interface BusinessDetailResponse {
   business: { id: string; name: string; slug: string; currency?: string };
   billing_status: 'active' | 'paused';
+  account_limit?: CommercialAccountLimitPayload;
+  restriction?: CommercialAccountRestriction;
   overview: BusinessDetailOverview;
   current_pricing_version?: PricingVersion | null;
   pricing_versions: PricingVersion[];
@@ -148,6 +201,19 @@ export function parseDecimalToMinor(value: string): number | null {
   }
 
   return minor;
+}
+
+export function formatAccountLimitMoney(amountMinor: number | null | undefined, currency: string = 'PKR'): string {
+  if (amountMinor === null || amountMinor === undefined || isNaN(amountMinor)) {
+    return '—';
+  }
+  const major = amountMinor / 100;
+  const curr = (currency || 'PKR').toUpperCase();
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: amountMinor % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(major);
+  return `${curr} ${formatted}`;
 }
 
 export function basisPointsToPercentString(basisPoints: number | null | undefined): string {
@@ -313,4 +379,11 @@ export const commercialBillingAdminApi = {
   receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,
   createReceivingAccount: async (body: CreateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>('/superadmin/commercial-billing/setup/receiving-accounts', { method: 'POST', body: JSON.stringify(body) })).data,
   updateReceivingAccount: async (id: string, body: UpdateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>(`/superadmin/commercial-billing/setup/receiving-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) })).data,
+  accountLimit: async (businessId: string) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`)).data,
+  updateAccountLimit: async (businessId: string, body: UpdateAccountLimitPayload) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })).data,
 };
