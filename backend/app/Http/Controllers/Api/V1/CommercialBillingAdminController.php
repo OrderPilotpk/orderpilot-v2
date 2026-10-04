@@ -15,6 +15,7 @@ use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
+use App\Domain\CommercialBilling\CommercialPlatformPolicyAuditService;
 use App\Domain\CommercialBilling\CommercialPlatformPolicyService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Domain\CommercialBilling\CommercialReceivingAccountService;
@@ -47,6 +48,7 @@ final class CommercialBillingAdminController
         private readonly CommercialPaymentProofStorageService $proofStorage,
         private readonly CommercialAuditService $audit,
         private readonly CommercialPlatformPolicyService $platformPolicy,
+        private readonly CommercialPlatformPolicyAuditService $platformAudit,
         private readonly CommercialReceivingAccountService $receivingAccounts,
         private readonly CommercialStatementPdfDownloadService $pdfDownload,
         private readonly CommercialBillingReminderService $reminderService,
@@ -483,6 +485,23 @@ final class CommercialBillingAdminController
         } catch (InvalidArgumentException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
+    }
+
+    public function setupAudit(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $page = $this->platformAudit->listPaginated($data);
+
+        return ApiResponse::success($page->items(), [
+            'current_page' => $page->currentPage(),
+            'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(),
+            'total' => $page->total(),
+        ]);
     }
 
     public function reminders(Business $business): JsonResponse
