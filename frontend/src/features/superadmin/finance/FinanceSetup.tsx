@@ -313,14 +313,17 @@ export function FinanceSetup() {
 
   const handleRefresh = async () => {
     const isDirty = Boolean(changes?.isDirty);
-    const [policyRes] = await Promise.all([
-      policyQuery.refetch(),
-      auditQuery.refetch(),
-    ]);
-    if (!isDirty && policyRes.data) {
-      syncFormWithPolicy(policyRes.data);
-    } else if (isDirty) {
+    if (isDirty) {
+      await auditQuery.refetch();
       toast.info('Unsaved policy changes were preserved.');
+    } else {
+      const [policyRes] = await Promise.all([
+        policyQuery.refetch(),
+        auditQuery.refetch(),
+      ]);
+      if (policyRes.data) {
+        syncFormWithPolicy(policyRes.data);
+      }
     }
   };
 

@@ -539,6 +539,7 @@ describe('FinanceSetup Component', () => {
     api.setupPolicy.mockResolvedValue(mockPolicy);
 
     await renderComponent();
+    expect(api.setupPolicy).toHaveBeenCalledTimes(1);
 
     const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
     await input(rateInput, '15.5');
@@ -546,8 +547,67 @@ describe('FinanceSetup Component', () => {
     const refreshBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
     await click(refreshBtn);
 
+    // Policy query was not refetched while dirty
+    expect(api.setupPolicy).toHaveBeenCalledTimes(1);
     // Rate remains untouched at local edit value
     expect(rateInput.value).toBe('15.5');
     expect(toast.info).toHaveBeenCalledWith('Unsaved policy changes were preserved.');
+  });
+
+  it('preserves baseline and avoids overwriting concurrent remote changes on Refresh while dirty', async () => {
+    // Initial server state: rate = 10%, pdf = false
+    api.setupPolicy.mockResolvedValue(mockPolicy);
+
+    await renderComponent();
+    expect(api.setupPolicy).toHaveBeenCalledTimes(1);
+
+    // User locally edits: rate = 15%
+    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+    await input(rateInput, '15');
+
+    // Concurrent remote server change: rate = 10%, pdf = true
+    const concurrentServerPolicy: CommercialPlatformPolicy = {
+      ...mockPolicy,
+      pdf_generation_enabled: true,
+    };
+    api.setupPolicy.mockResolvedValue(concurrentServerPolicy);
+    api.updateSetupPolicy.mockResolvedValue({
+      ...concurrentServerPolicy,
+      pricing_template: {
+        ...concurrentServerPolicy.pricing_template,
+        rate_percent: '15.00%',
+        rate_basis_points: 1500,
+      },
+    });
+
+    // Click Refresh while local form is dirty
+    const refreshBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await click(refreshBtn);
+
+    // Assert setupPolicy is NOT called again/refetched
+    expect(api.setupPolicy).toHaveBeenCalledTimes(1);
+
+    // Local rate remains 15% and local PDF remains false
+    expect(rateInput.value).toBe('15');
+    const pdfToggle = document.querySelector('#pdf-toggle') as HTMLButtonElement;
+    expect(pdfToggle.getAttribute('aria-checked')).toBe('false');
+
+    // Toast notifies that unsaved changes were preserved
+    expect(toast.info).toHaveBeenCalledWith('Unsaved policy changes were preserved.');
+
+    // Enter reason and save
+    const reasonInput = document.querySelector('#policy-change-reason') as HTMLInputElement;
+    await input(reasonInput, 'Update rate to 15%');
+
+    const saveBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Save Changes')) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    await click(saveBtn);
+
+    // PATCH payload MUST contain default_rate_basis_points and MUST NOT contain pdf_generation_enabled
+    expect(api.updateSetupPolicy).toHaveBeenCalledWith({
+      reason: 'Update rate to 15%',
+      default_rate_basis_points: 1500,
+    });
+    expect(api.updateSetupPolicy.mock.calls[0][0]).not.toHaveProperty('pdf_generation_enabled');
   });
 });
