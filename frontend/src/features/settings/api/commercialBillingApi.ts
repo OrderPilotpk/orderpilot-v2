@@ -70,6 +70,8 @@ export interface CommercialReceivingAccount {
   instructions: string | null;
 }
 
+export type CommercialReceivingAccountSnapshot = Omit<CommercialReceivingAccount, 'id'>;
+
 export interface CommercialReminderMoney {
   amount_minor: number | null;
   currency: string;
@@ -136,7 +138,7 @@ export interface CommercialStatementRow {
   finalized_at: string | null;
   due_at: string | null;
   currency?: string;
-  receiving_accounts_snapshot?: CommercialReceivingAccount[] | null;
+  receiving_accounts_snapshot?: CommercialReceivingAccountSnapshot[] | null;
   pdf?: {
     status: 'queued' | 'generating' | 'ready' | 'failed';
     generated_at: string | null;

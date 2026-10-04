@@ -228,7 +228,6 @@ describe('commercialBillingApi contract and helpers', () => {
         due_at: '2026-10-15T00:00:00Z',
         receiving_accounts_snapshot: [
           {
-            id: 'acc-snap-1',
             method: 'bank_transfer',
             label: 'Meezan Bank - Main Business',
             provider_name: 'Meezan Bank',
@@ -265,6 +264,7 @@ describe('commercialBillingApi contract and helpers', () => {
       expect(statement.payment_allocations![0].amount.formatted).toBe('Rs. 25.00');
       expect(statement.receiving_accounts_snapshot).toHaveLength(1);
       expect(statement.receiving_accounts_snapshot![0].account_number).toBe('010203040506');
+      expect((statement.receiving_accounts_snapshot![0] as any).id).toBeUndefined();
       expect(statement.pdf?.available).toBe(true);
       expect(statement.pdf?.status).toBe('ready');
     });

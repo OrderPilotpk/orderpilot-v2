@@ -43,6 +43,7 @@ import {
   type CommercialPaymentMethod,
   type CommercialPaymentStatus,
   type CommercialReceivingAccount,
+  type CommercialReceivingAccountSnapshot,
   type CommercialReminderState,
   type CommercialStatementRow,
   type Page,
@@ -1628,8 +1629,11 @@ function StatementDetail({
 
           {statement.receiving_accounts_snapshot && statement.receiving_accounts_snapshot.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              {statement.receiving_accounts_snapshot.map((account) => (
-                <ReceivingAccountItem key={account.id} account={account} />
+              {statement.receiving_accounts_snapshot.map((account, index) => (
+                <ReceivingAccountItem
+                  key={`snapshot-${account.provider_name || account.method}-${account.account_number || account.iban || account.raast_id || index}-${index}`}
+                  account={account}
+                />
               ))}
             </div>
           ) : (
@@ -1707,7 +1711,11 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
   );
 }
 
-function ReceivingAccountItem({ account }: { account: CommercialReceivingAccount }) {
+function ReceivingAccountItem({
+  account,
+}: {
+  account: CommercialReceivingAccount | CommercialReceivingAccountSnapshot;
+}) {
   return (
     <div className="rounded-xl border border-slate-200/90 bg-slate-50/50 p-4 space-y-2.5 text-xs">
       <div className="flex items-start justify-between gap-2 border-b border-slate-200/60 pb-2.5">
