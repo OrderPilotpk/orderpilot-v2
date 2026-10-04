@@ -727,5 +727,126 @@ class BedrockRuntimeTest extends TestCase
             }
         }
     }
+
+    /** Test: Unit test normalizeBedrockConversation for leading assistant removal, merging, and tool preservation. */
+    public function test_bedrock_conversation_sequence_normalization_unit(): void
+    {
+        $client = new BedrockLlmClient();
+
+        // A. Leading assistant removal
+        $inputLeadingAssistant = [
+            ['role' => 'assistant', 'content' => [['text' => 'old bot reply']]],
+            ['role' => 'user', 'content' => [['text' => 'old customer reply']]],
+            ['role' => 'assistant', 'content' => [['text' => 'another bot reply']]],
+            ['role' => 'user', 'content' => [['text' => 'hello']]],
+        ];
+
+        $normalizedA = $client->normalizeBedrockConversation($inputLeadingAssistant);
+        $this->assertEquals('user', $normalizedA[0]['role']);
+        $this->assertEquals('old customer reply', $normalizedA[0]['content'][0]['text']);
+        $this->assertCount(3, $normalizedA);
+
+        // B & C. Consecutive users merged
+        $inputConsecutiveUsers = [
+            ['role' => 'user', 'content' => [['text' => 'first']]],
+            ['role' => 'user', 'content' => [['text' => 'second']]],
+        ];
+        $normalizedB = $client->normalizeBedrockConversation($inputConsecutiveUsers);
+        $this->assertCount(1, $normalizedB);
+        $this->assertEquals('user', $normalizedB[0]['role']);
+        $this->assertCount(2, $normalizedB[0]['content']);
+        $this->assertEquals('first', $normalizedB[0]['content'][0]['text']);
+        $this->assertEquals('second', $normalizedB[0]['content'][1]['text']);
+
+        // D. Consecutive assistants merged
+        $inputConsecutiveAssistants = [
+            ['role' => 'user', 'content' => [['text' => 'hi']]],
+            ['role' => 'assistant', 'content' => [['text' => 'part 1']]],
+            ['role' => 'assistant', 'content' => [['text' => 'part 2']]],
+        ];
+        $normalizedD = $client->normalizeBedrockConversation($inputConsecutiveAssistants);
+        $this->assertCount(2, $normalizedD);
+        $this->assertEquals('user', $normalizedD[0]['role']);
+        $this->assertEquals('assistant', $normalizedD[1]['role']);
+        $this->assertCount(2, $normalizedD[1]['content']);
+
+        // E. Tool sequence preserved
+        $inputToolSequence = [
+            ['role' => 'user', 'content' => [['text' => 'Find biryani']]],
+            ['role' => 'assistant', 'content' => [['toolUse' => ['toolUseId' => 'tool_abc', 'name' => 'Search', 'input' => []]]]],
+            ['role' => 'user', 'content' => [['toolResult' => ['toolUseId' => 'tool_abc', 'content' => [['json' => ['found' => true]]]]]]],
+            ['role' => 'assistant', 'content' => [['text' => 'Here is biryani']]],
+        ];
+        $normalizedE = $client->normalizeBedrockConversation($inputToolSequence);
+        $this->assertCount(4, $normalizedE);
+        $this->assertEquals('user', $normalizedE[0]['role']);
+        $this->assertEquals('assistant', $normalizedE[1]['role']);
+        $this->assertEquals('tool_abc', $normalizedE[1]['content'][0]['toolUse']['toolUseId']);
+        $this->assertEquals('user', $normalizedE[2]['role']);
+        $this->assertEquals('tool_abc', $normalizedE[2]['content'][0]['toolResult']['toolUseId']);
+        $this->assertEquals('assistant', $normalizedE[3]['role']);
+
+        // F. Empty / no-user defense
+        $inputNoUser = [
+            ['role' => 'assistant', 'content' => [['text' => 'bot only']]],
+        ];
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Bedrock conversation contains no valid user message.');
+        $client->normalizeBedrockConversation($inputNoUser);
+    }
+
+    /** Test G: Integration test - Truncated history starting with assistant is normalized to user start in real AgentRuntime loop. */
+    public function test_bedrock_integration_converts_truncated_history_starting_with_assistant_to_valid_user_start(): void
+    {
+        $business = Business::create(['name' => 'Truncated History Biz', 'slug' => 'trunc-biz-' . uniqid(), 'phone' => '+923009990044', 'currency' => 'PKR']);
+
+        $mockBedrockClient = $this->createBedrockClientMock();
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->with($this->callback(function (array $params) {
+                $messages = $params['messages'] ?? [];
+                $this->assertNotEmpty($messages);
+                $this->assertEquals('user', $messages[0]['role']);
+                $this->assertEquals('What is on your menu?', $messages[0]['content'][0]['text']);
+                $this->assertEquals('assistant', $messages[1]['role']);
+                $this->assertEquals('user', $messages[2]['role']);
+                $this->assertEquals('Send 1 biryani', $messages[2]['content'][0]['text']);
+
+                return true;
+            }))
+            ->willReturn([
+                '@metadata' => ['statusCode' => 200],
+                'stopReason' => 'end_turn',
+                'output' => [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => [['text' => 'Order placed successfully!']],
+                    ],
+                ],
+            ]);
+
+        $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
+        $geminiClient = new GeminiLlmClient('dummy_key');
+        $router = new ModeAwareAiLlmClient($bedrockClient, $geminiClient);
+        $runtime = new AgentRuntime($router, new AiToolRegistry());
+
+        $truncatedHistory = [
+            ['role' => 'assistant', 'text' => 'Welcome to restaurant! How can I help you?'], // Truncated start (leading assistant)
+            ['role' => 'user', 'text' => 'What is on your menu?'],
+            ['role' => 'assistant', 'text' => 'We have Biryani and Pulao.'],
+        ];
+
+        $result = $runtime->run(
+            systemInstruction: 'Assistant',
+            history: $truncatedHistory,
+            incomingText: 'Send 1 biryani',
+            context: ['business_id' => $business->id],
+            meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0')
+        );
+
+        $this->assertEquals('Order placed successfully!', $result['reply']);
+        $this->assertEquals('bedrock', $result['provider']);
+    }
 }
+
 

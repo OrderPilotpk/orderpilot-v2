@@ -292,7 +292,56 @@ class BedrockLlmClient implements AiLlmClient
             }
         }
 
-        return $bedrockMessages;
+        return $this->normalizeBedrockConversation($bedrockMessages);
+    }
+
+    /**
+     * Normalize Bedrock conversation sequence:
+     * - Remove leading assistant messages until the first message role is user
+     * - Merge adjacent messages with the same role
+     * - Throw RuntimeException if no user message remains
+     *
+     * @param array<int, array<string, mixed>> $messages
+     * @return array<int, array<string, mixed>>
+     */
+    public function normalizeBedrockConversation(array $messages): array
+    {
+        while (!empty($messages) && ($messages[0]['role'] ?? '') !== 'user') {
+            array_shift($messages);
+        }
+
+        if (empty($messages)) {
+            throw new \RuntimeException('Bedrock conversation contains no valid user message.');
+        }
+
+        $merged = [];
+        foreach ($messages as $msg) {
+            if (empty($msg['content'])) {
+                continue;
+            }
+
+            if (empty($merged)) {
+                $merged[] = $msg;
+                continue;
+            }
+
+            $lastIndex = count($merged) - 1;
+            if ($merged[$lastIndex]['role'] === $msg['role']) {
+                $merged[$lastIndex]['content'] = array_merge($merged[$lastIndex]['content'], $msg['content']);
+            } else {
+                $merged[] = $msg;
+            }
+        }
+
+        while (!empty($merged) && ($merged[0]['role'] ?? '') !== 'user') {
+            array_shift($merged);
+        }
+
+        if (empty($merged)) {
+            throw new \RuntimeException('Bedrock conversation contains no valid user message.');
+        }
+
+        return $merged;
     }
 
     /**
