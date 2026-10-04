@@ -310,7 +310,7 @@ class BedrockLlmClient implements AiLlmClient
         $toolSpecs = [];
         foreach ($tools as $tool) {
             if ($tool instanceof AiToolDefinition) {
-                $schema = !empty($tool->inputSchema) ? $tool->inputSchema : [
+                $schema = !empty($tool->inputSchema) ? $this->normalizeJsonSchema($tool->inputSchema) : [
                     'type' => 'object',
                     'properties' => (object) [],
                 ];
@@ -327,5 +327,57 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         return $toolSpecs;
+    }
+
+    /**
+     * Recursively normalize JSON Schema type values from Gemini uppercase (e.g. OBJECT)
+     * to standard JSON Schema lowercase (e.g. object) for AWS Bedrock Converse.
+     *
+     * @param mixed $schema
+     * @return mixed
+     */
+    public function normalizeJsonSchema(mixed $schema): mixed
+    {
+        if (!is_array($schema)) {
+            return $schema;
+        }
+
+        $typeMap = [
+            'OBJECT' => 'object',
+            'STRING' => 'string',
+            'INTEGER' => 'integer',
+            'ARRAY' => 'array',
+            'BOOLEAN' => 'boolean',
+            'NUMBER' => 'number',
+            'NULL' => 'null',
+        ];
+
+        $normalized = [];
+        foreach ($schema as $key => $value) {
+            if ($key === 'type') {
+                if (is_string($value)) {
+                    $upper = strtoupper($value);
+                    $normalized[$key] = $typeMap[$upper] ?? strtolower($value);
+                } elseif (is_array($value)) {
+                    $normalized[$key] = array_map(function ($item) use ($typeMap) {
+                        if (is_string($item)) {
+                            $upper = strtoupper($item);
+                            return $typeMap[$upper] ?? strtolower($item);
+                        }
+                        return $item;
+                    }, $value);
+                } else {
+                    $normalized[$key] = $value;
+                }
+            } elseif (in_array($key, ['enum', 'default', 'example', 'examples', 'const'], true)) {
+                $normalized[$key] = $value;
+            } elseif (is_array($value)) {
+                $normalized[$key] = $this->normalizeJsonSchema($value);
+            } else {
+                $normalized[$key] = $value;
+            }
+        }
+
+        return $normalized;
     }
 }

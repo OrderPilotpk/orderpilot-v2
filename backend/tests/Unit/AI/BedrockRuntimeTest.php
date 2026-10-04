@@ -558,4 +558,174 @@ class BedrockRuntimeTest extends TestCase
 
         $bedrockClient->generateContent([AiMessage::user('Test')], [], null, $context);
     }
+
+    /** Test A-J: Unit test BedrockLlmClient::normalizeJsonSchema covering all JSON Schema type conversions and invariants. */
+    public function test_bedrock_schema_normalization_unit_and_invariants(): void
+    {
+        $client = new BedrockLlmClient();
+
+        $inputSchema = [
+            'type' => 'OBJECT',
+            'description' => 'ROOT OBJECT DESCRIPTION',
+            'properties' => [
+                'query' => [
+                    'type' => 'STRING',
+                    'description' => 'SEARCH QUERY',
+                ],
+                'quantity' => [
+                    'type' => 'INTEGER',
+                ],
+                'price' => [
+                    'type' => 'NUMBER',
+                ],
+                'is_active' => [
+                    'type' => 'BOOLEAN',
+                ],
+                'nullable_field' => [
+                    'type' => 'NULL',
+                ],
+                'multi_type' => [
+                    'type' => ['STRING', 'NULL'],
+                ],
+                'mode' => [
+                    'type' => 'STRING',
+                    'enum' => ['FAST_SEARCH', 'DEEP_SEARCH'],
+                ],
+                'addons' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'name' => ['type' => 'STRING'],
+                            'qty' => ['type' => 'INTEGER'],
+                        ],
+                    ],
+                ],
+                'already_lowercase' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'name' => ['type' => 'string'],
+                    ],
+                ],
+            ],
+            'required' => ['query'],
+        ];
+
+        $normalized = $client->normalizeJsonSchema($inputSchema);
+
+        $this->assertEquals('object', $normalized['type']);
+        $this->assertEquals('ROOT OBJECT DESCRIPTION', $normalized['description']);
+        $this->assertEquals('string', $normalized['properties']['query']['type']);
+        $this->assertEquals('SEARCH QUERY', $normalized['properties']['query']['description']);
+        $this->assertEquals('integer', $normalized['properties']['quantity']['type']);
+        $this->assertEquals('number', $normalized['properties']['price']['type']);
+        $this->assertEquals('boolean', $normalized['properties']['is_active']['type']);
+        $this->assertEquals('null', $normalized['properties']['nullable_field']['type']);
+        $this->assertEquals(['string', 'null'], $normalized['properties']['multi_type']['type']);
+        $this->assertEquals('string', $normalized['properties']['mode']['type']);
+        $this->assertEquals(['FAST_SEARCH', 'DEEP_SEARCH'], $normalized['properties']['mode']['enum']);
+        $this->assertEquals('array', $normalized['properties']['addons']['type']);
+        $this->assertEquals('object', $normalized['properties']['addons']['items']['type']);
+        $this->assertEquals('string', $normalized['properties']['addons']['items']['properties']['name']['type']);
+        $this->assertEquals('integer', $normalized['properties']['addons']['items']['properties']['qty']['type']);
+        $this->assertEquals('object', $normalized['properties']['already_lowercase']['type']);
+        $this->assertEquals('string', $normalized['properties']['already_lowercase']['properties']['name']['type']);
+    }
+
+    /** Test: Exact failure regression - Bedrock Converse call receives normalized lowercase JSON Schema. */
+    public function test_exact_failure_regression_bedrock_converse_receives_lowercase_json_schema(): void
+    {
+        $business = Business::create(['name' => 'Schema Normalization Biz', 'slug' => 'norm-biz-' . uniqid(), 'phone' => '+923009990033', 'currency' => 'PKR']);
+
+        $mockBedrockClient = $this->createBedrockClientMock();
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->with($this->callback(function (array $params) {
+                $toolConfig = $params['toolConfig'] ?? [];
+                $tools = $toolConfig['tools'] ?? [];
+                $inputSchema = $tools[0]['toolSpec']['inputSchema']['json'] ?? [];
+
+                return $inputSchema['type'] === 'object'
+                    && ($inputSchema['properties']['query']['type'] ?? null) === 'string'
+                    && ($inputSchema['properties']['query']['description'] ?? null) === 'SEARCH QUERY'
+                    && ($inputSchema['properties']['status']['enum'] ?? null) === ['ACTIVE', 'INACTIVE'];
+            }))
+            ->willReturn([
+                '@metadata' => ['statusCode' => 200],
+                'stopReason' => 'end_turn',
+                'output' => [
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => [['text' => 'Schema test passed']],
+                    ],
+                ],
+            ]);
+
+        $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
+        $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0');
+
+        $toolDefinition = new \App\Domain\AI\DTOs\AiToolDefinition(
+            name: 'Uppercase_Schema_Tool',
+            description: 'Tool with Gemini uppercase schema',
+            inputSchema: [
+                'type' => 'OBJECT',
+                'properties' => [
+                    'query' => [
+                        'type' => 'STRING',
+                        'description' => 'SEARCH QUERY',
+                    ],
+                    'status' => [
+                        'type' => 'STRING',
+                        'enum' => ['ACTIVE', 'INACTIVE'],
+                    ],
+                ],
+            ]
+        );
+
+        $response = $bedrockClient->generateContent([AiMessage::user('Test')], [$toolDefinition], null, $context);
+        $this->assertEquals('Schema test passed', $response->text);
+    }
+
+    /** Test: Real OrderPilot tools in AiToolRegistry normalize without uppercase JSON Schema type values. */
+    public function test_real_orderpilot_tools_serialize_without_uppercase_json_schema_type_values(): void
+    {
+        $client = new BedrockLlmClient();
+        $tools = [
+            new \App\Domain\AI\Tools\SearchCatalogTool($this->createMock(\App\Domain\Restaurant\Services\CatalogSearchService::class)),
+            new \App\Domain\AI\Tools\AddToCartTool($this->createMock(\App\Domain\Restaurant\Services\RestaurantCartService::class)),
+        ];
+
+        foreach ($tools as $tool) {
+            $def = new \App\Domain\AI\DTOs\AiToolDefinition(
+                name: $tool->getName(),
+                description: $tool->getDescription(),
+                inputSchema: $tool->getParameters(),
+            );
+            $normalizedSchema = $client->normalizeJsonSchema($def->inputSchema);
+
+            $this->assertNoUppercaseTypeValues($normalizedSchema, $tool->getName());
+        }
+    }
+
+    private function assertNoUppercaseTypeValues(array $schema, string $toolName): void
+    {
+        $uppercaseTypes = ['OBJECT', 'STRING', 'INTEGER', 'ARRAY', 'BOOLEAN', 'NUMBER', 'NULL'];
+
+        foreach ($schema as $key => $value) {
+            if ($key === 'type') {
+                if (is_string($value)) {
+                    $this->assertNotContains($value, $uppercaseTypes, "Tool {$toolName} schema contains uppercase type '{$value}'");
+                } elseif (is_array($value)) {
+                    foreach ($value as $item) {
+                        if (is_string($item)) {
+                            $this->assertNotContains($item, $uppercaseTypes, "Tool {$toolName} schema contains uppercase type '{$item}'");
+                        }
+                    }
+                }
+            } elseif ($key !== 'enum' && is_array($value)) {
+                $this->assertNoUppercaseTypeValues($value, $toolName);
+            }
+        }
+    }
 }
+
