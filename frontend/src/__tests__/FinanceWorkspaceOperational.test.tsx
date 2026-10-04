@@ -26,6 +26,7 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       updateStatus: vi.fn(),
       accountLimit: vi.fn(),
       updateAccountLimit: vi.fn(),
+      updateRestriction: vi.fn(),
     },
   };
 });

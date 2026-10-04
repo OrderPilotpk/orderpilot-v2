@@ -195,6 +195,16 @@ export function AccountProtectionSettingsSection({
   const [clearReasonInput, setClearReasonInput] = useState('');
   const [clearMutationErrorMessage, setClearMutationErrorMessage] = useState<string | null>(null);
 
+  // Form states for Restrict
+  const [restrictDialogOpen, setRestrictDialogOpen] = useState(false);
+  const [restrictReasonInput, setRestrictReasonInput] = useState('');
+  const [restrictMutationError, setRestrictMutationError] = useState<string | null>(null);
+
+  // Form states for Restore (Unrestrict)
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
+  const [restoreReasonInput, setRestoreReasonInput] = useState('');
+  const [restoreMutationError, setRestoreMutationError] = useState<string | null>(null);
+
   // Initialize input when dialog opens
   useEffect(() => {
     if (limitDialogOpen) {
@@ -217,6 +227,20 @@ export function AccountProtectionSettingsSection({
       setClearMutationErrorMessage(null);
     }
   }, [clearDialogOpen]);
+
+  useEffect(() => {
+    if (restrictDialogOpen) {
+      setRestrictReasonInput('');
+      setRestrictMutationError(null);
+    }
+  }, [restrictDialogOpen]);
+
+  useEffect(() => {
+    if (restoreDialogOpen) {
+      setRestoreReasonInput('');
+      setRestoreMutationError(null);
+    }
+  }, [restoreDialogOpen]);
 
   // Set / Change mutation
   const setLimitMutation = useMutation({
@@ -256,6 +280,60 @@ export function AccountProtectionSettingsSection({
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : 'Failed to remove Account Limit';
       setClearMutationErrorMessage(msg);
+    },
+  });
+
+  // Restrict mutation
+  const restrictMutation = useMutation({
+    mutationFn: async (vars: { reason: string }) => {
+      return commercialBillingAdminApi.updateRestriction(businessId, {
+        restricted: true,
+        reason: vars.reason,
+      });
+    },
+    onSuccess: (data) => {
+      toast.success('New online orders restricted');
+      setRestrictDialogOpen(false);
+      if (data) {
+        queryClient.setQueryData(['admin-commercial-account-limit', businessId], data);
+      }
+      onUpdated();
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-account-limit', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-business', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-businesses'] });
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Failed to restrict new online orders';
+      setRestrictMutationError(msg);
+      // Hardening: refetch Account Limit so UI catches up with current backend state
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-account-limit', businessId] });
+    },
+  });
+
+  // Restore (Unrestrict) mutation
+  const restoreMutation = useMutation({
+    mutationFn: async (vars: { reason: string }) => {
+      return commercialBillingAdminApi.updateRestriction(businessId, {
+        restricted: false,
+        reason: vars.reason,
+      });
+    },
+    onSuccess: (data) => {
+      toast.success('New online orders restored');
+      setRestoreDialogOpen(false);
+      if (data) {
+        queryClient.setQueryData(['admin-commercial-account-limit', businessId], data);
+      }
+      onUpdated();
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-account-limit', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-business', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-businesses'] });
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Failed to restore new online orders';
+      setRestoreMutationError(msg);
+      // Hardening: refetch Account Limit so UI catches up with current backend state
+      queryClient.invalidateQueries({ queryKey: ['admin-commercial-account-limit', businessId] });
     },
   });
 
@@ -299,6 +377,32 @@ export function AccountProtectionSettingsSection({
     }
 
     clearLimitMutation.mutate({ reason: trimmedReason });
+  };
+
+  const handleRestrictSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRestrictMutationError(null);
+
+    const trimmedReason = restrictReasonInput.trim();
+    if (!trimmedReason || trimmedReason.length < 1 || trimmedReason.length > 500) {
+      setRestrictMutationError('Reason is required and must be between 1 and 500 characters.');
+      return;
+    }
+
+    restrictMutation.mutate({ reason: trimmedReason });
+  };
+
+  const handleRestoreSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRestoreMutationError(null);
+
+    const trimmedReason = restoreReasonInput.trim();
+    if (!trimmedReason || trimmedReason.length < 1 || trimmedReason.length > 500) {
+      setRestoreMutationError('Reason is required and must be between 1 and 500 characters.');
+      return;
+    }
+
+    restoreMutation.mutate({ reason: trimmedReason });
   };
 
   if (isLoading) {
@@ -448,18 +552,23 @@ export function AccountProtectionSettingsSection({
         </div>
       )}
 
-      {/* Read-Only Restriction Summary (Phase 10A.7C1) */}
-      <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 text-xs space-y-2" data-testid="settings-restriction-summary">
-        <div className="flex items-center justify-between">
+      {/* Managed Intake Protection Section (Actionable) */}
+      <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 text-xs space-y-3" data-testid="settings-restriction-summary">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-slate-500" />
             <span className="font-semibold text-slate-700">Managed Intake Protection</span>
           </div>
-          <div>
+          <div className="flex items-center gap-2">
             {isRestricted ? (
-              <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 text-[10px] font-semibold" data-testid="restriction-status-badge">
-                New online orders restricted
-              </Badge>
+              <>
+                <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 text-[10px] font-semibold" data-testid="restriction-status-badge">
+                  New online orders restricted
+                </Badge>
+                <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-semibold" data-testid="manual-restriction-badge">
+                  Manual restriction active
+                </Badge>
+              </>
             ) : (
               <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700 text-[10px] font-semibold" data-testid="restriction-status-badge">
                 New online orders allowed
@@ -468,18 +577,82 @@ export function AccountProtectionSettingsSection({
           </div>
         </div>
 
-        {isRestricted && (
-          <div className="mt-2 text-slate-600 space-y-1 bg-white p-3 rounded-lg border border-slate-200">
-            {restriction.restricted_at && (
-              <p>
-                <span className="font-medium text-slate-700">Restricted at:</span>{' '}
-                {new Date(restriction.restricted_at).toLocaleString()}
-              </p>
+        {/* Restricted State Details & Notices */}
+        {isRestricted ? (
+          <div className="space-y-3">
+            <div className="text-slate-600 space-y-1 bg-white p-3 rounded-lg border border-slate-200">
+              {restriction.restricted_at && (
+                <p>
+                  <span className="font-medium text-slate-700">Restricted at:</span>{' '}
+                  {new Date(restriction.restricted_at).toLocaleString()}
+                </p>
+              )}
+              {restriction.reason && (
+                <p>
+                  <span className="font-medium text-slate-700">Reason:</span> {restriction.reason}
+                </p>
+              )}
+            </div>
+
+            {state === 'within_limit' && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 flex items-start gap-2" data-testid="restricted-within-limit-notice">
+                <AlertCircle className="h-4 w-4 shrink-0 text-blue-600 mt-0.5" />
+                <p>
+                  Balance is now within the Account Limit, but ordering remains restricted until you restore it manually.
+                </p>
+              </div>
             )}
-            {restriction.reason && (
-              <p>
-                <span className="font-medium text-slate-700">Reason:</span> {restriction.reason}
+
+            {state === 'limit_exceeded' && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 flex items-start gap-2" data-testid="restricted-limit-exceeded-notice">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <p>
+                  The Account Limit is still exceeded. Restoring ordering does not change the outstanding balance or financial warning.
+                </p>
+              </div>
+            )}
+
+            <div className="pt-1 flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRestoreDialogOpen(true)}
+                className="text-xs font-medium border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                data-testid="restore-orders-button"
+              >
+                Restore New Online Orders
+              </Button>
+            </div>
+          </div>
+        ) : (
+          /* Unrestricted State Details & Actions */
+          <div className="space-y-2">
+            {!configured ? (
+              <p className="text-slate-500 text-[11px]" data-testid="restriction-not-configured-notice">
+                Configure an Account Limit before restriction can be applied.
               </p>
+            ) : state === 'within_limit' ? (
+              <p className="text-slate-500 text-[11px]" data-testid="restriction-within-limit-notice">
+                Restriction becomes available only when the Account Limit is exceeded.
+              </p>
+            ) : (
+              /* state === 'limit_exceeded' */
+              <div className="pt-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <p className="text-amber-800 text-[11px]" data-testid="restriction-limit-exceeded-notice">
+                  Financial limit exceeded. You may manually restrict online ordering to prevent further balance accumulation.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => setRestrictDialogOpen(true)}
+                  className="text-xs font-medium shrink-0"
+                  data-testid="restrict-orders-button"
+                >
+                  Restrict New Online Orders
+                </Button>
+              </div>
             )}
           </div>
         )}
@@ -733,6 +906,167 @@ export function AccountProtectionSettingsSection({
               >
                 {clearLimitMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
                 Remove Limit
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Restrict New Online Orders */}
+      <Dialog open={restrictDialogOpen} onOpenChange={setRestrictDialogOpen}>
+        <DialogContent className="max-w-md">
+          <form onSubmit={handleRestrictSubmit}>
+            <DialogHeader>
+              <DialogTitle className="text-rose-700 flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-rose-600" />
+                Restrict New Online Orders
+              </DialogTitle>
+              <DialogDescription>
+                This manually stops new OrderPilot-managed online ordering for this restaurant.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-3 text-xs">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-2">
+                <p className="font-semibold text-amber-900">Affected managed online ordering:</p>
+                <ul className="list-disc list-inside space-y-1 text-amber-800 text-[11px]">
+                  <li>WhatsApp AI</li>
+                  <li>Table QR</li>
+                  <li>Web / Storefront</li>
+                </ul>
+              </div>
+
+              <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 text-slate-700 text-[11px] leading-relaxed">
+                Existing orders, weekly bills, payments, proofs and Finance access remain available. This action blocks only new managed online order intake.
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Reason for restriction <span className="text-rose-500">*</span>
+                </label>
+                <Input
+                  type="text"
+                  value={restrictReasonInput}
+                  onChange={(e) => {
+                    setRestrictReasonInput(e.target.value);
+                    if (restrictMutationError) setRestrictMutationError(null);
+                  }}
+                  placeholder="Operational reason for audit log (1–500 chars)..."
+                  className="text-xs"
+                  maxLength={500}
+                  data-testid="restrict-reason-input"
+                />
+              </div>
+
+              {restrictMutationError && (
+                <div className="rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 flex items-center gap-1.5" data-testid="restrict-mutation-error">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{restrictMutationError}</span>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRestrictDialogOpen(false)}
+                disabled={restrictMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                size="sm"
+                disabled={restrictMutation.isPending || !restrictReasonInput.trim()}
+                data-testid="confirm-restrict-button"
+              >
+                {restrictMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                Restrict New Online Orders
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Restore New Online Orders */}
+      <Dialog open={restoreDialogOpen} onOpenChange={setRestoreDialogOpen}>
+        <DialogContent className="max-w-md">
+          <form onSubmit={handleRestoreSubmit}>
+            <DialogHeader>
+              <DialogTitle className="text-emerald-700 flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                Restore New Online Orders
+              </DialogTitle>
+              <DialogDescription>
+                This manually restores new OrderPilot-managed online order intake.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-3 text-xs">
+              {state === 'limit_exceeded' && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 flex items-start gap-2" data-testid="restore-limit-exceeded-warning">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-amber-900">Limit Still Exceeded</p>
+                    <p className="text-amber-800 text-[11px] mt-0.5">
+                      The Account Limit is still exceeded. Restoring ordering does not change the outstanding balance or financial warning.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-lg bg-slate-50 p-3 border border-slate-200 text-slate-700 text-[11px] leading-relaxed">
+                This manually restores new OrderPilot-managed online order intake across WhatsApp AI, Table QR, and Web / Storefront.
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">
+                  Reason for restoring ordering <span className="text-rose-500">*</span>
+                </label>
+                <Input
+                  type="text"
+                  value={restoreReasonInput}
+                  onChange={(e) => {
+                    setRestoreReasonInput(e.target.value);
+                    if (restoreMutationError) setRestoreMutationError(null);
+                  }}
+                  placeholder="Operational reason for audit log (1–500 chars)..."
+                  className="text-xs"
+                  maxLength={500}
+                  data-testid="restore-reason-input"
+                />
+              </div>
+
+              {restoreMutationError && (
+                <div className="rounded-md border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700 flex items-center gap-1.5" data-testid="restore-mutation-error">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{restoreMutationError}</span>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRestoreDialogOpen(false)}
+                disabled={restoreMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                disabled={restoreMutation.isPending || !restoreReasonInput.trim()}
+                data-testid="confirm-restore-button"
+              >
+                {restoreMutation.isPending && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                Restore New Online Orders
               </Button>
             </DialogFooter>
           </form>

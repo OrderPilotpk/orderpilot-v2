@@ -20,6 +20,7 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       business: vi.fn(),
       accountLimit: vi.fn(),
       updateAccountLimit: vi.fn(),
+      updateRestriction: vi.fn(),
       order: vi.fn(),
       statement: vi.fn(),
       updateStatus: vi.fn(),
@@ -152,6 +153,42 @@ const limitExceededPayload: CommercialAccountLimitPayload = {
   remaining_headroom_minor: 0,
   over_limit_minor: 500000,
   other_currency_exposure: [],
+};
+
+const restrictedLimitExceededPayload: CommercialAccountLimitPayload = {
+  ...limitExceededPayload,
+  restriction: {
+    state: 'restricted',
+    is_restricted: true,
+    new_billable_orders_allowed: false,
+    restricted_at: '2026-10-04T12:00:00Z',
+    reason: 'Limit exceeded severely',
+    restricted_by_id: 'admin-1',
+  },
+};
+
+const restrictedWithinLimitPayload: CommercialAccountLimitPayload = {
+  ...withinLimitPayload,
+  restriction: {
+    state: 'restricted',
+    is_restricted: true,
+    new_billable_orders_allowed: false,
+    restricted_at: '2026-10-04T12:00:00Z',
+    reason: 'Manual restriction active pending review',
+    restricted_by_id: 'admin-1',
+  },
+};
+
+const restrictedNotConfiguredPayload: CommercialAccountLimitPayload = {
+  ...unconfiguredPayload,
+  restriction: {
+    state: 'restricted',
+    is_restricted: true,
+    new_billable_orders_allowed: false,
+    restricted_at: '2026-10-04T12:00:00Z',
+    reason: 'Manual restriction prior to account limit configuration',
+    restricted_by_id: 'admin-1',
+  },
 };
 
 describe('RestaurantBillingAccountProtection', () => {
@@ -657,5 +694,253 @@ describe('RestaurantBillingAccountProtection', () => {
     // Fee rate mutation must NOT have been called
     expect(mockedApi.createPricing).not.toHaveBeenCalled();
     expect(mockedApi.supersedePricing).not.toHaveBeenCalled();
+  });
+
+  // ==========================================
+  // TASK 10A.7C2: RESTRICTION / RESTORE TESTS
+  // ==========================================
+
+  // A. no limit + unrestricted: no executable Restrict action, explanation shown
+  it('Task 10A.7C2 A: no limit + unrestricted shows explanation and no executable Restrict button', async () => {
+    mockedApi.accountLimit.mockResolvedValue(unconfiguredPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    expect(document.querySelector('[data-testid="restrict-orders-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="restore-orders-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="restriction-not-configured-notice"]')?.textContent).toContain(
+      'Configure an Account Limit before restriction can be applied.'
+    );
+    expect(document.querySelector('[data-testid="restriction-status-badge"]')?.textContent).toContain(
+      'New online orders allowed'
+    );
+  });
+
+  // B. within_limit + unrestricted: no executable Restrict action, ordering allowed
+  it('Task 10A.7C2 B: within_limit + unrestricted shows explanation and no executable Restrict button', async () => {
+    mockedApi.accountLimit.mockResolvedValue(withinLimitPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    expect(document.querySelector('[data-testid="restrict-orders-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="restore-orders-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="restriction-within-limit-notice"]')?.textContent).toContain(
+      'Restriction becomes available only when the Account Limit is exceeded.'
+    );
+    expect(document.querySelector('[data-testid="restriction-status-badge"]')?.textContent).toContain(
+      'New online orders allowed'
+    );
+  });
+
+  // C. limit_exceeded + unrestricted: Restrict button enabled
+  it('Task 10A.7C2 C: limit_exceeded + unrestricted renders enabled Restrict action', async () => {
+    mockedApi.accountLimit.mockResolvedValue(limitExceededPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restrictBtn = document.querySelector('[data-testid="restrict-orders-button"]') as HTMLButtonElement;
+    expect(restrictBtn).not.toBeNull();
+    expect(restrictBtn.disabled).toBe(false);
+    expect(restrictBtn.textContent).toContain('Restrict New Online Orders');
+    expect(document.querySelector('[data-testid="restriction-status-badge"]')?.textContent).toContain(
+      'New online orders allowed'
+    );
+  });
+
+  // D, E, F, G: Restrict Dialog explains scope, requires reason, sends exact PATCH payload, updates state
+  it('Task 10A.7C2 D-G: Restrict dialog explains scope, enforces reason, submits exact PATCH, and completes', async () => {
+    mockedApi.accountLimit.mockResolvedValue(limitExceededPayload);
+    mockedApi.updateRestriction.mockResolvedValue(restrictedLimitExceededPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restrictBtn = document.querySelector('[data-testid="restrict-orders-button"]') as HTMLButtonElement;
+    await act(async () => {
+      restrictBtn.click();
+    });
+
+    // Dialog title & explanation
+    expect(document.body.textContent).toContain('Restrict New Online Orders');
+    expect(document.body.textContent).toContain('This manually stops new OrderPilot-managed online ordering for this restaurant.');
+
+    // Managed intake channels explicitly mentioned
+    expect(document.body.textContent).toContain('WhatsApp AI');
+    expect(document.body.textContent).toContain('Table QR');
+    expect(document.body.textContent).toContain('Web / Storefront');
+
+    // Clear consequences copy
+    expect(document.body.textContent).toContain(
+      'Existing orders, weekly bills, payments, proofs and Finance access remain available. This action blocks only new managed online order intake.'
+    );
+
+    // Reason required: submit button disabled initially
+    const submitBtn = document.querySelector('[data-testid="confirm-restrict-button"]') as HTMLButtonElement;
+    expect(submitBtn.disabled).toBe(true);
+
+    const reasonInput = document.querySelector('[data-testid="restrict-reason-input"]') as HTMLInputElement;
+    await act(async () => {
+      setNativeValue(reasonInput, 'Repeated overdue balance without response');
+    });
+
+    expect(submitBtn.disabled).toBe(false);
+
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
+
+    // Exact PATCH payload
+    expect(mockedApi.updateRestriction).toHaveBeenCalledTimes(1);
+    expect(mockedApi.updateRestriction).toHaveBeenCalledWith('biz-1', {
+      restricted: true,
+      reason: 'Repeated overdue balance without response',
+    });
+
+    // Neither account limit, billing status nor pricing APIs were called
+    expect(mockedApi.updateAccountLimit).not.toHaveBeenCalled();
+    expect(mockedApi.updateStatus).not.toHaveBeenCalled();
+    expect(mockedApi.createPricing).not.toHaveBeenCalled();
+    expect(mockedApi.supersedePricing).not.toHaveBeenCalled();
+  });
+
+  // H. restricted + limit_exceeded: Restore button enabled, warning says limit still exceeded
+  it('Task 10A.7C2 H: restricted + limit_exceeded shows Restore button enabled and warning about limit', async () => {
+    mockedApi.accountLimit.mockResolvedValue(restrictedLimitExceededPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restoreBtn = document.querySelector('[data-testid="restore-orders-button"]') as HTMLButtonElement;
+    expect(restoreBtn).not.toBeNull();
+    expect(restoreBtn.disabled).toBe(false);
+    expect(document.querySelector('[data-testid="restriction-status-badge"]')?.textContent).toContain(
+      'New online orders restricted'
+    );
+    expect(document.querySelector('[data-testid="manual-restriction-badge"]')?.textContent).toContain(
+      'Manual restriction active'
+    );
+    expect(document.querySelector('[data-testid="restricted-limit-exceeded-notice"]')?.textContent).toContain(
+      'The Account Limit is still exceeded. Restoring ordering does not change the outstanding balance or financial warning.'
+    );
+
+    // Click Restore button to open dialog and verify dialog warning
+    await act(async () => {
+      restoreBtn.click();
+    });
+
+    expect(document.querySelector('[data-testid="restore-limit-exceeded-warning"]')?.textContent).toContain(
+      'The Account Limit is still exceeded. Restoring ordering does not change the outstanding balance or financial warning.'
+    );
+  });
+
+  // I. restricted + within_limit: Restore button remains enabled, explains manual restoration required
+  it('Task 10A.7C2 I: restricted + within_limit explains balance is within limit and Restore button is enabled', async () => {
+    mockedApi.accountLimit.mockResolvedValue(restrictedWithinLimitPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restoreBtn = document.querySelector('[data-testid="restore-orders-button"]') as HTMLButtonElement;
+    expect(restoreBtn).not.toBeNull();
+    expect(restoreBtn.disabled).toBe(false);
+    expect(document.querySelector('[data-testid="restricted-within-limit-notice"]')?.textContent).toContain(
+      'Balance is now within the Account Limit, but ordering remains restricted until you restore it manually.'
+    );
+  });
+
+  // J, K: restricted + not_configured: Restore button remains enabled and unrestrict PATCH is exact
+  it('Task 10A.7C2 J & K: restricted + not_configured allows Restore and sends exact PATCH payload', async () => {
+    mockedApi.accountLimit.mockResolvedValue(restrictedNotConfiguredPayload);
+    mockedApi.updateRestriction.mockResolvedValue(unconfiguredPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restoreBtn = document.querySelector('[data-testid="restore-orders-button"]') as HTMLButtonElement;
+    expect(restoreBtn).not.toBeNull();
+    expect(restoreBtn.disabled).toBe(false);
+
+    await act(async () => {
+      restoreBtn.click();
+    });
+
+    const reasonInput = document.querySelector('[data-testid="restore-reason-input"]') as HTMLInputElement;
+    const submitBtn = document.querySelector('[data-testid="confirm-restore-button"]') as HTMLButtonElement;
+
+    expect(submitBtn.disabled).toBe(true);
+
+    await act(async () => {
+      setNativeValue(reasonInput, 'Manual reinstatement after verification');
+    });
+
+    expect(submitBtn.disabled).toBe(false);
+
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
+
+    expect(mockedApi.updateRestriction).toHaveBeenCalledWith('biz-1', {
+      restricted: false,
+      reason: 'Manual reinstatement after verification',
+    });
+  });
+
+  // M. failed restriction shows backend error, preserves reason, and refetches accountLimit
+  it('Task 10A.7C2 M: failed restriction shows backend error, preserves reason, and refetches accountLimit', async () => {
+    mockedApi.accountLimit.mockResolvedValue(limitExceededPayload);
+    mockedApi.updateRestriction.mockRejectedValue(
+      new Error('COMMERCIAL_RESTRICTION_STATE_CONFLICT: Account is no longer in limit_exceeded state')
+    );
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=settings');
+
+    const restrictBtn = document.querySelector('[data-testid="restrict-orders-button"]') as HTMLButtonElement;
+    await act(async () => {
+      restrictBtn.click();
+    });
+
+    const reasonInput = document.querySelector('[data-testid="restrict-reason-input"]') as HTMLInputElement;
+    const submitBtn = document.querySelector('[data-testid="confirm-restrict-button"]') as HTMLButtonElement;
+
+    await act(async () => {
+      setNativeValue(reasonInput, 'Attempt to restrict based on stale snapshot');
+      submitBtn.click();
+    });
+
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+    }
+
+    // Dialog stays open with preserved reason and displayed error
+    expect(document.querySelector('[data-testid="restrict-mutation-error"]')?.textContent).toContain(
+      'COMMERCIAL_RESTRICTION_STATE_CONFLICT: Account is no longer in limit_exceeded state'
+    );
+    expect(reasonInput.value).toBe('Attempt to restrict based on stale snapshot');
+
+    // Refetches accountLimit to synchronize UI with authoritative backend state
+    expect(mockedApi.accountLimit).toHaveBeenCalledTimes(2);
+  });
+
+  // N. Overview tab remains mutation-free
+  it('Task 10A.7C2 N: Overview tab displays restricted badge and remains mutation-free', async () => {
+    mockedApi.accountLimit.mockResolvedValue(restrictedLimitExceededPayload);
+
+    await renderSheet('/admin/finance?business_id=biz-1&detail_tab=overview');
+
+    expect(document.querySelector('[data-testid="overview-restricted-badge"]')?.textContent).toContain(
+      'Ordering Restricted'
+    );
+    expect(document.querySelector('[data-testid="restrict-orders-button"]')).toBeNull();
+    expect(document.querySelector('[data-testid="restore-orders-button"]')).toBeNull();
   });
 });

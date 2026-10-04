@@ -143,6 +143,11 @@ export interface UpdateAccountLimitPayload {
   reason: string;
 }
 
+export interface UpdateCommercialRestrictionPayload {
+  restricted: boolean;
+  reason: string;
+}
+
 export interface BusinessDetailResponse {
   business: { id: string; name: string; slug: string; currency?: string };
   billing_status: 'active' | 'paused';
@@ -383,6 +388,11 @@ export const commercialBillingAdminApi = {
     (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`)).data,
   updateAccountLimit: async (businessId: string, body: UpdateAccountLimitPayload) =>
     (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })).data,
+  updateRestriction: async (businessId: string, body: UpdateCommercialRestrictionPayload) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/restriction`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     })).data,
