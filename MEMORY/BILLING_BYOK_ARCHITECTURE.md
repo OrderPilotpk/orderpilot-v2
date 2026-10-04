@@ -570,3 +570,89 @@
   - `limit_exceeded` is purely a financial calculation state in Task 10A.6A.
   - Exceeding limit does NOT mutate `business.is_active` or `commercial_billing_status`.
   - It does NOT block login, order placement, order completion, statements, payments, or owner dashboard. Enforcement is strictly reserved for Task 10A.6B.
+
+## Manual Commercial Restriction & New Billable Order Intake Guard (Task 10A.6B)
+
+- **Locked Product Rule (No Automatic Restriction or Unrestriction)**:
+  - `limit_exceeded` is strictly a financial state (`exposure > account_limit`). It NEVER automatically restricts anything.
+  - Commercial restriction is a separate, manual human decision made by SuperAdmin.
+  - Flow: Limit Exceeded -> SuperAdmin reviews -> SuperAdmin manually sets `restricted = true`.
+  - When verified payments lower exposure below account limit: NO automatic unrestriction. Restaurant remains Restricted until SuperAdmin explicitly sets `restricted = false`.
+  - There are NO jobs, listeners, observers, or schedulers modifying `is_restricted`.
+
+- **Operational Meaning of Restricted**:
+  - **BLOCKED**: Creation of NEW orders from OrderPilot-managed billable channels:
+    - WhatsApp AI (`whatsapp_ai`)
+    - Table QR / Storefront (`table_qr`, `qr_menu`)
+    - Web / Storefront / Online billable channels (`web`, `storefront`, `online`)
+  - **ALLOWED**:
+    - Existing orders continue normally through full Kanban workflow (`new` -> `confirmed` -> `preparing` -> `ready` -> `completed`).
+    - Payment verification and cash settlement for existing orders.
+    - Public status tracking for already-created QR orders (`GET /orders/{orderId}/status`).
+    - Restaurant Owner / Manager dashboard access and navigation.
+    - Finance & Billing reads (`GET /api/v1/billing/overview`, statements, PDF downloads).
+    - Commercial payment submission, proof uploads, verification, rejection, reversal.
+    - Menu browsing / Storefront catalog access.
+    - Dashboard / manual non-billable order creation (`source = 'dashboard'` / `manual` / `pos` / `admin`).
+
+- **Non-Negotiable Isolation Invariants**:
+  - STRICTLY DO NOT mutate `business.is_active = false`. Commercial restriction is NOT global restaurant suspension.
+  - DO NOT repurpose `commercial_billing_status = paused`. Paused billing has distinct billing semantics.
+  - Restriction state is tracked in dedicated columns on `commercial_billing_account_controls`.
+
+- **Database Schema (`2026_10_04_000019_add_restriction_to_commercial_billing_account_controls.php`)**:
+  - Added to `commercial_billing_account_controls`:
+    - `is_restricted` boolean NOT NULL default false, indexed.
+    - `restricted_at` timestamp nullable.
+    - `restricted_by_id` foreignUuid nullable references `users.id` nullOnDelete().
+    - `restriction_reason` string(500) nullable.
+  - Current operational state lives on `commercial_billing_account_controls`.
+  - Complete historical restriction / unrestriction events remain in `CommercialAuditRecord` (`account_restricted` and `account_unrestricted`).
+
+- **Domain Services & Locking Order**:
+  - `CommercialAccountRestrictionService::update(string $businessId, array $data, string $actorId)`:
+    - Atomic `DB::transaction`.
+    - **Canonical Lock Order**:
+      1. Lock `Business` row (`whereKey($businessId)->lockForUpdate()->firstOrFail()`).
+      2. Lock `CommercialBillingAccountControl` row (`where('business_id', $businessId)->lockForUpdate()->first()`).
+    - **Restrict Eligibility (`restricted = true`)**:
+      - Requires configured account limit; otherwise `422 COMMERCIAL_ACCOUNT_LIMIT_NOT_CONFIGURED`.
+      - Requires current financial state `limit_exceeded`; otherwise `422 COMMERCIAL_ACCOUNT_RESTRICTION_REQUIRES_LIMIT_EXCEEDED`.
+      - Already restricted => `422 COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE` (no audit, no timestamp mutation).
+      - Populates `is_restricted = true`, `restricted_at = now()`, `restricted_by_id = $actorId`, `restriction_reason = $reason`.
+      - Writes `account_restricted` audit with full snapshots inside the same transaction.
+    - **Unrestrict Eligibility (`restricted = false`)**:
+      - Permitted regardless of current exposure level.
+      - Already unrestricted => `422 COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE`.
+      - Populates `is_restricted = false`, nulls operational fields.
+      - Writes `account_unrestricted` audit inside the same transaction.
+
+- **Central Order Intake Guard (`CommercialOrderIntakeGuard`)**:
+  - Evaluates whether new order intake is permitted based on source channel and restriction state.
+  - Managed billable channels: `CommercialSourceNormalizer::WHATSAPP_AI`, `CommercialSourceNormalizer::TABLE_QR`, `CommercialSourceNormalizer::WEB`.
+  - Non-billable channels (`manual`, `dashboard`, `pos`, `admin`) are always permitted without database restriction checks.
+  - **Concurrency Boundary**: Executed inside order-creation transactions AFTER the `Business` row is locked `FOR UPDATE`.
+  - **Idempotency Invariant**:
+    - Idempotency replay check for existing orders executes BEFORE the restriction guard.
+    - If a valid existing order is found for the idempotency key, it is returned successfully even if the restaurant is currently restricted.
+    - Only genuinely NEW order creation encounters the intake restriction guard.
+
+- **Channel Integrations & Customer Debt Privacy**:
+  - **Storefront Table QR (`StorefrontController::placeOrder`)**:
+    - Executed after Business row lock and after idempotency check.
+    - If restricted, throws `CommercialOrderRestrictedException`. Transaction aborts immediately.
+    - Returns HTTP 403 with `error.code = 'ORDERING_TEMPORARILY_UNAVAILABLE'` and safe message:
+      *"New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly."*
+    - Zero side effects: no `RestaurantOrder`, no `RestaurantOrderItem`, no `Customer`, no sequence increment, no tracking tokens.
+    - Debt, account limit, or billing details are never leaked publicly.
+  - **WhatsApp AI (`RestaurantOrderService::createFromCart`)**:
+    - Executed after Business row lock and after idempotency check.
+    - If restricted, throws `CommercialOrderRestrictedException` (`ORDERING_TEMPORARILY_UNAVAILABLE`).
+    - Zero side effects: no `RestaurantOrder`, cart remains `active` (not converted), order sequence is not incremented.
+
+- **Read Contracts**:
+  - **SuperAdmin (`CommercialAdminReadService` & `/account-limit`)**:
+    - Returns full restriction object: `state` (`restricted`/`unrestricted`), `is_restricted`, `new_billable_orders_allowed`, `restricted_at`, `reason`, `restricted_by_id`.
+  - **Tenant (`CommercialReadService` & `/billing/overview`)**:
+    - Returns masked safe restriction object under `account_protection.restriction`: `state`, `is_restricted`, `new_billable_orders_allowed`, `restricted_at`.
+    - Internal `reason` / `restriction_reason` and `restricted_by_id` are strictly withheld from restaurant tenants.

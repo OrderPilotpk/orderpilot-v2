@@ -114,6 +114,7 @@ Route::prefix('v1')->group(function () {
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
                 Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
                 Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
+                Route::patch('businesses/{business}/restriction', [CommercialBillingAdminController::class, 'updateRestriction']);
                 Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
                 Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
                 Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);

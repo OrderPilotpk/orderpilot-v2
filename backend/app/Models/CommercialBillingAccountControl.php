@@ -18,17 +18,28 @@ class CommercialBillingAccountControl extends Model
         'business_id',
         'account_limit_minor',
         'currency',
+        'is_restricted',
+        'restricted_at',
+        'restricted_by_id',
+        'restriction_reason',
     ];
 
     protected function casts(): array
     {
         return [
             'account_limit_minor' => 'integer',
+            'is_restricted' => 'boolean',
+            'restricted_at' => 'datetime',
         ];
     }
 
     public function business(): BelongsTo
     {
         return $this->belongsTo(Business::class);
+    }
+
+    public function restrictedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'restricted_by_id');
     }
 }

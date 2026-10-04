@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\CommercialBilling\CommercialAccountExposureService;
 use App\Domain\CommercialBilling\CommercialAccountingException;
 use App\Domain\CommercialBilling\CommercialAccountLimitService;
+use App\Domain\CommercialBilling\CommercialAccountRestrictionService;
 use App\Domain\CommercialBilling\CommercialAdjustmentService;
 use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialAuditService;
@@ -51,6 +52,7 @@ final class CommercialBillingAdminController
         private readonly CommercialBillingReminderService $reminderService,
         private readonly CommercialAccountExposureService $exposureService,
         private readonly CommercialAccountLimitService $limitService,
+        private readonly CommercialAccountRestrictionService $restrictionService,
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -502,6 +504,26 @@ final class CommercialBillingAdminController
 
         try {
             $payload = $this->limitService->update(
+                $business->id,
+                $data,
+                (string) $request->user()->id
+            );
+
+            return ApiResponse::success($payload);
+        } catch (InvalidArgumentException|CommercialAccountingException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+    }
+
+    public function updateRestriction(Request $request, Business $business): JsonResponse
+    {
+        $data = $request->validate([
+            'restricted' => ['required', 'boolean'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+        ]);
+
+        try {
+            $payload = $this->restrictionService->update(
                 $business->id,
                 $data,
                 (string) $request->user()->id

@@ -145,10 +145,21 @@ final class CommercialAccountExposureService
             ];
         }
 
+        $isRestricted = (bool) ($control?->is_restricted ?? false);
+        $restriction = [
+            'state' => $isRestricted ? 'restricted' : 'unrestricted',
+            'is_restricted' => $isRestricted,
+            'new_billable_orders_allowed' => ! $isRestricted,
+            'restricted_at' => $control?->restricted_at?->toIso8601String(),
+            'reason' => $isRestricted ? $control?->restriction_reason : null,
+            'restricted_by_id' => $isRestricted && $control?->restricted_by_id ? (string) $control->restricted_by_id : null,
+        ];
+
         return [
             'configured' => $configured,
             'account_limit' => $accountLimit,
             'state' => $state,
+            'restriction' => $restriction,
             'exposure' => [
                 'amount_minor' => $exposureMinor,
                 'currency' => $primaryCurrency,
@@ -181,6 +192,12 @@ final class CommercialAccountExposureService
             'exposure' => $payload['exposure'],
             'remaining_headroom_minor' => $payload['remaining_headroom_minor'],
             'over_limit_minor' => $payload['over_limit_minor'],
+            'restriction' => [
+                'state' => $payload['restriction']['state'],
+                'is_restricted' => $payload['restriction']['is_restricted'],
+                'new_billable_orders_allowed' => $payload['restriction']['new_billable_orders_allowed'],
+                'restricted_at' => $payload['restriction']['restricted_at'],
+            ],
         ];
     }
 }

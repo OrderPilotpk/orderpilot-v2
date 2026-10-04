@@ -2,18 +2,22 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\AI\Services\CustomerChoiceGrounder;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Models\Business;
 use App\Models\Cart;
-use Illuminate\Support\Str;
+use App\Models\RestaurantOrder;
+use App\Services\BusinessPaymentMethodService;
 
 class CreateOrderTool implements AiToolInterface
 {
     public function __construct(
         private readonly RestaurantCartService $cartService,
         private readonly RestaurantOrderService $orderService,
-        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder
     ) {}
 
     public function getName(): string
@@ -57,13 +61,13 @@ class CreateOrderTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
         // 0. Defense-in-depth: Verify capability
-        $business = \App\Models\Business::find($businessId);
-        if ($business && !$business->hasFeature('order_placement')) {
+        $business = Business::find($businessId);
+        if ($business && ! $business->hasFeature('order_placement')) {
             return [
                 'error' => 'ORDER_PLACEMENT_DISABLED',
                 'message' => 'Automated ordering is currently unavailable for this store.',
@@ -71,7 +75,7 @@ class CreateOrderTool implements AiToolInterface
         }
 
         // Defense-in-depth: Reject mutations in diagnostic read-only mode
-        if (!empty($context['diagnostic_read_only'])) {
+        if (! empty($context['diagnostic_read_only'])) {
             return [
                 'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
                 'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
@@ -81,8 +85,8 @@ class CreateOrderTool implements AiToolInterface
         // 0.1 Check for existing order with stable idempotency key before active cart check (P0-14)
         $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
         if ($incomingMessageId) {
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
-            $existingOrder = \App\Models\RestaurantOrder::where('business_id', $businessId)
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+            $existingOrder = RestaurantOrder::where('business_id', $businessId)
                 ->where('idempotency_key', $idempotencyKey)
                 ->with(['items', 'customer'])
                 ->first();
@@ -100,7 +104,7 @@ class CreateOrderTool implements AiToolInterface
             ->with(['items.menuItem', 'customer', 'conversation'])
             ->first();
 
-        if (!$cart || $cart->items->isEmpty()) {
+        if (! $cart || $cart->items->isEmpty()) {
             return [
                 'error' => 'CART_IS_EMPTY',
                 'message' => 'Cart is currently empty. Please add items to the cart before confirming the order.',
@@ -113,8 +117,9 @@ class CreateOrderTool implements AiToolInterface
 
         $groundedFulfillment = $this->grounder->resolveGroundedFulfillment($customerText, $cart->conversation, $business, $rawFulfillment);
 
-        if (!$groundedFulfillment) {
+        if (! $groundedFulfillment) {
             $enabledFulfillments = $this->grounder->getEnabledFulfillmentTypes($business);
+
             return [
                 'error' => 'FULFILLMENT_SELECTION_REQUIRED',
                 'message' => 'Customer must choose between delivery and pickup. Please ask the customer: "Delivery karwani hai ya pickup karenge?"',
@@ -130,7 +135,7 @@ class CreateOrderTool implements AiToolInterface
             $deliveryAddress = trim((string) ($args['delivery_address'] ?? ''));
             if (empty($deliveryAddress)) {
                 $customerAddress = $cart->customer?->delivery_address ?? $cart->customer?->address ?? null;
-                if (!empty($customerAddress)) {
+                if (! empty($customerAddress)) {
                     $deliveryAddress = $customerAddress;
                 }
             }
@@ -155,33 +160,33 @@ class CreateOrderTool implements AiToolInterface
         }
 
         $canonicalPaymentMethod = PaymentMethodResolver::resolve($rawPaymentMethod);
-        if (!$canonicalPaymentMethod) {
+        if (! $canonicalPaymentMethod) {
             return [
                 'error' => 'INVALID_PAYMENT_METHOD',
-                'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: " . implode(', ', PaymentMethodResolver::SUPPORTED_METHODS) . '.',
+                'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: ".implode(', ', PaymentMethodResolver::SUPPORTED_METHODS).'.',
             ];
         }
 
         // 3.1 Payment Grounding: When multiple payment methods are enabled, verify customer choice
         if ($business) {
-            $paymentService = new \App\Services\BusinessPaymentMethodService();
+            $paymentService = new BusinessPaymentMethodService;
             $enabledMethods = $paymentService->getEnabledMethods($business);
 
             if (count($enabledMethods) > 1) {
                 $isGrounded = false;
-                if (!empty($customerText)) {
+                if (! empty($customerText)) {
                     $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText);
                 } elseif ($isTrusted) {
                     $isGrounded = true;
                 }
 
-                if (!$isGrounded) {
-                    $methodNames = array_map(fn($m) => $m['name'] ?? $m['code'], $enabledMethods);
+                if (! $isGrounded) {
+                    $methodNames = array_map(fn ($m) => $m['name'] ?? $m['code'], $enabledMethods);
                     $this->grounder->storePendingPaymentSelection($cart->conversation, $enabledMethods);
 
                     return [
                         'error' => 'PAYMENT_SELECTION_REQUIRED',
-                        'message' => 'Customer has not selected a payment method. Available options: ' . implode(', ', $methodNames) . '. Please ask the customer which payment method they prefer.',
+                        'message' => 'Customer has not selected a payment method. Available options: '.implode(', ', $methodNames).'. Please ask the customer which payment method they prefer.',
                         'available_payment_methods' => $enabledMethods,
                     ];
                 }
@@ -191,10 +196,10 @@ class CreateOrderTool implements AiToolInterface
         // 4. Place order via domain service with stable idempotency key (P0-14)
         $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
         if ($incomingMessageId) {
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$incomingMessageId}_confirm");
         } else {
-            $cartHash = $cart->id . '_v' . ($cart->version ?? 1);
-            $idempotencyKey = 'order_' . hash('sha256', "{$businessId}_{$conversationId}_{$cartHash}");
+            $cartHash = $cart->id.'_v'.($cart->version ?? 1);
+            $idempotencyKey = 'order_'.hash('sha256', "{$businessId}_{$conversationId}_{$cartHash}");
         }
 
         $params = [
@@ -221,6 +226,11 @@ class CreateOrderTool implements AiToolInterface
             return array_merge([
                 'success' => true,
             ], $orderData);
+        } catch (CommercialOrderRestrictedException $e) {
+            return [
+                'error' => CommercialOrderRestrictedException::ERROR_CODE,
+                'message' => CommercialOrderRestrictedException::SAFE_MESSAGE,
+            ];
         } catch (\Throwable $e) {
             return [
                 'error' => $e->getMessage(),
