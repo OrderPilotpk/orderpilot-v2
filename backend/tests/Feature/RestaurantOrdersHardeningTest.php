@@ -371,11 +371,11 @@ class RestaurantOrdersHardeningTest extends TestCase
         $this->assertNotEmpty($trackingToken);
 
         // Valid tracking request
-        $trackResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token={$trackingToken}");
+        $trackResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status", ['X-Order-Tracking-Token' => $trackingToken]);
         $trackResponse->assertStatus(200);
 
         // Invalid tracking request
-        $tamperedResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token=invalid_tampered_token");
+        $tamperedResponse = $this->getJson("/api/v1/storefront/orders/{$orderId}/status", ['X-Order-Tracking-Token' => 'invalid_tampered_token']);
         $tamperedResponse->assertStatus(404);
     }
 
@@ -835,11 +835,12 @@ class RestaurantOrdersHardeningTest extends TestCase
             'idempotency_key' => Str::uuid()->toString(),
         ])->assertStatus(201);
 
+        $sessionToken = $res1->json('data.tableSession.token');
         $order1Id = $res1->json('data.id');
         $validToken1 = $res1->json('data.trackingToken');
 
         // Place order 2
-        $res2 = $this->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
+        $res2 = $this->withHeader('X-Table-Session-Token', $sessionToken)->postJson("/api/v1/storefront/{$this->business->slug}/orders", [
             'table_number' => '1',
             'table_token' => $token,
             'customer_name' => 'Table Customer',
@@ -861,7 +862,7 @@ class RestaurantOrdersHardeningTest extends TestCase
 
         // 1. Nonexistent order
         $fakeOrderId = (string) Str::uuid();
-        $this->getJson("/api/v1/storefront/orders/{$fakeOrderId}/status?tracking_token={$validToken1}")
+        $this->getJson("/api/v1/storefront/orders/{$fakeOrderId}/status", ['X-Order-Tracking-Token' => $validToken1])
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
@@ -871,17 +872,17 @@ class RestaurantOrdersHardeningTest extends TestCase
             ->assertJson($generic404Structure);
 
         // 3. Existing order + wrong token
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token=totally-invalid-random-token")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status", ['X-Order-Tracking-Token' => 'totally-invalid-random-token'])
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
         // 4. Existing order + token belonging to another order
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token={$validToken2}")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status", ['X-Order-Tracking-Token' => $validToken2])
             ->assertStatus(404)
             ->assertJson($generic404Structure);
 
         // 5. Valid token + correct order succeeds with 200
-        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status?tracking_token={$validToken1}")
+        $this->getJson("/api/v1/storefront/orders/{$order1Id}/status", ['X-Order-Tracking-Token' => $validToken1])
             ->assertStatus(200)
             ->assertJsonPath('data.orderNumber', $res1->json('data.orderNumber'));
     }
