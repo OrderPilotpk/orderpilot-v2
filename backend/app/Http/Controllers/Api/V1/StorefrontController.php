@@ -286,7 +286,7 @@ class StorefrontController extends Controller
         // 1. Validate input
         $validator = Validator::make($request->all(), [
             'table_number' => 'required|string|max:16',
-            'table_token' => 'required|string|size:64',
+            'table_token' => 'nullable|string|size:64',
             'items' => ['required', 'array', 'min:1', 'max:'.$maxOrderLines],
             'items.*.menu_item_id' => 'nullable|uuid',
             'items.*.menu_deal_id' => 'nullable|uuid',
@@ -340,15 +340,29 @@ class StorefrontController extends Controller
             return ApiResponse::error('TABLE_ORDERING_DISABLED', 'Table ordering is not enabled for this restaurant', 403);
         }
 
+        $presentedTableSessionToken = $request->header('X-Table-Session-Token');
+        $tableSessionService = app(RestaurantTableSessionService::class);
+        $authorizedSession = null;
+        if (is_string($presentedTableSessionToken) && $presentedTableSessionToken !== '') {
+            $authorizedSession = $tableSessionService->findActive($business->id, $validated['table_number']);
+            if (! $tableSessionService->validateCredential($authorizedSession, $presentedTableSessionToken, $business->id, $validated['table_number'])) {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit is no longer active.', 403);
+            }
+            if (! $authorizedSession->primary_customer_id) {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit cannot place additional orders.', 409);
+            }
+        }
+        $isSupplementalOrder = $authorizedSession !== null;
+
         $customerName = trim((string) ($validated['customer_name'] ?? ''));
         $rawPhone = trim((string) ($validated['customer_phone'] ?? ''));
         $customerPhone = $rawPhone !== '' ? PhoneNormalizer::normalize($rawPhone) : null;
 
-        if ($customerName === '') {
+        if (! $isSupplementalOrder && $customerName === '') {
             return ApiResponse::error('CUSTOMER_NAME_REQUIRED', 'Customer name is required for table ordering', 422);
         }
 
-        if ($customerPhone === null) {
+        if (! $isSupplementalOrder && $customerPhone === null) {
             if ($rawPhone === '') {
                 return ApiResponse::error('CUSTOMER_PHONE_REQUIRED', 'WhatsApp number is required for table ordering', 422);
             }
@@ -356,8 +370,8 @@ class StorefrontController extends Controller
             return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid WhatsApp number', 422);
         }
 
-        $validated['customer_name'] = $customerName !== '' ? $customerName : null;
-        $validated['customer_phone'] = $customerPhone;
+        $validated['customer_name'] = $isSupplementalOrder ? null : ($customerName !== '' ? $customerName : null);
+        $validated['customer_phone'] = $isSupplementalOrder ? null : $customerPhone;
 
         // 4. Verify table number is in configured tables list
         $configuredTables = $tableOrdering['tables'] ?? [];
@@ -366,12 +380,12 @@ class StorefrontController extends Controller
         }
 
         // 5. Verify HMAC token
-        if (! $this->hasCurrentTableToken($business, $tableOrdering, $validated['table_number'], $validated['table_token'])) {
+        if (! $isSupplementalOrder && (empty($validated['table_token']) || ! $this->hasCurrentTableToken($business, $tableOrdering, $validated['table_number'], $validated['table_token']))) {
             return ApiResponse::error('INVALID_TOKEN', 'Invalid or tampered table token', 403);
         }
 
         // Validate payment method against business configuration
-        $paymentMethod = $validated['payment_method'] ?? 'cod';
+        $paymentMethod = $isSupplementalOrder ? 'cod' : ($validated['payment_method'] ?? 'cod');
         try {
             $resolvedPayment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $paymentMethod);
             $paymentMethod = $resolvedPayment['method'] ?? $resolvedPayment['code'] ?? $paymentMethod;
@@ -394,12 +408,10 @@ class StorefrontController extends Controller
         $trackingToken = null;
         $tableSessionToken = null;
         $tableSession = null;
-        $presentedTableSessionToken = $request->header('X-Table-Session-Token');
         $orderService = app(RestaurantOrderService::class);
-        $tableSessionService = app(RestaurantTableSessionService::class);
         $intakeGuard = app(CommercialOrderIntakeGuard::class);
         try {
-            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $presentedTableSessionToken, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
+            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $presentedTableSessionToken, $isSupplementalOrder, $authorizedSession, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $tableOrdering = $this->tableOrderingSettings($business);
                 if (! $this->tableOrderingAvailability->isEntitled($business)) {
@@ -597,12 +609,14 @@ class StorefrontController extends Controller
                 }
 
                 // Only create the guest customer after every catalog and price check passes.
-                $customerId = $this->resolveGuestCustomer(
-                    $business->id,
-                    $validated['customer_name'] ?? null,
-                    $validated['customer_phone'] ?? null,
-                    $validated['table_number']
-                );
+                $customerId = $isSupplementalOrder
+                    ? $authorizedSession->primary_customer_id
+                    : $this->resolveGuestCustomer(
+                        $business->id,
+                        $validated['customer_name'] ?? null,
+                        $validated['customer_phone'] ?? null,
+                        $validated['table_number']
+                    );
 
                 $acquiredSession = $tableSessionService->acquireForOrder(
                     $business,
@@ -677,6 +691,9 @@ class StorefrontController extends Controller
             }
             if ($e->getMessage() === 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME') {
                 return ApiResponse::error('TABLE_SESSION_ACTIVE_REQUIRES_RESUME', 'This table already has an active visit. Resume the table session before placing another order.', 409);
+            }
+            if ($e->getMessage() === 'TABLE_SESSION_INVALID') {
+                return ApiResponse::error('TABLE_SESSION_INVALID', 'This table visit is no longer active.', 403);
             }
 
             throw $e;

@@ -6,13 +6,14 @@ const statusCopy: Record<string, [string, string?]> = {
   completed: ["Completed"], cancelled: ["Cancelled"],
 }
 
-export function CustomerTableHubPage({ data }: { data: TableSessionHubResponse }) {
+export function CustomerTableHubPage({ data, onAddMore }: { data: TableSessionHubResponse; onAddMore: () => void }) {
   return <main className="min-h-svh bg-[#f7faf6] px-4 py-6 text-[#141e17]">
     <div className="mx-auto max-w-xl space-y-4">
       <header className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
         <p className="text-xs font-bold tracking-widest text-[#16A34A]">DINE-IN • TABLE {data.session.tableNumber}</p>
         <h1 className="mt-1 text-2xl font-bold">Your Table</h1>
         <p className="mt-1 text-sm text-[#59635a]">Active visit</p>
+        <button type="button" onClick={onAddMore} className="mt-4 w-full rounded-xl bg-[#196E19] px-4 py-3 font-semibold text-white hover:bg-[#145c14]">Add More Items</button>
       </header>
       {data.orders.map(order => {
         const [label, detail] = statusCopy[order.status] ?? [order.status]

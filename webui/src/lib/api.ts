@@ -63,7 +63,7 @@ export type StorefrontCatalog = {
 
 export type PlaceOrderPayload = {
   table_number: string
-  table_token: string
+  table_token?: string
   items: Array<{
     menu_item_id?: string | null
     menu_deal_id?: string | null

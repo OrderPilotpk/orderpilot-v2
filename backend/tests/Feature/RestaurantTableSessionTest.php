@@ -77,7 +77,7 @@ class RestaurantTableSessionTest extends TestCase
         $this->placeOrder(['idempotency_key' => 'blocked'])->assertStatus(409)
             ->assertJsonPath('error.code', 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME');
         $this->placeOrder(['idempotency_key' => 'wrong'], ['X-Table-Session-Token' => str_repeat('a', 64)])
-            ->assertStatus(409)->assertJsonPath('error.code', 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME');
+            ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
 
         $second = $this->placeOrder(['idempotency_key' => 'second'], ['X-Table-Session-Token' => $token])->assertCreated();
         $this->assertSame($first->json('data.tableSession.id'), $second->json('data.tableSession.id'));
@@ -85,7 +85,7 @@ class RestaurantTableSessionTest extends TestCase
 
         $this->placeOrder(['table_number' => '08', 'idempotency_key' => 'table-eight'])->assertCreated();
         $this->placeOrder(['table_number' => '08', 'idempotency_key' => 'wrong-table'], ['X-Table-Session-Token' => $token])
-            ->assertStatus(409)->assertJsonPath('error.code', 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME');
+            ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
 
         $session = RestaurantTableSession::findOrFail($first->json('data.tableSession.id'));
         $this->assertFalse(app(RestaurantTableSessionService::class)->validateCredential($session, $token, 'other-business', '07'));
@@ -156,6 +156,49 @@ class RestaurantTableSessionTest extends TestCase
         $this->hub('07', ['X-Table-Session-Token' => $token])->assertNotFound();
     }
 
+    public function test_first_and_supplemental_order_authorization_modes_remain_separate_and_secure(): void
+    {
+        $this->placeOrder(['table_token' => null])->assertStatus(403)->assertJsonPath('error.code', 'INVALID_TOKEN');
+        $this->placeOrder(['customer_name' => null])->assertStatus(422)->assertJsonPath('error.code', 'CUSTOMER_NAME_REQUIRED');
+        $this->placeOrder(['customer_phone' => null])->assertStatus(422)->assertJsonPath('error.code', 'CUSTOMER_PHONE_REQUIRED');
+
+        $first = $this->placeOrder(['idempotency_key' => 'first-mode'])->assertCreated()->assertJsonPath('data.status', 'new');
+        $token = $first->json('data.tableSession.token');
+        $firstOrder = RestaurantOrder::findOrFail($first->json('data.id'));
+        $supplementalPayload = [
+            'table_token' => null, 'customer_name' => null, 'customer_phone' => null,
+            'payment_method' => 'bank_transfer', 'idempotency_key' => 'supplemental-order',
+        ];
+
+        $additional = $this->placeOrder($supplementalPayload, ['X-Table-Session-Token' => $token])
+            ->assertCreated()->assertJsonPath('data.status', 'new');
+        $additionalOrder = RestaurantOrder::findOrFail($additional->json('data.id'));
+        $this->assertSame($firstOrder->table_session_id, $additionalOrder->table_session_id);
+        $this->assertSame($firstOrder->customer_id, $additionalOrder->customer_id);
+        $this->assertSame('dine_in', $additionalOrder->fulfillment_type);
+        $this->assertSame('cod', $additionalOrder->payment_method);
+        $this->assertSame('pending', $additionalOrder->payment_status);
+
+        $retry = $this->placeOrder($supplementalPayload, ['X-Table-Session-Token' => $token])->assertOk();
+        $this->assertSame($additional->json('data.id'), $retry->json('data.id'));
+        $this->assertSame(2, RestaurantOrder::where('table_session_id', $firstOrder->table_session_id)->count());
+
+        $this->placeOrder(array_merge($supplementalPayload, [
+            'idempotency_key' => 'wrong-price',
+            'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 999]],
+        ]), ['X-Table-Session-Token' => $token])->assertStatus(409)->assertJsonPath('error.code', 'CART_CHANGED');
+        $this->placeOrder(array_merge($supplementalPayload, ['idempotency_key' => 'wrong-token']), ['X-Table-Session-Token' => str_repeat('c', 64)])
+            ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
+
+        $tableEight = $this->placeOrder(['table_number' => '08', 'idempotency_key' => 'table-eight-first'])->assertCreated();
+        $this->placeOrder(array_merge($supplementalPayload, ['idempotency_key' => 'cross-table']), ['X-Table-Session-Token' => $tableEight->json('data.tableSession.token')])
+            ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
+
+        RestaurantTableSession::findOrFail($firstOrder->table_session_id)->update(['status' => 'closed', 'active_slot' => null, 'closed_at' => now()]);
+        $this->placeOrder(array_merge($supplementalPayload, ['idempotency_key' => 'closed']), ['X-Table-Session-Token' => $token])
+            ->assertStatus(403)->assertJsonPath('error.code', 'TABLE_SESSION_INVALID');
+    }
+
     private function placeOrder(array $overrides = [], array $headers = [])
     {
         $payload = array_merge([
@@ -169,7 +212,8 @@ class RestaurantTableSessionTest extends TestCase
             $payload['table_token'] = TableToken::generate($this->business->id, $payload['table_number']);
         }
 
-        return $this->withHeaders($headers)->postJson('/api/v1/storefront/'.$this->business->slug.'/orders', $payload);
+        return $this->withHeaders(array_merge(['X-Table-Session-Token' => ''], $headers))
+            ->postJson('/api/v1/storefront/'.$this->business->slug.'/orders', $payload);
     }
 
     private function resolve(string $table, array $headers = [])

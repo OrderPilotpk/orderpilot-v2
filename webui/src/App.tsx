@@ -374,7 +374,7 @@ function StoreApp() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
-  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "recovery">("idle")
+  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery">("idle")
   const [tableHubData, setTableHubData] = useState<TableSessionHubResponse | null>(null)
   const [tenantRetry, setTenantRetry] = useState(0)
   const checkoutAttemptRef = useRef<CheckoutAttemptState>({
@@ -399,7 +399,8 @@ function StoreApp() {
       : tableQrValidation?.key === tableQrValidationKey
         ? tableQrValidation.state
         : "validating"
-  const isDineInMode = tableQrState === "valid"
+  const isSessionOrdering = tableVisitState === "ordering"
+  const isDineInMode = tableQrState === "valid" || isSessionOrdering
 
   useEffect(() => {
     if (currentSlug) return
@@ -488,6 +489,35 @@ function StoreApp() {
       })
       .catch(() => { if (credential) clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") })
   }, [currentSlug, tableNumber, tableToken, tableQrState, isSanitizedTableVisit, navigate])
+
+  useEffect(() => {
+    if (tableVisitState !== "hub" || !currentSlug || !tableNumber) return
+    const credential = getTableSessionCredential(currentSlug, tableNumber)
+    if (!credential) return
+    let active = true
+    const refresh = async () => {
+      if (document.visibilityState !== "visible") return
+      try {
+        const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+        if (active) setTableHubData(data)
+      } catch {
+        if (!active) return
+        clearTableSessionCredential(currentSlug, tableNumber)
+        setTableHubData(null)
+        setTableVisitState("recovery")
+      }
+    }
+    const interval = window.setInterval(() => void refresh(), 5000)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refresh()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [tableVisitState, currentSlug, tableNumber])
 
   // Auto-set fulfillment mode only after backend QR validation succeeds.
   useEffect(() => {
@@ -578,11 +608,27 @@ function StoreApp() {
     addSimpleProduct(product)
   }
 
+  async function handleAddMoreItems() {
+    if (!currentSlug || !tableNumber) return
+    setTableVisitState("resolving")
+    try {
+      const catalog = storeCatalog ?? await fetchStorefrontMenu(currentSlug)
+      setStoreCatalog(catalog)
+      setTenantState(catalog.restaurant.isOpen ? "active" : "unavailable")
+      setFulfillmentMode("dine_in")
+      setCartItems([])
+      setTableVisitState("ordering")
+      navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
+    } catch {
+      setTableVisitState("hub")
+    }
+  }
+
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string }
     paymentMethod?: string
   }) {
-    if (!isDineInMode || !tableNumber || !tableToken) return
+    if (!isDineInMode || !tableNumber || (!isSessionOrdering && !tableToken)) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
 
@@ -617,20 +663,21 @@ function StoreApp() {
           }
       })
 
+      const existingSession = getTableSessionCredential(currentSlug, tableNumber)
       checkoutAttemptRef.current = ensureCheckoutAttemptKey(checkoutAttemptRef.current, {
         tableNumber,
-        tableToken,
-        customerName: orderData?.customer?.fullName?.trim() || "",
-        customerPhone: orderData?.customer?.phone?.trim() || "",
+        tableToken: isSessionOrdering ? (existingSession?.sessionId || "active-session") : (tableToken || ""),
+        customerName: isSessionOrdering ? "" : (orderData?.customer?.fullName?.trim() || ""),
+        customerPhone: isSessionOrdering ? "" : (orderData?.customer?.phone?.trim() || ""),
         paymentMethod,
         items: orderItems,
       })
 
       const payload: PlaceOrderPayload = {
         table_number: tableNumber,
-        table_token: tableToken,
-        customer_name: orderData?.customer?.fullName?.trim() || undefined,
-        customer_phone: orderData?.customer?.phone?.trim() || undefined,
+        ...(tableToken && !isSessionOrdering ? { table_token: tableToken } : {}),
+        customer_name: isSessionOrdering ? undefined : (orderData?.customer?.fullName?.trim() || undefined),
+        customer_phone: isSessionOrdering ? undefined : (orderData?.customer?.phone?.trim() || undefined),
         payment_method: paymentMethod,
         items: orderItems,
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
@@ -646,7 +693,6 @@ function StoreApp() {
         throw new Error("This order is too large. Please reduce item notes or cart details.")
       }
 
-      const existingSession = getTableSessionCredential(currentSlug, tableNumber)
       const result = await placeStorefrontOrder(currentSlug, payload, existingSession?.token)
 
       checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
@@ -655,6 +701,9 @@ function StoreApp() {
       if (result.tableSession) {
         saveTableSessionCredential(currentSlug, tableNumber, result.tableSession.id, result.tableSession.token)
         navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
+        const refreshedHub = await fetchTableSessionHub(currentSlug, tableNumber, result.tableSession.token)
+        setTableHubData(refreshedHub)
+        setTableVisitState("hub")
         return
       }
       if (result.trackingToken) {
@@ -699,11 +748,11 @@ function StoreApp() {
   }
 
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
-  if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} />
-  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} has an active visit</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]"><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></CardContent></Card></div>
-  if (hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
-  if (hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
-  if (hasTableQrParams && tableQrState === "error") {
+  if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} />
+  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
+  if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
+  if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
+  if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "error") {
     return <InvalidTableQr temporary onRetry={() => setTableQrRetry((count) => count + 1)} />
   }
   if (tenantState === "loading") {
@@ -771,6 +820,16 @@ function StoreApp() {
                 <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md tracking-wide">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
                   <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
+                  {isSessionOrdering && (
+                    <Button
+                      className="ml-2 h-8 border-white/60 bg-transparent px-3 text-white hover:bg-white/15 hover:text-white"
+                      onClick={() => { setCartItems([]); setTableVisitState("hub"); navigate(`/?table=${encodeURIComponent(tableNumber || "")}&visit=1`, { replace: true }) }}
+                      type="button"
+                      variant="outline"
+                    >
+                      Back to My Table
+                    </Button>
+                  )}
                 </div>
               )}
               {cartLimitMessage && (
@@ -935,6 +994,7 @@ function StoreApp() {
                 deliveryAddress: isDineInMode ? `Table ${tableNumber}` : "",
               }}
               isDineIn={isDineInMode}
+              isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
               isWebOrderingDisabled={!isDineInMode}
               items={checkoutItems}
