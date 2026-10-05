@@ -13,8 +13,12 @@ use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
+use App\Http\Controllers\Api\V1\RestaurantKitchenController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
+use App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController;
+use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
+use App\Http\Controllers\Api\V1\RestaurantTableSettlementController;
 use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
@@ -51,6 +55,10 @@ Route::prefix('v1')->group(function () {
         Route::get('resolve', [StorefrontController::class, 'resolveHost']);
         Route::get('{slug}/menu', [StorefrontController::class, 'menu']);
         Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
+        Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
+        Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
+        Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
+        Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
         Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
             ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
@@ -321,11 +329,22 @@ Route::prefix('v1')->group(function () {
             // Restaurant Orders (requires 'orders' capability)
             Route::middleware('capability:orders')->group(function () {
                 Route::prefix('restaurant')->group(function () {
+                    Route::get('table-requests', [RestaurantTableServiceRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
+                    Route::get('order-change-requests', [RestaurantOrderChangeRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/acknowledge', [RestaurantOrderChangeRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/reject', [RestaurantOrderChangeRequestController::class, 'reject'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/resolve', [RestaurantOrderChangeRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-requests/{id}/acknowledge', [RestaurantTableServiceRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-requests/{id}/resolve', [RestaurantTableServiceRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
+                    Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                     Route::get('orders', [RestaurantOrderController::class, 'index']);
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
-                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
+                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt'])->middleware('business.role:owner,manager');
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
                     Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
@@ -339,11 +358,15 @@ Route::prefix('v1')->group(function () {
                 });
 
                 // Top-level aliases
+                Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
+                Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
+                Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
-                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
+                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt'])->middleware('business.role:owner,manager');
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
                 Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);

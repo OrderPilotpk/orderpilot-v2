@@ -17,6 +17,7 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { TableRequestsPanel } from './TableRequestsPanel';
 
 export function OrdersPage() {
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -24,7 +25,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
-  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 15000 });
+  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
   const { isDateInFilter } = useDateFilterStore();
 
   const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);
@@ -104,6 +105,8 @@ export function OrdersPage() {
           </Button>
         </div>
       </div>
+
+      <TableRequestsPanel />
 
       {/* Search & Operational Quick Stats Ribbon */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">

@@ -850,7 +850,11 @@ function OrderCardContent({
   isOverlay?: boolean;
 }) {
   const hasReceipt = Boolean(order.paymentReceiptPath);
-  const paymentMethodDisplay = (order.paymentMethod || 'EASYPAISA')
+  const isDineInPayAtTable = order.fulfillmentType === 'dine_in'
+    && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash');
+  const paymentMethodDisplay = isDineInPayAtTable
+    ? 'Pay at Table'
+    : (order.paymentMethod || 'EASYPAISA')
     .replace('_', ' ')
     .toUpperCase();
 
@@ -926,14 +930,14 @@ function OrderCardContent({
             </span>
           ) : isCodUnpaid ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full">
-              Unpaid (COD)
+              {isDineInPayAtTable ? 'Payment Pending' : 'Unpaid (COD)'}
             </span>
           ) : (
             <StatusBadge status={order.paymentStatus} className="text-[10px] py-0 px-2 rounded-full" />
           )}
         </div>
 
-        <div>
+        {!isDineInPayAtTable && <div>
           {hasReceipt ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50/80 border border-emerald-200/70 px-2 py-0.5 rounded-md">
               <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -944,7 +948,7 @@ function OrderCardContent({
               Receipt: No
             </span>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* Bottom Row: Source & Total Amount */}

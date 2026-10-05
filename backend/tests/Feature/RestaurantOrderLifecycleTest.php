@@ -73,7 +73,7 @@ class RestaurantOrderLifecycleTest extends TestCase
         $response = $this->patchStatus($order, 'new');
 
         $response->assertStatus(422)
-            ->assertJsonPath('error.code', 'INVALID_ORDER_STATUS_TRANSITION');
+            ->assertJsonPath('error.code', 'UNCONFIRM_NOT_ALLOWED');
         $order->refresh();
         $this->assertSame('ready', $order->status);
         $this->assertNull($order->completed_at);

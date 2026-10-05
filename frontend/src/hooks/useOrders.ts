@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi } from '../api/orders.api';
 import { Order, OrderStatus } from '../types';
@@ -15,17 +16,41 @@ export function useOrders(options: {
   const { currentWorkspace } = useWorkspaceStore();
   const businessId = currentWorkspace?.id;
 
+  const [isVisible, setIsVisible] = useState(() =>
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
   const ordersQuery = useQuery({
     queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page],
-    queryFn: () => ordersApi.getOrders({
-      limit: options.limit,
-      status: options.status,
-      search: options.search,
-      page: options.page,
-    }),
+    queryFn: () =>
+      ordersApi.getOrders({
+        limit: options.limit,
+        status: options.status,
+        search: options.search,
+        page: options.page,
+      }),
     enabled: (options.enabled ?? true) && !!businessId,
-    refetchInterval: options.pollingInterval ?? false,
+    refetchInterval:
+      options.pollingInterval === false
+        ? false
+        : isVisible
+        ? options.pollingInterval ?? 3000
+        : false,
   });
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const visible = document.visibilityState === 'visible';
+      setIsVisible(visible);
+      if (visible) {
+        ordersQuery.refetch();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [ordersQuery]);
 
   const syncOrderCaches = (updatedOrder: Order) => {
     // 1. Authoritative single order cache
@@ -37,9 +62,10 @@ export function useOrders(options: {
       return old.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
     });
 
-    // 3. Invalidate to guarantee freshness
+    // 3. Invalidate to guarantee freshness across Orders and Kitchen
     queryClient.invalidateQueries({ queryKey: ['orders'] });
     queryClient.invalidateQueries({ queryKey: ['order', updatedOrder.id] });
+    queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
   };
 
   const updateStatusMutation = useMutation({
@@ -50,6 +76,7 @@ export function useOrders(options: {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
     },
   });
 
@@ -101,6 +128,7 @@ export function useOrders(options: {
     mutationFn: (newOrder: Partial<Order>) => ordersApi.createOrder(newOrder),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
     },
   });
 

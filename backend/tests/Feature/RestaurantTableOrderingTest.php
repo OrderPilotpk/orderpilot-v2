@@ -398,7 +398,7 @@ class RestaurantTableOrderingTest extends TestCase
             'table_number' => '1',
             'token' => TableToken::generate($this->business->id, '1'),
             'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1]],
-        ])->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_ERROR');
+        ])->assertStatus(422)->assertJsonPath('error.code', 'CUSTOMER_NAME_REQUIRED');
 
         $this->postOrder(['table_number' => '99', 'table_token' => TableToken::generate($this->business->id, '99')])
             ->assertStatus(400)
@@ -1149,8 +1149,7 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertJsonMissingPath('data.paymentMethod');
 
         $this->getJson("/api/v1/storefront/orders/{$orderId}/status?table_token=ignored&tracking_token={$trackingToken}")
-            ->assertOk()
-            ->assertJsonPath('data.orderNumber', $created->json('data.orderNumber'));
+            ->assertNotFound();
     }
 
     public function test_tracking_token_is_random_and_bound_to_one_order(): void
@@ -1213,7 +1212,7 @@ class RestaurantTableOrderingTest extends TestCase
     public function test_valid_tracking_rate_limit_is_scoped_to_ip_and_hashed_credential(): void
     {
         $first = $this->postOrder(['idempotency_key' => 'tracking-rate-first'])->assertCreated();
-        $second = $this->postOrder(['idempotency_key' => 'tracking-rate-second'])->assertCreated();
+        $second = $this->postOrder(['idempotency_key' => 'tracking-rate-second'], ['X-Table-Session-Token' => $first->json('data.tableSession.token')])->assertCreated();
         $firstId = $first->json('data.id');
         $firstToken = $first->json('data.trackingToken');
         $secondId = $second->json('data.id');
@@ -1226,19 +1225,19 @@ class RestaurantTableOrderingTest extends TestCase
         RateLimiter::clear($secondKey);
 
         for ($attempt = 0; $attempt < 60; $attempt++) {
-            $this->getJson("/api/v1/storefront/orders/{$firstId}/status?tracking_token={$firstToken}")
+            $this->getJson("/api/v1/storefront/orders/{$firstId}/status", ['X-Order-Tracking-Token' => $firstToken])
                 ->assertOk();
         }
 
-        $this->getJson("/api/v1/storefront/orders/{$firstId}/status?tracking_token={$firstToken}")
+        $this->getJson("/api/v1/storefront/orders/{$firstId}/status", ['X-Order-Tracking-Token' => $firstToken])
             ->assertStatus(429);
-        $this->getJson("/api/v1/storefront/orders/{$secondId}/status?tracking_token={$secondToken}")
+        $this->getJson("/api/v1/storefront/orders/{$secondId}/status", ['X-Order-Tracking-Token' => $secondToken])
             ->assertOk();
 
         $this->assertStringNotContainsString($firstToken, $firstKey);
         $this->assertNotSame($firstKey, $secondKey);
         $this->assertNotSame($firstKey, ThrottlePublicOrderTracking::validKey('198.51.100.20', hash('sha256', $firstToken)));
-        $this->assertSame('confirmed', $this->getJson("/api/v1/storefront/orders/{$secondId}/status?tracking_token={$secondToken}")->json('data.status'));
+        $this->assertSame('new', $this->getJson("/api/v1/storefront/orders/{$secondId}/status", ['X-Order-Tracking-Token' => $secondToken])->json('data.status'));
     }
 
     public function test_invalid_tracking_token_rotation_remains_ip_rate_limited(): void
@@ -1247,13 +1246,13 @@ class RestaurantTableOrderingTest extends TestCase
         $orderId = $created->json('data.id');
 
         for ($attempt = 0; $attempt < 30; $attempt++) {
-            $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token=fake-token-{$attempt}")
+            $this->getJson("/api/v1/storefront/orders/{$orderId}/status", ['X-Order-Tracking-Token' => "fake-token-{$attempt}"])
                 ->assertNotFound();
         }
 
-        $this->getJson("/api/v1/storefront/orders/{$orderId}/status?tracking_token=fake-token-final")
+        $this->getJson("/api/v1/storefront/orders/{$orderId}/status", ['X-Order-Tracking-Token' => 'fake-token-final'])
             ->assertStatus(429);
-        $this->assertSame('confirmed', RestaurantOrder::findOrFail($orderId)->status);
+        $this->assertSame('new', RestaurantOrder::findOrFail($orderId)->status);
     }
 
     public function test_dine_in_cash_settlement_is_authoritative_idempotent_and_role_protected(): void
@@ -1305,6 +1304,7 @@ class RestaurantTableOrderingTest extends TestCase
         $created = $this->postOrder(['idempotency_key' => 'cash-settlement-002'])->assertCreated();
         $orderId = $created->json('data.id');
 
+        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'confirmed'])->assertOk();
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'preparing'])->assertOk();
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'ready'])->assertOk();
         $this->actingAsMember($this->owner)
@@ -1321,7 +1321,10 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.paymentStatus', 'paid');
 
-        $cancelled = $this->postOrder(['idempotency_key' => 'cash-settlement-003'])->assertCreated();
+        $cancelled = $this->postOrder(
+            ['idempotency_key' => 'cash-settlement-003'],
+            ['X-Table-Session-Token' => $created->json('data.tableSession.token')]
+        )->assertCreated();
         $cancelledId = $cancelled->json('data.id');
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$cancelledId.'/status', ['status' => 'cancelled', 'reason' => 'Customer left table'])->assertOk();
         $this->actingAsMember($this->owner)
@@ -1431,7 +1434,7 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertSame('OP-0001', $firstOrder->order_number);
         $firstOrder->update(['status' => 'cancelled']);
 
-        $second = $this->postOrder(['idempotency_key' => 'number-history-002'])->assertCreated();
+        $second = $this->postOrder(['idempotency_key' => 'number-history-002'], ['X-Table-Session-Token' => $first->json('data.tableSession.token')])->assertCreated();
         $secondOrder = RestaurantOrder::findOrFail($second->json('data.id'));
 
         $this->assertSame('OP-0002', $secondOrder->order_number);
@@ -1442,7 +1445,7 @@ class RestaurantTableOrderingTest extends TestCase
         $first = $this->postOrder(['idempotency_key' => 'deleted-history-001'])->assertCreated();
         RestaurantOrder::findOrFail($first->json('data.id'))->delete();
 
-        $second = $this->postOrder(['idempotency_key' => 'deleted-history-002'])->assertCreated();
+        $second = $this->postOrder(['idempotency_key' => 'deleted-history-002'], ['X-Table-Session-Token' => $first->json('data.tableSession.token')])->assertCreated();
         $secondOrder = RestaurantOrder::findOrFail($second->json('data.id'));
 
         $this->assertSame('OP-0002', $secondOrder->order_number);
@@ -1483,8 +1486,10 @@ class RestaurantTableOrderingTest extends TestCase
 
     public function test_sequential_orders_keep_unique_monotonic_numbers(): void
     {
+        $sessionToken = null;
         for ($index = 1; $index <= 5; $index++) {
-            $this->postOrder(['idempotency_key' => "number-sequence-{$index}"])->assertCreated();
+            $response = $this->postOrder(['idempotency_key' => "number-sequence-{$index}"], $sessionToken ? ['X-Table-Session-Token' => $sessionToken] : [])->assertCreated();
+            $sessionToken ??= $response->json('data.tableSession.token');
         }
 
         $numbers = RestaurantOrder::orderBy('created_at')->pluck('order_number')->all();

@@ -479,9 +479,13 @@ export function OrderDetailDrawer() {
                           </p>
                         )}
                         {item.specialInstructions && (
-                          <p className="text-xs text-slate-500 italic mt-0.5">
-                            Note: {item.specialInstructions}
-                          </p>
+                          <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-amber-950">
+                            <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                              Special instruction
+                            </p>
+                            <p className="mt-0.5 text-xs font-semibold leading-snug">{item.specialInstructions}</p>
+                          </div>
                         )}
                       </div>
                     </div>

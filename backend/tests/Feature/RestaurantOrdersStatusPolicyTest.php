@@ -463,7 +463,7 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
         $this->assertEquals('confirmed', $order->fresh()->status);
     }
 
-    public function test_table_qr_auto_confirm_behavior_remains_functional(): void
+    public function test_table_qr_orders_always_start_new_and_require_explicit_confirmation(): void
     {
         $category = MenuCategory::create([
             'business_id' => $this->business->id,
@@ -496,9 +496,37 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
             'payment_method' => 'cod',
         ]);
 
-        $response->assertStatus(201);
-        // With auto_confirm = true, created directly as confirmed without modal
-        $this->assertEquals('confirmed', $response->json('data.status'));
+        $response->assertStatus(201)
+            ->assertJsonPath('data.status', 'new');
+        $order = RestaurantOrder::findOrFail($response->json('data.id'));
+        $this->assertSame('new', $order->status);
+
+        $this->actingAs($this->operatorUser)
+            ->postJson("/api/v1/restaurant/orders/{$order->id}/confirm")
+            ->assertOk();
+        $this->assertSame('confirmed', $order->fresh()->status);
+    }
+
+    public function test_legacy_generic_status_endpoint_cannot_skip_sequential_workflow(): void
+    {
+        $order = $this->createOrder(['status' => 'new']);
+
+        $this->actingAs($this->ownerUser)
+            ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", ['status' => 'preparing'])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'SEQUENTIAL_WORKFLOW_VIOLATION');
+        $this->assertSame('new', $order->fresh()->status);
+
+        $this->actingAs($this->ownerUser)
+            ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", ['status' => 'ready'])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'SEQUENTIAL_WORKFLOW_VIOLATION');
+        $this->assertSame('new', $order->fresh()->status);
+
+        $this->actingAs($this->ownerUser)
+            ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", ['status' => 'confirmed'])
+            ->assertOk();
+        $this->assertSame('confirmed', $order->fresh()->status);
     }
 
     public function test_custom_domain_storefront_qr_behavior_remains_functional(): void

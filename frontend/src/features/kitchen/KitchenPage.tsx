@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   DndContext,
   DragOverlay,
@@ -12,9 +13,8 @@ import {
   useDraggable,
 } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { Order } from '../../types';
-import { useOrders } from '../../hooks/useOrders';
-import { useUIStore } from '../../store/ui.store';
+import { kitchenApi, KitchenOrder } from '../../api/kitchen.api';
+import { ordersApi } from '../../api/orders.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import {
   KITCHEN_LANES,
@@ -26,6 +26,7 @@ import {
   validateKitchenTransition,
 } from './kitchenOrderPolicy';
 import { KitchenOrderCard } from './KitchenOrderCard';
+import { KitchenTicketDrawer } from './KitchenTicketDrawer';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import {
@@ -41,29 +42,91 @@ import {
   RotateCw,
   AlertTriangle,
   Clock,
+  Sparkles,
 } from 'lucide-react';
-import { cn, formatPKR } from '../../lib/utils';
+import { cn } from '../../lib/utils';
 
 export function KitchenPage() {
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeOrder, setActiveOrder] = useState<Order | null>(null);
-  const [orderToConfirm, setOrderToConfirm] = useState<Order | null>(null);
+  const [activeOrder, setActiveOrder] = useState<KitchenOrder | null>(null);
+  const [orderToConfirm, setOrderToConfirm] = useState<KitchenOrder | null>(null);
+  const [selectedTicket, setSelectedTicket] = useState<KitchenOrder | null>(null);
   const [isConfirmPending, setIsConfirmPending] = useState(false);
 
-  const currentUser = useWorkspaceStore((state) => state.currentUser);
+  const queryClient = useQueryClient();
+  const { currentWorkspace, currentUser } = useWorkspaceStore();
   const userRole = currentUser?.role || 'owner';
-  const { openOrderDetail } = useUIStore();
+  const businessId = currentWorkspace?.id;
 
-  const {
-    orders,
-    isLoading,
-    error,
-    refetch,
-    confirmOrderAsync,
-    unconfirmOrderAsync,
-    startPreparingAsync,
-    markReadyAsync,
-  } = useOrders({ pollingInterval: 10000 });
+  const [isVisible, setIsVisible] = useState(() =>
+    typeof document !== 'undefined' ? document.visibilityState === 'visible' : true
+  );
+
+  const kitchenQuery = useQuery({
+    queryKey: ['kitchen-orders', businessId],
+    queryFn: kitchenApi.list,
+    enabled: !!businessId,
+    refetchInterval: isVisible ? 3000 : false,
+  });
+
+  const orders = kitchenQuery.data ?? [];
+  const isLoading = kitchenQuery.isLoading;
+  const error = kitchenQuery.error;
+  const refetch = kitchenQuery.refetch;
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const visible = document.visibilityState === 'visible';
+      setIsVisible(visible);
+      if (visible) {
+        kitchenQuery.refetch();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [kitchenQuery]);
+
+  const invalidateKitchenAndOrders = () => {
+    queryClient.invalidateQueries({ queryKey: ['kitchen-orders'] });
+    queryClient.invalidateQueries({ queryKey: ['orders'] });
+  };
+
+  const confirmOrderMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.confirmOrder(id),
+    onSuccess: invalidateKitchenAndOrders,
+  });
+
+  const unconfirmOrderMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
+      ordersApi.unconfirmOrder(id, reason),
+    onSuccess: invalidateKitchenAndOrders,
+  });
+
+  const startPreparingMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.startPreparing(id),
+    onSuccess: invalidateKitchenAndOrders,
+  });
+
+  const markReadyMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.markReady(id),
+    onSuccess: invalidateKitchenAndOrders,
+  });
+
+  const handoffMutation = useMutation({
+    mutationFn: (id: string) => kitchenApi.handoff(id),
+    onSuccess: (updatedTicket) => {
+      invalidateKitchenAndOrders();
+      if (selectedTicket?.id === updatedTicket.id) {
+        setSelectedTicket(null);
+      }
+      toast.success(`Ticket #${updatedTicket.orderNumber} handed off`);
+    },
+    onError: (err: any) => {
+      toast.error(err.message || 'Failed to hand off order');
+    },
+  });
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -79,13 +142,11 @@ export function KitchenPage() {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
     const orderNum = order.orderNumber?.toLowerCase() || '';
-    const custName = order.customerName?.toLowerCase() || '';
     const tableNum = order.tableNumber?.toLowerCase() || '';
-    const notes = order.notes?.toLowerCase() || '';
+    const notes = order.orderNote?.toLowerCase() || '';
     const itemNames = order.items?.map((i) => i.name.toLowerCase()).join(' ') || '';
     return (
       orderNum.includes(q) ||
-      custName.includes(q) ||
       tableNum.includes(q) ||
       notes.includes(q) ||
       itemNames.includes(q)
@@ -100,7 +161,7 @@ export function KitchenPage() {
     if (!order) return;
     if (!isKitchenDraggable(order)) {
       if (order.status === 'ready') {
-        toast.error('Ready orders are read-only on the Kitchen screen.');
+        toast.error('Ready tickets are handed off using the action button.');
       } else {
         toast.error('This order cannot be moved on the Kitchen screen.');
       }
@@ -137,7 +198,7 @@ export function KitchenPage() {
     // 2. To Prepare -> Preparing
     if (targetLane === 'preparing') {
       try {
-        await startPreparingAsync(order.id);
+        await startPreparingMutation.mutateAsync(order.id);
         toast.success(`Order ${order.orderNumber} is preparing`);
       } catch (err: any) {
         toast.error(err.message || 'Failed to start preparation');
@@ -148,7 +209,7 @@ export function KitchenPage() {
     // 3. Preparing -> Ready
     if (targetLane === 'ready') {
       try {
-        await markReadyAsync(order.id);
+        await markReadyMutation.mutateAsync(order.id);
         toast.success(`Order ${order.orderNumber} marked ready`);
       } catch (err: any) {
         toast.error(err.message || 'Failed to mark order ready');
@@ -162,7 +223,7 @@ export function KitchenPage() {
     const confirmedOrder = orderToConfirm;
     try {
       setIsConfirmPending(true);
-      await confirmOrderAsync(confirmedOrder.id);
+      await confirmOrderMutation.mutateAsync(confirmedOrder.id);
       setOrderToConfirm(null);
 
       // Trigger 8-second Quick Undo Toast for Owner/Manager only
@@ -174,11 +235,11 @@ export function KitchenPage() {
                 label: 'Undo',
                 onClick: async () => {
                   try {
-                    await unconfirmOrderAsync({
+                    await unconfirmOrderMutation.mutateAsync({
                       id: confirmedOrder.id,
                       reason: 'Quick undo from Kitchen',
                     });
-                    toast.success(`Order ${confirmedOrder.orderNumber} returned to New`);
+                    toast.success(`Order ${confirmedOrder.orderNumber} unconfirmed back to New`);
                   } catch (err: any) {
                     toast.error(err.message || 'Failed to undo confirmation');
                   }
@@ -193,65 +254,62 @@ export function KitchenPage() {
     }
   };
 
+  const handleHandoff = (order: KitchenOrder) => {
+    handoffMutation.mutate(order.id);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header & Status Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-[#16A34A] shrink-0 shadow-xs">
-              <ChefHat className="w-5 h-5 stroke-[2]" />
+    <div className="space-y-5 pb-12">
+      {/* Header Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200/80 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-md shadow-slate-900/10">
+            <ChefHat className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight">Kitchen Screen</h1>
+              <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Auto-refreshing (3s)
+              </span>
             </div>
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                Kitchen Screen
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Drag tickets forward as food is prepared or click any card for details.
-              </p>
-            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Dedicated food-preparation queue • {totalActiveKitchenOrders} active ticket{totalActiveKitchenOrders === 1 ? '' : 's'}
+            </p>
           </div>
         </div>
 
-        {/* Live sync badge & manual refresh */}
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-            <span className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
-            <span className="text-slate-600 font-medium">Live Kitchen Queue:</span>
-            <span className="font-bold text-slate-900">{totalActiveKitchenOrders}</span>
+        <div className="flex items-center gap-2.5">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter by #, table, item..."
+            />
           </div>
-
           <Button
             variant="outline"
             size="sm"
             onClick={() => refetch()}
             disabled={isLoading}
-            className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-9 px-3 text-xs gap-1.5"
+            className="rounded-2xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-3.5 text-xs shrink-0"
           >
-            <RotateCw className={cn('w-3.5 h-3.5', isLoading && 'animate-spin')} />
-            <span>Refresh</span>
+            <RotateCw className={cn('w-3.5 h-3.5 mr-1.5', isLoading && 'animate-spin')} />
+            Refresh
           </Button>
         </div>
       </div>
 
-      {/* Filter Ribbon */}
-      <div className="max-w-md">
-        <SearchInput
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Filter by ticket #, table, item, or note..."
-        />
-      </div>
-
-      {/* Error state if backend retrieval failed */}
+      {/* Error state if query fails */}
       {error && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center justify-between gap-4">
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
             <div>
               <p className="font-semibold text-rose-900">Failed to load kitchen tickets</p>
               <p className="text-xs text-rose-700">
-                {(error as any)?.message || 'Could not communicate with the orders service.'}
+                {(error as any)?.message || 'Could not communicate with the kitchen service.'}
               </p>
             </div>
           </div>
@@ -278,7 +336,9 @@ export function KitchenPage() {
                 key={lane.key}
                 column={lane}
                 orders={laneOrders}
-                onCardClick={(orderId) => openOrderDetail(orderId)}
+                onCardClick={(order) => setSelectedTicket(order)}
+                onHandoff={handleHandoff}
+                isHandoffPending={handoffMutation.isPending}
               />
             );
           })}
@@ -293,6 +353,41 @@ export function KitchenPage() {
         </DragOverlay>
       </DndContext>
 
+      {/* Dedicated Kitchen Ticket Drawer */}
+      <KitchenTicketDrawer
+        order={selectedTicket}
+        open={Boolean(selectedTicket)}
+        onClose={() => setSelectedTicket(null)}
+        onConfirm={(order) => {
+          setSelectedTicket(null);
+          setOrderToConfirm(order);
+        }}
+        onStartPreparing={async (order) => {
+          try {
+            await startPreparingMutation.mutateAsync(order.id);
+            setSelectedTicket((curr) => curr ? { ...curr, status: 'preparing' } : null);
+            toast.success(`Order ${order.orderNumber} is preparing`);
+          } catch (err: any) {
+            toast.error(err.message || 'Failed to start preparation');
+          }
+        }}
+        onMarkReady={async (order) => {
+          try {
+            await markReadyMutation.mutateAsync(order.id);
+            setSelectedTicket((curr) => curr ? { ...curr, status: 'ready' } : null);
+            toast.success(`Order ${order.orderNumber} marked ready`);
+          } catch (err: any) {
+            toast.error(err.message || 'Failed to mark order ready');
+          }
+        }}
+        onHandoff={handleHandoff}
+        isActionPending={
+          startPreparingMutation.isPending ||
+          markReadyMutation.isPending ||
+          handoffMutation.isPending
+        }
+      />
+
       {/* New -> To Prepare Confirmation Modal */}
       <Dialog
         open={Boolean(orderToConfirm)}
@@ -301,11 +396,10 @@ export function KitchenPage() {
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">
-              Confirm Order {orderToConfirm?.orderNumber}
+              Confirm Ticket #{orderToConfirm?.orderNumber}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500 mt-1">
-              Confirm order for <strong>{orderToConfirm?.customerName || 'Walk-in'}</strong>{' '}
-              ({formatPKR(orderToConfirm?.total || 0)}). This moves the ticket to{' '}
+              Confirm ticket for Table {orderToConfirm?.tableNumber || '—'}. This moves the ticket to{' '}
               <strong>To Prepare</strong> for the kitchen line.
             </DialogDescription>
           </DialogHeader>
@@ -326,7 +420,7 @@ export function KitchenPage() {
               onClick={handleModalConfirmOrder}
               className="rounded-xl font-semibold h-10 px-4 text-xs bg-[#16A34A] hover:bg-[#15803D] text-white"
             >
-              {isConfirmPending ? 'Confirming...' : 'Yes, Confirm Order'}
+              {isConfirmPending ? 'Confirming...' : 'Yes, Confirm Ticket'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -339,10 +433,14 @@ function DroppableKitchenLane({
   column,
   orders,
   onCardClick,
+  onHandoff,
+  isHandoffPending,
 }: {
   column: KitchenLaneConfig;
-  orders: Order[];
-  onCardClick: (orderId: string) => void;
+  orders: KitchenOrder[];
+  onCardClick: (order: KitchenOrder) => void;
+  onHandoff: (order: KitchenOrder) => void;
+  isHandoffPending: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: column.key,
@@ -388,7 +486,9 @@ function DroppableKitchenLane({
             <DraggableKitchenOrderCard
               key={order.id}
               order={order}
-              onClick={() => onCardClick(order.id)}
+              onClick={() => onCardClick(order)}
+              onHandoff={onHandoff}
+              isHandoffPending={isHandoffPending}
             />
           ))
         )}
@@ -400,9 +500,13 @@ function DroppableKitchenLane({
 function DraggableKitchenOrderCard({
   order,
   onClick,
+  onHandoff,
+  isHandoffPending,
 }: {
-  order: Order;
+  order: KitchenOrder;
   onClick: () => void;
+  onHandoff: (order: KitchenOrder) => void;
+  isHandoffPending: boolean;
 }) {
   const isDraggable = isKitchenDraggable(order);
 
@@ -434,8 +538,10 @@ function DraggableKitchenOrderCard({
       <KitchenOrderCard
         order={order}
         onClick={onClick}
+        onHandoff={onHandoff}
         isDragging={isDragging}
         isDraggable={isDraggable}
+        isHandoffPending={isHandoffPending}
       />
     </div>
   );

@@ -68,15 +68,13 @@ class OrderStatusUpdateTest extends TestCase
 
         $token = $user->createToken('test')->plainTextToken;
 
-        // Change order status from 'new' -> 'completed'
-        $response = $this->withHeader('Authorization', "Bearer {$token}")
-            ->withHeader('X-Business-Id', $business->id)
-            ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", [
-                'status' => 'completed',
-            ]);
-
-        $response->assertStatus(200)
-            ->assertJsonPath('data.status', 'completed');
+        foreach (['confirmed', 'preparing', 'ready', 'completed'] as $status) {
+            $this->withHeader('Authorization', "Bearer {$token}")
+                ->withHeader('X-Business-Id', $business->id)
+                ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", ['status' => $status])
+                ->assertStatus(200)
+                ->assertJsonPath('data.status', $status);
+        }
 
         // 1. Verify Customer Model stats updated
         $customer->refresh();
