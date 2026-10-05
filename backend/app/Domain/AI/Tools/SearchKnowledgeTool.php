@@ -79,30 +79,41 @@ class SearchKnowledgeTool implements AiToolInterface
             $deliveryService = new \App\Services\DeliveryZoneService;
             $defaultQuote = $deliveryService->quote($business);
             $rawZones = $business->metadata['delivery_zones'] ?? [];
-            $configuredZoneLines = [];
-            $configuredZoneNames = [];
 
+            $configuredZones = [];
             if (is_array($rawZones)) {
                 foreach ($rawZones as $z) {
                     if (!empty($z['name'])) {
-                        $zFee = isset($z['fee']) && $z['fee'] !== '' ? 'PKR ' . (float) $z['fee'] : 'Default fee';
-                        $configuredZoneLines[] = (string) $z['name'] . ' (' . $zFee . ')';
-                        $configuredZoneNames[] = mb_strtolower((string) $z['name']);
-                        if (!empty($z['keywords']) && is_array($z['keywords'])) {
-                            foreach ($z['keywords'] as $kw) {
-                                if (!empty($kw)) {
-                                    $configuredZoneNames[] = mb_strtolower((string) $kw);
-                                }
-                            }
-                        }
+                        $configuredZones[] = [
+                            'name' => (string) $z['name'],
+                            'fee' => isset($z['fee']) && $z['fee'] !== '' && $z['fee'] !== null ? (float) $z['fee'] : null,
+                            'min_order' => isset($z['min_order']) && $z['min_order'] !== '' && $z['min_order'] !== null ? (float) $z['min_order'] : null,
+                            'keywords' => is_array($z['keywords'] ?? null) ? array_values(array_filter($z['keywords'])) : [],
+                        ];
                     }
                 }
             }
 
-            $hasConfiguredZones = !empty($configuredZoneLines);
-            $zonesText = implode(', ', $configuredZoneLines);
+            $hasConfiguredZones = !empty($configuredZones);
             $hasDefaultFee = $defaultQuote['fee'] !== null;
-            $defaultFeeText = $hasDefaultFee ? "PKR {$defaultQuote['fee']}" : 'None';
+
+            $summaryParts = [];
+            if ($hasConfiguredZones) {
+                $zoneSummaries = [];
+                foreach ($configuredZones as $cz) {
+                    $zFeeText = $cz['fee'] !== null ? "PKR {$cz['fee']}" : 'Default fee';
+                    $zoneSummaries[] = "{$cz['name']} ({$zFeeText})";
+                }
+                $summaryParts[] = 'Configured zones: ' . implode(', ', $zoneSummaries);
+                if ($hasDefaultFee) {
+                    $summaryParts[] = "Default fee for other areas: PKR {$defaultQuote['fee']}";
+                } else {
+                    $summaryParts[] = 'Unlisted areas: No delivery zone configured (Delivery unsupported)';
+                }
+            } elseif ($hasDefaultFee) {
+                $summaryParts[] = "Base Delivery Fee for all areas: PKR {$defaultQuote['fee']}";
+            }
+            $zonesText = implode(' | ', $summaryParts);
 
             // Reconcile each result against canonical structured state
             foreach ($results as &$res) {
@@ -151,26 +162,24 @@ class SearchKnowledgeTool implements AiToolInterface
                     $res['content'] = "[CANONICAL PRICING OVERRIDE: Product prices must come ONLY from live catalog tools (Search_Catalog/Browse_Catalog/Get_Cart). Never quote prices from knowledge documents.]\n".$res['content'];
                 }
 
-                // Delivery coverage & fee reconciliation using canonical DeliveryZoneService semantics
-                if (str_contains($contentLower, 'deliver') || str_contains($contentLower, 'area') || str_contains($contentLower, 'zone') || str_contains($contentLower, 'coverage')) {
+                // Delivery coverage & fee reconciliation using language-independent canonical DeliveryZoneService semantics
+                if ($hasConfiguredZones || $hasDefaultFee) {
                     $res['content'] = $this->sanitizeDeliveryContent(
                         $res['content'],
-                        $configuredZoneNames,
                         $hasConfiguredZones,
-                        $hasDefaultFee,
-                        $defaultQuote['fee']
+                        $hasDefaultFee
                     );
 
                     if ($hasConfiguredZones) {
                         if ($hasDefaultFee) {
-                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: Configured delivery zones: {$zonesText}. Default delivery fee for all other areas: {$defaultFeeText}. Unstructured RAG claims cannot alter canonical delivery fees or zone rates.]\n".$res['content'];
-                            $structuredPrecedenceRules[] = "Delivery coverage & fees are governed by configured zones ({$zonesText}) and default fee ({$defaultFeeText}).";
+                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: {$zonesText}. Unstructured RAG claims cannot alter canonical delivery fees or zone rates.]\n".$res['content'];
+                            $structuredPrecedenceRules[] = "Delivery coverage & fees are governed by canonical store settings ({$zonesText}).";
                         } else {
-                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: Configured delivery zones: {$zonesText}. Unlisted areas have NO configured delivery zone and NO default fee. Unstructured RAG claims for unlisted areas are NON-AUTHORITATIVE and UNSUPPORTED.]\n".$res['content'];
-                            $structuredPrecedenceRules[] = "Delivery is ONLY supported in configured zones: {$zonesText}. Unlisted areas have no delivery coverage.";
+                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: {$zonesText}. Unstructured RAG claims for unlisted areas are NON-AUTHORITATIVE and UNSUPPORTED.]\n".$res['content'];
+                            $structuredPrecedenceRules[] = "Delivery is ONLY supported in configured zones ({$zonesText}). Unlisted areas have no delivery coverage.";
                         }
                     } elseif ($hasDefaultFee) {
-                        $res['content'] = "[CANONICAL DELIVERY FEE OVERRIDE: Configured base delivery fee is {$defaultFeeText}. Document fee claims are overridden.]\n".$res['content'];
+                        $res['content'] = "[CANONICAL DELIVERY FEE OVERRIDE: {$zonesText}. Document fee claims are overridden.]\n".$res['content'];
                     }
                 }
             }
@@ -196,22 +205,61 @@ class SearchKnowledgeTool implements AiToolInterface
         $canonicalDeliveryPayload = null;
         if ($business) {
             $deliveryService = new \App\Services\DeliveryZoneService;
-            $quote = $deliveryService->quote($business);
+            $defaultQuote = $deliveryService->quote($business);
             $rawZones = $business->metadata['delivery_zones'] ?? [];
-            $zoneNames = [];
+
+            $configuredZones = [];
             if (is_array($rawZones)) {
                 foreach ($rawZones as $z) {
                     if (!empty($z['name'])) {
-                        $zoneNames[] = (string) $z['name'];
+                        $configuredZones[] = [
+                            'name' => (string) $z['name'],
+                            'fee' => isset($z['fee']) && $z['fee'] !== '' && $z['fee'] !== null ? (float) $z['fee'] : null,
+                            'min_order' => isset($z['min_order']) && $z['min_order'] !== '' && $z['min_order'] !== null ? (float) $z['min_order'] : null,
+                            'keywords' => is_array($z['keywords'] ?? null) ? array_values(array_filter($z['keywords'])) : [],
+                        ];
                     }
                 }
             }
+
+            $hasConfiguredZones = !empty($configuredZones);
+            $hasDefaultFee = $defaultQuote['fee'] !== null;
+
+            $queriedArea = null;
+            $queriedAreaQuote = null;
+            $queryQuote = $deliveryService->quote($business, $query);
+            if (in_array($queryQuote['status'], ['zone_match', 'free', 'no_zone_match'], true)) {
+                $queriedArea = $query;
+                $queriedAreaQuote = $queryQuote;
+            }
+
+            $summaryParts = [];
+            if ($hasConfiguredZones) {
+                $zoneSummaries = [];
+                foreach ($configuredZones as $cz) {
+                    $zFeeText = $cz['fee'] !== null ? "PKR {$cz['fee']}" : 'Default fee';
+                    $zoneSummaries[] = "{$cz['name']} (Fee: {$zFeeText})";
+                }
+                $summaryParts[] = 'Configured zones: ' . implode(', ', $zoneSummaries);
+                if ($hasDefaultFee) {
+                    $summaryParts[] = "Default fee for other areas: PKR {$defaultQuote['fee']}";
+                } else {
+                    $summaryParts[] = 'Unlisted areas: No delivery zone configured (Delivery unsupported)';
+                }
+            } elseif ($hasDefaultFee) {
+                $summaryParts[] = "Base Delivery Fee for all areas: PKR {$defaultQuote['fee']}";
+            } else {
+                $summaryParts[] = 'Delivery settings: Not configured';
+            }
+
             $canonicalDeliveryPayload = [
-                'has_configured_zones' => !empty($zoneNames),
-                'configured_zones' => $zoneNames,
-                'has_default_fee' => $quote['fee'] !== null,
-                'default_fee' => $quote['fee'],
-                'summary' => !empty($zoneNames) ? implode(', ', $zoneNames) : ($quote['fee'] !== null ? "Base Delivery Fee: PKR {$quote['fee']}" : 'Not configured'),
+                'has_configured_zones' => $hasConfiguredZones,
+                'configured_zones' => $configuredZones,
+                'has_default_fee' => $hasDefaultFee,
+                'default_fee' => $defaultQuote['fee'],
+                'queried_area' => $queriedArea,
+                'queried_area_quote' => $queriedAreaQuote,
+                'summary' => implode(' | ', $summaryParts),
             ];
         }
 
@@ -228,60 +276,82 @@ class SearchKnowledgeTool implements AiToolInterface
 
     private function sanitizeDeliveryContent(
         string $content,
-        array $configuredZoneNames,
         bool $hasConfiguredZones,
-        bool $hasDefaultFee,
-        ?float $defaultFee
+        bool $hasDefaultFee
     ): string {
-        $sanitized = $content;
-
-        // 1. Fee sanitization: replace stale delivery fee numbers with canonical fee
-        if ($defaultFee !== null) {
-            $feeVal = (float) $defaultFee;
-            $sanitized = preg_replace_callback(
-                '/(delivery\s+(?:fee|charges|rate|cost)?\s*(?:is|of|:)?\s*)(?:rs\.?|pkr)?\s*(\d+)\s*(?:rs\.?|pkr)?/i',
-                function ($matches) use ($feeVal) {
-                    return $matches[1] . 'PKR ' . $feeVal . ' (canonical setting)';
-                },
-                $sanitized
-            );
+        if (!$hasConfiguredZones && !$hasDefaultFee) {
+            return $content;
         }
 
-        // 2. Coverage area sanitization: if strictly limited to configured zones, remove unconfigured area claims
-        if ($hasConfiguredZones && !$hasDefaultFee) {
-            $sentences = preg_split('/(?<=[.!?])\s+/', $sanitized);
-            $cleanedSentences = [];
+        $sentences = preg_split('/(?<=[.!?؛؟।\n])\s+/u', $content);
+        $cleanedSentences = [];
 
-            foreach ($sentences as $sentence) {
-                $sentenceLower = mb_strtolower($sentence);
-                if (str_contains($sentenceLower, 'deliver') || str_contains($sentenceLower, 'area') || str_contains($sentenceLower, 'coverage')) {
-                    $words = preg_split('/[\s,]+/', $sentence);
-                    $newSentenceParts = [];
-                    foreach ($words as $word) {
-                        $cleanWord = mb_strtolower(trim($word, " .,!?\"'"));
-                        if (empty($cleanWord)) {
-                            continue;
-                        }
-                        if (in_array($cleanWord, ['qasimabad', 'saddar', 'defence', 'clifton'], true) && !in_array($cleanWord, $configuredZoneNames, true)) {
-                            continue;
-                        }
-                        $newSentenceParts[] = $word;
-                    }
-                    $cleanedSentence = implode(' ', $newSentenceParts);
-                    $cleanedSentence = preg_replace('/\b(in|and|or|to)\s+(?:and|or|\.)/i', '$1', $cleanedSentence);
-                    $cleanedSentence = preg_replace('/\s+/', ' ', trim($cleanedSentence));
-                    if (!empty($cleanedSentence)) {
-                        $cleanedSentences[] = $cleanedSentence;
-                    }
-                } else {
-                    $cleanedSentences[] = $sentence;
-                }
+        foreach ($sentences as $sentence) {
+            $sTrim = trim($sentence);
+            if (empty($sTrim)) {
+                continue;
             }
 
-            $sanitized = implode(' ', $cleanedSentences);
+            if ($this->isDeliveryCoverageOrFeeClaim($sTrim, $hasConfiguredZones, $hasDefaultFee)) {
+                $safeEtaClause = $this->extractSafeEtaOrPolicyClause($sTrim);
+                if ($safeEtaClause !== null) {
+                    $cleanedSentences[] = $safeEtaClause;
+                } else {
+                    $cleanedSentences[] = '[RAG delivery coverage/fee claim redacted - refer strictly to canonical_delivery]';
+                }
+            } else {
+                $cleanedSentences[] = $sTrim;
+            }
         }
 
-        return $sanitized;
+        return implode(' ', $cleanedSentences);
+    }
+
+    private function isDeliveryCoverageOrFeeClaim(
+        string $sentence,
+        bool $hasConfiguredZones,
+        bool $hasDefaultFee
+    ): bool {
+        $sLower = mb_strtolower($sentence);
+
+        $deliveryKeywords = [
+            'deliver', 'delivery', 'area', 'zone', 'coverage', 'fee', 'charge', 'rate', 'cost', 'shipping',
+            'دیلیوری', 'ڈیلیوری', 'ڊليوري', 'ڈلیوری', 'فیس', 'في', 'علاقہ', 'علاقو', 'شہر', 'شھر', 'پہنچ', 'چارجز', 'معاوضہ', 'سروس'
+        ];
+
+        $hasDeliveryTerm = false;
+        foreach ($deliveryKeywords as $kw) {
+            if (str_contains($sLower, $kw)) {
+                $hasDeliveryTerm = true;
+                break;
+            }
+        }
+
+        if (!$hasDeliveryTerm) {
+            return false;
+        }
+
+        // Check if sentence is purely an ETA/duration statement (e.g. 30 minutes, 30-45 mins, 30 منٹ)
+        $isPureEta = preg_match('/\b\d+\s*(?:to|-)?\s*\d*\s*(?:min|mins|minute|minutes|hour|hours|منٹ|منٽ|گھنٹہ|کلاڪ)\b/ui', $sentence)
+            && !preg_match('/(?:fee|charge|cost|price|pkr|rs|فیس|في|روپے|رپيا|معاوضہ|چارجز)/ui', $sentence)
+            && !preg_match('/(?:in|at|to|serves|delivers|covers|میں|مں|۾|علاقہ|علاقو|شہر|شھر)\s+[A-Z\p{L}]/ui', $sentence);
+
+        if ($isPureEta) {
+            return false;
+        }
+
+        // If structured delivery settings exist, any non-pure-ETA delivery sentence is an untrusted coverage or fee claim
+        return true;
+    }
+
+    private function extractSafeEtaOrPolicyClause(string $sentence): ?string
+    {
+        if (preg_match('/(?:\b\d+\s*(?:to|-)?\s*\d*\s*(?:min|mins|minute|minutes|hour|hours|منٹ|منٽ)\b|takes\s+\d+.*|وقت\s+\d+.*)/ui', $sentence, $matches)) {
+            $durationMatch = $matches[0];
+            return "Delivery duration: {$durationMatch}.";
+        }
+
+        return null;
     }
 
     private function mergeEvidence(array $vectorResults, array $faqResults): array
