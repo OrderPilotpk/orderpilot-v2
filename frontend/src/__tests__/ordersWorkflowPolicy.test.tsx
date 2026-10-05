@@ -88,11 +88,66 @@ describe('Orders Workflow Policy & Invariants', () => {
       expect(canConfirmOrder({ ...baseOrder, paymentStatus: 'paid' }).allowed).toBe(true);
     });
 
-    it('supports verify and reject actions when payment is verification_pending', () => {
+    it('blocks confirming order when payment is awaiting_receipt', () => {
+      const order = { ...baseOrder, paymentStatus: 'awaiting_receipt' as const };
+      const res = canConfirmOrder(order);
+      expect(res.allowed).toBe(false);
+      expect(res.reason).toContain('receipt');
+    });
+
+    it('allows owner and manager to verify payment, blocks operator', () => {
       const order = { ...baseOrder, paymentStatus: 'verification_pending' as const };
       expect(canVerifyPayment(order, 'owner').allowed).toBe(true);
-      expect(canRejectPayment(order, 'owner').allowed).toBe(true);
-      expect(canRejectPayment(order, 'operator').allowed).toBe(false);
+      expect(canVerifyPayment(order, 'manager').allowed).toBe(true);
+      const opRes = canVerifyPayment(order, 'operator');
+      expect(opRes.allowed).toBe(false);
+      expect(opRes.reason).toContain('Operators cannot');
+
+      const opActions = getOrderActions(order, { role: 'operator' });
+      expect(opActions.primaryAction?.key).toBe('verify_payment');
+      expect(opActions.primaryAction?.disabled).toBe(true);
+
+      const ownerActions = getOrderActions(order, { role: 'owner' });
+      expect(ownerActions.primaryAction?.key).toBe('verify_payment');
+      expect(ownerActions.primaryAction?.disabled).toBeFalsy();
+    });
+
+    it('preserves Dine-In Pay-at-Table pending through kitchen preparation', () => {
+      const dineInPending: Partial<Order> = {
+        ...baseOrder,
+        fulfillmentType: 'dine_in',
+        paymentMethod: 'cod',
+        paymentStatus: 'pending',
+        status: 'confirmed',
+      };
+      expect(canStartPreparing(dineInPending).allowed).toBe(true);
+      expect(canMarkReady({ ...dineInPending, status: 'preparing' }).allowed).toBe(true);
+    });
+  });
+
+  describe('canSettleCash Strict Eligibility Rules', () => {
+    it('rejects Delivery + COD from cash settlement', () => {
+      const res = canSettleCash({ fulfillmentType: 'delivery', paymentMethod: 'cod', paymentStatus: 'pending' });
+      expect(res.allowed).toBe(false);
+      expect(res.reason).toContain('Dine-In');
+    });
+
+    it('rejects Pickup + cash from cash settlement', () => {
+      const res = canSettleCash({ fulfillmentType: 'pickup', paymentMethod: 'cash', paymentStatus: 'pending' });
+      expect(res.allowed).toBe(false);
+      expect(res.reason).toContain('Dine-In');
+    });
+
+    it('rejects Dine-In + online/manual payment from cash settlement', () => {
+      const res = canSettleCash({ fulfillmentType: 'dine_in', paymentMethod: 'bank_transfer', paymentStatus: 'pending' });
+      expect(res.allowed).toBe(false);
+      expect(res.reason).toContain('Dine-In cash/COD');
+    });
+
+    it('allows Dine-In + COD/cash + unpaid for cash settlement', () => {
+      expect(canSettleCash({ fulfillmentType: 'dine_in', paymentMethod: 'cod', paymentStatus: 'pending' }).allowed).toBe(true);
+      expect(canSettleCash({ fulfillmentType: 'dine_in', paymentMethod: 'cash', paymentStatus: 'pending' }).allowed).toBe(true);
+      expect(canSettleCash({ tableNumber: '04', paymentMethod: 'cash', paymentStatus: 'pending' }).allowed).toBe(true);
     });
   });
 

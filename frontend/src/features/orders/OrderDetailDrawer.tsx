@@ -20,7 +20,7 @@ import {
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
 import { OrderStatusBadge, PaymentStatusBadge } from '../../components/shared/StatusBadge';
-import { formatPKR, timeAgo } from '../../lib/utils';
+import { formatPKR, timeAgo, cn } from '../../lib/utils';
 import {
   Clock,
   MapPin,
@@ -129,6 +129,7 @@ export function OrderDetailDrawer() {
 
   const hasReceipt = Boolean(order.paymentReceiptPath);
   const isPdfReceipt = Boolean(order.paymentReceiptPath?.toLowerCase().endsWith('.pdf'));
+  const isReceiptRelevant = order.paymentMethod !== 'cod' && order.paymentMethod !== 'cash';
 
   const actions = getOrderActions(order, { role: userRole });
 
@@ -291,7 +292,7 @@ export function OrderDetailDrawer() {
                     {order.customerPhone || 'No phone provided'}
                   </p>
                 </div>
-                {order.hasConversation ? (
+                {order.hasConversation && (
                   <button
                     onClick={() => {
                       closeOrderDetail();
@@ -301,15 +302,6 @@ export function OrderDetailDrawer() {
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     Open Chat
-                  </button>
-                ) : (
-                  <button
-                    disabled
-                    title="No WhatsApp conversation linked to this order"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 text-slate-400 border border-slate-200 text-xs font-medium cursor-not-allowed opacity-60"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    No Chat
                   </button>
                 )}
               </div>
@@ -368,22 +360,32 @@ export function OrderDetailDrawer() {
                   <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
                   Payment Details
                 </h4>
-                <PaymentStatusBadge status={order.paymentStatus} isCod={order.paymentMethod === 'cod'} />
+                <PaymentStatusBadge
+                  status={order.paymentStatus}
+                  isCod={order.paymentMethod === 'cod' || order.paymentMethod === 'cash'}
+                  fulfillmentType={order.fulfillmentType}
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+              <div className={cn("grid gap-2 text-xs pt-1", isReceiptRelevant ? "grid-cols-2" : "grid-cols-1")}>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Payment Method</span>
                   <span className="font-semibold uppercase tracking-wider text-slate-900">
-                    {order.paymentMethod ? order.paymentMethod.replace('_', ' ') : 'Not set'}
+                    {order.fulfillmentType === 'dine_in' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
+                      ? 'Pay at Table'
+                      : order.paymentMethod
+                      ? order.paymentMethod.replace('_', ' ')
+                      : 'Not set'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
-                  <span className="font-semibold text-slate-900">
-                    {hasReceipt ? (isPdfReceipt ? 'PDF Document' : 'Image Proof') : 'No Receipt'}
-                  </span>
-                </div>
+                {isReceiptRelevant && (
+                  <div>
+                    <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
+                    <span className="font-semibold text-slate-900">
+                      {hasReceipt ? (isPdfReceipt ? 'PDF Document' : 'Image Proof') : 'No Receipt'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {order.paymentRejectionReason && (
@@ -397,7 +399,7 @@ export function OrderDetailDrawer() {
               )}
 
               {/* Receipt Preview if Available */}
-              {hasReceipt && (
+              {isReceiptRelevant && hasReceipt && (
                 <div className="pt-2 border-t border-slate-100">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
                     Customer Payment Proof

@@ -520,4 +520,82 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.slug', 'pizza-house');
     }
+
+    public function test_operator_cannot_verify_payment_while_owner_and_manager_can(): void
+    {
+        $order1 = $this->createOrder([
+            'status' => 'new',
+            'payment_method' => 'bank_transfer',
+            'payment_status' => 'verification_pending',
+            'payment_receipt_path' => 'receipts/test_receipt1.jpg',
+        ]);
+
+        // Operator is forbidden (403)
+        $this->actingAs($this->operatorUser)
+            ->postJson("/api/v1/restaurant/orders/{$order1->id}/verify-payment")
+            ->assertStatus(403);
+
+        // Manager is allowed (200)
+        $this->actingAs($this->managerUser)
+            ->postJson("/api/v1/restaurant/orders/{$order1->id}/verify-payment")
+            ->assertOk();
+
+        $this->assertEquals('paid', $order1->fresh()->payment_status);
+
+        $order2 = $this->createOrder([
+            'status' => 'new',
+            'payment_method' => 'bank_transfer',
+            'payment_status' => 'verification_pending',
+            'payment_receipt_path' => 'receipts/test_receipt2.jpg',
+        ]);
+
+        // Owner is allowed (200)
+        $this->actingAs($this->ownerUser)
+            ->postJson("/api/v1/restaurant/orders/{$order2->id}/verify-payment")
+            ->assertOk();
+
+        $this->assertEquals('paid', $order2->fresh()->payment_status);
+    }
+
+    public function test_generic_status_endpoint_cannot_bypass_cancellation_reason_and_paid_rbac(): void
+    {
+        $paidOrder = $this->createOrder([
+            'status' => 'confirmed',
+            'payment_method' => 'easypaisa',
+            'payment_status' => 'paid',
+        ]);
+
+        // Operator cannot cancel paid order via generic status endpoint (403)
+        $this->actingAs($this->operatorUser)
+            ->patchJson("/api/v1/restaurant/orders/{$paidOrder->id}/status", [
+                'status' => 'cancelled',
+                'reason' => 'Operator trying to bypass',
+            ])
+            ->assertStatus(403);
+
+        $this->assertEquals('confirmed', $paidOrder->fresh()->status);
+
+        // Manager must provide a non-empty reason when cancelling via generic status endpoint
+        $this->actingAs($this->managerUser)
+            ->patchJson("/api/v1/restaurant/orders/{$paidOrder->id}/status", [
+                'status' => 'cancelled',
+                'reason' => '   ',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'REASON_REQUIRED');
+
+        $this->assertEquals('confirmed', $paidOrder->fresh()->status);
+
+        // Manager can cancel paid order with valid reason via generic status endpoint
+        $this->actingAs($this->managerUser)
+            ->patchJson("/api/v1/restaurant/orders/{$paidOrder->id}/status", [
+                'status' => 'cancelled',
+                'reason' => 'Manager approved refund/cancellation',
+            ])
+            ->assertOk();
+
+        $fresh = $paidOrder->fresh();
+        $this->assertEquals('cancelled', $fresh->status);
+        $this->assertEquals('Manager approved refund/cancellation', $fresh->cancellation_reason);
+    }
 }

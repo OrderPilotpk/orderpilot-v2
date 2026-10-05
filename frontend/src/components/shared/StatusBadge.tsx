@@ -52,7 +52,12 @@ export function OrderStatusBadge({
         </Badge>
       );
     case 'completed': {
-      const label = fulfillmentType === 'delivery' ? 'Delivered' : 'Completed';
+      const label =
+        fulfillmentType === 'delivery'
+          ? 'Delivered'
+          : fulfillmentType === 'pickup'
+          ? 'Collected'
+          : 'Completed';
       return (
         <Badge variant="success" className={className}>
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mr-1.5" />
@@ -75,10 +80,12 @@ export function OrderStatusBadge({
 export function PaymentStatusBadge({
   status,
   isCod,
+  fulfillmentType,
   className,
 }: {
   status: PaymentStatus | string;
   isCod?: boolean;
+  fulfillmentType?: string;
   className?: string;
 }) {
   switch (status.toLowerCase()) {
@@ -112,12 +119,19 @@ export function PaymentStatusBadge({
       );
     case 'refunded':
       return <Badge variant="secondary" className={className}>Refunded</Badge>;
-    case 'pending':
+    case 'pending': {
+      const label =
+        fulfillmentType === 'dine_in' && isCod
+          ? 'Unpaid (Pay at Table)'
+          : isCod
+          ? 'Unpaid (COD)'
+          : 'Unpaid';
       return (
         <Badge variant="warning" className={className}>
-          {isCod ? 'Unpaid (COD)' : 'Unpaid'}
+          {label}
         </Badge>
       );
+    }
     default:
       return <Badge variant="secondary" className={className}>{status}</Badge>;
   }

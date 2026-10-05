@@ -21,7 +21,7 @@ import { formatPKR, timeAgo } from '../../lib/utils';
 import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp, QrCode, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { StatusBadge } from '../../components/shared/StatusBadge';
-import { isDineInUnpaidCash, isTerminalStatus } from './orderActionPolicy';
+import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus } from './orderActionPolicy';
 import {
   Dialog,
   DialogContent,
@@ -260,8 +260,8 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
       toast.error('Terminal orders cannot be moved.');
       return;
     }
-    if (order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending') {
-      toast.error('Payment verification required before order status can be advanced.');
+    if (isPaymentHold(order)) {
+      toast.error('Payment hold must be resolved before order status can be advanced.');
       return;
     }
     setActiveOrder(order);
@@ -284,9 +284,9 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
       return;
     }
 
-    if (order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending') {
+    if (isPaymentHold(order)) {
       if (targetStatus !== 'cancelled') {
-        toast.error('Payment verification required before order status can be advanced.');
+        toast.error('Payment hold must be resolved before order status can be advanced.');
         return;
       }
     }

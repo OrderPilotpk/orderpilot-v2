@@ -53,7 +53,7 @@ class RestaurantRbacService
         'orders.cancel_unpaid' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
         'orders.cancel_paid' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
         'orders.settle_cash' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
-        'orders.verify_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.verify_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
         'orders.reject_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
 
         // Customers

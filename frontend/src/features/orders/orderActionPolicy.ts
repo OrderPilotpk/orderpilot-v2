@@ -36,6 +36,14 @@ export function isDineInUnpaidCash(order: Partial<Order>): boolean {
   return isDineInCashOrder(order) && order.paymentStatus !== 'paid';
 }
 
+export function isPaymentHold(order: Partial<Order>): boolean {
+  if (isDineInCashOrder(order)) {
+    return order.paymentStatus === 'rejected';
+  }
+  const heldStatuses = ['awaiting_receipt', 'verification_pending', 'rejected'];
+  return heldStatuses.includes(order.paymentStatus || '');
+}
+
 export function getEffectiveLane(order: Partial<Order>): string {
   if (order.status === 'cancelled') {
     return 'cancelled';
@@ -62,11 +70,17 @@ export function canConfirmOrder(order: Partial<Order>, role?: string): { allowed
   if (order.status !== 'new' && order.status !== 'pending') {
     return { allowed: false, reason: 'Only new or pending orders can be confirmed' };
   }
-  if (order.paymentStatus === 'rejected') {
-    return { allowed: false, reason: 'Cannot confirm order with rejected payment' };
-  }
-  if (order.paymentStatus === 'verification_pending') {
-    return { allowed: false, reason: 'Manual online payment must be verified before confirmation' };
+  if (isPaymentHold(order)) {
+    if (order.paymentStatus === 'awaiting_receipt') {
+      return { allowed: false, reason: 'Payment receipt must be uploaded and verified before confirmation' };
+    }
+    if (order.paymentStatus === 'verification_pending') {
+      return { allowed: false, reason: 'Manual online payment must be verified before confirmation' };
+    }
+    if (order.paymentStatus === 'rejected') {
+      return { allowed: false, reason: 'Cannot confirm order with rejected payment' };
+    }
+    return { allowed: false, reason: 'Payment hold must be resolved before confirmation' };
   }
   return { allowed: true };
 }
@@ -94,11 +108,8 @@ export function canStartPreparing(order: Partial<Order>, role?: string): { allow
   if (order.status !== 'confirmed') {
     return { allowed: false, reason: 'Order must be confirmed before preparation' };
   }
-  if (order.paymentStatus === 'rejected') {
-    return { allowed: false, reason: 'Payment is rejected' };
-  }
-  if (order.paymentStatus === 'verification_pending') {
-    return { allowed: false, reason: 'Payment verification pending' };
+  if (isPaymentHold(order)) {
+    return { allowed: false, reason: 'Payment hold must be resolved before starting preparation' };
   }
   return { allowed: true };
 }
@@ -110,6 +121,9 @@ export function canMarkReady(order: Partial<Order>, role?: string): { allowed: b
   if (order.status !== 'preparing') {
     return { allowed: false, reason: 'Order must be preparing before marking ready' };
   }
+  if (isPaymentHold(order)) {
+    return { allowed: false, reason: 'Payment hold must be resolved before marking ready' };
+  }
   return { allowed: true };
 }
 
@@ -119,6 +133,9 @@ export function canCompleteOrder(order: Partial<Order>, role?: string): { allowe
   }
   if (order.status !== 'ready') {
     return { allowed: false, reason: 'Order must be ready before completing' };
+  }
+  if (isPaymentHold(order)) {
+    return { allowed: false, reason: 'Payment hold must be resolved before completing' };
   }
   if (isDineInUnpaidCash(order)) {
     return {
@@ -140,6 +157,9 @@ export function canCancelOrder(order: Partial<Order>, role?: string): { allowed:
 }
 
 export function canVerifyPayment(order: Partial<Order>, role?: string): { allowed: boolean; reason?: string } {
+  if (role === 'operator') {
+    return { allowed: false, reason: 'Operators cannot verify online payments' };
+  }
   if (isTerminalStatus(order.status)) {
     return { allowed: false, reason: 'Cannot verify payment on terminal orders' };
   }
@@ -169,9 +189,7 @@ export function canSettleCash(order: Partial<Order>, role?: string): { allowed: 
   if (order.paymentStatus === 'paid') {
     return { allowed: false, reason: 'Order is already marked as paid' };
   }
-  const isDineIn = order.fulfillmentType === 'dine_in' || !!order.tableNumber;
-  const isCash = order.paymentMethod === 'cod' || order.paymentMethod === 'cash';
-  if (!isDineIn && !isCash) {
+  if (!isDineInCashOrder(order)) {
     return { allowed: false, reason: 'Cash settlement only applies to Dine-In cash/COD orders' };
   }
   return { allowed: true };

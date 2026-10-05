@@ -157,6 +157,21 @@ class RestaurantOrderController extends Controller
 
         $business = CurrentBusinessResolver::get();
 
+        if ($validated['status'] === 'cancelled') {
+            $reason = $validated['reason'] ?? $validated['cancellation_reason'] ?? '';
+            $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+            try {
+                $updated = $this->getActionService()->cancel($order, (string) $reason, $request->user());
+
+                return ApiResponse::success($this->transformOrder($updated));
+            } catch (AuthorizationException $e) {
+                return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+            } catch (\InvalidArgumentException $e) {
+                return $this->handleDomainException($e);
+            }
+        }
+
         return DB::transaction(function () use ($request, $id, $business, $validated) {
             $order = RestaurantOrder::where('business_id', $business->id)
                 ->with(['customer', 'items', 'conversation', 'statusEvents'])
@@ -182,22 +197,15 @@ class RestaurantOrderController extends Controller
                 $updateData['completed_at'] = now();
             }
 
-            $reason = $validated['reason'] ?? $validated['cancellation_reason'] ?? null;
-            if ($newStatus === 'cancelled') {
-                $updateData['cancelled_at'] = now();
-                $updateData['cancelled_by'] = $request->user()?->id;
-                $updateData['cancellation_reason'] = $reason ?? 'Status updated to cancelled';
-            }
-
             $order->update($updateData);
 
             $this->getActionService()->recordStatusEvent(
                 $order,
                 $oldStatus,
                 $newStatus,
-                $newStatus === 'cancelled' ? 'cancel' : 'status_update',
+                'status_update',
                 $request->user(),
-                $reason
+                $validated['reason'] ?? $validated['cancellation_reason'] ?? null
             );
 
             if ($newStatus === 'completed') {
