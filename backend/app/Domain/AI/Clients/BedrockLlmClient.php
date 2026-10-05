@@ -112,6 +112,7 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         $attemptStartTime = microtime(true);
+        $attemptFinalized = false;
 
         try {
             $client = $this->getClient();
@@ -138,10 +139,12 @@ class BedrockLlmClient implements AiLlmClient
 
             $toolCalls = [];
             $assistantParts = [];
+            $rawTextParts = [];
             $replyTextParts = [];
 
             foreach ($contentBlocks as $block) {
                 if (isset($block['text']) && is_string($block['text'])) {
+                    $rawTextParts[] = $block['text'];
                     $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
                     if ($cleanBlockText !== null) {
                         $replyTextParts[] = $cleanBlockText;
@@ -173,16 +176,14 @@ class BedrockLlmClient implements AiLlmClient
                 }
             }
 
-            $reply = implode(' ', $replyTextParts);
-            $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($reply);
-
-            if ($cleanReply === null && empty($toolCalls)) {
-                throw new \RuntimeException('Bedrock returned no usable response text.');
+            // Perform complete boundary sanitization across full text
+            $rawFullText = implode("\n", $rawTextParts);
+            $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($rawFullText);
+            if ($cleanReply === null && !empty($replyTextParts)) {
+                $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize(implode(' ', $replyTextParts));
             }
 
-            $text = $cleanReply;
-            $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
-
+            // 1. Authoritative provider call metering MUST be recorded first upon HTTP success
             $this->providerCallRecorder->finalize(
                 $preparedAttempt,
                 AiProviderCall::STATUS_SUCCESS,
@@ -194,6 +195,15 @@ class BedrockLlmClient implements AiLlmClient
                 $activeModel,
                 $responseId,
             );
+            $attemptFinalized = true;
+
+            // 2. Application/runtime fails closed if removing internal reasoning leaves no safe customer-visible text
+            if ($cleanReply === null && empty($toolCalls)) {
+                throw new \RuntimeException('Bedrock returned no usable response text.');
+            }
+
+            $text = $cleanReply;
+            $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
 
             return new AiLlmResponse(
                 text: $text,
@@ -208,27 +218,29 @@ class BedrockLlmClient implements AiLlmClient
         } catch (AiProviderAttemptFinalizationException $e) {
             throw $e;
         } catch (Throwable $e) {
-            $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
-            $attemptCompletedAt = Carbon::now();
-            $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
-            $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
+            if (! $attemptFinalized) {
+                $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
+                $attemptCompletedAt = Carbon::now();
+                $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
+                $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
 
-            $this->providerCallRecorder->finalize(
-                $preparedAttempt,
-                AiProviderCall::STATUS_FAILED,
-                $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
-                $attemptLatencyMs,
-                $attemptCompletedAt,
-                null,
-                null,
-                null,
-                null,
-                $errorCode,
-                $errorMessage,
-            );
+                $this->providerCallRecorder->finalize(
+                    $preparedAttempt,
+                    AiProviderCall::STATUS_FAILED,
+                    $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
+                    $attemptLatencyMs,
+                    $attemptCompletedAt,
+                    null,
+                    null,
+                    null,
+                    null,
+                    $errorCode,
+                    $errorMessage,
+                );
+            }
 
-            Log::error("Bedrock API error on {$activeModel}: {$errorMessage}");
-            throw new \RuntimeException("Bedrock API request failed: {$errorMessage}", 0, $e);
+            Log::error("Bedrock API error on {$activeModel}: ".SensitiveDataRedactor::redact($e->getMessage()));
+            throw new \RuntimeException("Bedrock API request failed: ".SensitiveDataRedactor::redact($e->getMessage()), 0, $e);
         }
     }
 

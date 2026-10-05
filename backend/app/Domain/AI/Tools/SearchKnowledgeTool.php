@@ -79,18 +79,30 @@ class SearchKnowledgeTool implements AiToolInterface
             $deliveryService = new \App\Services\DeliveryZoneService;
             $defaultQuote = $deliveryService->quote($business);
             $rawZones = $business->metadata['delivery_zones'] ?? [];
+            $configuredZoneLines = [];
             $configuredZoneNames = [];
+
             if (is_array($rawZones)) {
                 foreach ($rawZones as $z) {
                     if (!empty($z['name'])) {
-                        $configuredZoneNames[] = (string) $z['name'];
+                        $zFee = isset($z['fee']) && $z['fee'] !== '' ? 'PKR ' . (float) $z['fee'] : 'Default fee';
+                        $configuredZoneLines[] = (string) $z['name'] . ' (' . $zFee . ')';
+                        $configuredZoneNames[] = mb_strtolower((string) $z['name']);
+                        if (!empty($z['keywords']) && is_array($z['keywords'])) {
+                            foreach ($z['keywords'] as $kw) {
+                                if (!empty($kw)) {
+                                    $configuredZoneNames[] = mb_strtolower((string) $kw);
+                                }
+                            }
+                        }
                     }
                 }
             }
-            $hasConfiguredZones = !empty($configuredZoneNames);
-            $configuredZonesListStr = $hasConfiguredZones
-                ? implode(', ', array_unique($configuredZoneNames))
-                : ($defaultQuote['fee'] !== null ? "Base Delivery Fee: PKR {$defaultQuote['fee']}" : 'No specific delivery zones configured');
+
+            $hasConfiguredZones = !empty($configuredZoneLines);
+            $zonesText = implode(', ', $configuredZoneLines);
+            $hasDefaultFee = $defaultQuote['fee'] !== null;
+            $defaultFeeText = $hasDefaultFee ? "PKR {$defaultQuote['fee']}" : 'None';
 
             // Reconcile each result against canonical structured state
             foreach ($results as &$res) {
@@ -139,13 +151,18 @@ class SearchKnowledgeTool implements AiToolInterface
                     $res['content'] = "[CANONICAL PRICING OVERRIDE: Product prices must come ONLY from live catalog tools (Search_Catalog/Browse_Catalog/Get_Cart). Never quote prices from knowledge documents.]\n".$res['content'];
                 }
 
-                // Delivery coverage & fee check: if document discusses delivery coverage, areas, or fees
+                // Delivery coverage & fee reconciliation using canonical DeliveryZoneService semantics
                 if (str_contains($contentLower, 'deliver') || str_contains($contentLower, 'area') || str_contains($contentLower, 'zone') || str_contains($contentLower, 'coverage')) {
                     if ($hasConfiguredZones) {
-                        $res['content'] = "[CANONICAL DELIVERY COVERAGE OVERRIDE: Active configured delivery zones: {$configuredZonesListStr}. Delivery to any area NOT listed here is DISABLED/UNSUPPORTED. Unstructured RAG claims for unconfigured areas are invalid.]\n".$res['content'];
-                        $structuredPrecedenceRules[] = "Delivery coverage in knowledge document is overridden by configured delivery zones: {$configuredZonesListStr}.";
-                    } elseif ($defaultQuote['fee'] !== null) {
-                        $res['content'] = "[CANONICAL DELIVERY FEE OVERRIDE: Configured base delivery fee is PKR {$defaultQuote['fee']}. Document fee claims are overridden.]\n".$res['content'];
+                        if ($hasDefaultFee) {
+                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: Configured delivery zones: {$zonesText}. Default delivery fee for all other areas: {$defaultFeeText}. Unstructured RAG claims cannot alter canonical delivery fees or zone rates.]\n".$res['content'];
+                            $structuredPrecedenceRules[] = "Delivery coverage & fees are governed by configured zones ({$zonesText}) and default fee ({$defaultFeeText}).";
+                        } else {
+                            $res['content'] = "[CANONICAL DELIVERY COVERAGE & FEE TRUTH: Configured delivery zones: {$zonesText}. Unlisted areas have NO configured delivery zone and NO default fee. Unstructured RAG claims for unlisted areas are NON-AUTHORITATIVE and UNSUPPORTED.]\n".$res['content'];
+                            $structuredPrecedenceRules[] = "Delivery is ONLY supported in configured zones: {$zonesText}. Unlisted areas have no delivery coverage.";
+                        }
+                    } elseif ($hasDefaultFee) {
+                        $res['content'] = "[CANONICAL DELIVERY FEE OVERRIDE: Configured base delivery fee is {$defaultFeeText}. Document fee claims are overridden.]\n".$res['content'];
                     }
                 }
             }

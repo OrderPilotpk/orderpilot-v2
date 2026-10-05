@@ -319,18 +319,15 @@ class GeminiLlmClient implements AiLlmClient
         $replyTextParts = [];
 
         foreach ($parts as $part) {
-            if (isset($part['text']) && is_string($part['text'])) {
-                $cleanPartText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($part['text']);
-                if ($cleanPartText !== null) {
-                    $replyTextParts[] = $cleanPartText;
-                    $providerMetadata = [];
-                    foreach ($part as $key => $val) {
-                        if ($key !== 'text') {
-                            $providerMetadata[$key] = $val;
-                        }
+            if (isset($part['text']) && is_string($part['text']) && trim($part['text']) !== '') {
+                $replyTextParts[] = $part['text'];
+                $providerMetadata = [];
+                foreach ($part as $key => $val) {
+                    if ($key !== 'text') {
+                        $providerMetadata[$key] = $val;
                     }
-                    $assistantParts[] = AiMessagePart::text($cleanPartText, empty($providerMetadata) ? null : $providerMetadata);
                 }
+                $assistantParts[] = AiMessagePart::text($part['text'], empty($providerMetadata) ? null : $providerMetadata);
             }
 
             if (isset($part['functionCall'])) {
@@ -369,14 +366,13 @@ class GeminiLlmClient implements AiLlmClient
             }
         }
 
-        $reply = implode(' ', $replyTextParts);
-        $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($reply);
+        $reply = implode('', $replyTextParts);
 
-        if ($cleanReply === null && empty($toolCalls)) {
+        if (trim($reply) === '' && empty($toolCalls)) {
             throw new \RuntimeException('Gemini returned no usable response text.');
         }
 
-        $text = $cleanReply;
+        $text = trim($reply) !== '' ? trim($reply) : null;
         $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
 
         return new AiLlmResponse(
