@@ -1038,8 +1038,9 @@ class KnowledgeHardeningPhase1Test extends TestCase
         Config::set('ai.gemini.api_key', 'managed_platform_key');
 
         $vectorService = app(VectorSearchService::class);
-        $this->assertSame('gemini', $vectorService->getEmbeddingProvider((string) $managed->id));
-        $this->assertSame('gemini-embedding-001', $vectorService->getEmbeddingModel((string) $managed->id));
+        $this->assertSame('bedrock', $vectorService->getEmbeddingProvider((string) $managed->id));
+        $this->assertSame('amazon.titan-embed-text-v2:0', $vectorService->getEmbeddingModel((string) $managed->id));
+        $this->assertSame(1024, $vectorService->getEmbeddingDimension((string) $managed->id));
 
         [$byok] = $this->createBusinessWithUser();
         BusinessAiSetting::create([
@@ -1620,8 +1621,8 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
         KnowledgeChunk::create([
             'business_id' => $business->id, 'source_id' => $source->id, 'generation_id' => $source->current_generation_id,
-            'embedding_provider' => 'local_semantic', 'embedding_model' => 'semantic_ngram_768', 'content' => 'indexed content',
-            'embedding' => app(GeminiEmbeddingClient::class)->generateLocalSemanticVector('indexed content'),
+            'embedding_provider' => 'bedrock', 'embedding_model' => 'amazon.titan-embed-text-v2:0', 'embedding_dimension' => 1024, 'content' => 'indexed content',
+            'embedding' => array_fill(0, 1024, 0.1),
         ]);
 
         $response = $this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources');
@@ -1682,7 +1683,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $legacy = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Legacy', 'type' => 'manual', 'status' => 'ready', 'current_generation_id' => (string) Str::uuid()]);
         KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $legacy->id, 'generation_id' => $legacy->current_generation_id, 'embedding_provider' => 'local_semantic', 'embedding_model' => 'semantic_ngram_768', 'content' => 'legacy', 'embedding' => array_fill(0, 768, 0.1)]);
         $compatible = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Compatible', 'type' => 'manual', 'status' => 'ready', 'current_generation_id' => (string) Str::uuid()]);
-        KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $compatible->id, 'generation_id' => $compatible->current_generation_id, 'embedding_provider' => 'gemini', 'embedding_model' => 'gemini-embedding-001', 'content' => 'compatible', 'embedding' => array_fill(0, 768, 0.1)]);
+        KnowledgeChunk::create(['business_id' => $business->id, 'source_id' => $compatible->id, 'generation_id' => $compatible->current_generation_id, 'embedding_provider' => 'bedrock', 'embedding_model' => 'amazon.titan-embed-text-v2:0', 'embedding_dimension' => 1024, 'content' => 'compatible', 'embedding' => array_fill(0, 1024, 0.1)]);
         $empty = KnowledgeSource::create(['business_id' => $business->id, 'name' => 'Empty', 'type' => 'manual', 'status' => 'ready']);
 
         $items = collect($this->actingAs($owner)->withHeader('X-Business-Id', (string) $business->id)->getJson('/api/v1/knowledge/sources')->assertOk()->json('data'));
@@ -1761,8 +1762,8 @@ class KnowledgeHardeningPhase1Test extends TestCase
             ]);
             KnowledgeChunk::create([
                 'business_id' => $business->id, 'source_id' => $source->id, 'generation_id' => $source->current_generation_id,
-                'embedding_provider' => 'gemini', 'embedding_model' => 'gemini-embedding-001', 'content' => $name,
-                'embedding' => array_fill(0, 768, 0.1),
+                'embedding_provider' => 'bedrock', 'embedding_model' => 'amazon.titan-embed-text-v2:0', 'embedding_dimension' => 1024, 'content' => $name,
+                'embedding' => array_fill(0, 1024, 0.1),
             ]);
 
             return $source;

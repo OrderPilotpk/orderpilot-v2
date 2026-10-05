@@ -54,7 +54,7 @@ class TitanEmbeddingClientTest extends TestCase
         $mockResult->shouldReceive('get')->with('@metadata')->andReturn(['statusCode' => 200]);
 
         $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
-        $mockBedrockClient->shouldReceive('invokeModel')
+        $mockBedrockClient->shouldReceive('invokeModelAsync')
             ->once()
             ->withArgs(function ($args) {
                 if (($args['modelId'] ?? '') !== 'amazon.titan-embed-text-v2:0') {
@@ -69,7 +69,7 @@ class TitanEmbeddingClientTest extends TestCase
                     && ($body['dimensions'] ?? 0) === 1024
                     && ($body['normalize'] ?? false) === true;
             })
-            ->andReturn($mockResult);
+            ->andReturn(\GuzzleHttp\Promise\Create::promiseFor($mockResult));
 
         $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient);
         $result = $client->embedResult('Hello Titan RAG', $business->id);
@@ -112,7 +112,7 @@ class TitanEmbeddingClientTest extends TestCase
         $mockResult->shouldReceive('get')->with('@metadata')->andReturn(['statusCode' => 200]);
 
         $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
-        $mockBedrockClient->shouldReceive('invokeModel')->once()->andReturn($mockResult);
+        $mockBedrockClient->shouldReceive('invokeModelAsync')->once()->andReturn(\GuzzleHttp\Promise\Create::promiseFor($mockResult));
 
         $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient);
 
@@ -141,7 +141,7 @@ class TitanEmbeddingClientTest extends TestCase
         $mockResult->shouldReceive('get')->with('@metadata')->andReturn(['statusCode' => 200]);
 
         $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
-        $mockBedrockClient->shouldReceive('invokeModel')->once()->andReturn($mockResult);
+        $mockBedrockClient->shouldReceive('invokeModelAsync')->once()->andReturn(\GuzzleHttp\Promise\Create::promiseFor($mockResult));
 
         $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient);
 
@@ -172,7 +172,7 @@ class TitanEmbeddingClientTest extends TestCase
         $awsException = new AwsException('Access Denied to Bedrock Model', $cmd, ['response' => $res, 'code' => 'AccessDeniedException', 'status_code' => 403]);
 
         $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
-        $mockBedrockClient->shouldReceive('invokeModel')->once()->andThrow($awsException);
+        $mockBedrockClient->shouldReceive('invokeModelAsync')->once()->andReturn(\GuzzleHttp\Promise\Create::rejectionFor($awsException));
 
         $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient);
 
@@ -203,17 +203,19 @@ class TitanEmbeddingClientTest extends TestCase
         $maxObservedInFlight = 0;
 
         $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
-        $mockBedrockClient->shouldReceive('invokeModel')
+        $mockBedrockClient->shouldReceive('invokeModelAsync')
             ->times(12)
             ->andReturnUsing(function () use (&$inFlight, &$maxObservedInFlight, $mockResult) {
                 $inFlight++;
                 if ($inFlight > $maxObservedInFlight) {
                     $maxObservedInFlight = $inFlight;
                 }
-                usleep(1000);
-                $inFlight--;
 
-                return $mockResult;
+                return \GuzzleHttp\Promise\Create::promiseFor($mockResult)->then(function ($res) use (&$inFlight) {
+                    $inFlight--;
+
+                    return $res;
+                });
             });
 
         $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient, concurrency: 5);
@@ -221,6 +223,7 @@ class TitanEmbeddingClientTest extends TestCase
         $results = $client->batchEmbedResults($texts, $business->id);
 
         $this->assertCount(12, $results);
-        $this->assertLessThanOrEqual(5, $maxObservedInFlight);
+        $this->assertGreaterThan(1, $maxObservedInFlight, 'Must prove actual parallel async concurrency occurred (maxObservedInFlight > 1)');
+        $this->assertLessThanOrEqual(5, $maxObservedInFlight, 'Max observed in-flight requests must not exceed configured limit of 5');
     }
 }

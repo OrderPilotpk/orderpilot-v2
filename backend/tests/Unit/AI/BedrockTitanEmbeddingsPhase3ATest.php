@@ -307,4 +307,124 @@ class BedrockTitanEmbeddingsPhase3ATest extends TestCase
         $output = Artisan::output();
         $this->assertStringContainsString('Error: Specified source ID non-existent-source-uuid-12345 does not exist', $output);
     }
+
+    public function test_knowledge_source_serving_status_matrix_for_managed_and_byok_modes(): void
+    {
+        $business = $this->createBusiness('serving-status-matrix');
+        $user = \App\Models\User::factory()->create();
+        \App\Models\BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+        $this->actingAs($user);
+
+        // 1. Managed mode: Titan 1024 source
+        $titanSource = KnowledgeSource::create([
+            'business_id' => $business->id,
+            'name' => 'Titan Source',
+            'type' => 'manual',
+            'status' => 'ready',
+            'current_generation_id' => 'gen-titan',
+        ]);
+        KnowledgeChunk::create([
+            'business_id' => $business->id,
+            'source_id' => $titanSource->id,
+            'generation_id' => 'gen-titan',
+            'embedding_provider' => 'bedrock',
+            'embedding_model' => 'amazon.titan-embed-text-v2:0',
+            'embedding_dimension' => 1024,
+            'content' => 'Titan content chunk',
+            'chunk_index' => 0,
+            'embedding' => array_fill(0, 1024, 0.1),
+        ]);
+
+        // 2. Managed mode: Gemini 768 source
+        $geminiSource = KnowledgeSource::create([
+            'business_id' => $business->id,
+            'name' => 'Gemini Source',
+            'type' => 'manual',
+            'status' => 'ready',
+            'current_generation_id' => 'gen-gemini',
+        ]);
+        KnowledgeChunk::create([
+            'business_id' => $business->id,
+            'source_id' => $geminiSource->id,
+            'generation_id' => 'gen-gemini',
+            'embedding_provider' => 'gemini',
+            'embedding_model' => 'gemini-embedding-001',
+            'embedding_dimension' => 768,
+            'content' => 'Gemini content chunk',
+            'chunk_index' => 0,
+            'embedding' => array_fill(0, 768, 0.1),
+        ]);
+
+        // In Managed Mode (Titan 1024 target):
+        // Titan 1024 source => serving_status ready
+        // Gemini 768 source => serving_status unavailable
+        $controller = new \App\Http\Controllers\Api\V1\KnowledgeController();
+        $responseManaged = $controller->sources();
+        $dataManaged = json_decode($responseManaged->getContent(), true)['data'];
+
+        $titanMetaManaged = collect($dataManaged)->firstWhere('id', $titanSource->id);
+        $geminiMetaManaged = collect($dataManaged)->firstWhere('id', $geminiSource->id);
+
+        $this->assertEquals('ready', $titanMetaManaged['serving_status']);
+        $this->assertEquals(1, $titanMetaManaged['compatible_searchable_chunk_count']);
+
+        $this->assertEquals('unavailable', $geminiMetaManaged['serving_status']);
+        $this->assertEquals(0, $geminiMetaManaged['compatible_searchable_chunk_count']);
+
+        // Switch business to BYOK Mode (Gemini 768 target)
+        \App\Models\BusinessAiCredential::create([
+            'business_id' => $business->id,
+            'provider' => 'gemini',
+            'encrypted_secret' => 'test_secret',
+            'status' => 'valid',
+        ]);
+        $billingApi = app(\App\Domain\AI\Api\AiBillingApiService::class);
+        $billingApi->updateProvider($business, [
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+        ], 'owner', (string) $user->id);
+
+        // In BYOK Mode (Gemini 768 target):
+        // Gemini 768 source => serving_status ready
+        // Titan 1024 source => serving_status unavailable
+        $responseByok = $controller->sources();
+        $dataByok = json_decode($responseByok->getContent(), true)['data'];
+
+        $titanMetaByok = collect($dataByok)->firstWhere('id', $titanSource->id);
+        $geminiMetaByok = collect($dataByok)->firstWhere('id', $geminiSource->id);
+
+        $this->assertEquals('unavailable', $titanMetaByok['serving_status']);
+        $this->assertEquals(0, $titanMetaByok['compatible_searchable_chunk_count']);
+
+        $this->assertEquals('ready', $geminiMetaByok['serving_status']);
+        $this->assertEquals(1, $geminiMetaByok['compatible_searchable_chunk_count']);
+    }
+
+    public function test_provider_switch_with_zero_chunks_current_generation_marks_reindex_required(): void
+    {
+        $business = $this->createBusiness('zero-chunks-switch');
+        $user = \App\Models\User::factory()->create();
+
+        // Source with current_generation_id but ZERO chunks in database
+        $source = KnowledgeSource::create([
+            'business_id' => $business->id,
+            'name' => 'Empty Generation Source',
+            'type' => 'manual',
+            'status' => 'ready',
+            'current_generation_id' => 'gen-empty-100',
+        ]);
+
+        $billingApi = app(\App\Domain\AI\Api\AiBillingApiService::class);
+        $billingApi->updateProvider($business, [
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_MANAGED,
+        ], 'owner', (string) $user->id);
+
+        $freshSource = $source->fresh();
+        $this->assertEquals('reindex_required', $freshSource->status);
+        $this->assertTrue($freshSource->config['reindex_required']);
+    }
 }

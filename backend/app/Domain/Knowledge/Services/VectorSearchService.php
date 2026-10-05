@@ -12,10 +12,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
+use App\Domain\AI\Runtime\BusinessEmbeddingSpecResolver;
+
 class VectorSearchService
 {
-    public const VECTOR_DIMENSION = 768;
-
     public const MAX_QUERY_CHARS = 4000;
 
     public function __construct(
@@ -26,16 +26,32 @@ class VectorSearchService
 
     public function getEmbeddingProvider(?string $businessId = null): string
     {
-        return empty(Config::get('ai.gemini.api_key')) && GeminiEmbeddingClient::isTestSemanticFallbackEnabled()
-            ? 'local_semantic'
-            : 'gemini';
+        if ($businessId === null) {
+            return 'bedrock';
+        }
+        $spec = BusinessEmbeddingSpecResolver::resolveSpec($businessId);
+
+        return $spec['provider'];
     }
 
     public function getEmbeddingModel(?string $businessId = null): string
     {
-        return empty(Config::get('ai.gemini.api_key')) && GeminiEmbeddingClient::isTestSemanticFallbackEnabled()
-            ? 'semantic_ngram_768'
-            : GeminiEmbeddingClient::DEFAULT_MODEL;
+        if ($businessId === null) {
+            return 'amazon.titan-embed-text-v2:0';
+        }
+        $spec = BusinessEmbeddingSpecResolver::resolveSpec($businessId);
+
+        return $spec['model'];
+    }
+
+    public function getEmbeddingDimension(?string $businessId = null): int
+    {
+        if ($businessId === null) {
+            return 1024;
+        }
+        $spec = BusinessEmbeddingSpecResolver::resolveSpec($businessId);
+
+        return $spec['dimension'];
     }
 
     /**

@@ -112,9 +112,7 @@ class TitanEmbeddingClient implements AiEmbeddingClient
             $promises = [];
             foreach ($indexSlice as $idx) {
                 $text = $indexedTexts[$idx];
-                $promises[$idx] = \GuzzleHttp\Promise\Create::promiseFor(null)->then(function () use ($text, $businessId) {
-                    return $this->executeSingleRequestWithRetry($text, $businessId);
-                });
+                $promises[$idx] = $this->executeSingleAsyncWithRetry($text, $businessId);
             }
 
             $settled = \GuzzleHttp\Promise\Utils::settle($promises)->wait();
@@ -132,42 +130,14 @@ class TitanEmbeddingClient implements AiEmbeddingClient
     }
 
     /**
-     * Execute a single Titan InvokeModel request with bounded retries for transient errors.
+     * Execute a single Titan InvokeModel request asynchronously with bounded retries for transient errors.
      */
-    private function executeSingleRequestWithRetry(string $text, ?string $businessId): AiEmbeddingResult
-    {
-        $maxRetries = 3;
-        $attempt = 0;
-
-        while (true) {
-            $attempt++;
-            try {
-                return $this->executeSingleRequest($text, $businessId);
-            } catch (\Throwable $e) {
-                $statusCode = $e instanceof AwsException ? (int) $e->getStatusCode() : 0;
-                $isTransient = in_array($statusCode, [429, 500, 502, 503, 504], true);
-
-                if ($isTransient && $attempt <= $maxRetries) {
-                    $backoffMs = (int) (pow(2, $attempt) * 100 + rand(10, 50));
-                    usleep($backoffMs * 1000);
-                    continue;
-                }
-
-                throw $e;
-            }
-        }
-    }
-
-    /**
-     * Execute a single Titan InvokeModel request and log telemetry.
-     */
-    private function executeSingleRequest(string $text, ?string $businessId): AiEmbeddingResult
+    private function executeSingleAsyncWithRetry(string $text, ?string $businessId, int $attempt = 1): \GuzzleHttp\Promise\PromiseInterface
     {
         $providerMode = 'managed';
         $context = $businessId ? new AiProviderCallContext($businessId, null, null, $providerMode, null, null, $this->model) : null;
 
-        // Authorize managed runtime
-        if ($businessId && $context) {
+        if ($businessId && $context && $attempt === 1) {
             $estimatedTokens = (int) (mb_strlen($text, 'UTF-8') / 3);
             $auth = $this->spendAuth->authorizeManagedRuntime($context, $this->model, max(10, $estimatedTokens));
             if (! $auth->authorized) {
@@ -175,7 +145,6 @@ class TitanEmbeddingClient implements AiEmbeddingClient
             }
         }
 
-        // Record prepared attempt in ai_provider_calls
         $call = null;
         $startedAt = Carbon::now();
         if ($businessId && $context) {
@@ -200,68 +169,116 @@ class TitanEmbeddingClient implements AiEmbeddingClient
             'normalize' => $this->normalize,
         ];
 
-        try {
-            $client = $this->getClient();
-            $result = $client->invokeModel([
-                'modelId' => $this->model,
-                'contentType' => 'application/json',
-                'accept' => 'application/json',
-                'body' => json_encode($payload),
-            ]);
+        $client = $this->getClient();
+        $params = [
+            'modelId' => $this->model,
+            'contentType' => 'application/json',
+            'accept' => 'application/json',
+            'body' => json_encode($payload),
+        ];
 
-            $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
-            $completedAt = Carbon::now();
+        $awsPromise = is_callable([$client, 'invokeModelAsync']) || method_exists($client, 'invokeModelAsync') || method_exists($client, '__call')
+            ? $client->invokeModelAsync($params)
+            : \GuzzleHttp\Promise\Create::promiseFor(null)->then(fn () => $client->invokeModel($params));
 
-            $rawBody = (string) $result->get('body');
-            $data = json_decode($rawBody, true);
-
-            $httpStatus = (int) ($result->get('@metadata')['statusCode'] ?? 200);
-
-            $embedding = $data['embedding'] ?? null;
-            $tokenCount = $data['inputTextTokenCount'] ?? null;
-
-            if (! is_array($embedding) || count($embedding) !== $this->dimension) {
-                $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, 'MALFORMED_EMBEDDING_RESPONSE', 'Invalid embedding vector dimension');
-                throw new \RuntimeException("MALFORMED_EMBEDDING_RESPONSE: Expected {$this->dimension} dimensions from Titan embedding.");
-            }
-
-            foreach ($embedding as $val) {
-                if (! is_numeric($val) || ! is_finite((float) $val)) {
-                    $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, 'MALFORMED_VECTOR', 'Non-numeric or non-finite float value in vector');
-                    throw new \RuntimeException('MALFORMED_EMBEDDING_RESPONSE: Vector contains non-numeric or non-finite values.');
-                }
-            }
-
-            $hasUsage = is_numeric($tokenCount) && (int) $tokenCount >= 0;
-
-            if (! $hasUsage) {
-                $this->finalizeCall($call, 'success', $httpStatus, $latencyMs, $completedAt, null, 'INCOMPLETE_METERING', 'Missing inputTextTokenCount');
-                throw new \RuntimeException('INCOMPLETE_PROVIDER_METERING: Titan response omitted inputTextTokenCount. Embedding cannot be verified for managed spend settlement.');
-            }
-
-            $inputTokens = (int) $tokenCount;
-            $usageMetadata = [
-                'inputTextTokenCount' => $inputTokens,
-            ];
-
-            $this->finalizeCall($call, 'success', $httpStatus, $latencyMs, $completedAt, $usageMetadata, null, null, $inputTokens);
-
-            return new AiEmbeddingResult(
-                vector: array_map('floatval', $embedding),
-                provider: 'bedrock',
-                model: $this->model,
-                dimension: $this->dimension,
-            );
-        } catch (\Throwable $e) {
-            if ($call && $call->metering_state !== AiProviderCall::METERING_STATE_FINALIZED && $call->metering_state !== AiProviderCall::METERING_STATE_INCOMPLETE) {
+        return $awsPromise->then(
+            function ($result) use ($call, $startTime) {
                 $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
-                $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
-                $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
-                $this->finalizeCall($call, 'failed', $e instanceof AwsException ? (int) $e->getStatusCode() : 500, $latencyMs, Carbon::now(), null, $errorCode, $errorMessage);
-            }
+                $completedAt = Carbon::now();
 
-            throw $e;
-        }
+                $rawBody = null;
+                $data = null;
+                if (is_array($result)) {
+                    $data = $result;
+                } elseif (is_object($result)) {
+                    $body = null;
+                    if (is_callable([$result, 'get']) || method_exists($result, 'get')) {
+                        try {
+                            $body = $result->get('body');
+                        } catch (\Throwable $e) {
+                            $body = null;
+                        }
+                    }
+                    if ($body === null && isset($result->body)) {
+                        $body = $result->body;
+                    }
+
+                    if (is_array($body)) {
+                        $data = $body;
+                    } elseif (is_string($body)) {
+                        $rawBody = $body;
+                    } elseif (is_object($body)) {
+                        if (is_callable([$body, 'getContents'])) {
+                            $rawBody = (string) $body->getContents();
+                        } elseif (is_callable([$body, '__toString'])) {
+                            $rawBody = (string) $body->__toString();
+                        } else {
+                            $rawBody = (string) $body;
+                        }
+                    }
+                }
+
+                if ($data === null && $rawBody !== null) {
+                    $data = json_decode($rawBody, true);
+                }
+                if (! is_array($data)) {
+                    $data = [];
+                }
+
+                $httpStatus = (int) (is_object($result) && method_exists($result, 'get') ? ($result->get('@metadata')['statusCode'] ?? 200) : 200);
+
+                $embedding = $data['embedding'] ?? null;
+                $tokenCount = $data['inputTextTokenCount'] ?? null;
+
+                if (! is_array($embedding) || count($embedding) !== $this->dimension) {
+                    $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, 'MALFORMED_EMBEDDING_RESPONSE', 'Invalid embedding vector dimension');
+                    throw new \RuntimeException("MALFORMED_EMBEDDING_RESPONSE: Expected {$this->dimension} dimensions from Titan embedding.");
+                }
+
+                foreach ($embedding as $val) {
+                    if (! is_numeric($val) || ! is_finite((float) $val)) {
+                        $this->finalizeCall($call, 'failed', $httpStatus, $latencyMs, $completedAt, null, 'MALFORMED_VECTOR', 'Non-numeric or non-finite float value in vector');
+                        throw new \RuntimeException('MALFORMED_EMBEDDING_RESPONSE: Vector contains non-numeric or non-finite values.');
+                    }
+                }
+
+                $hasUsage = is_numeric($tokenCount) && (int) $tokenCount >= 0;
+                if (! $hasUsage) {
+                    $this->finalizeCall($call, 'success', $httpStatus, $latencyMs, $completedAt, null, 'INCOMPLETE_METERING', 'Missing inputTextTokenCount');
+                    throw new \RuntimeException('INCOMPLETE_PROVIDER_METERING: Titan response omitted inputTextTokenCount. Embedding cannot be verified for managed spend settlement.');
+                }
+
+                $inputTokens = (int) $tokenCount;
+                $this->finalizeCall($call, 'success', $httpStatus, $latencyMs, $completedAt, ['inputTextTokenCount' => $inputTokens], null, null, $inputTokens);
+
+                return new AiEmbeddingResult(
+                    vector: array_map('floatval', $embedding),
+                    provider: 'bedrock',
+                    model: $this->model,
+                    dimension: $this->dimension,
+                );
+            },
+            function (\Throwable $e) use ($text, $businessId, $call, $startTime, $attempt) {
+                $statusCode = $e instanceof AwsException ? (int) $e->getStatusCode() : 0;
+                $isTransient = in_array($statusCode, [429, 500, 502, 503, 504], true);
+
+                if ($call && $call->metering_state !== AiProviderCall::METERING_STATE_FINALIZED && $call->metering_state !== AiProviderCall::METERING_STATE_INCOMPLETE) {
+                    $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
+                    $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
+                    $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
+                    $this->finalizeCall($call, 'failed', $statusCode ?: 500, $latencyMs, Carbon::now(), null, $errorCode, $errorMessage);
+                }
+
+                if ($isTransient && $attempt < 3) {
+                    $backoffMs = (int) (pow(2, $attempt) * 100 + rand(10, 50));
+                    usleep($backoffMs * 1000);
+
+                    return $this->executeSingleAsyncWithRetry($text, $businessId, $attempt + 1);
+                }
+
+                throw $e;
+            }
+        );
     }
 
     private function finalizeCall(

@@ -208,9 +208,9 @@ class KnowledgePhase2BRetrievalTest extends TestCase
         ]);
     }
 
-    private function unitVector(): array
+    private function unitVector(int $dimension = 768): array
     {
-        $vector = array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.0);
+        $vector = array_fill(0, $dimension, 0.0);
         $vector[0] = 1.0;
 
         return $vector;

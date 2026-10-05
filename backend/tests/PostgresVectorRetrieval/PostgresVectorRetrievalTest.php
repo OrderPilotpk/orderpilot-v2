@@ -91,7 +91,7 @@ class PostgresVectorRetrievalTest extends TestCase
             (string) $business->id,
             'nearest',
             20,
-            $near,
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($near, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 768),
         );
 
         $this->assertCount(4, $results);
@@ -131,7 +131,12 @@ class PostgresVectorRetrievalTest extends TestCase
             $vector = $this->unitVector();
             $this->insertChunk($business->id, $source->id, $generation, 'BYOK-compatible evidence', $vector, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL);
 
-            $results = app(VectorSearchService::class)->search((string) $business->id, 'byok', 4, $vector);
+            $results = app(VectorSearchService::class)->search(
+                (string) $business->id,
+                'byok',
+                4,
+                new \App\Domain\AI\DTOs\AiEmbeddingResult($vector, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 768)
+            );
 
             $this->assertCount(1, $results);
             $this->assertSame('BYOK-compatible evidence', $results[0]['content']);
@@ -154,7 +159,7 @@ class PostgresVectorRetrievalTest extends TestCase
             (string) $this->business('invalid-vector')->id,
             'invalid',
             4,
-            array_fill(0, 767, 0.0),
+            new \App\Domain\AI\DTOs\AiEmbeddingResult(array_fill(0, 767, 0.0), 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 767),
         );
 
         $this->assertSame([], $results);
@@ -175,7 +180,12 @@ class PostgresVectorRetrievalTest extends TestCase
         $vector = $this->unitVector();
         $this->insertChunk($business->id, $source->id, $generation, 'legacy provider', $vector, 'local_semantic', 'semantic_ngram_768');
 
-        $this->assertSame([], app(VectorSearchService::class)->search((string) $business->id, 'legacy', 4, $vector));
+        $this->assertSame([], app(VectorSearchService::class)->search(
+            (string) $business->id,
+            'legacy',
+            4,
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($vector, 'local_semantic', 'semantic_ngram_768', 768)
+        ));
     }
 
     public function test_vector_serialization_failure_preserves_previous_generation_and_prevents_activation(): void
@@ -268,9 +278,9 @@ class PostgresVectorRetrievalTest extends TestCase
         );
     }
 
-    private function unitVector(int $axis = 0): array
+    private function unitVector(int $axis = 0, int $dimension = 768): array
     {
-        $vector = array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.0);
+        $vector = array_fill(0, $dimension, 0.0);
         $vector[$axis] = 1.0;
 
         return $vector;

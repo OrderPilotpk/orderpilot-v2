@@ -29,20 +29,20 @@ class KnowledgeController extends Controller
                 ->count()
             : 0;
 
-        $vectorSearch = app(VectorSearchService::class);
-        $currentProvider = $vectorSearch->getEmbeddingProvider((string) $source->business_id);
-        $currentModel = $vectorSearch->getEmbeddingModel((string) $source->business_id);
+        $spec = \App\Domain\AI\Runtime\BusinessEmbeddingSpecResolver::resolveSpec((string) $source->business_id);
+        $targetProvider = $spec['provider'];
+        $targetModel = $spec['model'];
+        $targetDimension = $spec['dimension'];
+
         $compatibleSearchableChunkCount = 0;
         if (in_array($source->type, ['website', 'manual'], true) && $source->current_generation_id) {
             $compatibleSearchableChunkCount = KnowledgeChunk::query()
                 ->where('source_id', $source->id)
                 ->where('business_id', $source->business_id)
                 ->where('generation_id', $source->current_generation_id)
-                ->where('embedding_provider', $currentProvider)
-                ->where('embedding_model', $currentModel)
-                ->get()
-                ->filter(fn (KnowledgeChunk $chunk) => is_array($chunk->embedding)
-                    && count($chunk->embedding) === VectorSearchService::VECTOR_DIMENSION)
+                ->where('embedding_provider', $targetProvider)
+                ->where('embedding_model', $targetModel)
+                ->where('embedding_dimension', $targetDimension)
                 ->count();
         }
 
@@ -54,13 +54,19 @@ class KnowledgeController extends Controller
             default => 'idle',
         };
 
+        $servingStatus = match (true) {
+            $source->status === 'reindex_required' => 'unavailable',
+            $compatibleSearchableChunkCount > 0 => 'ready',
+            default => 'unavailable',
+        };
+
         return [
             'id' => $source->id,
             'type' => in_array($source->type, ['website', 'manual'], true) ? $source->type : 'unsupported',
             'name' => $source->name,
             'title' => $source->name,
             'url' => $source->type === 'website' ? ($config['url'] ?? null) : null,
-            'serving_status' => $compatibleSearchableChunkCount > 0 ? 'ready' : 'unavailable',
+            'serving_status' => $servingStatus,
             'indexing_status' => $indexingStatus,
             'active_chunk_count' => $activeChunkCount,
             'compatible_searchable_chunk_count' => $compatibleSearchableChunkCount,
