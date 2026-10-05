@@ -6,7 +6,7 @@ import { CustomerMenuPage } from "../features/storefront/customer-menu-page"
 import { CustomerTableHubPage } from "../features/storefront/customer-table-hub-page"
 import { ensureCheckoutAttemptKey, checkoutAttemptFingerprint } from "../lib/checkoutAttempt"
 import { normalizeTrackingStatus } from "../lib/orderTracking"
-import { createTableServiceRequest, placeStorefrontOrder } from "../lib/api"
+import { createTableServiceRequest, createTableOrderRequest, placeStorefrontOrder } from "../lib/api"
 import App from "../App"
 
 const tableSessionStorage = vi.hoisted(() => {
@@ -697,6 +697,312 @@ describe("Dine-In Storefront Specification", () => {
       expect(result).not.toContain("token=old_token")
       expect(result).toContain("tracking_token=track_sec123")
       expect(result).toContain("other=param")
+    })
+  })
+
+  describe("Phase 4C: Order Change & Cancellation Requests", () => {
+    const baseHub = {
+      session: { id: "session-1", tableNumber: "07", status: "active" },
+      orders: [
+        {
+          id: "order-new",
+          orderNumber: "OP-1001",
+          status: "new",
+          paymentStatus: "pending",
+          paymentMethod: "cod",
+          total: 500,
+          items: [{ name: "Classic Burger", quantity: 1, addOns: [] }],
+        },
+      ],
+      orderRequests: [],
+    }
+
+    it("shows Request Change / Cancel for new, confirmed, preparing, and ready orders", () => {
+      const statuses = ["new", "confirmed", "preparing", "ready"]
+      statuses.forEach((status) => {
+        const { unmount } = render(
+          <CustomerTableHubPage
+            data={{
+              ...baseHub,
+              orders: [{ ...baseHub.orders[0], id: `order-${status}`, status }],
+            }}
+            onAddMore={vi.fn()}
+            onCreateRequest={vi.fn()}
+          />
+        )
+        expect(screen.getByRole("button", { name: /Request Change \/ Cancel/i })).toBeTruthy()
+        unmount()
+      })
+    })
+
+    it("hides Request Change / Cancel for completed and cancelled orders", () => {
+      const terminalStatuses = ["completed", "cancelled"]
+      terminalStatuses.forEach((status) => {
+        const { unmount } = render(
+          <CustomerTableHubPage
+            data={{
+              ...baseHub,
+              orders: [{ ...baseHub.orders[0], id: `order-${status}`, status }],
+            }}
+            onAddMore={vi.fn()}
+            onCreateRequest={vi.fn()}
+          />
+        )
+        expect(screen.queryByRole("button", { name: /Request Change \/ Cancel/i })).toBeNull()
+        unmount()
+      })
+    })
+
+    it("shows Request Pending and disables button when order has an active request (requested or acknowledged)", () => {
+      const activeStatuses = ["requested", "acknowledged"] as const
+      activeStatuses.forEach((reqStatus) => {
+        const { unmount } = render(
+          <CustomerTableHubPage
+            data={{
+              ...baseHub,
+              orders: [{ ...baseHub.orders[0], id: "order-active" }],
+              orderRequests: [
+                {
+                  id: "req-1",
+                  orderId: "order-active",
+                  type: "change_order",
+                  status: reqStatus,
+                  customerNote: "No onions",
+                  createdAt: "2026-10-05T00:00:00Z",
+                },
+              ],
+            }}
+            onAddMore={vi.fn()}
+            onCreateRequest={vi.fn()}
+          />
+        )
+        expect((screen.getByRole("button", { name: /Request Pending/i }) as HTMLButtonElement).disabled).toBe(true)
+        expect(screen.queryByRole("button", { name: /^Request Change \/ Cancel$/i })).toBeNull()
+        unmount()
+      })
+    })
+
+    it("opens Change Order modal, validates note, and submits valid payload", async () => {
+      const createOrderRequest = vi.fn().mockResolvedValue(undefined)
+      render(
+        <CustomerTableHubPage
+          data={baseHub}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+          onCreateOrderRequest={createOrderRequest}
+        />
+      )
+
+      fireEvent.click(screen.getByRole("button", { name: /Request Change \/ Cancel/i }))
+      expect(screen.getAllByText(/Order OP-1001/i).length).toBeGreaterThan(0)
+      expect(screen.getByText(/The restaurant will review your request/i)).toBeTruthy()
+
+      // Submit with empty note -> validation error
+      const submitBtn = screen.getByRole("button", { name: /Send Change Request/i })
+      fireEvent.click(submitBtn)
+      expect(screen.getByText(/Please describe what you would like to change/i)).toBeTruthy()
+      expect(createOrderRequest).not.toHaveBeenCalled()
+
+      // Fill valid note and submit
+      const textarea = screen.getByPlaceholderText(/Please make the burger without onion/i)
+      fireEvent.change(textarea, { target: { value: "Please make the burger without onion." } })
+      fireEvent.click(screen.getByRole("button", { name: /Send Change Request/i }))
+
+      await waitFor(() => {
+        expect(createOrderRequest).toHaveBeenCalledWith({
+          orderId: "order-new",
+          type: "change_order",
+          customerNote: "Please make the burger without onion.",
+        })
+      })
+    })
+
+    it("opens Cancel Order modal, shows warning, and submits valid cancellation payload", async () => {
+      const createOrderRequest = vi.fn().mockResolvedValue(undefined)
+      render(
+        <CustomerTableHubPage
+          data={baseHub}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+          onCreateOrderRequest={createOrderRequest}
+        />
+      )
+
+      fireEvent.click(screen.getByRole("button", { name: /Request Change \/ Cancel/i }))
+      // Switch to cancel tab
+      fireEvent.click(screen.getByRole("button", { name: "Cancel this order" }))
+
+      expect(screen.getByText(/Sending this request does not cancel the order immediately/i)).toBeTruthy()
+      expect(screen.getByLabelText(/Reason for cancellation/i)).toBeTruthy()
+
+      // Select reason code
+      fireEvent.change(screen.getByLabelText(/Reason for cancellation/i), {
+        target: { value: "no_longer_needed" },
+      })
+
+      fireEvent.click(screen.getByRole("button", { name: /Request Cancellation/i }))
+
+      await waitFor(() => {
+        expect(createOrderRequest).toHaveBeenCalledWith({
+          orderId: "order-new",
+          type: "cancel_order",
+          reasonCode: "no_longer_needed",
+          customerNote: undefined,
+        })
+      })
+    })
+
+    it("renders request state banners correctly for change requests (requested, acknowledged, rejected, resolved)", () => {
+      // 1. Requested
+      const { rerender } = render(
+        <CustomerTableHubPage
+          data={{
+            ...baseHub,
+            orderRequests: [
+              {
+                id: "req-1",
+                orderId: "order-new",
+                type: "change_order",
+                status: "requested",
+                customerNote: "Extra ketchup",
+                createdAt: "2026-10-05T00:00:00Z",
+              },
+            ],
+          }}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+        />
+      )
+      expect(screen.getByText("Change request sent")).toBeTruthy()
+      expect(screen.getByText("Waiting for restaurant staff.")).toBeTruthy()
+
+      // 2. Acknowledged
+      rerender(
+        <CustomerTableHubPage
+          data={{
+            ...baseHub,
+            orderRequests: [
+              {
+                id: "req-1",
+                orderId: "order-new",
+                type: "change_order",
+                status: "acknowledged",
+                customerNote: "Extra ketchup",
+                createdAt: "2026-10-05T00:00:00Z",
+              },
+            ],
+          }}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+        />
+      )
+      expect(screen.getByText("Staff is reviewing your request.")).toBeTruthy()
+
+      // 3. Rejected with reason
+      rerender(
+        <CustomerTableHubPage
+          data={{
+            ...baseHub,
+            orderRequests: [
+              {
+                id: "req-1",
+                orderId: "order-new",
+                type: "change_order",
+                status: "rejected",
+                customerNote: "Extra ketchup",
+                rejectionReason: "Order is already in the fryer.",
+                createdAt: "2026-10-05T00:00:00Z",
+              },
+            ],
+          }}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+        />
+      )
+      expect(screen.getByText("Request couldn't be applied.")).toBeTruthy()
+      expect(screen.getByText("Order is already in the fryer.")).toBeTruthy()
+
+      // 4. Resolved
+      rerender(
+        <CustomerTableHubPage
+          data={{
+            ...baseHub,
+            orderRequests: [
+              {
+                id: "req-1",
+                orderId: "order-new",
+                type: "change_order",
+                status: "resolved",
+                customerNote: "Extra ketchup",
+                createdAt: "2026-10-05T00:00:00Z",
+              },
+            ],
+          }}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+        />
+      )
+      expect(screen.getByText("Change request handled.")).toBeTruthy()
+    })
+
+    it("renders request state banners correctly for cancel requests and resolved cancellation does not fake order cancelled", () => {
+      render(
+        <CustomerTableHubPage
+          data={{
+            ...baseHub,
+            orders: [{ ...baseHub.orders[0], status: "preparing" }],
+            orderRequests: [
+              {
+                id: "req-2",
+                orderId: "order-new",
+                type: "cancel_order",
+                status: "resolved",
+                reasonCode: "ordered_by_mistake",
+                createdAt: "2026-10-05T00:00:00Z",
+              },
+            ],
+          }}
+          onAddMore={vi.fn()}
+          onCreateRequest={vi.fn()}
+        />
+      )
+      expect(screen.getByText("Cancellation request handled.")).toBeTruthy()
+      // Order status remains Preparing (authoritative)
+      expect(screen.getByText("Preparing")).toBeTruthy()
+      expect(screen.queryByText("Cancelled")).toBeNull()
+    })
+
+    it("createTableOrderRequest API client sends token ONLY in X-Table-Session-Token header", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            data: { id: "req-123", order_id: "order-99", type: "change_order", status: "requested" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      )
+
+      await createTableOrderRequest("test-slug", "07", "order-99", "change_order", "secret-token-xyz", {
+        customer_note: "No salt please",
+      })
+
+      const [url, init] = fetchSpy.mock.calls[0]
+      // Token must NOT be in the URL
+      expect(String(url)).not.toContain("secret-token-xyz")
+      // Token MUST be in X-Table-Session-Token header
+      const headers = init?.headers as Record<string, string>
+      expect(headers["X-Table-Session-Token"]).toBe("secret-token-xyz")
+      // Token must NOT be in the request JSON body
+      const body = JSON.parse(String(init?.body))
+      expect(body).not.toHaveProperty("token")
+      expect(body).not.toHaveProperty("session_token")
+      expect(body).not.toHaveProperty("table_session_token")
+      expect(body).toEqual({
+        table_number: "07",
+        order_id: "order-99",
+        type: "change_order",
+        customer_note: "No salt please",
+      })
     })
   })
 })

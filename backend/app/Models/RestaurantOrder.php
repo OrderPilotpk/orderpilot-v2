@@ -98,6 +98,11 @@ class RestaurantOrder extends Model
         return $this->belongsTo(RestaurantTableSession::class, 'table_session_id');
     }
 
+    public function changeRequests(): HasMany
+    {
+        return $this->hasMany(RestaurantOrderChangeRequest::class, 'restaurant_order_id');
+    }
+
     public function billingEntry(): HasOne
     {
         return $this->hasOne(OrderBillingEntry::class, 'restaurant_order_id');

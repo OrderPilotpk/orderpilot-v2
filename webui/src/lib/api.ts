@@ -108,7 +108,8 @@ export type PlaceOrderResponse = {
 export type TableSessionHubItem = { name: string; quantity: number; variant?: string | null; addOns: Array<{ name: string | null }>; specialInstructions?: string | null }
 export type TableSessionHubOrder = { id: string; orderNumber: string; status: string; paymentStatus: string; paymentMethod: string; placedAt?: string | null; total: number; items: TableSessionHubItem[] }
 export type TableSessionServiceRequest = { id: string; type: "call_waiter" | "request_bill"; status: "requested" | "acknowledged" | "resolved"; reason?: string | null; requestedAt?: string | null; acknowledgedAt?: string | null; resolvedAt?: string | null }
-export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; requests?: TableSessionServiceRequest[] }
+export type TableOrderRequest = { id:string; orderId:string; type:"change_order"|"cancel_order"; status:"requested"|"acknowledged"|"rejected"|"resolved"; reasonCode?:string|null; customerNote?:string|null; rejectionReason?:string|null; resolutionNote?:string|null; requestedAt?:string|null; acknowledgedAt?:string|null; rejectedAt?:string|null; resolvedAt?:string|null; createdAt?:string|null }
+export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; requests?: TableSessionServiceRequest[]; orderRequests?: TableOrderRequest[] }
 export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
 export type OrderStatusResponse = PlaceOrderResponse
@@ -227,6 +228,7 @@ export async function createTableServiceRequest(slug: string, table: string, typ
   if (!res.ok) throw new StorefrontApiError(json.error?.message || "Unable to notify restaurant staff.", res.status, json.error?.code)
   return json.data
 }
+export async function createTableOrderRequest(slug:string, table:string, orderId:string, type:TableOrderRequest["type"], token:string, fields:{customer_note?:string;reason_code?:string}={}):Promise<TableOrderRequest>{const res=await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session/order-requests`,{method:"POST",headers:storefrontHeaders({"Content-Type":"application/json","X-Table-Session-Token":token}),body:JSON.stringify({table_number:table,order_id:orderId,type,...fields})});const json=await res.json().catch(()=>({}));if(!res.ok)throw new StorefrontApiError(json.error?.message||"Unable to send request.",res.status,json.error?.code);return json.data}
 
 export async function fetchOrderStatus(orderId: string, trackingToken?: string): Promise<OrderStatusResponse> {
   const headers: Record<string, string> = {}

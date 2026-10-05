@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
+use App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController;
 use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
 use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
@@ -55,6 +56,7 @@ Route::prefix('v1')->group(function () {
         Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
         Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
         Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
+        Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
         Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
             ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
@@ -326,6 +328,10 @@ Route::prefix('v1')->group(function () {
             Route::middleware('capability:orders')->group(function () {
                 Route::prefix('restaurant')->group(function () {
                     Route::get('table-requests', [RestaurantTableServiceRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::get('order-change-requests', [RestaurantOrderChangeRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/acknowledge', [RestaurantOrderChangeRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/reject', [RestaurantOrderChangeRequestController::class, 'reject'])->middleware('business.role:owner,manager,operator');
+                    Route::post('order-change-requests/{id}/resolve', [RestaurantOrderChangeRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-requests/{id}/acknowledge', [RestaurantTableServiceRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-requests/{id}/resolve', [RestaurantTableServiceRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
                     Route::get('orders', [RestaurantOrderController::class, 'index']);

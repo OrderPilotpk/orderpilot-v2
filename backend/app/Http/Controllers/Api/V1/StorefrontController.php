@@ -9,6 +9,7 @@ use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Domain\Restaurant\Services\RestaurantTableSessionService;
 use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
+use App\Domain\Restaurant\Services\RestaurantOrderChangeRequestService;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
@@ -806,7 +807,22 @@ class StorefrontController extends Controller
             ],
             'orders' => $orders->map(fn (RestaurantOrder $order) => $this->transformTableHubOrder($order))->values()->all(),
             'requests' => $session->serviceRequests()->orderBy('requested_at')->get()->map(fn ($serviceRequest) => $this->transformPublicTableServiceRequest($serviceRequest))->values()->all(),
+            'orderRequests' => $session->orderChangeRequests()->with('order')->orderBy('requested_at')->get()->map(fn ($item) => app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item))->values()->all(),
         ]);
+    }
+
+    public function createOrderChangeRequest(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), ['table_number'=>'required|string|max:16','order_id'=>'required|uuid','type'=>'required|in:change_order,cancel_order','reason_code'=>'nullable|in:ordered_by_mistake,no_longer_needed,duplicate_order,other','customer_note'=>'nullable|string|max:300']);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR','Please provide a valid order request.',422);
+        $data=$validator->validated(); $data['customer_note']=isset($data['customer_note'])?trim($data['customer_note']):null;
+        if($data['type']==='change_order' && mb_strlen((string)$data['customer_note'])<3)return ApiResponse::error('VALIDATION_ERROR','Please describe the change you need.',422);
+        if($data['type']==='cancel_order' && empty($data['reason_code']))return ApiResponse::error('VALIDATION_ERROR','Please choose a cancellation reason.',422);
+        $business=$this->storefrontTenantResolver->resolve($request,$slug); if(!$business||!TableIdentifier::isValid($data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
+        $sessions=app(RestaurantTableSessionService::class); $session=$sessions->findActive($business->id,$data['table_number']); if(!$sessions->validateCredential($session,$request->header('X-Table-Session-Token'),$business->id,$data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
+        $order=RestaurantOrder::where('business_id',$business->id)->where('id',$data['order_id'])->where('table_session_id',$session->id)->where('table_number',$session->table_number)->first();
+        if(!$order)return ApiResponse::error('NOT_FOUND','Order not found.',404); if(in_array($order->status,['completed','cancelled'],true))return ApiResponse::error('ORDER_NOT_ELIGIBLE','This order can no longer accept requests.',422);
+        $item=app(RestaurantOrderChangeRequestService::class)->createOrReturnActive($session,$order,$data['type'],$data['reason_code']??null,$data['customer_note']); $session->update(['last_activity_at'=>now()]); return ApiResponse::success(app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item));
     }
 
     public function createTableServiceRequest(Request $request, string $slug): JsonResponse

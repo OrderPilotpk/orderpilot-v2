@@ -31,6 +31,8 @@ const order: Order = {
   source: 'qr_menu',
   fulfillmentType: 'dine_in',
   tableNumber: '07',
+  deliveryAddress: '',
+  area: '',
 };
 
 describe('KitchenOrderCard', () => {

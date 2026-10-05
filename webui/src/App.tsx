@@ -26,6 +26,7 @@ import {
   fetchOrderStatus,
   fetchTableSessionHub,
   createTableServiceRequest,
+  createTableOrderRequest,
   fetchStorefrontMenu,
   resolveStorefrontHost,
   placeStorefrontOrder,
@@ -636,6 +637,44 @@ function StoreApp() {
     } : current)
   }
 
+  async function handleCreateOrderChangeRequest(payload: {
+    orderId: string
+    type: "change_order" | "cancel_order"
+    customerNote?: string
+    reasonCode?: string
+  }) {
+    if (!currentSlug || !tableNumber) return
+    const credential = getTableSessionCredential(currentSlug, tableNumber)
+    if (!credential) {
+      clearTableSessionCredential(currentSlug, tableNumber)
+      setTableHubData(null)
+      setTableVisitState("recovery")
+      return
+    }
+    try {
+      await createTableOrderRequest(
+        currentSlug,
+        tableNumber,
+        payload.orderId,
+        payload.type,
+        credential.token,
+        {
+          customer_note: payload.customerNote,
+          reason_code: payload.reasonCode,
+        },
+      )
+      const refreshedHub = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+      setTableHubData(refreshedHub)
+    } catch (err) {
+      if (err instanceof StorefrontApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        clearTableSessionCredential(currentSlug, tableNumber)
+        setTableHubData(null)
+        setTableVisitState("recovery")
+      }
+      throw err
+    }
+  }
+
   async function handlePlaceOrder(orderData?: {
     customer?: { fullName: string; phone: string }
     paymentMethod?: string
@@ -760,7 +799,7 @@ function StoreApp() {
   }
 
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
-  if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} />
+  if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
   if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
