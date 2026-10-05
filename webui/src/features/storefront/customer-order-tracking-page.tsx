@@ -47,6 +47,10 @@ type TrackedOrderItem = {
 type CustomerOrderTrackingPageProps = {
   orderId?: string
   status?: OrderTrackingStatus
+  isDineIn?: boolean
+  tableNumber?: string | null
+  paymentStatus?: string | null
+  paymentMethod?: string | null
   successTitle?: string
   successMessage?: string
   estimatedArrival?: string
@@ -91,6 +95,34 @@ const DEFAULT_TRACKING_STEPS: OrderTrackingStep[] = [
   },
 ]
 
+const DINE_IN_TRACKING_STEPS: OrderTrackingStep[] = [
+  {
+    id: "pending_confirmation",
+    label: "Order Received",
+    description: "Order received by restaurant",
+  },
+  {
+    id: "confirmed",
+    label: "Confirmed",
+    description: "Restaurant accepted your order.",
+  },
+  {
+    id: "preparing",
+    label: "Preparing",
+    description: "Kitchen is preparing your food.",
+  },
+  {
+    id: "ready",
+    label: "Ready",
+    description: "Your order is ready to be served.",
+  },
+  {
+    id: "completed",
+    label: "Completed",
+    description: "Order completed.",
+  },
+]
+
 const STATUS_ORDER: OrderTrackingStatus[] = [
   "pending_confirmation",
   "confirmed",
@@ -106,13 +138,15 @@ function formatMoney(amount: number, currencyLabel: string) {
 function StatusIcon({
   stepId,
   completed,
+  isDineIn,
 }: {
   stepId: OrderTrackingStatus
   completed: boolean
+  isDineIn?: boolean
 }) {
   if (completed) return <CheckIcon className="size-3.5" />
   if (stepId === "preparing") return <UtensilsCrossedIcon className="size-3" />
-  if (stepId === "ready") return <BikeIcon className="size-3.5" />
+  if (stepId === "ready") return isDineIn ? <UtensilsCrossedIcon className="size-3.5" /> : <BikeIcon className="size-3.5" />
   if (stepId === "completed") return <PackageCheckIcon className="size-3.5" />
   if (stepId === "cancelled") return <XCircleIcon className="size-3.5" />
   return <Clock3Icon className="size-3" />
@@ -121,6 +155,10 @@ function StatusIcon({
 export function CustomerOrderTrackingPage({
   orderId = "",
   status = "pending_confirmation",
+  isDineIn = false,
+  tableNumber,
+  paymentStatus,
+  paymentMethod,
   successTitle = "Order Received",
   successMessage = "Your order is being processed.",
   estimatedArrival = "Coming to your table",
@@ -142,18 +180,56 @@ export function CustomerOrderTrackingPage({
 }: CustomerOrderTrackingPageProps) {
   const isCancelled = status === "cancelled"
   const isUnknown = status === "unknown"
+  const baseSteps = isDineIn
+    ? (status === "pending_confirmation"
+        ? DINE_IN_TRACKING_STEPS
+        : DINE_IN_TRACKING_STEPS.filter((s) => s.id !== "pending_confirmation"))
+    : trackingSteps
   const visibleTrackingSteps = isCancelled
     ? [{ id: "cancelled" as const, label: "Order Cancelled", description: "This order will not be prepared" }]
     : isUnknown
       ? [{ id: "unknown" as const, label: "Order Status Unavailable", description: "Please contact the restaurant" }]
-      : trackingSteps
+      : baseSteps
   const currentStatusIndex = STATUS_ORDER.indexOf(status)
-  const displayTitle = isCancelled ? "Order Cancelled" : status === "completed" ? "Order Completed" : successTitle
-  const displayMessage = isCancelled
+  const dineInTitle = isCancelled
+    ? "Order Cancelled"
+    : status === "completed"
+      ? "Order Completed"
+      : status === "ready"
+        ? "Order Ready"
+        : status === "preparing"
+          ? "Preparing Food"
+          : status === "confirmed"
+            ? "Order Confirmed"
+            : "Order Received"
+
+  const dineInMessage = isCancelled
     ? "This order was cancelled by the restaurant."
     : status === "completed"
-      ? "This order has been completed."
-      : successMessage
+      ? "Order completed."
+      : status === "ready"
+        ? "Your order is ready to be served."
+        : status === "preparing"
+          ? "Kitchen is preparing your food."
+          : status === "confirmed"
+            ? "Restaurant accepted your order."
+            : "Your order has been sent to the restaurant."
+
+  const displayTitle = isDineIn
+    ? dineInTitle
+    : isCancelled
+      ? "Order Cancelled"
+      : status === "completed"
+        ? "Order Completed"
+        : successTitle
+
+  const displayMessage = isDineIn
+    ? dineInMessage
+    : isCancelled
+      ? "This order was cancelled by the restaurant."
+      : status === "completed"
+        ? "This order has been completed."
+        : successMessage
   const subtotal = items.reduce(
     (total, item) => total + item.unitPrice * item.quantity,
     0,
@@ -179,7 +255,13 @@ export function CustomerOrderTrackingPage({
                 <h1 className="text-2xl font-semibold tracking-tight text-[#196E19] sm:text-[30px] sm:leading-[38px]">
                   {displayTitle}
                 </h1>
-                <p className="mt-1 text-base text-[#40493c]">
+                {isDineIn && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#196E19]/10 px-3 py-1 text-sm font-semibold text-[#196E19]">
+                    <UtensilsCrossedIcon className="size-4" />
+                    <span>Table {tableNumber || ""}</span>
+                  </div>
+                )}
+                <p className="mt-2 text-base text-[#40493c]">
                   {displayMessage}
                 </p>
                 <div className="mt-6 flex items-center gap-4 rounded-lg bg-[#e5f1e5] px-5 py-4">
@@ -197,17 +279,33 @@ export function CustomerOrderTrackingPage({
               <CardHeader className="flex flex-row items-start justify-between gap-4 px-5 py-6 sm:px-8">
                 <div>
                   <CardTitle className="text-xl font-semibold">
-                    Live Tracking
+                    {isDineIn ? "Live Order Status" : "Live Tracking"}
                   </CardTitle>
                   <p className="mt-1 text-sm text-[#40493c]">
-                    Estimated arrival:{" "}
-                    <span className="font-semibold text-[#196E19]">
-                      {estimatedArrival}
-                    </span>
+                    {isDineIn ? (
+                      <span className="font-semibold text-[#196E19]">
+                        {status === "ready"
+                          ? "Ready to be served at your table"
+                          : status === "preparing"
+                          ? "Food is being prepared in the kitchen"
+                          : status === "confirmed"
+                          ? "Restaurant accepted your order"
+                          : status === "completed"
+                          ? "Order completed"
+                          : "Order received by restaurant"}
+                      </span>
+                    ) : (
+                      <>
+                        Estimated arrival:{" "}
+                        <span className="font-semibold text-[#196E19]">
+                          {estimatedArrival}
+                        </span>
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="flex size-10 items-center justify-center rounded-full bg-[#196E19]/10 text-[#196E19]">
-                  <RouteIcon className="size-5" />
+                  {isDineIn ? <UtensilsCrossedIcon className="size-5" /> : <RouteIcon className="size-5" />}
                 </div>
               </CardHeader>
 
@@ -238,6 +336,7 @@ export function CustomerOrderTrackingPage({
                           >
                             <StatusIcon
                               completed={isCompleted}
+                              isDineIn={isDineIn}
                               stepId={step.id}
                             />
                           </div>
@@ -285,52 +384,56 @@ export function CustomerOrderTrackingPage({
                   })}
                 </ol>
 
-                <div className="mt-7 border-t border-[#bfcab8] pt-6">
-                  <Button
-                    className="h-12 w-full rounded-xl bg-[#25D366] text-base font-semibold text-white shadow-sm hover:bg-[#20bd5a]"
-                    disabled={isOpeningWhatsApp}
-                    onClick={onWhatsAppConfirmation}
-                    type="button"
-                  >
-                    {isOpeningWhatsApp ? (
-                      <LoaderCircleIcon className="size-5 animate-spin" />
-                    ) : (
-                      <svg
-                        aria-hidden="true"
-                        className="size-5 fill-current"
-                        viewBox="0 0 24 24"
-                      >
-                        <path d="M12.04 2a9.84 9.84 0 0 0-8.43 14.91L2 22l5.22-1.57A9.94 9.94 0 1 0 12.04 2Zm0 17.92a8.03 8.03 0 0 1-4.1-1.12l-.3-.18-3.1.93.96-3.02-.2-.31a7.94 7.94 0 1 1 6.74 3.7Zm4.4-5.94c-.24-.12-1.43-.7-1.65-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19a7.2 7.2 0 0 1-1.33-1.65c-.14-.24-.01-.37.11-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.19-.47-.39-.41-.54-.42h-.46c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.69 2.58 4.1 3.62.57.25 1.02.39 1.37.5.58.18 1.1.16 1.51.1.46-.07 1.43-.59 1.63-1.15.2-.56.2-1.04.14-1.15-.06-.1-.22-.16-.46-.28Z" />
-                      </svg>
-                    )}
-                    {isOpeningWhatsApp
-                      ? "Opening WhatsApp..."
-                      : "WhatsApp Confirmation"}
-                  </Button>
-                </div>
+                {!isDineIn && onWhatsAppConfirmation ? (
+                  <div className="mt-7 border-t border-[#bfcab8] pt-6">
+                    <Button
+                      className="h-12 w-full rounded-xl bg-[#25D366] text-base font-semibold text-white shadow-sm hover:bg-[#20bd5a]"
+                      disabled={isOpeningWhatsApp}
+                      onClick={onWhatsAppConfirmation}
+                      type="button"
+                    >
+                      {isOpeningWhatsApp ? (
+                        <LoaderCircleIcon className="size-5 animate-spin" />
+                      ) : (
+                        <svg
+                          aria-hidden="true"
+                          className="size-5 fill-current"
+                          viewBox="0 0 24 24"
+                        >
+                          <path d="M12.04 2a9.84 9.84 0 0 0-8.43 14.91L2 22l5.22-1.57A9.94 9.94 0 1 0 12.04 2Zm0 17.92a8.03 8.03 0 0 1-4.1-1.12l-.3-.18-3.1.93.96-3.02-.2-.31a7.94 7.94 0 1 1 6.74 3.7Zm4.4-5.94c-.24-.12-1.43-.7-1.65-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19a7.2 7.2 0 0 1-1.33-1.65c-.14-.24-.01-.37.11-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.19-.47-.39-.41-.54-.42h-.46c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.69 2.58 4.1 3.62.57.25 1.02.39 1.37.5.58.18 1.1.16 1.51.1.46-.07 1.43-.59 1.63-1.15.2-.56.2-1.04.14-1.15-.06-.1-.22-.16-.46-.28Z" />
+                        </svg>
+                      )}
+                      {isOpeningWhatsApp
+                        ? "Opening WhatsApp..."
+                        : "WhatsApp Confirmation"}
+                    </Button>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           </div>
 
           <div className="flex flex-col gap-8 lg:col-span-5">
-            <Card className="relative h-72 gap-0 overflow-hidden rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none lg:h-80">
-              <img
-                alt="Delivery route map"
-                className="size-full object-cover"
-                src={mapImageUrl}
-              />
-              <div className="absolute inset-x-4 bottom-4 flex items-center gap-3 rounded-lg border border-[#bfcab8] bg-white/92 p-4 shadow-md backdrop-blur-md">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#196E19] text-white">
-                  <BikeIcon className="size-5" />
+            {!isDineIn && mapImageUrl ? (
+              <Card className="relative h-72 gap-0 overflow-hidden rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none lg:h-80">
+                <img
+                  alt="Delivery route map"
+                  className="size-full object-cover"
+                  src={mapImageUrl}
+                />
+                <div className="absolute inset-x-4 bottom-4 flex items-center gap-3 rounded-lg border border-[#bfcab8] bg-white/92 p-4 shadow-md backdrop-blur-md">
+                  <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#196E19] text-white">
+                    <BikeIcon className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs text-[#40493c]">{riderEtaLabel}</p>
+                    <p className="truncate text-sm font-semibold text-[#141e17]">
+                      {riderEtaValue}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs text-[#40493c]">{riderEtaLabel}</p>
-                  <p className="truncate text-sm font-semibold text-[#141e17]">
-                    {riderEtaValue}
-                  </p>
-                </div>
-              </div>
-            </Card>
+              </Card>
+            ) : null}
 
             <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
               <CardHeader className="px-5 py-5 sm:px-6">
@@ -371,10 +474,17 @@ export function CustomerOrderTrackingPage({
                       </span>
                     </div>
                   ) : null}
-                  <div className="flex justify-between gap-4">
-                    <span className="text-[#40493c]">Delivery Fee</span>
-                    <span>{formatMoney(deliveryFee, currencyLabel)}</span>
-                  </div>
+                  {isDineIn ? (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-[#40493c]">Dine-In</span>
+                      <span className="font-medium text-[#196E19]">Included</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-[#40493c]">Delivery Fee</span>
+                      <span>{formatMoney(deliveryFee, currencyLabel)}</span>
+                    </div>
+                  )}
                   {tax > 0 ? (
                     <div className="flex justify-between gap-4">
                       <span className="text-[#40493c]">Tax</span>
@@ -383,23 +493,57 @@ export function CustomerOrderTrackingPage({
                   ) : null}
                   <div className="flex justify-between gap-4 pt-2 text-xl font-bold text-[#196E19]">
                     <span>Total</span>
-                    <span>{formatMoney(total, currencyLabel)}</span>
+                    <span>{formatMoney(isDineIn ? subtotal - appliedDiscount + tax : total, currencyLabel)}</span>
                   </div>
+
+                  {isDineIn && (
+                    <div className="mt-3 space-y-1.5 border-t border-[#bfcab8] pt-3 text-sm">
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[#40493c]">Payment</span>
+                        <span className="font-semibold text-[#141e17]">
+                          {paymentMethod === "bank_transfer" ? "Bank Transfer" : "Pay at Table"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-4">
+                        <span className="text-[#40493c]">Payment Status</span>
+                        <span className={cn(
+                          "font-semibold text-xs px-2 py-0.5 rounded-full capitalize",
+                          paymentStatus === "paid" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                        )}>
+                          {paymentStatus === "paid" ? "Paid" : "Pending"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>
 
-            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-[#e5f1e5] py-0 shadow-none">
-              <CardContent className="flex items-start gap-3 p-4">
-                <MapPinIcon className="mt-0.5 size-5 shrink-0 text-[#196E19]" />
-                <div>
-                  <h2 className="text-sm font-semibold">Delivery Address</h2>
-                  <p className="mt-0.5 text-sm leading-5 text-[#40493c]">
-                    {deliveryAddress}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
+            {isDineIn ? (
+              <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-[#e5f1e5] py-0 shadow-none">
+                <CardContent className="flex items-start gap-3 p-4">
+                  <UtensilsCrossedIcon className="mt-0.5 size-5 shrink-0 text-[#196E19]" />
+                  <div>
+                    <h2 className="text-sm font-semibold">Dine-In • Table {tableNumber || ""}</h2>
+                    <p className="mt-0.5 text-sm leading-5 text-[#40493c]">
+                      Food will be served directly to your table. Pay at your table or counter.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : deliveryAddress ? (
+              <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-[#e5f1e5] py-0 shadow-none">
+                <CardContent className="flex items-start gap-3 p-4">
+                  <MapPinIcon className="mt-0.5 size-5 shrink-0 text-[#196E19]" />
+                  <div>
+                    <h2 className="text-sm font-semibold">Delivery Address</h2>
+                    <p className="mt-0.5 text-sm leading-5 text-[#40493c]">
+                      {deliveryAddress}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
         </div>
       </main>

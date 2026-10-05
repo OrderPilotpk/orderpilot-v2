@@ -13,6 +13,7 @@ import {
   StarIcon,
   TagIcon,
   Trash2Icon,
+  UtensilsCrossedIcon,
   XIcon,
 } from "lucide-react"
 
@@ -21,7 +22,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
-type FulfillmentMode = "delivery" | "pickup"
+type FulfillmentMode = "delivery" | "pickup" | "dine_in"
 type MobileMenuTab = "menu" | "deals" | "cart" | "account"
 
 type RestaurantSummary = {
@@ -98,6 +99,8 @@ type CustomerMenuPageProps = {
   deliveryFee?: number
   tax?: number
   fulfillmentMode?: FulfillmentMode
+  isDineIn?: boolean
+  tableNumber?: string | null
   activeMobileTab?: MobileMenuTab
   onFulfillmentModeChange?: (mode: FulfillmentMode) => void
   onProductSelect?: (product: MenuProduct) => void
@@ -196,6 +199,8 @@ function CartSummary({
   onCartItemRemove,
   onCartItemQuantityChange,
   onCheckout,
+  isDineIn,
+  tableNumber,
 }: Pick<
   CustomerMenuPageProps,
   | "cartItems"
@@ -207,40 +212,53 @@ function CartSummary({
   | "onCartItemRemove"
   | "onCartItemQuantityChange"
   | "onCheckout"
+  | "isDineIn"
+  | "tableNumber"
 >) {
   const items = cartItems ?? []
   const currency = currencyLabel ?? "Rs."
   const mode = fulfillmentMode ?? "delivery"
+  const isDineInActive = Boolean(isDineIn || mode === "dine_in")
   const subtotal = items.reduce(
     (total, item) => total + item.price * item.quantity,
     0,
   )
-  const appliedDeliveryFee = mode === "delivery" ? (deliveryFee ?? 0) : 0
+  const appliedDeliveryFee = isDineInActive ? 0 : (mode === "delivery" ? (deliveryFee ?? 0) : 0)
   const total = subtotal + appliedDeliveryFee + (tax ?? 0)
 
   return (
     <Card className="gap-0 overflow-hidden rounded-xl border border-[#d9e4d6] bg-white py-0 shadow-md">
       <div className="border-b border-[#d9e4d6] bg-[#e5f1e5] p-5">
-
-
-        <div className=" grid grid-cols-2 gap-1 rounded-lg bg-[#ebf7eb] p-1">
-          {(["delivery", "pickup"] as const).map((modeOption) => (
-            <Button
-              className={cn(
-                "h-9 rounded-md border text-sm shadow-none",
-                mode === modeOption
-                  ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
-                  : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
-              )}
-              key={modeOption}
-              onClick={() => onFulfillmentModeChange?.(modeOption)}
-              type="button"
-              variant="ghost"
-            >
-              {modeOption === "delivery" ? "Delivery" : "Pick-up"}
-            </Button>
-          ))}
-        </div>
+        {isDineInActive ? (
+          <div className="flex items-center justify-between rounded-lg bg-[#ebf7eb] px-3.5 py-2.5 text-sm font-semibold text-[#196E19]">
+            <span className="flex items-center gap-2">
+              <UtensilsCrossedIcon className="size-4" />
+              <span>Dine-In • Table {tableNumber || ""}</span>
+            </span>
+            <span className="rounded-full bg-white px-2 py-0.5 text-xs font-medium text-[#196E19] shadow-xs">
+              Serving at table
+            </span>
+          </div>
+        ) : (
+          <div className=" grid grid-cols-2 gap-1 rounded-lg bg-[#ebf7eb] p-1">
+            {(["delivery", "pickup"] as const).map((modeOption) => (
+              <Button
+                className={cn(
+                  "h-9 rounded-md border text-sm shadow-none",
+                  mode === modeOption
+                    ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
+                    : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
+                )}
+                key={modeOption}
+                onClick={() => onFulfillmentModeChange?.(modeOption)}
+                type="button"
+                variant="ghost"
+              >
+                {modeOption === "delivery" ? "Delivery" : "Pick-up"}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
 
       <CardContent className="space-y-4 p-5">
@@ -328,9 +346,9 @@ function CartSummary({
             </p>
           </div>
           <div className="text-center">
-            <p className="text-xs text-[#59635a]">Delivery</p>
+            <p className="text-xs text-[#59635a]">{isDineInActive ? "Dine-In" : "Delivery"}</p>
             <p className="mt-0.5 font-semibold text-[#141e17]">
-              {formatMoney(appliedDeliveryFee, currency)}
+              {isDineInActive ? "Included" : formatMoney(appliedDeliveryFee, currency)}
             </p>
           </div>
           <div className="text-right">
@@ -372,6 +390,8 @@ export function CustomerMenuPage({
   deliveryFee = 150,
   tax = 0,
   fulfillmentMode = "delivery",
+  isDineIn = false,
+  tableNumber,
   activeMobileTab = "menu",
   onFulfillmentModeChange,
   onProductSelect,
@@ -721,10 +741,12 @@ export function CustomerMenuPage({
                 currencyLabel={currencyLabel}
                 deliveryFee={deliveryFee}
                 fulfillmentMode={fulfillmentMode}
+                isDineIn={isDineIn}
                 onCartItemQuantityChange={onCartItemQuantityChange}
                 onCartItemRemove={onCartItemRemove}
                 onCheckout={onCheckout}
                 onFulfillmentModeChange={onFulfillmentModeChange}
+                tableNumber={tableNumber}
                 tax={tax}
               />
             </div>

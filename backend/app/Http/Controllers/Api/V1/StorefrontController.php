@@ -1232,6 +1232,7 @@ class StorefrontController extends Controller
             'status' => $order->status,
             'fulfillmentType' => $order->fulfillment_type,
             'tableNumber' => $order->table_number,
+            'paymentStatus' => $order->payment_status,
             'items' => $order->items->map(function ($item) {
                 return [
                     'name' => $item->item_name_snapshot,

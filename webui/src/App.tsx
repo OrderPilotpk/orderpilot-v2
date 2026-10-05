@@ -181,7 +181,7 @@ function TableQrValidationLoading() {
       <Card className="w-full max-w-md border-[#d9e4d6] bg-white">
         <CardContent className="flex items-center justify-center gap-3 py-12 text-sm text-slate-700">
           <div className="w-5 h-5 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
-          <span>Verifying table QR...</span>
+          <span>Verifying table...</span>
         </CardContent>
       </Card>
     </div>
@@ -325,10 +325,11 @@ function LiveOrderTrackingRoute({
     <CustomerOrderTrackingPage
       activeMobileTab="cart"
       currencyLabel={currencyLabel}
-      deliveryAddress={isDineIn ? `Table ${displayTable} (Dine-In)` : ""}
+      deliveryAddress={isDineIn ? `Table ${displayTable}` : ""}
       deliveryFee={0}
       discountAmount={0}
       estimatedArrival={isDineIn ? "Coming to your table" : "35 mins"}
+      isDineIn={isDineIn}
       isOpeningWhatsApp={false}
       items={trackingItems}
       onMobileTabChange={(tab) => {
@@ -337,14 +338,17 @@ function LiveOrderTrackingRoute({
       }}
       onWhatsAppConfirmation={() => undefined}
       orderId={`#${orderData.orderNumber}`}
-      riderEtaValue={isDineIn ? "Your food is being crafted in the kitchen" : ""}
+      paymentMethod={orderData.paymentMethod}
+      paymentStatus={orderData.paymentStatus}
+      riderEtaValue={isDineIn ? "" : ""}
       status={trackingStatus.status}
-      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
       successMessage={
         isDineIn
           ? `Your dine-in order for Table ${displayTable} has been received and is being prepared.`
           : "Your order has been placed successfully."
       }
+      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
+      tableNumber={displayTable}
     />
   )
 }
@@ -376,7 +380,7 @@ function StoreApp() {
 
   // Read table ordering params from QR code URL
   const tableNumber = searchParams.get("table")
-  const tableToken = searchParams.get("table_token")
+  const tableToken = searchParams.get("table_token") || searchParams.get("token")
   const hasTableQrParams = tableNumber !== null || tableToken !== null
   const tableQrValidationKey = `${currentSlug}:${tableNumber}:${tableToken}:${tableQrRetry}`
   const tableQrState: TableQrState = !hasTableQrParams
@@ -537,7 +541,7 @@ function StoreApp() {
     setIsSubmittingOrder(true)
 
     try {
-      const paymentMethod = orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod"
+      const paymentMethod = isDineInMode ? "cod" : (orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod")
       const orderItems = cartItems.map((item) => {
         const customItem = item as typeof item & {
           variantId?: string
@@ -577,8 +581,8 @@ function StoreApp() {
       const payload: PlaceOrderPayload = {
         table_number: tableNumber,
         table_token: tableToken,
-        customer_name: orderData?.customer?.fullName || undefined,
-        customer_phone: orderData?.customer?.phone || undefined,
+        customer_name: orderData?.customer?.fullName?.trim() || undefined,
+        customer_phone: orderData?.customer?.phone?.trim() || undefined,
         payment_method: paymentMethod,
         items: orderItems,
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
@@ -708,9 +712,9 @@ function StoreApp() {
               )}
               {/* Dine-in table banner */}
               {isDineInMode && (
-                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md">
+                <div className="sticky top-0 z-50 flex items-center justify-center gap-2 bg-[#16A34A] px-4 py-2.5 text-white text-sm font-semibold shadow-md tracking-wide">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" /></svg>
-                  <span>Dine-In — Table {tableNumber}</span>
+                  <span>{`DINE-IN • TABLE ${tableNumber}`}</span>
                 </div>
               )}
               {cartLimitMessage && (
@@ -725,7 +729,9 @@ function StoreApp() {
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deals={storeCatalog?.deals as unknown as MenuDeal[]}
                 deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
-                fulfillmentMode={fulfillmentMode as "delivery" | "pickup"}
+                fulfillmentMode={isDineInMode ? "dine_in" : (fulfillmentMode as "delivery" | "pickup")}
+                isDineIn={isDineInMode}
+                tableNumber={tableNumber || undefined}
                 onAddProduct={handleProductAdd}
                 onCartItemQuantityChange={(item, quantity) => {
                   setCartReviewRequired(false)
