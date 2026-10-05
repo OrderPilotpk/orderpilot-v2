@@ -120,18 +120,7 @@ function withTenantQuery(pathname: string, searchParams: URLSearchParams) {
   return query ? `${pathname}?${query}` : pathname
 }
 
-function withTrackingQuery(
-  pathname: string,
-  searchParams: URLSearchParams,
-  trackingToken: string,
-) {
-  const params = new URLSearchParams(searchParams)
-  params.delete("token")
-  params.delete("table_token")
-  params.delete("table")
-  params.set("tracking_token", trackingToken)
-  return `${pathname}?${params.toString()}`
-}
+const isAuthoritativeSessionFailure = (error: unknown) => error instanceof StorefrontApiError && [401, 403, 404].includes(error.status ?? 0)
 
 function StoreUnavailable() {
   return (
@@ -238,7 +227,7 @@ function LiveOrderTrackingRoute({
   const navigate = useNavigate()
   const { orderId, publicOrderId } = useParams()
   const activeOrderId = orderId || publicOrderId || ""
-  const trackingToken = searchParams.get("tracking_token") || ""
+  const trackingToken = sessionStorage.getItem(`orderpilot:tracking:${orderId || ""}`) || ""
 
   const [orderData, setOrderData] = useState<OrderStatusResponse | null>(null)
   const [loading, setLoading] = useState(Boolean(activeOrderId))
@@ -463,7 +452,7 @@ function StoreApp() {
     setTableVisitState("resolving")
     fetchTableSessionHub(currentSlug, tableNumber, credential.token)
       .then((data) => { setTableHubData(data); setTableVisitState("hub") })
-      .catch(() => { clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") })
+      .catch((error) => { if (isAuthoritativeSessionFailure(error)) { clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") } else setTableVisitState("recovery") })
   }, [currentSlug, tableNumber, isSanitizedTableVisit])
 
   useEffect(() => {
@@ -502,11 +491,13 @@ function StoreApp() {
       try {
         const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
         if (active) setTableHubData(data)
-      } catch {
+      } catch (error) {
         if (!active) return
-        clearTableSessionCredential(currentSlug, tableNumber)
-        setTableHubData(null)
-        setTableVisitState("ended")
+        if (isAuthoritativeSessionFailure(error)) {
+          clearTableSessionCredential(currentSlug, tableNumber)
+          setTableHubData(null)
+          setTableVisitState("ended")
+        }
       }
     }
     const interval = window.setInterval(() => void refresh(), 5000)
@@ -758,7 +749,8 @@ function StoreApp() {
         return
       }
       if (result.trackingToken) {
-        navigate(withTrackingQuery(`/order/${result.id}/track`, searchParams, result.trackingToken))
+        sessionStorage.setItem(`orderpilot:tracking:${result.id}`, result.trackingToken)
+        navigate(`/order/${result.id}/track`)
       }
     } catch (err: unknown) {
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {

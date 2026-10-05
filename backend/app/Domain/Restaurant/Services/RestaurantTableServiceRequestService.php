@@ -18,6 +18,11 @@ class RestaurantTableServiceRequestService
     {
         try {
             return DB::transaction(function () use ($session, $type, $reason) {
+                Business::whereKey($session->business_id)->lockForUpdate()->firstOrFail();
+                $session = RestaurantTableSession::withoutGlobalScopes()->where('business_id', $session->business_id)->whereKey($session->id)->lockForUpdate()->firstOrFail();
+                if ($session->status !== 'active' || $session->active_slot !== 1) {
+                    throw new \InvalidArgumentException('TABLE_SESSION_NOT_ACTIVE');
+                }
                 $existing = RestaurantTableServiceRequest::where('table_session_id', $session->id)
                     ->where('type', $type)->where('active_slot', 1)->first();
                 if ($existing) return $existing;

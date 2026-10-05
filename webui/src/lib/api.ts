@@ -235,7 +235,7 @@ export async function fetchOrderStatus(orderId: string, trackingToken?: string):
   if (trackingToken) {
     headers["X-Order-Tracking-Token"] = trackingToken
   }
-  const url = `${API_BASE}/orders/${orderId}/status${trackingToken ? `?tracking_token=${encodeURIComponent(trackingToken)}` : ""}`
+  const url = `${API_BASE}/orders/${orderId}/status`
   const res = await fetch(url, { headers: storefrontHeaders(headers) })
 
   if (!res.ok) {

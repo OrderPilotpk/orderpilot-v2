@@ -27,7 +27,7 @@ class RestaurantTableSettlementService
             ->orderBy('created_at')
             ->get();
 
-        return $this->summary($session, $orders, false);
+        return $this->summary($session, $orders, true);
     }
 
     public function settleAndClose(RestaurantTableSession $session, User $actor): array

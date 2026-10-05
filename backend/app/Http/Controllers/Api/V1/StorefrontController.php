@@ -788,8 +788,6 @@ class StorefrontController extends Controller
             return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
         }
 
-        $session->update(['last_activity_at' => now()]);
-        $session->refresh();
         $orders = RestaurantOrder::where('business_id', $business->id)
             ->where('table_session_id', $session->id)
             ->with('items')
@@ -857,7 +855,7 @@ class StorefrontController extends Controller
      */
     public function orderStatus(Request $request, string $orderId): JsonResponse
     {
-        $trackingToken = (string) ($request->header('X-Order-Tracking-Token') ?: $request->query('tracking_token', ''));
+        $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
         $order = RestaurantOrder::where('id', $orderId)
             ->where('source', 'qr_menu')
             ->with('items')
