@@ -9,6 +9,7 @@ import {
 } from '../../api/tableRequests.api';
 import { Button } from '../../components/ui/button';
 import { useUIStore } from '../../store/ui.store';
+import { TableBillDialog } from './TableBillDialog';
 
 const tableServiceLabel = (request: TableServiceRequest) =>
   request.type === 'call_waiter'
@@ -56,6 +57,7 @@ export function TableRequestsPanel() {
   const [rejectModalRequest, setRejectModalRequest] = useState<OrderChangeRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const [billSessionId, setBillSessionId] = useState<string | null>(null);
 
   const tableRequestsQuery = useQuery({
     queryKey: ['table-service-requests'],
@@ -156,6 +158,11 @@ export function TableRequestsPanel() {
               )}
             </div>
             <div className="mt-3 flex gap-2">
+              {request.type === 'request_bill' && (
+                <Button size="sm" variant="outline" disabled={!request.tableSessionId} onClick={() => setBillSessionId(request.tableSessionId ?? null)}>
+                  Review Bill
+                </Button>
+              )}
               {request.status === 'requested' && (
                 <Button
                   size="sm"
@@ -273,6 +280,8 @@ export function TableRequestsPanel() {
           </article>
         ))}
       </div>
+
+      <TableBillDialog sessionId={billSessionId} open={Boolean(billSessionId)} onClose={() => setBillSessionId(null)} />
 
       {/* Reject Reason Modal */}
       {rejectModalRequest && (

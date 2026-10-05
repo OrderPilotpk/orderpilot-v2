@@ -35,7 +35,7 @@ class RestaurantTableServiceRequestController extends Controller
 
     private function transform(RestaurantTableServiceRequest $request): array
     {
-        return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
+        return ['id' => $request->id, 'tableSessionId' => $request->table_session_id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
             'tableNumber' => $request->tableSession?->table_number, 'requestedAt' => $request->requested_at?->toIso8601String(),
             'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(), 'resolvedAt' => $request->resolved_at?->toIso8601String()];
     }

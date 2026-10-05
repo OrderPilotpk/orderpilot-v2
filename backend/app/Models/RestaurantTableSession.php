@@ -15,6 +15,7 @@ class RestaurantTableSession extends Model
     protected $fillable = [
         'business_id', 'table_number', 'primary_customer_id', 'status', 'active_slot',
         'session_token_hash', 'encrypted_session_token', 'opened_at', 'last_activity_at', 'closed_at',
+        'settled_at', 'settled_by', 'closed_by',
     ];
 
     protected $hidden = ['session_token_hash', 'encrypted_session_token'];
@@ -23,6 +24,7 @@ class RestaurantTableSession extends Model
         'opened_at' => 'datetime',
         'last_activity_at' => 'datetime',
         'closed_at' => 'datetime',
+        'settled_at' => 'datetime',
         'active_slot' => 'integer',
     ];
 
@@ -34,6 +36,16 @@ class RestaurantTableSession extends Model
     public function primaryCustomer(): BelongsTo
     {
         return $this->belongsTo(Customer::class, 'primary_customer_id');
+    }
+
+    public function settledBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'settled_by');
+    }
+
+    public function closedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
     }
 
     public function orders(): HasMany

@@ -376,7 +376,7 @@ function StoreApp() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
-  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery">("idle")
+  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery" | "ended">("idle")
   const [tableHubData, setTableHubData] = useState<TableSessionHubResponse | null>(null)
   const [tenantRetry, setTenantRetry] = useState(0)
   const checkoutAttemptRef = useRef<CheckoutAttemptState>({
@@ -506,7 +506,7 @@ function StoreApp() {
         if (!active) return
         clearTableSessionCredential(currentSlug, tableNumber)
         setTableHubData(null)
-        setTableVisitState("recovery")
+        setTableVisitState("ended")
       }
     }
     const interval = window.setInterval(() => void refresh(), 5000)
@@ -800,6 +800,7 @@ function StoreApp() {
 
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
+  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
   if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />

@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
 use App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController;
 use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
+use App\Http\Controllers\Api\V1\RestaurantTableSettlementController;
 use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
@@ -329,6 +330,8 @@ Route::prefix('v1')->group(function () {
             Route::middleware('capability:orders')->group(function () {
                 Route::prefix('restaurant')->group(function () {
                     Route::get('table-requests', [RestaurantTableServiceRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
                     Route::get('order-change-requests', [RestaurantOrderChangeRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
                     Route::post('order-change-requests/{id}/acknowledge', [RestaurantOrderChangeRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
                     Route::post('order-change-requests/{id}/reject', [RestaurantOrderChangeRequestController::class, 'reject'])->middleware('business.role:owner,manager,operator');
@@ -356,6 +359,8 @@ Route::prefix('v1')->group(function () {
 
                 // Top-level aliases
                 Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
+                Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
                 Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);

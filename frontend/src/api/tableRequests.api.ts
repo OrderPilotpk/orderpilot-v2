@@ -2,6 +2,7 @@ import { apiClient } from './http';
 
 export type TableServiceRequest = {
   id: string;
+  tableSessionId?: string | null;
   type: 'call_waiter' | 'request_bill';
   status: 'requested' | 'acknowledged' | 'resolved';
   reason?: string | null;
@@ -9,6 +10,18 @@ export type TableServiceRequest = {
   requestedAt?: string | null;
   acknowledgedAt?: string | null;
   resolvedAt?: string | null;
+};
+
+export type TableBill = {
+  sessionId: string;
+  tableNumber: string;
+  status: 'active' | 'closed';
+  tableTotal: number;
+  amountPaid: number;
+  amountDue: number;
+  canSettleAndClose: boolean;
+  blockers: Array<{ code: string; orderId?: string; orderNumber?: string }>;
+  orders: Array<{ id: string; orderNumber: string; status: string; total: number; paymentStatus: string; kitchenHandedOffAt?: string | null }>;
 };
 
 export type OrderChangeRequest = {
@@ -55,4 +68,11 @@ export const orderChangeRequestsApi = {
       method: 'POST',
       body: JSON.stringify(resolutionNote ? { resolution_note: resolutionNote } : {}),
     })).data,
+};
+
+export const tableBillsApi = {
+  get: async (sessionId: string): Promise<TableBill> =>
+    (await apiClient<ApiResponse<TableBill>>(`/restaurant/table-sessions/${sessionId}/bill`)).data,
+  settleAndClose: async (sessionId: string): Promise<TableBill> =>
+    (await apiClient<ApiResponse<TableBill>>(`/restaurant/table-sessions/${sessionId}/settle-and-close`, { method: 'POST' })).data,
 };

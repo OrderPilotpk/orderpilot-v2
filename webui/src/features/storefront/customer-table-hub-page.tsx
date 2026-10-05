@@ -192,6 +192,17 @@ export function CustomerTableHubPage({
           )}
         </header>
 
+        {data.bill && (
+          <section className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
+            <h2 className="font-bold text-slate-900">Current Table Total</h2>
+            <div className="mt-2 flex items-end justify-between">
+              <span className="text-sm text-[#59635a]">Pay at Table</span>
+              <strong className="text-xl">Rs. {Math.round(data.bill.tableTotal).toLocaleString("en-PK")}</strong>
+            </div>
+            <p className="mt-1 text-xs text-[#59635a]">Paid: Rs. {Math.round(data.bill.amountPaid).toLocaleString("en-PK")} · Due: Rs. {Math.round(data.bill.amountDue).toLocaleString("en-PK")}</p>
+          </section>
+        )}
+
         {/* Orders List */}
         {data.orders.map((order) => {
           const [label, detail] = statusCopy[order.status] ?? [order.status]

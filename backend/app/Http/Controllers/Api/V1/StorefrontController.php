@@ -806,6 +806,11 @@ class StorefrontController extends Controller
                 'lastActivityAt' => $session->last_activity_at?->toIso8601String(),
             ],
             'orders' => $orders->map(fn (RestaurantOrder $order) => $this->transformTableHubOrder($order))->values()->all(),
+            'bill' => [
+                'tableTotal' => (float) $orders->where('status', '!=', 'cancelled')->sum('total'),
+                'amountPaid' => (float) $orders->where('status', '!=', 'cancelled')->where('payment_status', 'paid')->sum('total'),
+                'amountDue' => (float) $orders->where('status', '!=', 'cancelled')->sum('total') - (float) $orders->where('status', '!=', 'cancelled')->where('payment_status', 'paid')->sum('total'),
+            ],
             'requests' => $session->serviceRequests()->orderBy('requested_at')->get()->map(fn ($serviceRequest) => $this->transformPublicTableServiceRequest($serviceRequest))->values()->all(),
             'orderRequests' => $session->orderChangeRequests()->with('order')->orderBy('requested_at')->get()->map(fn ($item) => app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item))->values()->all(),
         ]);
