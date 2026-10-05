@@ -63,6 +63,9 @@ const RestaurantDashboard = lazy(() =>
 const OrdersPage = lazy(() =>
   import('../features/orders/OrdersPage').then((m) => ({ default: m.OrdersPage }))
 );
+const KitchenPage = lazy(() =>
+  import('../features/kitchen/KitchenPage').then((m) => ({ default: m.KitchenPage }))
+);
 const MenuPage = lazy(() =>
   import('../features/catalog/MenuPage').then((m) => ({ default: m.MenuPage }))
 );
@@ -414,6 +417,15 @@ export const router = createBrowserRouter([
           </CapabilityGuard>
         ),
       },
+      // Operations (Kitchen Screen: Restaurant orders capability)
+      {
+        path: 'kitchen',
+        element: (
+          <CapabilityGuard requiredCapability="orders">
+            <KitchenPage />
+          </CapabilityGuard>
+        ),
+      },
       // Operations (Products: Ecommerce capability)
       {
         path: 'products',
@@ -515,6 +527,14 @@ export const router = createBrowserRouter([
             element: (
               <CapabilityGuard requiredCapability="orders">
                 <DynamicOrders />
+              </CapabilityGuard>
+            ),
+          },
+          {
+            path: 'kitchen',
+            element: (
+              <CapabilityGuard requiredCapability="orders">
+                <KitchenPage />
               </CapabilityGuard>
             ),
           },

@@ -20,6 +20,7 @@ import {
   Building2,
   Radio,
   Cpu,
+  ChefHat,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useUIStore } from '../../store/ui.store';
@@ -31,6 +32,7 @@ const iconMap: Record<string, any> = {
   LayoutDashboard,
   ShoppingBag,
   UtensilsCrossed,
+  ChefHat,
   Users,
   MessageSquare,
   Megaphone,
