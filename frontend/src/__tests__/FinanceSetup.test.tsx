@@ -245,6 +245,11 @@ describe('FinanceSetup Component', () => {
   it('renders live policy values and no placeholder', async () => {
     await renderComponent();
 
+    await vi.waitFor(() => {
+      const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+      expect(rateInput?.value).toBe('10.00');
+    });
+
     // Verify header and description
     expect(document.body.textContent).toContain('Commercial Billing Setup');
     expect(document.body.textContent).toContain('Default Pricing Template');
