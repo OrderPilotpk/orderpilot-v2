@@ -76,6 +76,22 @@ class SearchKnowledgeTool implements AiToolInterface
             $hoursService = new BusinessOperatingHoursService;
             $operatingStatus = $hoursService->resolve($business);
 
+            $deliveryService = new \App\Services\DeliveryZoneService;
+            $defaultQuote = $deliveryService->quote($business);
+            $rawZones = $business->metadata['delivery_zones'] ?? [];
+            $configuredZoneNames = [];
+            if (is_array($rawZones)) {
+                foreach ($rawZones as $z) {
+                    if (!empty($z['name'])) {
+                        $configuredZoneNames[] = (string) $z['name'];
+                    }
+                }
+            }
+            $hasConfiguredZones = !empty($configuredZoneNames);
+            $configuredZonesListStr = $hasConfiguredZones
+                ? implode(', ', array_unique($configuredZoneNames))
+                : ($defaultQuote['fee'] !== null ? "Base Delivery Fee: PKR {$defaultQuote['fee']}" : 'No specific delivery zones configured');
+
             // Reconcile each result against canonical structured state
             foreach ($results as &$res) {
                 $contentLower = mb_strtolower($res['content']);
@@ -119,8 +135,18 @@ class SearchKnowledgeTool implements AiToolInterface
                 }
 
                 // Pricing check: if document mentions prices, remind AI to use catalog tools
-                if (preg_match('/(?:rs\.?|pkr|price|\bcost\b)\s*\d+/i', $contentLower)) {
+                if (preg_match('/(?:rs\.?|pkr|price|\bcost\b).*?\b\d+\b/i', $contentLower)) {
                     $res['content'] = "[CANONICAL PRICING OVERRIDE: Product prices must come ONLY from live catalog tools (Search_Catalog/Browse_Catalog/Get_Cart). Never quote prices from knowledge documents.]\n".$res['content'];
+                }
+
+                // Delivery coverage & fee check: if document discusses delivery coverage, areas, or fees
+                if (str_contains($contentLower, 'deliver') || str_contains($contentLower, 'area') || str_contains($contentLower, 'zone') || str_contains($contentLower, 'coverage')) {
+                    if ($hasConfiguredZones) {
+                        $res['content'] = "[CANONICAL DELIVERY COVERAGE OVERRIDE: Active configured delivery zones: {$configuredZonesListStr}. Delivery to any area NOT listed here is DISABLED/UNSUPPORTED. Unstructured RAG claims for unconfigured areas are invalid.]\n".$res['content'];
+                        $structuredPrecedenceRules[] = "Delivery coverage in knowledge document is overridden by configured delivery zones: {$configuredZonesListStr}.";
+                    } elseif ($defaultQuote['fee'] !== null) {
+                        $res['content'] = "[CANONICAL DELIVERY FEE OVERRIDE: Configured base delivery fee is PKR {$defaultQuote['fee']}. Document fee claims are overridden.]\n".$res['content'];
+                    }
                 }
             }
             unset($res);

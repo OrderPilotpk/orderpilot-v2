@@ -234,8 +234,10 @@ class AgentRuntime
 
         $confidence = ! empty($usedTools) ? 0.98 : 0.90;
 
+        $sanitizedReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($finalReply) ?? '';
+
         return [
-            'reply' => trim($finalReply),
+            'reply' => trim($sanitizedReply),
             'used_tools' => array_values(array_unique($usedTools)),
             'intent' => $intent,
             'confidence' => $confidence,

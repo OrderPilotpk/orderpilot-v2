@@ -142,10 +142,11 @@ class BedrockLlmClient implements AiLlmClient
 
             foreach ($contentBlocks as $block) {
                 if (isset($block['text']) && is_string($block['text'])) {
-                    if (trim($block['text']) !== '') {
-                        $replyTextParts[] = $block['text'];
+                    $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
+                    if ($cleanBlockText !== null) {
+                        $replyTextParts[] = $cleanBlockText;
+                        $assistantParts[] = AiMessagePart::text($cleanBlockText);
                     }
-                    $assistantParts[] = AiMessagePart::text($block['text']);
                 }
 
                 if (isset($block['toolUse']) && is_array($block['toolUse'])) {
@@ -172,13 +173,14 @@ class BedrockLlmClient implements AiLlmClient
                 }
             }
 
-            $reply = implode('', $replyTextParts);
+            $reply = implode(' ', $replyTextParts);
+            $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($reply);
 
-            if (trim($reply) === '' && empty($toolCalls)) {
+            if ($cleanReply === null && empty($toolCalls)) {
                 throw new \RuntimeException('Bedrock returned no usable response text.');
             }
 
-            $text = trim($reply) !== '' ? trim($reply) : null;
+            $text = $cleanReply;
             $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
 
             $this->providerCallRecorder->finalize(
