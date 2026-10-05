@@ -112,7 +112,6 @@ class BedrockLlmClient implements AiLlmClient
         }
 
         $attemptStartTime = microtime(true);
-        $attemptFinalized = false;
 
         try {
             $client = $this->getClient();
@@ -134,56 +133,7 @@ class BedrockLlmClient implements AiLlmClient
                 }
             }
 
-            $outputMessage = $output['output']['message'] ?? [];
-            $contentBlocks = $outputMessage['content'] ?? [];
-
-            $toolCalls = [];
-            $assistantParts = [];
-            $rawTextParts = [];
-            $replyTextParts = [];
-
-            foreach ($contentBlocks as $block) {
-                if (isset($block['text']) && is_string($block['text'])) {
-                    $rawTextParts[] = $block['text'];
-                    $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
-                    if ($cleanBlockText !== null) {
-                        $replyTextParts[] = $cleanBlockText;
-                        $assistantParts[] = AiMessagePart::text($cleanBlockText);
-                    }
-                }
-
-                if (isset($block['toolUse']) && is_array($block['toolUse'])) {
-                    $toolUse = $block['toolUse'];
-                    $toolName = (string) ($toolUse['name'] ?? '');
-                    $toolArgs = (array) ($toolUse['input'] ?? []);
-                    $toolUseId = isset($toolUse['toolUseId']) ? trim((string) $toolUse['toolUseId']) : '';
-
-                    if ($toolUseId === '') {
-                        throw new \RuntimeException('Bedrock toolUse response is missing required toolUseId.');
-                    }
-
-                    $toolCalls[] = new AiToolCallDTO(
-                        name: $toolName,
-                        args: $toolArgs,
-                        id: $toolUseId,
-                    );
-
-                    $assistantParts[] = AiMessagePart::toolCall(
-                        name: $toolName,
-                        args: $toolArgs,
-                        id: $toolUseId,
-                    );
-                }
-            }
-
-            // Perform complete boundary sanitization across full text
-            $rawFullText = implode("\n", $rawTextParts);
-            $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($rawFullText);
-            if ($cleanReply === null && !empty($replyTextParts)) {
-                $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize(implode(' ', $replyTextParts));
-            }
-
-            // 1. Authoritative provider call metering MUST be recorded first upon HTTP success
+            // 1. Authoritative provider call metering MUST be recorded upon HTTP success
             $this->providerCallRecorder->finalize(
                 $preparedAttempt,
                 AiProviderCall::STATUS_SUCCESS,
@@ -195,53 +145,100 @@ class BedrockLlmClient implements AiLlmClient
                 $activeModel,
                 $responseId,
             );
-            $attemptFinalized = true;
-
-            // 2. Application/runtime fails closed if removing internal reasoning leaves no safe customer-visible text
-            if ($cleanReply === null && empty($toolCalls)) {
-                throw new \RuntimeException('Bedrock returned no usable response text.');
-            }
-
-            $text = $cleanReply;
-            $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
-
-            return new AiLlmResponse(
-                text: $text,
-                toolCalls: $toolCalls,
-                assistantMessage: $assistantMessage,
-                provider: 'bedrock',
-                model: $activeModel,
-                rawResponse: $output,
-                httpStatus: $httpStatus,
-                latencyMs: $attemptLatencyMs,
-            );
         } catch (AiProviderAttemptFinalizationException $e) {
             throw $e;
         } catch (Throwable $e) {
-            if (! $attemptFinalized) {
-                $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
-                $attemptCompletedAt = Carbon::now();
-                $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
-                $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
+            $attemptLatencyMs = (int) ((microtime(true) - $attemptStartTime) * 1000);
+            $attemptCompletedAt = Carbon::now();
+            $errorCode = $e instanceof AwsException ? $e->getAwsErrorCode() : null;
+            $errorMessage = SensitiveDataRedactor::redact($e->getMessage());
 
-                $this->providerCallRecorder->finalize(
-                    $preparedAttempt,
-                    AiProviderCall::STATUS_FAILED,
-                    $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
-                    $attemptLatencyMs,
-                    $attemptCompletedAt,
-                    null,
-                    null,
-                    null,
-                    null,
-                    $errorCode,
-                    $errorMessage,
-                );
+            $this->providerCallRecorder->finalize(
+                $preparedAttempt,
+                AiProviderCall::STATUS_FAILED,
+                $e instanceof AwsException ? (int) $e->getStatusCode() : 500,
+                $attemptLatencyMs,
+                $attemptCompletedAt,
+                null,
+                null,
+                null,
+                null,
+                $errorCode,
+                $errorMessage,
+            );
+
+            Log::error("Bedrock API error on {$activeModel}: {$errorMessage}");
+            throw new \RuntimeException("Bedrock API request failed: {$errorMessage}", 0, $e);
+        }
+
+        // 2. Post-provider application output sanitization and usable text check (outside AWS API try/catch)
+        $outputMessage = $output['output']['message'] ?? [];
+        $contentBlocks = $outputMessage['content'] ?? [];
+
+        $toolCalls = [];
+        $assistantParts = [];
+        $rawTextParts = [];
+        $replyTextParts = [];
+
+        foreach ($contentBlocks as $block) {
+            if (isset($block['text']) && is_string($block['text'])) {
+                $rawTextParts[] = $block['text'];
+                $cleanBlockText = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($block['text']);
+                if ($cleanBlockText !== null) {
+                    $replyTextParts[] = $cleanBlockText;
+                    $assistantParts[] = AiMessagePart::text($cleanBlockText);
+                }
             }
 
-            Log::error("Bedrock API error on {$activeModel}: ".SensitiveDataRedactor::redact($e->getMessage()));
-            throw new \RuntimeException("Bedrock API request failed: ".SensitiveDataRedactor::redact($e->getMessage()), 0, $e);
+            if (isset($block['toolUse']) && is_array($block['toolUse'])) {
+                $toolUse = $block['toolUse'];
+                $toolName = (string) ($toolUse['name'] ?? '');
+                $toolArgs = (array) ($toolUse['input'] ?? []);
+                $toolUseId = isset($toolUse['toolUseId']) ? trim((string) $toolUse['toolUseId']) : '';
+
+                if ($toolUseId === '') {
+                    throw new \RuntimeException('Bedrock toolUse response is missing required toolUseId.');
+                }
+
+                $toolCalls[] = new AiToolCallDTO(
+                    name: $toolName,
+                    args: $toolArgs,
+                    id: $toolUseId,
+                );
+
+                $assistantParts[] = AiMessagePart::toolCall(
+                    name: $toolName,
+                    args: $toolArgs,
+                    id: $toolUseId,
+                );
+            }
         }
+
+        // Perform complete boundary sanitization across full text
+        $rawFullText = implode("\n", $rawTextParts);
+        $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($rawFullText);
+        if ($cleanReply === null && !empty($replyTextParts)) {
+            $cleanReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize(implode(' ', $replyTextParts));
+        }
+
+        // Application/runtime fails closed if removing internal reasoning leaves no safe customer-visible text
+        if ($cleanReply === null && empty($toolCalls)) {
+            throw new \RuntimeException('Bedrock returned no usable response text.');
+        }
+
+        $text = $cleanReply;
+        $assistantMessage = !empty($assistantParts) ? AiMessage::assistant($assistantParts) : null;
+
+        return new AiLlmResponse(
+            text: $text,
+            toolCalls: $toolCalls,
+            assistantMessage: $assistantMessage,
+            provider: 'bedrock',
+            model: $activeModel,
+            rawResponse: $output,
+            httpStatus: $httpStatus,
+            latencyMs: $attemptLatencyMs,
+        );
     }
 
     /**

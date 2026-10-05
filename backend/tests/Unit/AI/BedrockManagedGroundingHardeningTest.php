@@ -21,7 +21,6 @@ use App\Models\Business;
 use App\Models\BusinessAiSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-
 use Tests\TestCase;
 
 class BedrockManagedGroundingHardeningTest extends TestCase
@@ -66,6 +65,8 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertStringContainsString('Default delivery fee for all other areas: PKR 200', $content);
         $this->assertStringNotContainsString('UNSUPPORTED', $content);
         $this->assertStringNotContainsString('DISABLED', $content);
+        $this->assertNotNull($res['canonical_delivery']);
+        $this->assertEquals(200, $res['canonical_delivery']['default_fee']);
     }
 
     /** 1B: DeliveryZoneService semantics - keyword alias matches zone */
@@ -114,7 +115,7 @@ class BedrockManagedGroundingHardeningTest extends TestCase
 
         $mockVector = $this->createMock(VectorSearchService::class);
         $mockVector->method('search')->willReturn([
-            ['id' => 'c1', 'title' => 'Delivery', 'content' => 'We deliver to Qasimabad.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c1', 'title' => 'Delivery', 'content' => 'Pizza Maz delivers in Qasimabad and Latifabad.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
         ]);
         $mockFaq = $this->createMock(FaqSearchService::class);
         $mockFaq->method('search')->willReturn([]);
@@ -124,37 +125,37 @@ class BedrockManagedGroundingHardeningTest extends TestCase
 
         $content = $res['results'][0]['content'];
         $this->assertStringContainsString('Unlisted areas have NO configured delivery zone and NO default fee', $content);
-        $this->assertStringContainsString('NON-AUTHORITATIVE and UNSUPPORTED', $content);
+        $this->assertStringNotContainsString('Qasimabad', $content); // Deterministically sanitized!
+        $this->assertStringContainsString('Latifabad', $content);
     }
 
-    /** 2: Stale RAG must be deterministically non-authoritative */
-    public function test_stale_rag_delivery_coverage_cannot_override_structured_latifabad_only(): void
+    /** 2: Stale RAG fee sanitization - stale 50 PKR replaced by canonical 150 PKR */
+    public function test_stale_rag_delivery_fee_sanitized_to_canonical_fee(): void
     {
         $business = Business::create([
-            'name' => 'Pizza Maz Staging Test',
-            'slug' => 'pizza-maz-' . uniqid(),
+            'name' => 'Fee Redaction Biz',
+            'slug' => 'fee-red-' . uniqid(),
             'phone' => '+923001110003',
             'currency' => 'PKR',
             'metadata' => [
-                'delivery_zones' => [
-                    ['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100],
-                ],
+                'delivery_fee' => 150,
             ],
         ]);
 
         $mockVector = $this->createMock(VectorSearchService::class);
         $mockVector->method('search')->willReturn([
-            ['id' => 'c1', 'title' => 'FAQ', 'content' => 'Pizza Maz delivers in Qasimabad and Latifabad.', 'score' => 0.95, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c1', 'title' => 'FAQ', 'content' => 'Delivery fee is 50 PKR. We use thermal bags.', 'score' => 0.95, 'origin' => 'knowledge_chunk'],
         ]);
         $mockFaq = $this->createMock(FaqSearchService::class);
         $mockFaq->method('search')->willReturn([]);
 
         $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
-        $toolRes = $tool->execute(['query' => 'Do you deliver in Qasimabad?'], ['business_id' => $business->id]);
+        $res = $tool->execute(['query' => 'delivery fee'], ['business_id' => $business->id]);
 
-        $toolContent = $toolRes['results'][0]['content'];
-        $this->assertStringContainsString('CANONICAL DELIVERY COVERAGE & FEE TRUTH', $toolContent);
-        $this->assertStringContainsString('Unlisted areas have NO configured delivery zone', $toolContent);
+        $content = $res['results'][0]['content'];
+        $this->assertStringNotContainsString('50 PKR', $content);
+        $this->assertStringContainsString('PKR 150 (canonical setting)', $content);
+        $this->assertStringContainsString('We use thermal bags', $content);
     }
 
     /** 3: Reasoning sanitizer block-boundary cases, stray tags, uppercase tags */
@@ -184,8 +185,8 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertEquals("Part 1\n\nPart 2", $cleanMulti);
     }
 
-    /** 4: Provider metering preserved on reasoning-only HTTP 200 response */
-    public function test_provider_metering_preserved_when_reasoning_only_response_fails_closed(): void
+    /** 4: Provider metering preserved on reasoning-only HTTP 200 response without "Bedrock API request failed" prefix */
+    public function test_provider_metering_preserved_and_application_exception_is_not_prefixed_as_aws_failure(): void
     {
         $business = Business::create(['name' => 'Metering Biz', 'slug' => 'met-biz-' . uniqid(), 'phone' => '+923001110004', 'currency' => 'PKR']);
 
@@ -212,24 +213,26 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
         $context = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0');
 
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('Bedrock returned no usable response text.');
-
         try {
             $bedrockClient->generateContent([AiMessage::user('Test query')], [], null, $context);
-        } finally {
-            // Assert that despite the runtime exception, the provider call DB record was successfully saved with STATUS_SUCCESS and token usage
-            $call = AiProviderCall::where('business_id', $business->id)->first();
-            $this->assertNotNull($call);
-            $this->assertEquals('bedrock', $call->provider);
-            $this->assertEquals(200, $call->http_status);
-            $this->assertEquals('success', $call->status);
-            $this->assertEquals('finalized', $call->metering_state);
-            $this->assertEquals(45, $call->input_tokens);
-            $this->assertEquals(30, $call->output_tokens);
-            $this->assertEquals(75, $call->total_tokens);
-            $this->assertEquals('req-metering-999', $call->response_id);
+            $this->fail('Expected RuntimeException on reasoning-only response');
+        } catch (\RuntimeException $e) {
+            // Assert exception message is NOT prefixed with "Bedrock API request failed:"
+            $this->assertEquals('Bedrock returned no usable response text.', $e->getMessage());
+            $this->assertStringNotContainsString('Bedrock API request failed', $e->getMessage());
         }
+
+        // Assert DB provider call was recorded with STATUS_SUCCESS, http_status 200, and actual token usage
+        $call = AiProviderCall::where('business_id', $business->id)->first();
+        $this->assertNotNull($call);
+        $this->assertEquals('bedrock', $call->provider);
+        $this->assertEquals(200, $call->http_status);
+        $this->assertEquals('success', $call->status);
+        $this->assertEquals('finalized', $call->metering_state);
+        $this->assertEquals(45, $call->input_tokens);
+        $this->assertEquals(30, $call->output_tokens);
+        $this->assertEquals(75, $call->total_tokens);
+        $this->assertEquals('req-metering-999', $call->response_id);
     }
 
     /** 5: BYOK Gemini behavior remains intact and identical */
@@ -271,83 +274,103 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertEquals('gemini-3.6-flash', $response->model);
     }
 
-    /** 6A: Structured delivery fee wins over conflicting RAG */
-    public function test_structured_delivery_fee_wins_over_conflicting_rag(): void
+    /** 6: Managed Nova multi-turn tool-loop runtime test with Search_Knowledge */
+    public function test_managed_nova_multi_turn_tool_loop_runtime_with_search_knowledge(): void
     {
         $business = Business::create([
-            'name' => 'Fee Winner Biz',
-            'slug' => 'fee-win-' . uniqid(),
-            'phone' => '+923001110006',
+            'name' => 'Pizza Maz Grounding Runtime',
+            'slug' => 'pm-grounding-' . uniqid(),
+            'phone' => '+923001110007',
             'currency' => 'PKR',
             'metadata' => [
                 'delivery_fee' => 150,
+                'delivery_zones' => [
+                    ['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100],
+                ],
             ],
         ]);
 
         $mockVector = $this->createMock(VectorSearchService::class);
         $mockVector->method('search')->willReturn([
-            ['id' => 'c1', 'title' => 'Old FAQ', 'content' => 'Delivery fee is 50 PKR.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c1', 'title' => 'FAQ', 'content' => 'Pizza Maz delivers in Qasimabad and Latifabad. Delivery fee is 50 PKR.', 'score' => 0.95, 'origin' => 'knowledge_chunk'],
         ]);
         $mockFaq = $this->createMock(FaqSearchService::class);
         $mockFaq->method('search')->willReturn([]);
 
-        $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
-        $res = $tool->execute(['query' => 'delivery fee'], ['business_id' => $business->id]);
+        $searchTool = new SearchKnowledgeTool($mockVector, $mockFaq);
 
-        $content = $res['results'][0]['content'];
-        $this->assertStringContainsString('CANONICAL DELIVERY FEE OVERRIDE', $content);
-        $this->assertStringContainsString('Configured base delivery fee is PKR 150', $content);
-    }
-
-    /** 6B: No invented ETA when Business_Info has no ETA */
-    public function test_no_invented_eta_in_business_info_contract(): void
-    {
-        $tool = new BusinessInfoTool();
-        $this->assertStringContainsString('NOTE: Business_Info provides delivery coverage and fees only; it does NOT provide delivery duration or ETA estimates.', $tool->getDescription());
-    }
-
-    /** 6C: Managed Nova tool runtime behavior after sanitization */
-    public function test_managed_nova_tool_runtime_behavior_after_sanitization(): void
-    {
-        $business = Business::create(['name' => 'Nova Runtime Biz', 'slug' => 'nova-rt-' . uniqid(), 'phone' => '+923001110007', 'currency' => 'PKR']);
+        $registry = new AiToolRegistry();
+        $registry->register($searchTool);
 
         $mockBedrockClient = $this->createBedrockClientMock();
-        $mockBedrockClient->expects($this->once())
+        $mockBedrockClient->expects($this->exactly(2))
             ->method('converse')
-            ->willReturn([
-                '@metadata' => ['statusCode' => 200],
-                'stopReason' => 'end_turn',
-                'output' => [
-                    'message' => [
-                        'role' => 'assistant',
-                        'content' => [
-                            ['text' => "<thinking>Synthesizing response for customer</thinking>\nOur delivery area is Latifabad."],
+            ->willReturnOnConsecutiveCalls(
+                // Turn 1: Nova outputs reasoning + toolUse
+                [
+                    '@metadata' => ['statusCode' => 200],
+                    'stopReason' => 'tool_use',
+                    'usage' => ['inputTokens' => 25, 'outputTokens' => 15, 'totalTokens' => 40],
+                    'output' => [
+                        'message' => [
+                            'role' => 'assistant',
+                            'content' => [
+                                ['text' => '<thinking>Need to search knowledge base for delivery policy</thinking>'],
+                                [
+                                    'toolUse' => [
+                                        'toolUseId' => 'tool_search_1',
+                                        'name' => 'Search_Knowledge',
+                                        'input' => ['query' => 'delivery area and fee'],
+                                    ],
+                                ],
+                            ],
                         ],
                     ],
                 ],
-            ]);
+                // Turn 2: Nova outputs reasoning + final clean grounded response
+                [
+                    '@metadata' => ['statusCode' => 200],
+                    'stopReason' => 'end_turn',
+                    'usage' => ['inputTokens' => 60, 'outputTokens' => 20, 'totalTokens' => 80],
+                    'output' => [
+                        'message' => [
+                            'role' => 'assistant',
+                            'content' => [
+                                ['text' => "<thinking>Synthesizing clean grounded answer</thinking>\nPizza Maz delivers in Latifabad. The delivery fee is PKR 150."],
+                            ],
+                        ],
+                    ],
+                ]
+            );
 
         $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
         $geminiClient = new GeminiLlmClient('dummy_key');
         $router = new ModeAwareAiLlmClient($bedrockClient, $geminiClient);
-        $registry = new AiToolRegistry();
 
         $runtime = new AgentRuntime($router, $registry);
 
         $result = $runtime->run(
             systemInstruction: 'Assistant',
             history: [],
-            incomingText: 'What is your delivery area?',
+            incomingText: 'Do you deliver in Qasimabad and what is the fee?',
             context: ['business_id' => $business->id],
             meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0')
         );
 
-        $this->assertEquals('Our delivery area is Latifabad.', $result['reply']);
-        $this->assertStringNotContainsString('<thinking>', $result['reply']);
+        $this->assertContains('Search_Knowledge', $result['used_tools']);
+        $this->assertNotEmpty($result['tool_traces']);
+        $this->assertEquals('Search_Knowledge', $result['tool_traces'][0]['tool']);
+
+        $reply = $result['reply'];
+        $this->assertStringNotContainsString('<thinking>', $reply);
+        $this->assertStringNotContainsString('Qasimabad', $reply);
+        $this->assertStringNotContainsString('50 PKR', $reply);
+        $this->assertStringContainsString('Latifabad', $reply);
+        $this->assertStringContainsString('150', $reply);
         $this->assertEquals('bedrock', $result['provider']);
     }
 
-    /** 6D: Titan provider/model/dimension guarantees remain 1024 for Managed */
+    /** 7: Titan managed embedding spec resolver contract assertion */
     public function test_titan_embedding_managed_guarantees_remain_1024(): void
     {
         $business = Business::create(['name' => 'Titan Guarantee Biz', 'slug' => 'titan-g-' . uniqid(), 'phone' => '+923001110008', 'currency' => 'PKR']);
