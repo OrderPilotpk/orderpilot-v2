@@ -9,8 +9,8 @@ import {
   DragStartEvent,
   DragEndEvent,
   useDroppable,
+  useDraggable,
 } from '@dnd-kit/core';
-import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Order } from '../../types';
 import { useOrders } from '../../hooks/useOrders';
@@ -385,7 +385,7 @@ function DroppableKitchenLane({
           </div>
         ) : (
           orders.map((order) => (
-            <SortableKitchenOrderCard
+            <DraggableKitchenOrderCard
               key={order.id}
               order={order}
               onClick={() => onCardClick(order.id)}
@@ -397,7 +397,7 @@ function DroppableKitchenLane({
   );
 }
 
-function SortableKitchenOrderCard({
+function DraggableKitchenOrderCard({
   order,
   onClick,
 }: {
@@ -411,17 +411,17 @@ function SortableKitchenOrderCard({
     listeners,
     setNodeRef,
     transform,
-    transition,
     isDragging,
-  } = useSortable({
+  } = useDraggable({
     id: order.id,
     disabled: !isDraggable,
   });
 
-  const style = {
-    transform: CSS.Translate.toString(transform),
-    transition,
-  };
+  const style = transform
+    ? {
+        transform: CSS.Translate.toString(transform),
+      }
+    : undefined;
 
   return (
     <div
