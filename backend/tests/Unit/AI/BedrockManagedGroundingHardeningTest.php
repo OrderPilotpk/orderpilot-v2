@@ -71,8 +71,8 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertEquals(100, $res['canonical_delivery']['configured_zones'][0]['fee']);
     }
 
-    /** 1B: DeliveryZoneService semantics - keyword alias matches zone in complete payload */
-    public function test_delivery_reconciliation_respects_keyword_alias(): void
+    /** 1B: DeliveryZoneService semantics - explicit area parameter matches zone in complete payload */
+    public function test_delivery_reconciliation_respects_explicit_area_parameter(): void
     {
         $business = Business::create([
             'name' => 'Keyword Zone Biz',
@@ -94,16 +94,45 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $mockFaq->method('search')->willReturn([]);
 
         $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
-        $res = $tool->execute(['query' => 'Unit 7 delivery'], ['business_id' => $business->id]);
+        $res = $tool->execute(['query' => 'Unit 7 delivery', 'area' => 'Unit 7'], ['business_id' => $business->id]);
 
         $this->assertNotNull($res['canonical_delivery']);
         $this->assertEquals(['unit 7', 'unit 8'], $res['canonical_delivery']['configured_zones'][0]['keywords']);
+        $this->assertEquals('Unit 7', $res['canonical_delivery']['queried_area']);
         $this->assertEquals('zone_match', $res['canonical_delivery']['queried_area_quote']['status']);
         $this->assertEquals('Latifabad', $res['canonical_delivery']['queried_area_quote']['matched_zone_name']);
         $this->assertEquals(100, $res['canonical_delivery']['queried_area_quote']['fee']);
     }
 
-    /** 1C: DeliveryZoneService semantics - no default fee, unlisted area is non-authoritative & unsupported */
+    /** 1C: Raw query string MUST NOT infer queried_area_quote */
+    public function test_query_does_not_infer_area_quote_from_natural_language_string(): void
+    {
+        $business = Business::create([
+            'name' => 'Multi Area Query Biz',
+            'slug' => 'multi-query-' . uniqid(),
+            'phone' => '+923001110099',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_zones' => [
+                    ['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100],
+                ],
+            ],
+        ]);
+
+        $mockVector = $this->createMock(VectorSearchService::class);
+        $mockVector->method('search')->willReturn([]);
+        $mockFaq = $this->createMock(FaqSearchService::class);
+        $mockFaq->method('search')->willReturn([]);
+
+        $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
+        $res = $tool->execute(['query' => 'Do you deliver in Latifabad or Qasimabad?'], ['business_id' => $business->id]);
+
+        $this->assertNotNull($res['canonical_delivery']);
+        $this->assertNull($res['canonical_delivery']['queried_area']);
+        $this->assertNull($res['canonical_delivery']['queried_area_quote']);
+    }
+
+    /** 1D: DeliveryZoneService semantics - no default fee, unlisted area is non-authoritative & unsupported */
     public function test_delivery_reconciliation_without_default_fee_labels_unlisted_areas_unsupported(): void
     {
         $business = Business::create([
@@ -133,6 +162,130 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertStringContainsString('Latifabad', $content);
         $this->assertNotNull($res['canonical_delivery']);
         $this->assertFalse($res['canonical_delivery']['has_default_fee']);
+    }
+
+    /** 1E: Strict ETA extraction must never reintroduce coverage/location text */
+    public function test_safe_eta_extraction_does_not_reintroduce_location_text(): void
+    {
+        $business = Business::create([
+            'name' => 'ETA Biz',
+            'slug' => 'eta-biz-' . uniqid(),
+            'phone' => '+923001110088',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_zones' => [
+                    ['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100],
+                ],
+            ],
+        ]);
+
+        $mockFaq = $this->createMock(FaqSearchService::class);
+        $mockFaq->method('search')->willReturn([]);
+
+        // Case A: "Delivery takes 30 minutes in Qasimabad."
+        $mockVectorA = $this->createMock(VectorSearchService::class);
+        $mockVectorA->method('search')->willReturn([
+            ['id' => 'c1', 'title' => 'ETA', 'content' => 'Delivery takes 30 minutes in Qasimabad.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+        ]);
+        $toolA = new SearchKnowledgeTool($mockVectorA, $mockFaq);
+        $resA = $toolA->execute(['query' => 'delivery time'], ['business_id' => $business->id]);
+        $contentA = $resA['results'][0]['content'];
+        $this->assertStringContainsString('30 minutes', $contentA);
+        $this->assertStringNotContainsString('Qasimabad', $contentA);
+
+        // Case B: "Delivery takes 30-45 minutes. Thermal packaging is used."
+        $mockVectorB = $this->createMock(VectorSearchService::class);
+        $mockVectorB->method('search')->willReturn([
+            ['id' => 'c2', 'title' => 'ETA Packaging', 'content' => 'Delivery takes 30-45 minutes. Thermal packaging is used.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+        ]);
+        $toolB = new SearchKnowledgeTool($mockVectorB, $mockFaq);
+        $resB = $toolB->execute(['query' => 'delivery time'], ['business_id' => $business->id]);
+        $contentB = $resB['results'][0]['content'];
+        $this->assertStringContainsString('30-45 minutes', $contentB);
+        $this->assertStringContainsString('Thermal packaging is used', $contentB);
+        $this->assertStringNotContainsString('Qasimabad', $contentB);
+
+        // Case C: Multilingual "ڈیلیوری کا وقت قاسم آباد میں 30 منٹ ہے۔"
+        $mockVectorC = $this->createMock(VectorSearchService::class);
+        $mockVectorC->method('search')->willReturn([
+            ['id' => 'c3', 'title' => 'Urdu ETA', 'content' => 'ڈیلیوری کا وقت قاسم آباد میں 30 منٹ ہے۔', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+        ]);
+        $toolC = new SearchKnowledgeTool($mockVectorC, $mockFaq);
+        $resC = $toolC->execute(['query' => 'delivery time'], ['business_id' => $business->id]);
+        $contentC = $resC['results'][0]['content'];
+        $this->assertStringContainsString('30 منٹ', $contentC);
+        $this->assertStringNotContainsString('قاسم آباد', $contentC);
+    }
+
+    /** 1F: Null zone-fee summary semantics (3 cases) */
+    public function test_null_zone_fee_summary_semantics_three_cases(): void
+    {
+        $mockVector = $this->createMock(VectorSearchService::class);
+        $mockVector->method('search')->willReturn([]);
+        $mockFaq = $this->createMock(FaqSearchService::class);
+        $mockFaq->method('search')->willReturn([]);
+        $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
+
+        // Case 1: zone fee = 100, default fee = 150
+        $biz1 = Business::create([
+            'name' => 'Biz 1',
+            'slug' => 'b1-' . uniqid(),
+            'phone' => '+923001110077',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_fee' => 150,
+                'delivery_zones' => [['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100]],
+            ],
+        ]);
+        $res1 = $tool->execute(['query' => 'delivery'], ['business_id' => $biz1->id]);
+        $this->assertStringContainsString('Latifabad (Fee: PKR 100)', $res1['canonical_delivery']['summary']);
+        $this->assertEquals('PKR 100', $res1['canonical_delivery']['configured_zones'][0]['fee_display']);
+
+        // Case 2: zone fee = null, default fee = 150
+        $biz2 = Business::create([
+            'name' => 'Biz 2',
+            'slug' => 'b2-' . uniqid(),
+            'phone' => '+923001110076',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_fee' => 150,
+                'delivery_zones' => [['id' => 'z1', 'name' => 'Latifabad']],
+            ],
+        ]);
+        $res2 = $tool->execute(['query' => 'delivery'], ['business_id' => $biz2->id]);
+        $this->assertEquals('Uses default fee: PKR 150', $res2['canonical_delivery']['configured_zones'][0]['fee_display']);
+        $this->assertStringContainsString('Latifabad (Fee: Uses default fee: PKR 150)', $res2['canonical_delivery']['summary']);
+
+        // Case 3: zone fee = null, default fee = null
+        $biz3 = Business::create([
+            'name' => 'Biz 3',
+            'slug' => 'b3-' . uniqid(),
+            'phone' => '+923001110075',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_zones' => [['id' => 'z1', 'name' => 'Latifabad']],
+            ],
+        ]);
+        $res3 = $tool->execute(['query' => 'delivery'], ['business_id' => $biz3->id]);
+        $this->assertEquals('Fee not configured', $res3['canonical_delivery']['configured_zones'][0]['fee_display']);
+        $this->assertStringContainsString('Latifabad (Fee: Fee not configured)', $res3['canonical_delivery']['summary']);
+    }
+
+    /** 1G: Tool description and precedence directive authority boundary clarity */
+    public function test_tool_description_and_precedence_directive_clarity(): void
+    {
+        $mockVector = $this->createMock(VectorSearchService::class);
+        $mockFaq = $this->createMock(FaqSearchService::class);
+        $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
+
+        $this->assertStringContainsString('canonical ONLY through structured backend configuration', $tool->getDescription());
+
+        $business = Business::create(['name' => 'Desc Biz', 'slug' => 'desc-' . uniqid(), 'phone' => '+923001110074', 'currency' => 'PKR']);
+        $mockVector->method('search')->willReturn([]);
+        $mockFaq->method('search')->willReturn([]);
+        $res = $tool->execute(['query' => 'test'], ['business_id' => $business->id]);
+
+        $this->assertStringContainsString('delivery coverage', $res['precedence_directive']);
     }
 
     /** 2: Stale RAG fee sanitization and safe knowledge preservation */
