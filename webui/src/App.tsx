@@ -444,41 +444,82 @@ function StoreApp() {
 
   useEffect(() => {
     if (!currentSlug || !tableNumber || !isSanitizedTableVisit) return
-    const credential = getTableSessionCredential(currentSlug, tableNumber)
-    if (!credential) {
-      setTableVisitState("recovery")
-      return
+    let active = true
+
+    void Promise.resolve().then(() => {
+      if (!active) return
+
+      const credential = getTableSessionCredential(currentSlug, tableNumber)
+      if (!credential) {
+        setTableVisitState("recovery")
+        return
+      }
+
+      setTableVisitState("resolving")
+      fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+        .then((data) => {
+          if (!active) return
+          setTableHubData(data)
+          setTableVisitState("hub")
+        })
+        .catch((error) => {
+          if (!active) return
+          if (isAuthoritativeSessionFailure(error)) clearTableSessionCredential(currentSlug, tableNumber)
+          setTableVisitState("recovery")
+        })
+    })
+
+    return () => {
+      active = false
     }
-    setTableVisitState("resolving")
-    fetchTableSessionHub(currentSlug, tableNumber, credential.token)
-      .then((data) => { setTableHubData(data); setTableVisitState("hub") })
-      .catch((error) => { if (isAuthoritativeSessionFailure(error)) { clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") } else setTableVisitState("recovery") })
   }, [currentSlug, tableNumber, isSanitizedTableVisit])
 
   useEffect(() => {
     if (!currentSlug || !tableNumber || !tableToken || tableQrState !== "valid" || isSanitizedTableVisit) return
-    const credential = getTableSessionCredential(currentSlug, tableNumber)
-    setTableVisitState("resolving")
-    resolveTableSession(currentSlug, tableNumber, tableToken, credential?.token)
-      .then(async (resolution) => {
-        if (resolution.state === "available") {
-          clearTableSessionCredential(currentSlug, tableNumber)
-          setTableVisitState("idle")
-          return
-        }
-        if (resolution.state === "active_requires_recovery") {
+    let active = true
+
+    void Promise.resolve().then(() => {
+      if (!active) return
+
+      const credential = getTableSessionCredential(currentSlug, tableNumber)
+      setTableVisitState("resolving")
+      resolveTableSession(currentSlug, tableNumber, tableToken, credential?.token)
+        .then(async (resolution) => {
+          if (!active) return
+          if (resolution.state === "available") {
+            clearTableSessionCredential(currentSlug, tableNumber)
+            setTableVisitState("idle")
+            return
+          }
+          if (resolution.state === "active_requires_recovery") {
+            if (credential) clearTableSessionCredential(currentSlug, tableNumber)
+            setTableVisitState("recovery")
+            return
+          }
+          if (resolution.state !== "active_authorized") {
+            setTableVisitState("idle")
+            return
+          }
+          if (!credential) {
+            setTableVisitState("recovery")
+            return
+          }
+          const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+          if (!active) return
+          setTableHubData(data)
+          setTableVisitState("hub")
+          navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
+        })
+        .catch(() => {
+          if (!active) return
           if (credential) clearTableSessionCredential(currentSlug, tableNumber)
           setTableVisitState("recovery")
-          return
-        }
-        if (resolution.state !== "active_authorized") { setTableVisitState("idle"); return }
-        if (!credential) { setTableVisitState("recovery"); return }
-        const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
-        setTableHubData(data)
-        setTableVisitState("hub")
-        navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
-      })
-      .catch(() => { if (credential) clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") })
+        })
+    })
+
+    return () => {
+      active = false
+    }
   }, [currentSlug, tableNumber, tableToken, tableQrState, isSanitizedTableVisit, navigate])
 
   useEffect(() => {
