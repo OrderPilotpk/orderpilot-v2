@@ -51,6 +51,7 @@ Route::prefix('v1')->group(function () {
         Route::get('resolve', [StorefrontController::class, 'resolveHost']);
         Route::get('{slug}/menu', [StorefrontController::class, 'menu']);
         Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
+        Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
         Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
             ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])

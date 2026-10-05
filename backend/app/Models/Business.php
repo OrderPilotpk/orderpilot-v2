@@ -381,6 +381,11 @@ class Business extends Model
         return $this->hasMany(Customer::class);
     }
 
+    public function tableSessions(): HasMany
+    {
+        return $this->hasMany(RestaurantTableSession::class);
+    }
+
     public function menuCategories(): HasMany
     {
         return $this->hasMany(MenuCategory::class);

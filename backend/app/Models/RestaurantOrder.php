@@ -36,6 +36,7 @@ class RestaurantOrder extends Model
         'payment_rejected_at',
         'payment_rejection_reason',
         'table_number',
+        'table_session_id',
         'source',
         'is_test',
         'idempotency_key',
@@ -90,6 +91,11 @@ class RestaurantOrder extends Model
     public function items(): HasMany
     {
         return $this->hasMany(RestaurantOrderItem::class);
+    }
+
+    public function tableSession(): BelongsTo
+    {
+        return $this->belongsTo(RestaurantTableSession::class, 'table_session_id');
     }
 
     public function billingEntry(): HasOne

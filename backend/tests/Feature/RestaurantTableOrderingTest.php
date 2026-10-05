@@ -1322,7 +1322,10 @@ class RestaurantTableOrderingTest extends TestCase
             ->assertJsonPath('data.status', 'completed')
             ->assertJsonPath('data.paymentStatus', 'paid');
 
-        $cancelled = $this->postOrder(['idempotency_key' => 'cash-settlement-003'])->assertCreated();
+        $cancelled = $this->postOrder(
+            ['idempotency_key' => 'cash-settlement-003'],
+            ['X-Table-Session-Token' => $created->json('data.tableSession.token')]
+        )->assertCreated();
         $cancelledId = $cancelled->json('data.id');
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$cancelledId.'/status', ['status' => 'cancelled', 'reason' => 'Customer left table'])->assertOk();
         $this->actingAsMember($this->owner)

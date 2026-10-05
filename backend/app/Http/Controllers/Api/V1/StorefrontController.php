@@ -7,6 +7,7 @@ use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\Restaurant\Services\RestaurantTableSessionService;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
@@ -391,10 +392,14 @@ class StorefrontController extends Controller
         // 6. Build order atomically
         $wasIdempotentRetry = false;
         $trackingToken = null;
+        $tableSessionToken = null;
+        $tableSession = null;
+        $presentedTableSessionToken = $request->header('X-Table-Session-Token');
         $orderService = app(RestaurantOrderService::class);
+        $tableSessionService = app(RestaurantTableSessionService::class);
         $intakeGuard = app(CommercialOrderIntakeGuard::class);
         try {
-            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $intakeGuard, &$wasIdempotentRetry, &$trackingToken) {
+            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $presentedTableSessionToken, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $tableOrdering = $this->tableOrderingSettings($business);
                 if (! $this->tableOrderingAvailability->isEntitled($business)) {
@@ -407,7 +412,7 @@ class StorefrontController extends Controller
                 if (! empty($validated['idempotency_key'])) {
                     $existing = RestaurantOrder::where('business_id', $business->id)
                         ->where('idempotency_key', $validated['idempotency_key'])
-                        ->with('items')
+                        ->with(['items', 'tableSession'])
                         ->first();
 
                     if ($existing) {
@@ -418,6 +423,10 @@ class StorefrontController extends Controller
                             } catch (\Throwable $e) {
                                 $trackingToken = null;
                             }
+                        }
+                        if ($existing->tableSession) {
+                            $tableSession = $existing->tableSession;
+                            $tableSessionToken = $tableSessionService->recoverToken($tableSession);
                         }
 
                         return $existing;
@@ -595,6 +604,15 @@ class StorefrontController extends Controller
                     $validated['table_number']
                 );
 
+                $acquiredSession = $tableSessionService->acquireForOrder(
+                    $business,
+                    $validated['table_number'],
+                    $customerId,
+                    $presentedTableSessionToken
+                );
+                $tableSession = $acquiredSession['session'];
+                $tableSessionToken = $acquiredSession['token'];
+
                 $orderNumber = $orderService->generateOrderNumber($business->id);
                 $trackingCredential = OrderTrackingToken::issue();
                 $trackingToken = $trackingCredential['plain'];
@@ -609,6 +627,7 @@ class StorefrontController extends Controller
                     'status' => 'new',
                     'fulfillment_type' => 'dine_in',
                     'table_number' => $validated['table_number'],
+                    'table_session_id' => $tableSession->id,
                     'delivery_address' => null,
                     'area' => null,
                     'subtotal' => $subtotal,
@@ -656,6 +675,9 @@ class StorefrontController extends Controller
             if ($e->getMessage() === 'TABLE_ORDERING_DISABLED') {
                 return ApiResponse::error('TABLE_ORDERING_DISABLED', 'Table ordering is not enabled for this restaurant', 403);
             }
+            if ($e->getMessage() === 'TABLE_SESSION_ACTIVE_REQUIRES_RESUME') {
+                return ApiResponse::error('TABLE_SESSION_ACTIVE_REQUIRES_RESUME', 'This table already has an active visit. Resume the table session before placing another order.', 409);
+            }
 
             throw $e;
         } catch (\InvalidArgumentException $e) {
@@ -676,11 +698,61 @@ class StorefrontController extends Controller
 
         $order->load('items');
 
+        $response = $this->transformPublicOrder($order, $trackingToken);
+        if ($tableSession && $tableSessionToken) {
+            $response['tableSession'] = $this->transformPublicTableSession($tableSession, $tableSessionToken);
+        }
+
         return ApiResponse::success(
-            $this->transformPublicOrder($order, $trackingToken),
+            $response,
             [],
             $wasIdempotentRetry ? 200 : 201
         );
+    }
+
+    public function resolveTableSession(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'table_number' => 'required|string|max:16',
+            'table_token' => 'required|string|size:64',
+        ]);
+        if ($validator->fails()) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        $validated = $validator->validated();
+        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 404);
+        }
+
+        $tableOrdering = $this->tableOrderingSettings($business);
+        $configuredTables = array_map('strval', $tableOrdering['tables'] ?? []);
+        if (! $this->tableOrderingAvailability->isAvailable($business, $tableOrdering)
+            || ! in_array($validated['table_number'], $configuredTables, true)
+            || ! $this->hasCurrentTableToken($business, $tableOrdering, $validated['table_number'], $validated['table_token'])) {
+            return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
+        }
+
+        $service = app(RestaurantTableSessionService::class);
+        $session = $service->findActive($business->id, $validated['table_number']);
+        if (! $session) {
+            return ApiResponse::success(['state' => 'available', 'tableNumber' => $validated['table_number']]);
+        }
+
+        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) {
+            return ApiResponse::success(['state' => 'active_requires_recovery', 'tableNumber' => $validated['table_number']]);
+        }
+
+        return ApiResponse::success([
+            'state' => 'active_authorized',
+            'session' => [
+                'id' => $session->id,
+                'tableNumber' => $session->table_number,
+                'status' => $session->status,
+                'lastActivityAt' => $session->last_activity_at?->toISOString(),
+            ],
+        ]);
     }
 
     /**
@@ -1221,6 +1293,16 @@ class StorefrontController extends Controller
         }
 
         return $response;
+    }
+
+    private function transformPublicTableSession(\App\Models\RestaurantTableSession $session, string $token): array
+    {
+        return [
+            'id' => $session->id,
+            'tableNumber' => $session->table_number,
+            'status' => $session->status,
+            'token' => $token,
+        ];
     }
 
     private function transformPublicTrackingOrder(RestaurantOrder $order): array
