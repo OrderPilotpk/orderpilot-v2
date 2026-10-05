@@ -54,11 +54,6 @@ class ModeAwareAiEmbeddingClient implements AiEmbeddingClient
             return $this->geminiClient->batchEmbedResults($texts, $businessId, $taskType);
         }
 
-        // Global test fallback is strictly for unconfigured/legacy test businesses
-        if (GeminiEmbeddingClient::isTestSemanticFallbackEnabled() && ! $aiSetting) {
-            return $this->geminiClient->batchEmbedResults($texts, $businessId, $taskType);
-        }
-
         // Managed -> AWS Bedrock Titan Text Embeddings V2. FAIL CLOSED on error, no Gemini fallback.
         return $this->titanClient->batchEmbedResults($texts, $businessId, $taskType);
     }

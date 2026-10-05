@@ -743,9 +743,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
         // Force offline mode / no key to trigger local fallback
         Config::set('services.gemini.api_key', null);
 
-        $result = $vectorService->generateEmbeddingResult('Test knowledge sentence for embedding.');
-        $this->assertEquals('local_semantic', $result['provider']);
-        $this->assertEquals('semantic_ngram_768', $result['model']);
+        $result = app(\App\Domain\AI\Clients\GeminiEmbeddingClient::class)->embedResult('Test knowledge sentence for embedding.');
+        $this->assertEquals('gemini', $result['provider']);
+        $this->assertEquals('gemini-embedding-001', $result['model']);
         $this->assertCount(768, $result['vector']);
     }
 

@@ -121,6 +121,15 @@ class VectorSearchService
             }
         }
 
+        $targetSpec = BusinessEmbeddingSpecResolver::resolveSpec($businessId);
+        if (
+            $currentProvider !== $targetSpec['provider'] ||
+            $currentModel !== $targetSpec['model'] ||
+            $currentDimension !== $targetSpec['dimension']
+        ) {
+            return [];
+        }
+
         if (! $this->isValidVector($vector, $currentDimension)) {
             return [];
         }

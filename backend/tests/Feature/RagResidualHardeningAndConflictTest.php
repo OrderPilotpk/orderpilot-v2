@@ -186,8 +186,9 @@ class RagResidualHardeningAndConflictTest extends TestCase
             'source_id' => $source->id,
             'generation_id' => $genN,
             'content' => 'Wedding catering requires a minimum of 50 guests.',
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'bedrock',
+            'embedding_model' => 'amazon.titan-embed-text-v2:0',
+            'embedding_dimension' => 1024,
             'chunk_index' => 0,
             'embedding' => $this->vectorSearch->generateEmbedding('Wedding catering requires a minimum of 50 guests.'),
         ]);

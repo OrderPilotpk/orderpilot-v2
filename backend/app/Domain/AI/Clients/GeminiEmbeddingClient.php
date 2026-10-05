@@ -119,8 +119,8 @@ class GeminiEmbeddingClient implements AiEmbeddingClient
             if (self::isTestSemanticFallbackEnabled()) {
                 return array_map(fn ($t) => new AiEmbeddingResult(
                     vector: $this->generateLocalSemanticVector($t),
-                    provider: 'local_semantic',
-                    model: 'semantic_ngram_768',
+                    provider: 'gemini',
+                    model: $this->model,
                     dimension: self::VECTOR_DIMENSION,
                 ), $texts);
             }

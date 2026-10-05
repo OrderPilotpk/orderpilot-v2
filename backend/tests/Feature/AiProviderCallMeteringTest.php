@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\Knowledge\Services\VectorSearchService;
@@ -128,7 +129,7 @@ class AiProviderCallMeteringTest extends TestCase
                 'usageMetadata' => ['promptTokenCount' => 1],
             ], 200)]);
 
-            $result = app(VectorSearchService::class)->generateEmbeddingResult('vector test');
+            $result = app(GeminiEmbeddingClient::class)->embedResult('vector test');
 
             $this->assertSame('gemini', $result['provider']);
             Http::assertSent(function ($request): bool {

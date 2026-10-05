@@ -35,8 +35,8 @@ class KnowledgePhase2BRetrievalTest extends TestCase
     {
         $this->assertSame('sqlite', app('db')->connection()->getDriverName());
 
-        $business = $this->business('phase2b-a');
-        $otherBusiness = $this->business('phase2b-b');
+        $business = $this->business('phase2b-a', 'business_api');
+        $otherBusiness = $this->business('phase2b-b', 'business_api');
         $queryVector = $this->unitVector();
 
         $failedSource = KnowledgeSource::create([
@@ -50,8 +50,9 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'business_id' => $business->id,
             'source_id' => $failedSource->id,
             'generation_id' => $failedSource->current_generation_id,
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'gemini',
+            'embedding_model' => GeminiEmbeddingClient::DEFAULT_MODEL,
+            'embedding_dimension' => 768,
             'content' => 'Current generation remains serviceable after a failed replacement.',
             'embedding' => $queryVector,
         ]);
@@ -67,8 +68,9 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'business_id' => $business->id,
             'source_id' => $staleSource->id,
             'generation_id' => (string) Str::uuid(),
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'gemini',
+            'embedding_model' => GeminiEmbeddingClient::DEFAULT_MODEL,
+            'embedding_dimension' => 768,
             'content' => 'Stale generation must not be returned.',
             'embedding' => $queryVector,
         ]);
@@ -84,8 +86,9 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             'business_id' => $otherBusiness->id,
             'source_id' => $otherSource->id,
             'generation_id' => $otherSource->current_generation_id,
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'gemini',
+            'embedding_model' => GeminiEmbeddingClient::DEFAULT_MODEL,
+            'embedding_dimension' => 768,
             'content' => 'Other tenant must not be returned.',
             'embedding' => $queryVector,
         ]);
@@ -94,7 +97,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             (string) $business->id,
             'current generation',
             20,
-            new \App\Domain\AI\DTOs\AiEmbeddingResult($queryVector, 'local_semantic', 'semantic_ngram_768', 768),
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($queryVector, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 768),
         );
 
         $this->assertCount(1, $results);
@@ -198,14 +201,29 @@ class KnowledgePhase2BRetrievalTest extends TestCase
         VectorSearchService::toPgVectorLiteral($vector);
     }
 
-    private function business(string $slug): Business
+    private function business(string $slug, string $mode = 'managed'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => $slug,
             'slug' => $slug,
             'type' => 'restaurant',
             'phone' => '+92300'.random_int(1000000, 9999999),
         ]);
+
+        if ($mode === 'business_api') {
+            \App\Models\BusinessAiSetting::create([
+                'business_id' => $business->id,
+                'provider_mode' => \App\Models\BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+            ]);
+            \App\Models\BusinessAiCredential::create([
+                'business_id' => $business->id,
+                'provider' => 'gemini',
+                'encrypted_secret' => 'test_key',
+                'status' => 'valid',
+            ]);
+        }
+
+        return $business;
     }
 
     private function unitVector(int $dimension = 768): array

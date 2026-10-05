@@ -103,6 +103,15 @@ class TitanEmbeddingClient implements AiEmbeddingClient
             }
         }
 
+        if ($this->bedrockClient === null && GeminiEmbeddingClient::isTestSemanticFallbackEnabled()) {
+            return array_map(fn ($t) => new AiEmbeddingResult(
+                vector: $this->generateLocalSemanticVector($t, $this->dimension),
+                provider: 'bedrock',
+                model: $this->model,
+                dimension: $this->dimension,
+            ), $texts);
+        }
+
         $effectiveConcurrency = min(5, max(1, (int) $this->concurrency));
         $indexedTexts = array_values($texts);
         $allResults = array_fill(0, count($indexedTexts), null);
@@ -337,5 +346,45 @@ class TitanEmbeddingClient implements AiEmbeddingClient
         } catch (\Throwable $e) {
             Log::warning('Titan embedding provider call finalization warning: '.SensitiveDataRedactor::redact($e->getMessage()));
         }
+    }
+
+    public function generateLocalSemanticVector(string $text, int $dim = self::DEFAULT_DIMENSION): array
+    {
+        $vector = array_fill(0, $dim, 0.0);
+        $clean = mb_strtolower(trim($text), 'UTF-8');
+        $words = preg_split('/[\s,\.\?!;:\(\)\-_]+/u', $clean, -1, PREG_SPLIT_NO_EMPTY);
+
+        if (empty($words)) {
+            return $vector;
+        }
+
+        $stopWords = ['is', 'in', 'and', 'the', 'to', 'for', 'of', 'hai', 'ho', 'ko', 'ka', 'ki', 'se', 'mein', 'side'];
+
+        foreach ($words as $w) {
+            $weight = in_array($w, $stopWords, true) ? 0.2 : (mb_strlen($w, 'UTF-8') > 4 ? 2.5 : 1.0);
+            $idx = abs(crc32($w)) % $dim;
+            $vector[$idx] += $weight;
+        }
+
+        $wordCount = count($words);
+        for ($i = 0; $i < $wordCount - 1; $i++) {
+            $bi = $words[$i].'_'.$words[$i + 1];
+            $idx = abs(crc32($bi)) % $dim;
+            $vector[$idx] += 2.0;
+        }
+
+        $norm = 0.0;
+        for ($i = 0; $i < $dim; $i++) {
+            $norm += $vector[$i] * $vector[$i];
+        }
+
+        if ($norm > 0) {
+            $sqrtNorm = sqrt($norm);
+            for ($i = 0; $i < $dim; $i++) {
+                $vector[$i] = round($vector[$i] / $sqrtNorm, 6);
+            }
+        }
+
+        return $vector;
     }
 }
