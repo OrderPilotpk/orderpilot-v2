@@ -214,12 +214,35 @@ class VectorSearchService
         return array_slice($scoredChunks, 0, $finalLimit);
     }
 
+    /**
+     * Resolve PostgreSQL column and vector cast type for a supported dimension.
+     *
+     * @return array{column: string, cast: string}|null
+     */
+    public static function resolvePgVectorColumnAndCast(int $dimension): ?array
+    {
+        return match ($dimension) {
+            768 => [
+                'column' => 'embedding_vector',
+                'cast' => 'vector(768)',
+            ],
+            1024 => [
+                'column' => 'embedding_vector_1024',
+                'cast' => 'vector(1024)',
+            ],
+            default => null,
+        };
+    }
+
     private function usesPostgresVectorSearch(int $dimension = 768): bool
     {
-        $column = $dimension === 1024 ? 'embedding_vector_1024' : 'embedding_vector';
+        $mapping = self::resolvePgVectorColumnAndCast($dimension);
+        if ($mapping === null) {
+            return false;
+        }
 
         return DB::connection()->getDriverName() === 'pgsql'
-            && Schema::hasColumn('knowledge_chunks', $column);
+            && Schema::hasColumn('knowledge_chunks', $mapping['column']);
     }
 
     private function searchPostgres(
@@ -232,8 +255,13 @@ class VectorSearchService
         int $finalLimit,
         float $minSimilarity,
     ): array {
-        $column = $dimension === 1024 ? 'embedding_vector_1024' : 'embedding_vector';
-        $cast = $dimension === 1024 ? 'vector(1024)' : 'vector(768)';
+        $mapping = self::resolvePgVectorColumnAndCast($dimension);
+        if ($mapping === null) {
+            return [];
+        }
+
+        $column = $mapping['column'];
+        $cast = $mapping['cast'];
         $literal = self::toPgVectorLiteral($vector, $dimension);
         $distanceSql = "knowledge_chunks.{$column} <=> CAST(? AS {$cast})";
 
@@ -291,6 +319,10 @@ class VectorSearchService
 
     private function isValidVector(array $vector, int $expectedDimension = 768): bool
     {
+        if (! in_array($expectedDimension, [768, 1024], true)) {
+            return false;
+        }
+
         if (count($vector) !== $expectedDimension) {
             return false;
         }
@@ -306,6 +338,10 @@ class VectorSearchService
 
     public static function toPgVectorLiteral(array $vector, int $expectedDimension = 768): string
     {
+        if (! in_array($expectedDimension, [768, 1024], true)) {
+            throw new \InvalidArgumentException('Unsupported embedding dimension: '.$expectedDimension);
+        }
+
         if (count($vector) !== $expectedDimension) {
             throw new \InvalidArgumentException('Embedding vector must contain exactly '.$expectedDimension.' values.');
         }

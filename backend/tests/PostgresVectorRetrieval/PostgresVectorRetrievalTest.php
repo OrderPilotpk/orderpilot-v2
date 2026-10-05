@@ -248,6 +248,68 @@ class PostgresVectorRetrievalTest extends TestCase
         $this->assertSame(1, (int) DB::table('pg_indexes')->where('indexname', 'knowledge_faqs_simple_fts_gin_idx')->count());
     }
 
+    public function test_dimension_guard_and_routing_integrity_for_pgvector(): void
+    {
+        $business = $this->business('dim-guard-biz');
+        $generation = (string) Str::uuid();
+        $source = KnowledgeSource::create([
+            'business_id' => $business->id,
+            'name' => 'Dimension Guard Source',
+            'type' => 'manual',
+            'status' => 'ready',
+            'current_generation_id' => $generation,
+        ]);
+
+        $vec768 = $this->unitVector(0, 768);
+        $vec1024 = $this->unitVector(0, 1024);
+
+        $this->insertChunk($business->id, $source->id, $generation, 'Gemini 768 chunk', $vec768, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL);
+        $this->insertChunk($business->id, $source->id, $generation, 'Titan 1024 chunk', $vec1024, 'bedrock', 'amazon.titan-embed-text-v2:0');
+
+        $vectorService = app(VectorSearchService::class);
+
+        // 1. 768 vector -> valid Gemini retrieval
+        $res768 = $vectorService->search(
+            (string) $business->id,
+            'test',
+            5,
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($vec768, 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 768)
+        );
+        $this->assertCount(1, $res768);
+        $this->assertSame('Gemini 768 chunk', $res768[0]['content']);
+
+        // 2. 1024 vector -> valid Titan retrieval
+        $res1024 = $vectorService->search(
+            (string) $business->id,
+            'test',
+            5,
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($vec1024, 'bedrock', 'amazon.titan-embed-text-v2:0', 1024)
+        );
+        $this->assertCount(1, $res1024);
+        $this->assertSame('Titan 1024 chunk', $res1024[0]['content']);
+
+        // 3. Unsupported dimensions (767, 512, 1536) rejected before DB query
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            if (str_contains(strtolower($query->sql), 'knowledge_chunks')) {
+                $queries[] = $query;
+            }
+        });
+
+        foreach ([512, 767, 1536] as $badDim) {
+            $badVec = array_fill(0, $badDim, 0.1);
+            $resBad = $vectorService->search(
+                (string) $business->id,
+                'unsupported',
+                5,
+                new \App\Domain\AI\DTOs\AiEmbeddingResult($badVec, 'test-provider', 'test-model', $badDim)
+            );
+            $this->assertSame([], $resBad);
+        }
+
+        $this->assertCount(0, $queries, 'Unsupported dimensions must never route to DB queries.');
+    }
+
     private function business(string $slug): Business
     {
         return Business::create([
@@ -260,9 +322,13 @@ class PostgresVectorRetrievalTest extends TestCase
 
     private function insertChunk(string $businessId, string $sourceId, string $generationId, string $content, array $vector, string $provider, string $model): void
     {
+        $dimension = count($vector);
+        $column = $dimension === 1024 ? 'embedding_vector_1024' : 'embedding_vector';
+        $cast = $dimension === 1024 ? 'vector(1024)' : 'vector(768)';
+
         DB::statement(
-            'INSERT INTO knowledge_chunks (id, business_id, source_id, generation_id, embedding_provider, embedding_model, content, chunk_index, metadata, embedding, embedding_vector, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, CAST(? AS vector), NOW(), NOW())',
+            "INSERT INTO knowledge_chunks (id, business_id, source_id, generation_id, embedding_provider, embedding_model, embedding_dimension, content, chunk_index, metadata, embedding, {$column}, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, CAST(? AS {$cast}), NOW(), NOW())",
             [
                 (string) Str::uuid(),
                 $businessId,
@@ -270,10 +336,11 @@ class PostgresVectorRetrievalTest extends TestCase
                 $generationId,
                 $provider,
                 $model,
+                $dimension,
                 $content,
                 json_encode([]),
                 json_encode($vector),
-                VectorSearchService::toPgVectorLiteral($vector),
+                VectorSearchService::toPgVectorLiteral($vector, $dimension),
             ]
         );
     }
