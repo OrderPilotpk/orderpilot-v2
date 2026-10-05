@@ -121,6 +121,7 @@ function withTrackingQuery(
   const params = new URLSearchParams(searchParams)
   params.delete("token")
   params.delete("table_token")
+  params.delete("table")
   params.set("tracking_token", trackingToken)
   return `${pathname}?${params.toString()}`
 }
