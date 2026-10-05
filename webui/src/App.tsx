@@ -24,15 +24,20 @@ import {
 } from "@/features/storefront/customer-menu-page"
 import {
   fetchOrderStatus,
+  fetchTableSessionHub,
   fetchStorefrontMenu,
   resolveStorefrontHost,
   placeStorefrontOrder,
+  resolveTableSession,
   StorefrontApiError,
   validateTableQr,
   type OrderStatusResponse,
   type PlaceOrderPayload,
   type StorefrontCatalog,
+  type TableSessionHubResponse,
 } from "@/lib/api"
+import { CustomerTableHubPage } from "@/features/storefront/customer-table-hub-page"
+import { clearTableSessionCredential, getTableSessionCredential, saveTableSessionCredential } from "@/lib/tableSessionStorage"
 import { CustomerOrderTrackingPage } from "@/features/storefront/customer-order-tracking-page"
 import { normalizeTrackingStatus } from "@/lib/orderTracking"
 import {
@@ -369,6 +374,8 @@ function StoreApp() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
+  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "recovery">("idle")
+  const [tableHubData, setTableHubData] = useState<TableSessionHubResponse | null>(null)
   const [tenantRetry, setTenantRetry] = useState(0)
   const checkoutAttemptRef = useRef<CheckoutAttemptState>({
     fingerprint: null,
@@ -382,6 +389,7 @@ function StoreApp() {
   // Read table ordering params from QR code URL
   const tableNumber = searchParams.get("table")
   const tableToken = searchParams.get("table_token") || searchParams.get("token")
+  const isSanitizedTableVisit = searchParams.get("visit") === "1" && Boolean(tableNumber)
   const hasTableQrParams = tableNumber !== null || tableToken !== null
   const tableQrValidationKey = `${currentSlug}:${tableNumber}:${tableToken}:${tableQrRetry}`
   const tableQrState: TableQrState = !hasTableQrParams
@@ -441,6 +449,45 @@ function StoreApp() {
       isMounted = false
     }
   }, [currentSlug, tableNumber, tableToken, tableQrValidationKey])
+
+  useEffect(() => {
+    if (!currentSlug || !tableNumber || !isSanitizedTableVisit) return
+    const credential = getTableSessionCredential(currentSlug, tableNumber)
+    if (!credential) {
+      setTableVisitState("recovery")
+      return
+    }
+    setTableVisitState("resolving")
+    fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+      .then((data) => { setTableHubData(data); setTableVisitState("hub") })
+      .catch(() => { clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") })
+  }, [currentSlug, tableNumber, isSanitizedTableVisit])
+
+  useEffect(() => {
+    if (!currentSlug || !tableNumber || !tableToken || tableQrState !== "valid" || isSanitizedTableVisit) return
+    const credential = getTableSessionCredential(currentSlug, tableNumber)
+    setTableVisitState("resolving")
+    resolveTableSession(currentSlug, tableNumber, tableToken, credential?.token)
+      .then(async (resolution) => {
+        if (resolution.state === "available") {
+          clearTableSessionCredential(currentSlug, tableNumber)
+          setTableVisitState("idle")
+          return
+        }
+        if (resolution.state === "active_requires_recovery") {
+          if (credential) clearTableSessionCredential(currentSlug, tableNumber)
+          setTableVisitState("recovery")
+          return
+        }
+        if (resolution.state !== "active_authorized") { setTableVisitState("idle"); return }
+        if (!credential) { setTableVisitState("recovery"); return }
+        const data = await fetchTableSessionHub(currentSlug, tableNumber, credential.token)
+        setTableHubData(data)
+        setTableVisitState("hub")
+        navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
+      })
+      .catch(() => { if (credential) clearTableSessionCredential(currentSlug, tableNumber); setTableVisitState("recovery") })
+  }, [currentSlug, tableNumber, tableToken, tableQrState, isSanitizedTableVisit, navigate])
 
   // Auto-set fulfillment mode only after backend QR validation succeeds.
   useEffect(() => {
@@ -599,11 +646,17 @@ function StoreApp() {
         throw new Error("This order is too large. Please reduce item notes or cart details.")
       }
 
-      const result = await placeStorefrontOrder(currentSlug, payload)
+      const existingSession = getTableSessionCredential(currentSlug, tableNumber)
+      const result = await placeStorefrontOrder(currentSlug, payload, existingSession?.token)
 
       checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
       setCartReviewRequired(false)
       setCartItems([])
+      if (result.tableSession) {
+        saveTableSessionCredential(currentSlug, tableNumber, result.tableSession.id, result.tableSession.token)
+        navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
+        return
+      }
       if (result.trackingToken) {
         navigate(withTrackingQuery(`/order/${result.id}/track`, searchParams, result.trackingToken))
       }
@@ -645,7 +698,9 @@ function StoreApp() {
     }
   }
 
-  if (isResolvingHost) return <TableQrValidationLoading />
+  if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
+  if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} />
+  if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} has an active visit</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]"><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></CardContent></Card></div>
   if (hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />
   if (hasTableQrParams && tableQrState === "error") {

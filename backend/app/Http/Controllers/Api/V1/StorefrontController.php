@@ -755,6 +755,41 @@ class StorefrontController extends Controller
         ]);
     }
 
+    public function tableSessionHub(Request $request, string $slug): JsonResponse
+    {
+        $tableNumber = (string) $request->query('table_number', '');
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business || ! TableIdentifier::isValid($tableNumber)) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+
+        $service = app(RestaurantTableSessionService::class);
+        $session = $service->findActive($business->id, $tableNumber);
+        if (! $service->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $tableNumber)) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+
+        $session->update(['last_activity_at' => now()]);
+        $session->refresh();
+        $orders = RestaurantOrder::where('business_id', $business->id)
+            ->where('table_session_id', $session->id)
+            ->with('items')
+            ->orderBy('placed_at')
+            ->orderBy('created_at')
+            ->get();
+
+        return ApiResponse::success([
+            'session' => [
+                'id' => $session->id,
+                'tableNumber' => $session->table_number,
+                'status' => $session->status,
+                'openedAt' => $session->opened_at?->toIso8601String(),
+                'lastActivityAt' => $session->last_activity_at?->toIso8601String(),
+            ],
+            'orders' => $orders->map(fn (RestaurantOrder $order) => $this->transformTableHubOrder($order))->values()->all(),
+        ]);
+    }
+
     /**
      * Get order status by ID (public, no auth).
      */
@@ -1302,6 +1337,26 @@ class StorefrontController extends Controller
             'tableNumber' => $session->table_number,
             'status' => $session->status,
             'token' => $token,
+        ];
+    }
+
+    private function transformTableHubOrder(RestaurantOrder $order): array
+    {
+        return [
+            'id' => $order->id,
+            'orderNumber' => $order->order_number,
+            'status' => $order->status,
+            'paymentStatus' => $order->payment_status,
+            'paymentMethod' => in_array(strtolower((string) $order->payment_method), ['cod', 'cash'], true) ? 'pay_at_table' : $order->payment_method,
+            'placedAt' => $order->placed_at?->toIso8601String(),
+            'total' => (float) $order->total,
+            'items' => $order->items->map(fn ($item) => [
+                'name' => $item->item_name_snapshot,
+                'quantity' => (int) $item->quantity,
+                'variant' => $item->variant_name_snapshot,
+                'addOns' => collect($item->add_ons_snapshot ?? [])->map(fn ($addOn) => ['name' => $addOn['name'] ?? null])->values()->all(),
+                'specialInstructions' => $item->special_instructions,
+            ])->values()->all(),
         ];
     }
 

@@ -116,6 +116,46 @@ class RestaurantTableSessionTest extends TestCase
         RestaurantTableSession::create($this->sessionAttributes('07'));
     }
 
+    public function test_table_hub_requires_authorized_active_session_and_returns_only_safe_session_orders(): void
+    {
+        $first = $this->placeOrder()->assertCreated();
+        $token = $first->json('data.tableSession.token');
+        $session = RestaurantTableSession::findOrFail($first->json('data.tableSession.id'));
+        $customerId = RestaurantOrder::findOrFail($first->json('data.id'))->customer_id;
+
+        $historical = RestaurantTableSession::create(array_merge($this->sessionAttributes('07'), [
+            'status' => 'closed', 'active_slot' => null, 'closed_at' => now(),
+        ]));
+        RestaurantOrder::create([
+            'business_id' => $this->business->id, 'table_session_id' => $historical->id,
+            'customer_id' => $customerId,
+            'order_number' => 'OP-HISTORICAL', 'status' => 'completed', 'fulfillment_type' => 'dine_in',
+            'table_number' => '07', 'subtotal' => 100, 'delivery_fee' => 0, 'discount' => 0, 'total' => 100,
+            'payment_method' => 'cod', 'payment_status' => 'paid', 'source' => 'qr_menu', 'placed_at' => now(),
+        ]);
+        RestaurantOrder::create([
+            'business_id' => $this->business->id, 'customer_id' => $customerId, 'order_number' => 'OP-LEGACY', 'status' => 'completed',
+            'fulfillment_type' => 'dine_in', 'table_number' => '07', 'subtotal' => 100, 'delivery_fee' => 0,
+            'discount' => 0, 'total' => 100, 'payment_method' => 'cod', 'payment_status' => 'paid',
+            'source' => 'qr_menu', 'placed_at' => now(),
+        ]);
+
+        $this->hub('07')->assertNotFound();
+        $this->hub('07', ['X-Table-Session-Token' => str_repeat('b', 64)])->assertNotFound();
+        $this->hub('07', ['X-Table-Session-Token' => $token])->assertOk()
+            ->assertJsonPath('data.session.id', $session->id)
+            ->assertJsonCount(1, 'data.orders')
+            ->assertJsonPath('data.orders.0.id', $first->json('data.id'))
+            ->assertJsonPath('data.orders.0.paymentMethod', 'pay_at_table')
+            ->assertJsonMissingPath('data.session.token')
+            ->assertJsonMissingPath('data.session.session_token_hash')
+            ->assertJsonMissingPath('data.orders.0.customerId')
+            ->assertJsonMissingPath('data.orders.0.paymentReceiptPath');
+
+        $session->update(['status' => 'closed', 'active_slot' => null, 'closed_at' => now()]);
+        $this->hub('07', ['X-Table-Session-Token' => $token])->assertNotFound();
+    }
+
     private function placeOrder(array $overrides = [], array $headers = [])
     {
         $payload = array_merge([
@@ -138,6 +178,11 @@ class RestaurantTableSessionTest extends TestCase
             'table_number' => $table,
             'table_token' => TableToken::generate($this->business->id, $table),
         ]);
+    }
+
+    private function hub(string $table, array $headers = [])
+    {
+        return $this->withHeaders($headers)->getJson('/api/v1/storefront/'.$this->business->slug.'/table/session?table_number='.$table);
     }
 
     private function sessionAttributes(string $table): array

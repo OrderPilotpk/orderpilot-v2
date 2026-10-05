@@ -102,7 +102,13 @@ export type PlaceOrderResponse = {
   paymentMethod?: string
   placedAt: string
   createdAt: string
+  tableSession?: { id: string; tableNumber: string; status: string; token: string }
 }
+
+export type TableSessionHubItem = { name: string; quantity: number; variant?: string | null; addOns: Array<{ name: string | null }>; specialInstructions?: string | null }
+export type TableSessionHubOrder = { id: string; orderNumber: string; status: string; paymentStatus: string; paymentMethod: string; placedAt?: string | null; total: number; items: TableSessionHubItem[] }
+export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[] }
+export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
 export type OrderStatusResponse = PlaceOrderResponse
 
@@ -179,10 +185,11 @@ export async function validateTableQr(
 export async function placeStorefrontOrder(
   slug: string,
   payload: PlaceOrderPayload,
+  tableSessionToken?: string,
 ): Promise<PlaceOrderResponse> {
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/orders`, {
     method: "POST",
-    headers: storefrontHeaders({ "Content-Type": "application/json" }),
+    headers: storefrontHeaders({ "Content-Type": "application/json", ...(tableSessionToken ? { "X-Table-Session-Token": tableSessionToken } : {}) }),
     body: JSON.stringify(payload),
   })
 
@@ -196,6 +203,20 @@ export async function placeStorefrontOrder(
     )
   }
 
+  return json.data
+}
+
+export async function resolveTableSession(slug: string, table: string, tableToken: string, sessionToken?: string): Promise<TableSessionResolveResponse> {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session/resolve`, { method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json", ...(sessionToken ? { "X-Table-Session-Token": sessionToken } : {}) }), body: JSON.stringify({ table_number: table, table_token: tableToken }) })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Unable to resolve table visit.", res.status, json.error?.code)
+  return json.data
+}
+
+export async function fetchTableSessionHub(slug: string, table: string, sessionToken: string): Promise<TableSessionHubResponse> {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session?table_number=${encodeURIComponent(table)}`, { headers: storefrontHeaders({ "X-Table-Session-Token": sessionToken }) })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "This table visit is no longer active.", res.status, json.error?.code)
   return json.data
 }
 
