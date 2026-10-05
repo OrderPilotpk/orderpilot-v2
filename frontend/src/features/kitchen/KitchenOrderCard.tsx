@@ -133,10 +133,13 @@ export function KitchenOrderCard({
                 </p>
               )}
               {item.specialInstructions && (
-                <p className="text-[11px] text-amber-700 italic ml-5 flex items-center gap-1 mt-0.5">
-                  <FileText className="w-3 h-3 shrink-0 text-amber-600" />
-                  {item.specialInstructions}
-                </p>
+                <div className="ml-5 mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-950">
+                  <div className="flex items-center gap-1 text-[10px] font-bold tracking-wide text-amber-800">
+                    <FileText className="w-3 h-3 shrink-0" />
+                    SPECIAL INSTRUCTION
+                  </div>
+                  <p className="mt-0.5 text-[11px] font-semibold leading-snug">{item.specialInstructions}</p>
+                </div>
               )}
             </div>
           ))}

@@ -1305,6 +1305,7 @@ class RestaurantTableOrderingTest extends TestCase
         $created = $this->postOrder(['idempotency_key' => 'cash-settlement-002'])->assertCreated();
         $orderId = $created->json('data.id');
 
+        $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'confirmed'])->assertOk();
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'preparing'])->assertOk();
         $this->actingAsMember($this->owner)->patchJson('/api/v1/restaurant/orders/'.$orderId.'/status', ['status' => 'ready'])->assertOk();
         $this->actingAsMember($this->owner)

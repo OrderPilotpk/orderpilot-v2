@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
-use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\OrderAuthorizationContext;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
@@ -24,7 +23,6 @@ use App\Support\PhoneNormalizer;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -157,79 +155,26 @@ class RestaurantOrderController extends Controller
 
         $business = CurrentBusinessResolver::get();
 
-        if ($validated['status'] === 'cancelled') {
-            $reason = $validated['reason'] ?? $validated['cancellation_reason'] ?? '';
-            $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+        $service = $this->getActionService();
+        $reason = (string) ($validated['reason'] ?? $validated['cancellation_reason'] ?? '');
 
-            try {
-                $updated = $this->getActionService()->cancel($order, (string) $reason, $request->user());
+        try {
+            $updated = match ($validated['status']) {
+                'new' => $service->unconfirm($order, $reason ?: 'quick_undo', $request->user()),
+                'confirmed' => $service->confirm($order, $request->user()),
+                'preparing' => $service->startPreparing($order, $request->user()),
+                'ready' => $service->markReady($order, $request->user()),
+                'completed' => $service->complete($order, $request->user()),
+                'cancelled' => $service->cancel($order, $reason, $request->user()),
+            };
 
-                return ApiResponse::success($this->transformOrder($updated));
-            } catch (AuthorizationException $e) {
-                return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
-            } catch (\InvalidArgumentException $e) {
-                return $this->handleDomainException($e);
-            }
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
         }
-
-        return DB::transaction(function () use ($request, $id, $business, $validated) {
-            $order = RestaurantOrder::where('business_id', $business->id)
-                ->with(['customer', 'items', 'conversation', 'statusEvents'])
-                ->lockForUpdate()
-                ->findOrFail($id);
-
-            $oldStatus = $order->status;
-            $newStatus = $validated['status'];
-
-            try {
-                RestaurantOrderStateMachine::assertCanTransition($oldStatus, $newStatus);
-                RestaurantOrderStateMachine::assertCanAdvanceStatus($order, $newStatus);
-            } catch (\InvalidArgumentException $e) {
-                return $this->handleDomainException($e);
-            }
-
-            if ($oldStatus === $newStatus) {
-                return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items', 'statusEvents'])));
-            }
-
-            $updateData = ['status' => $newStatus];
-            if ($newStatus === 'completed' && ! $order->completed_at) {
-                $updateData['completed_at'] = now();
-            }
-
-            $order->update($updateData);
-
-            $this->getActionService()->recordStatusEvent(
-                $order,
-                $oldStatus,
-                $newStatus,
-                'status_update',
-                $request->user(),
-                $validated['reason'] ?? $validated['cancellation_reason'] ?? null
-            );
-
-            if ($newStatus === 'completed') {
-                try {
-                    CommercialOrderBillingJob::dispatch((string) $order->id)->afterCommit();
-                } catch (\Throwable $exception) {
-                    Log::error('Commercial billing dispatch failed after order completion.', [
-                        'order_id' => $order->id,
-                        'business_id' => $order->business_id,
-                        'error' => $exception->getMessage(),
-                    ]);
-                }
-            }
-
-            if ($order->customer_id) {
-                CustomerMetricsService::recalculate($order->customer_id);
-            }
-
-            if ($oldStatus !== $newStatus) {
-                $this->notifyCustomerOnStatusChange($order, $newStatus);
-            }
-
-            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items', 'statusEvents'])));
-        });
     }
 
     /**

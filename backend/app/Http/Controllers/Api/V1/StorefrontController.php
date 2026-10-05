@@ -600,15 +600,13 @@ class StorefrontController extends Controller
                 $trackingToken = $trackingCredential['plain'];
                 $encryptedTrackingToken = Crypt::encryptString($trackingCredential['plain']);
 
-                // Dine-in = no delivery fee
-                $autoConfirm = (bool) (($business->metadata ?? [])['table_ordering']['auto_confirm'] ?? true);
-
+                // Table QR orders always require an operator to explicitly confirm them.
                 $order = RestaurantOrder::create([
                     'business_id' => $business->id,
                     'order_number' => $orderNumber,
                     'customer_id' => $customerId,
                     'conversation_id' => null,
-                    'status' => $autoConfirm ? 'confirmed' : 'new',
+                    'status' => 'new',
                     'fulfillment_type' => 'dine_in',
                     'table_number' => $validated['table_number'],
                     'delivery_address' => null,
