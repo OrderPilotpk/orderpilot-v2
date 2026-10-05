@@ -288,6 +288,51 @@ class BedrockManagedGroundingHardeningTest extends TestCase
         $this->assertStringContainsString('delivery coverage', $res['precedence_directive']);
     }
 
+    /** 1H: Delivery sanitizer avoids false positives for non-delivery areas, costs, services, and charges */
+    public function test_delivery_sanitizer_avoids_false_positives_for_non_delivery_knowledge(): void
+    {
+        $business = Business::create([
+            'name' => 'False Positive Test Biz',
+            'slug' => 'fp-biz-' . uniqid(),
+            'phone' => '+923001110090',
+            'currency' => 'PKR',
+            'metadata' => [
+                'delivery_fee' => 150,
+                'delivery_zones' => [['id' => 'z1', 'name' => 'Latifabad', 'fee' => 100]],
+            ],
+        ]);
+
+        $mockVector = $this->createMock(VectorSearchService::class);
+        $mockVector->method('search')->willReturn([
+            ['id' => 'c1', 'title' => 'Kids Area', 'content' => 'Kids area is available upstairs.', 'score' => 0.9, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c2', 'title' => 'Catering', 'content' => 'Catering cost is 500 PKR.', 'score' => 0.88, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c3', 'title' => 'Events', 'content' => 'Private event service charges are available on request.', 'score' => 0.85, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c4', 'title' => 'Urdu Catering', 'content' => 'ہم کیٹرنگ سروس فراہم کرتے ہیں۔', 'score' => 0.82, 'origin' => 'knowledge_chunk'],
+            ['id' => 'c5', 'title' => 'Delivery Claim', 'content' => 'Delivery fee is 50 PKR. We deliver in Qasimabad.', 'score' => 0.80, 'origin' => 'knowledge_chunk'],
+        ]);
+        $mockFaq = $this->createMock(FaqSearchService::class);
+        $mockFaq->method('search')->willReturn([]);
+
+        $tool = new SearchKnowledgeTool($mockVector, $mockFaq);
+        $res = $tool->execute(['query' => 'services and areas'], ['business_id' => $business->id]);
+
+        $r1 = $res['results'][0]['content'];
+        $r2 = $res['results'][1]['content'];
+        $r3 = $res['results'][2]['content'];
+        $r4 = $res['results'][3]['content'];
+        $r5 = $res['results'][4]['content'];
+
+        // Assert non-delivery statements are preserved 100%
+        $this->assertStringContainsString('Kids area is available upstairs', $r1);
+        $this->assertStringContainsString('Catering cost is 500 PKR', $r2);
+        $this->assertStringContainsString('Private event service charges are available on request', $r3);
+        $this->assertStringContainsString('ہم کیٹرنگ سروس فراہم کرتے ہیں۔', $r4);
+
+        // Assert actual delivery claims are still redacted
+        $this->assertStringNotContainsString('50 PKR', $r5);
+        $this->assertStringNotContainsString('Qasimabad', $r5);
+    }
+
     /** 2: Stale RAG fee sanitization and safe knowledge preservation */
     public function test_stale_rag_delivery_fee_sanitized_and_safe_knowledge_preserved(): void
     {

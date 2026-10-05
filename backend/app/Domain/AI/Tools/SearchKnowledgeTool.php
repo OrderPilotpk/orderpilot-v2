@@ -330,20 +330,21 @@ class SearchKnowledgeTool implements AiToolInterface
     ): bool {
         $sLower = mb_strtolower($sentence);
 
-        $deliveryKeywords = [
-            'deliver', 'delivery', 'area', 'zone', 'coverage', 'fee', 'charge', 'rate', 'cost', 'shipping',
-            'دیلیوری', 'ڈیلیوری', 'ڊليوري', 'ڈلیوری', 'فیس', 'في', 'علاقہ', 'علاقو', 'شہر', 'شھر', 'پہنچ', 'چارجز', 'معاوضہ', 'سروس'
+        // Require a delivery-specific semantic anchor. Generic terms like area/cost/fee/service alone are NOT delivery claims.
+        $deliveryAnchors = [
+            'deliver', 'delivery', 'shipping',
+            'دیلیوری', 'ڈیلیوری', 'ڊليوري', 'ڈلیوری',
         ];
 
-        $hasDeliveryTerm = false;
-        foreach ($deliveryKeywords as $kw) {
-            if (str_contains($sLower, $kw)) {
-                $hasDeliveryTerm = true;
+        $hasDeliveryAnchor = false;
+        foreach ($deliveryAnchors as $anchor) {
+            if (str_contains($sLower, $anchor)) {
+                $hasDeliveryAnchor = true;
                 break;
             }
         }
 
-        if (!$hasDeliveryTerm) {
+        if (!$hasDeliveryAnchor) {
             return false;
         }
 
@@ -351,7 +352,7 @@ class SearchKnowledgeTool implements AiToolInterface
         $hasLocationMarker = (bool) preg_match('/(?:in|at|to|serves|delivers|covers|میں|مں|۾|علاقہ|علاقو|شہر|شھر)/ui', $sentence);
         $hasFeeMarker = (bool) preg_match('/(?:fee|charge|cost|price|pkr|rs|فیس|في|روپے|رپيا|معاوضہ|چارجز)/ui', $sentence);
 
-        $isPureEta = preg_match('/(?:\b\d+\s*(?:to|-)?\s*\d*\s*(?:min|mins|minute|minutes|hour|hours|منٹ|منٽ|گھنٹہ|کلاڪ)(?:\s+|$|[.,!?؛؟।]))/ui', $sentence)
+        $isPureEta = preg_match('/(?:\b\d+\s*(?:to|-)?\s*\d*\s*(?:min|mins|minute|minutes|hour|hours|منٹ|منٽ|گھنٹہ|کلاڪ)(?:\s+|$|[.,!?؛؟۔]))/ui', $sentence)
             && !$hasFeeMarker
             && !$hasLocationMarker;
 
@@ -359,7 +360,7 @@ class SearchKnowledgeTool implements AiToolInterface
             return false;
         }
 
-        // If structured delivery settings exist, any non-pure-ETA delivery sentence is an untrusted coverage or fee claim
+        // If structured delivery settings exist and sentence contains a delivery anchor, any non-pure-ETA delivery sentence is an untrusted coverage or fee claim
         return true;
     }
 
