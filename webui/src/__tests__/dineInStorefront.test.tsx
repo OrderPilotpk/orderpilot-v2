@@ -6,7 +6,7 @@ import { CustomerMenuPage } from "../features/storefront/customer-menu-page"
 import { CustomerTableHubPage } from "../features/storefront/customer-table-hub-page"
 import { ensureCheckoutAttemptKey, checkoutAttemptFingerprint } from "../lib/checkoutAttempt"
 import { normalizeTrackingStatus } from "../lib/orderTracking"
-import { placeStorefrontOrder } from "../lib/api"
+import { createTableServiceRequest, placeStorefrontOrder } from "../lib/api"
 import App from "../App"
 
 const tableSessionStorage = vi.hoisted(() => {
@@ -287,13 +287,29 @@ describe("Dine-In Storefront Specification", () => {
 
     it("renders Add More and keeps multiple orders as separate cards", () => {
       const onAddMore = vi.fn()
-      render(<CustomerTableHubPage data={{ ...initialHub, orders: [...initialHub.orders, { ...initialHub.orders[0], id: "order-2", orderNumber: "OP-1002", status: "new" }] }} onAddMore={onAddMore} />)
+      render(<CustomerTableHubPage data={{ ...initialHub, orders: [...initialHub.orders, { ...initialHub.orders[0], id: "order-2", orderNumber: "OP-1002", status: "new" }] }} onAddMore={onAddMore} onCreateRequest={vi.fn().mockResolvedValue(undefined)} />)
       fireEvent.click(screen.getByRole("button", { name: "Add More Items" }))
       expect(onAddMore).toHaveBeenCalledOnce()
       expect(screen.getByText("Order OP-1001")).toBeTruthy()
       expect(screen.getByText("Order OP-1002")).toBeTruthy()
       expect(screen.getByText("Order received")).toBeTruthy()
       expect(screen.getAllByText(/Pay at Table/)).toHaveLength(2)
+    })
+
+    it("lets a table guest request a waiter reason and confirms a bill request", async () => {
+      const createRequest = vi.fn().mockResolvedValue(undefined)
+      render(<CustomerTableHubPage data={initialHub} onAddMore={vi.fn()} onCreateRequest={createRequest} />)
+      expect(screen.getByRole("button", { name: "Call Waiter" })).toBeTruthy()
+      expect(screen.getByRole("button", { name: "Request Bill" })).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "Call Waiter" }))
+      expect(screen.getByLabelText("Waiter request reason")).toBeTruthy()
+      fireEvent.change(screen.getByLabelText("Waiter request reason"), { target: { value: "water_cutlery" } })
+      fireEvent.click(screen.getAllByRole("button", { name: "Call Waiter" })[1])
+      await waitFor(() => expect(createRequest).toHaveBeenCalledWith("call_waiter", "water_cutlery"))
+      fireEvent.click(screen.getByRole("button", { name: "Request Bill" }))
+      expect(screen.getByText("Request the bill?")).toBeTruthy()
+      fireEvent.click(screen.getAllByRole("button", { name: "Request Bill" })[1])
+      await waitFor(() => expect(createRequest).toHaveBeenCalledWith("request_bill", undefined))
     })
 
     it("refreshes visible Hub data, pauses while hidden, and refreshes on visibility return", async () => {
@@ -397,6 +413,15 @@ describe("Dine-In Storefront Specification", () => {
       const [, init] = fetchSpy.mock.calls[0]
       expect((init?.headers as Record<string, string>)["X-Table-Session-Token"]).toBe("session-secret")
       expect(JSON.parse(String(init?.body))).toEqual({ table_number: "07", items: [] })
+    })
+
+    it("sends table service requests with the session credential only in the header", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ data: { id: "request-1", type: "call_waiter", status: "requested" } }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      await createTableServiceRequest("burger-joint", "07", "call_waiter", "session-secret", "water_cutlery")
+      const [url, init] = fetchSpy.mock.calls[0]
+      expect(String(url)).not.toContain("session-secret")
+      expect((init?.headers as Record<string, string>)["X-Table-Session-Token"]).toBe("session-secret")
+      expect(JSON.parse(String(init?.body))).toEqual({ table_number: "07", type: "call_waiter", reason: "water_cutlery" })
     })
   })
 

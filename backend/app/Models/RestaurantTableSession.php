@@ -40,4 +40,9 @@ class RestaurantTableSession extends Model
     {
         return $this->hasMany(RestaurantOrder::class, 'table_session_id');
     }
+
+    public function serviceRequests(): HasMany
+    {
+        return $this->hasMany(RestaurantTableServiceRequest::class, 'table_session_id');
+    }
 }

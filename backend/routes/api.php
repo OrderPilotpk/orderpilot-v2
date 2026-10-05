@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
+use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
 use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
@@ -53,6 +54,7 @@ Route::prefix('v1')->group(function () {
         Route::get('{slug}/table/validate', [StorefrontController::class, 'validateTableToken'])->middleware('throttle:60,1');
         Route::post('{slug}/table/session/resolve', [StorefrontController::class, 'resolveTableSession'])->middleware('throttle:30,1');
         Route::get('{slug}/table/session', [StorefrontController::class, 'tableSessionHub'])->middleware('throttle:60,1');
+        Route::post('{slug}/table/session/requests', [StorefrontController::class, 'createTableServiceRequest'])->middleware('throttle:20,1');
         Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
             ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
@@ -323,6 +325,9 @@ Route::prefix('v1')->group(function () {
             // Restaurant Orders (requires 'orders' capability)
             Route::middleware('capability:orders')->group(function () {
                 Route::prefix('restaurant')->group(function () {
+                    Route::get('table-requests', [RestaurantTableServiceRequestController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-requests/{id}/acknowledge', [RestaurantTableServiceRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
+                    Route::post('table-requests/{id}/resolve', [RestaurantTableServiceRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
                     Route::get('orders', [RestaurantOrderController::class, 'index']);
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);

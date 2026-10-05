@@ -8,6 +8,7 @@ use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Domain\Restaurant\Services\RestaurantTableSessionService;
+use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
@@ -804,7 +805,30 @@ class StorefrontController extends Controller
                 'lastActivityAt' => $session->last_activity_at?->toIso8601String(),
             ],
             'orders' => $orders->map(fn (RestaurantOrder $order) => $this->transformTableHubOrder($order))->values()->all(),
+            'requests' => $session->serviceRequests()->orderBy('requested_at')->get()->map(fn ($serviceRequest) => $this->transformPublicTableServiceRequest($serviceRequest))->values()->all(),
         ]);
+    }
+
+    public function createTableServiceRequest(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'table_number' => 'required|string|max:16',
+            'type' => 'required|string|in:call_waiter,request_bill',
+            'reason' => 'nullable|string|in:general_assistance,water_cutlery,payment_help,other',
+        ]);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a valid table request.', 422);
+        $validated = $validator->validated();
+        if ($validated['type'] === 'call_waiter' && empty($validated['reason'])) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a reason for calling staff.', 422);
+        if ($validated['type'] === 'request_bill') $validated['reason'] = null;
+
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        $sessionService = app(RestaurantTableSessionService::class);
+        $session = $sessionService->findActive($business->id, $validated['table_number']);
+        if (! $sessionService->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        $serviceRequest = app(RestaurantTableServiceRequestService::class)->createOrReturn($session, $validated['type'], $validated['reason'] ?? null);
+        $session->update(['last_activity_at' => now()]);
+        return ApiResponse::success($this->transformPublicTableServiceRequest($serviceRequest));
     }
 
     /**
@@ -1375,6 +1399,13 @@ class StorefrontController extends Controller
                 'specialInstructions' => $item->special_instructions,
             ])->values()->all(),
         ];
+    }
+
+    private function transformPublicTableServiceRequest(\App\Models\RestaurantTableServiceRequest $request): array
+    {
+        return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
+            'requestedAt' => $request->requested_at?->toIso8601String(), 'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(),
+            'resolvedAt' => $request->resolved_at?->toIso8601String()];
     }
 
     private function transformPublicTrackingOrder(RestaurantOrder $order): array

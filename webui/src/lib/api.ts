@@ -107,7 +107,8 @@ export type PlaceOrderResponse = {
 
 export type TableSessionHubItem = { name: string; quantity: number; variant?: string | null; addOns: Array<{ name: string | null }>; specialInstructions?: string | null }
 export type TableSessionHubOrder = { id: string; orderNumber: string; status: string; paymentStatus: string; paymentMethod: string; placedAt?: string | null; total: number; items: TableSessionHubItem[] }
-export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[] }
+export type TableSessionServiceRequest = { id: string; type: "call_waiter" | "request_bill"; status: "requested" | "acknowledged" | "resolved"; reason?: string | null; requestedAt?: string | null; acknowledgedAt?: string | null; resolvedAt?: string | null }
+export type TableSessionHubResponse = { session: { id: string; tableNumber: string; status: string; openedAt?: string | null; lastActivityAt?: string | null }; orders: TableSessionHubOrder[]; requests?: TableSessionServiceRequest[] }
 export type TableSessionResolveResponse = { state: "available" | "active_authorized" | "active_requires_recovery"; tableNumber?: string; session?: { id: string; tableNumber: string; status: string; lastActivityAt: string } }
 
 export type OrderStatusResponse = PlaceOrderResponse
@@ -217,6 +218,13 @@ export async function fetchTableSessionHub(slug: string, table: string, sessionT
   const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session?table_number=${encodeURIComponent(table)}`, { headers: storefrontHeaders({ "X-Table-Session-Token": sessionToken }) })
   const json = await res.json().catch(() => ({}))
   if (!res.ok) throw new StorefrontApiError(json.error?.message || "This table visit is no longer active.", res.status, json.error?.code)
+  return json.data
+}
+
+export async function createTableServiceRequest(slug: string, table: string, type: TableSessionServiceRequest["type"], sessionToken: string, reason?: string): Promise<TableSessionServiceRequest> {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/table/session/requests`, { method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json", "X-Table-Session-Token": sessionToken }), body: JSON.stringify({ table_number: table, type, ...(reason ? { reason } : {}) }) })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Unable to notify restaurant staff.", res.status, json.error?.code)
   return json.data
 }
 

@@ -17,6 +17,7 @@ import {
   RotateCw,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { TableRequestsPanel } from './TableRequestsPanel';
 
 export function OrdersPage() {
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
@@ -104,6 +105,8 @@ export function OrdersPage() {
           </Button>
         </div>
       </div>
+
+      <TableRequestsPanel />
 
       {/* Search & Operational Quick Stats Ribbon */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
