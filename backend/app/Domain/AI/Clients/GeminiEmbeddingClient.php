@@ -5,6 +5,8 @@ namespace App\Domain\AI\Clients;
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\AiSpendReservationSettlementService;
+use App\Domain\AI\Contracts\AiEmbeddingClient;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
 use App\Domain\AI\Financial\AiProviderCallFinancializer;
 use App\Domain\AI\Financial\ManagedFeePolicyResolver;
 use App\Domain\AI\Metering\AiProviderCallContext;
@@ -19,7 +21,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-class GeminiEmbeddingClient
+class GeminiEmbeddingClient implements AiEmbeddingClient
 {
     public const VECTOR_DIMENSION = 768;
 
@@ -66,10 +68,8 @@ class GeminiEmbeddingClient
 
     /**
      * Generate embedding result for a single text.
-     *
-     * @return array{vector: array<float>, provider: string, model: string, dimension: int}
      */
-    public function embedResult(string $text, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
+    public function embedResult(string $text, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): AiEmbeddingResult
     {
         $batch = $this->batchEmbedResults([$text], $businessId, $taskType);
 
@@ -83,14 +83,14 @@ class GeminiEmbeddingClient
      */
     public function embed(string $text, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
     {
-        return $this->embedResult($text, $businessId, $taskType)['vector'];
+        return $this->embedResult($text, $businessId, $taskType)->vector;
     }
 
     /**
      * Generate embeddings for multiple texts using bounded batch requests.
      *
      * @param  array<int, string>  $texts
-     * @return array<int, array{vector: array<float>, provider: string, model: string, dimension: int}>
+     * @return array<int, AiEmbeddingResult>
      */
     public function batchEmbedResults(array $texts, ?string $businessId = null, string $taskType = self::TASK_RETRIEVAL_DOCUMENT): array
     {
@@ -117,12 +117,12 @@ class GeminiEmbeddingClient
         // Production fail closed on missing credentials. Test-only deterministic semantic vector is allowed solely if explicitly enabled.
         if (empty($activeApiKey)) {
             if (self::isTestSemanticFallbackEnabled()) {
-                return array_map(fn ($t) => [
-                    'vector' => $this->generateLocalSemanticVector($t),
-                    'provider' => 'local_semantic',
-                    'model' => 'semantic_ngram_768',
-                    'dimension' => self::VECTOR_DIMENSION,
-                ], $texts);
+                return array_map(fn ($t) => new AiEmbeddingResult(
+                    vector: $this->generateLocalSemanticVector($t),
+                    provider: 'local_semantic',
+                    model: 'semantic_ngram_768',
+                    dimension: self::VECTOR_DIMENSION,
+                ), $texts);
             }
             throw new \RuntimeException('AI_CREDENTIALS_MISSING: No valid embedding API key configured.');
         }
@@ -134,7 +134,12 @@ class GeminiEmbeddingClient
         foreach ($chunks as $chunkSlice) {
             $batchResults = $this->executeBatchRequest($chunkSlice, $activeApiKey, $businessId, $providerMode, $taskType);
             foreach ($batchResults as $res) {
-                $allResults[] = $res;
+                $allResults[] = $res instanceof AiEmbeddingResult ? $res : new AiEmbeddingResult(
+                    vector: $res['vector'],
+                    provider: $res['provider'],
+                    model: $res['model'],
+                    dimension: $res['dimension'],
+                );
             }
         }
 
@@ -270,12 +275,12 @@ class GeminiEmbeddingClient
                 throw new \RuntimeException('INCOMPLETE_PROVIDER_METERING: Provider response omitted usageMetadata.promptTokenCount. Embedding cannot be verified for managed spend settlement.');
             }
 
-            return array_map(fn ($v) => [
-                'vector' => $v,
-                'provider' => 'gemini',
-                'model' => $this->model,
-                'dimension' => self::VECTOR_DIMENSION,
-            ], $vectors);
+            return array_map(fn ($v) => new AiEmbeddingResult(
+                vector: $v,
+                provider: 'gemini',
+                model: $this->model,
+                dimension: self::VECTOR_DIMENSION,
+            ), $vectors);
 
         } catch (\Throwable $e) {
             if ($call && $call->metering_state !== AiProviderCall::METERING_STATE_FINALIZED && $call->metering_state !== AiProviderCall::METERING_STATE_INCOMPLETE) {

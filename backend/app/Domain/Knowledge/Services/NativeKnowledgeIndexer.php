@@ -2,7 +2,7 @@
 
 namespace App\Domain\Knowledge\Services;
 
-use App\Domain\AI\Clients\GeminiEmbeddingClient;
+use App\Domain\AI\Contracts\AiEmbeddingClient;
 use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
@@ -20,13 +20,13 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
 
     public const MAX_CHUNKS = 250;
 
-    public const MAX_BATCH_REQUESTS = 15;
+    public const MAX_BATCH_REQUESTS = 25;
 
     public function __construct(
         private readonly VectorSearchService $vectorService,
-        private ?GeminiEmbeddingClient $embeddingClient = null
+        private ?AiEmbeddingClient $embeddingClient = null
     ) {
-        $this->embeddingClient = $embeddingClient ?? app(GeminiEmbeddingClient::class);
+        $this->embeddingClient = $embeddingClient ?? app(AiEmbeddingClient::class);
     }
 
     public function index(KnowledgeSource $source): array
@@ -227,26 +227,6 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             ];
         }
 
-        $expectedBatches = (int) ceil($chunkCount / GeminiEmbeddingClient::BATCH_SIZE);
-        if ($expectedBatches > self::MAX_BATCH_REQUESTS) {
-            $errorMsg = "Expected provider batch requests ({$expectedBatches}) exceeds maximum allowed of ".self::MAX_BATCH_REQUESTS;
-            $source->update([
-                'status' => $source->current_generation_id ? 'ready' : 'failed',
-                'pending_generation_id' => null,
-                'config' => array_merge($source->config ?? [], [
-                    'last_error' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED: '.$errorMsg,
-                    'last_sync_failed_at' => now()->toIso8601String(),
-                ]),
-            ]);
-
-            return [
-                'status' => 'failed',
-                'error_code' => 'KNOWLEDGE_INDEX_LIMIT_EXCEEDED',
-                'error_message' => $errorMsg,
-                'source_id' => $source->id,
-            ];
-        }
-
         // Generate a new atomic generation ID and persist pending_generation_id
         $newGenerationId = (string) Str::uuid();
         $source->update([
@@ -270,34 +250,39 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
             foreach ($chunks as $index => $chunkText) {
                 $embedResult = $embedResults[$index];
 
+                $provider = (string) ($embedResult['provider'] ?? '');
+                $model = (string) ($embedResult['model'] ?? '');
+                $dimension = (int) ($embedResult['dimension'] ?? 0);
+                $vector = $embedResult['vector'] ?? [];
+
+                if ($dimension !== 768 && $dimension !== 1024) {
+                    throw new \RuntimeException("INCOMPATIBLE_VECTOR_CONTRACT: Unsupported embedding dimension {$dimension}.");
+                }
+
                 $chunkAttributes = [
                     'business_id' => $source->business_id,
                     'source_id' => $source->id,
                     'generation_id' => $newGenerationId,
-                    'embedding_provider' => $embedResult['provider'],
-                    'embedding_model' => $embedResult['model'],
+                    'embedding_provider' => $provider,
+                    'embedding_model' => $model,
+                    'embedding_dimension' => $dimension,
                     'content' => $chunkText,
                     'chunk_index' => $index,
                     'metadata' => [
                         'title' => $source->name,
                         'source_type' => $source->type,
                     ],
-                    'embedding' => $embedResult['vector'],
+                    'embedding' => $vector,
                 ];
 
-                if (
-                    DB::connection()->getDriverName() === 'pgsql'
-                    && Schema::hasColumn('knowledge_chunks', 'embedding_vector')
-                ) {
-                    if (
-                        ($embedResult['provider'] ?? null) !== 'gemini'
-                        || ($embedResult['model'] ?? null) !== GeminiEmbeddingClient::DEFAULT_MODEL
-                        || (int) ($embedResult['dimension'] ?? 0) !== VectorSearchService::VECTOR_DIMENSION
-                    ) {
-                        throw new \RuntimeException('INCOMPATIBLE_VECTOR_CONTRACT: PostgreSQL indexing requires the Gemini 768-dimensional retrieval contract.');
+                if (DB::connection()->getDriverName() === 'pgsql') {
+                    if ($dimension === 768 && Schema::hasColumn('knowledge_chunks', 'embedding_vector')) {
+                        $chunkAttributes['embedding_vector'] = VectorSearchService::toPgVectorLiteral($vector, 768);
+                    } elseif ($dimension === 1024 && Schema::hasColumn('knowledge_chunks', 'embedding_vector_1024')) {
+                        $chunkAttributes['embedding_vector_1024'] = VectorSearchService::toPgVectorLiteral($vector, 1024);
+                    } else {
+                        throw new \RuntimeException("INCOMPATIBLE_VECTOR_CONTRACT: PostgreSQL indexing received unsupported dimension {$dimension}.");
                     }
-
-                    $chunkAttributes['embedding_vector'] = VectorSearchService::toPgVectorLiteral($embedResult['vector']);
                 }
 
                 KnowledgeChunk::create($chunkAttributes);

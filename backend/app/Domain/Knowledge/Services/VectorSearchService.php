@@ -3,6 +3,8 @@
 namespace App\Domain\Knowledge\Services;
 
 use App\Domain\AI\Clients\GeminiEmbeddingClient;
+use App\Domain\AI\Contracts\AiEmbeddingClient;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
 use App\Models\KnowledgeChunk;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Config;
@@ -17,9 +19,9 @@ class VectorSearchService
     public const MAX_QUERY_CHARS = 4000;
 
     public function __construct(
-        private ?GeminiEmbeddingClient $embeddingClient = null
+        private ?AiEmbeddingClient $embeddingClient = null
     ) {
-        $this->embeddingClient = $embeddingClient ?? app(GeminiEmbeddingClient::class);
+        $this->embeddingClient = $embeddingClient ?? app(AiEmbeddingClient::class);
     }
 
     public function getEmbeddingProvider(?string $businessId = null): string
@@ -38,22 +40,20 @@ class VectorSearchService
 
     /**
      * Generate structured embedding contract with explicit provider, model, and dimension.
-     *
-     * @return array{vector: array<float>, provider: string, model: string, dimension: int}
      */
-    public function generateEmbeddingResult(string $text, ?string $businessId = null): array
+    public function generateEmbeddingResult(string $text, ?string $businessId = null): AiEmbeddingResult
     {
         $boundedText = mb_substr(trim($text), 0, self::MAX_QUERY_CHARS, 'UTF-8');
 
-        return $this->embeddingClient->embedResult($boundedText, $businessId, GeminiEmbeddingClient::TASK_RETRIEVAL_QUERY);
+        return $this->embeddingClient->embedResult($boundedText, $businessId, 'RETRIEVAL_QUERY');
     }
 
     /**
-     * Generate 768-dimensional vector embedding for given text.
+     * Generate vector embedding for given text.
      */
     public function generateEmbedding(string $text, ?string $businessId = null): array
     {
-        return $this->generateEmbeddingResult($text, $businessId)['vector'];
+        return $this->generateEmbeddingResult($text, $businessId)->vector;
     }
 
     /**
@@ -86,20 +86,22 @@ class VectorSearchService
         $vector = $queryEmbedding ?: ($embeddingResult['vector'] ?? []);
         $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider($businessId);
         $currentModel = $embeddingResult['model'] ?? $this->getEmbeddingModel($businessId);
+        $currentDimension = (int) ($embeddingResult['dimension'] ?? count($vector));
 
-        if (! $this->isValidVector($vector)) {
+        if (! $this->isValidVector($vector, $currentDimension)) {
             return [];
         }
 
         $finalLimit = min($limit, (int) config('knowledge.retrieval.vector_final_limit'));
         $candidateLimit = (int) config('knowledge.retrieval.vector_candidate_limit');
 
-        if ($this->usesPostgresVectorSearch() && $currentProvider === 'gemini' && $currentModel === GeminiEmbeddingClient::DEFAULT_MODEL) {
+        if ($this->usesPostgresVectorSearch($currentDimension)) {
             return $this->searchPostgres(
                 $businessId,
                 $vector,
                 $currentProvider,
                 $currentModel,
+                $currentDimension,
                 $candidateLimit,
                 $finalLimit,
                 $minSimilarity,
@@ -138,16 +140,16 @@ class VectorSearchService
             }
 
             $chunkEmbedding = $chunk->embedding;
-            if (empty($chunkEmbedding) || ! is_array($chunkEmbedding) || count($chunkEmbedding) !== self::VECTOR_DIMENSION) {
+            if (empty($chunkEmbedding) || ! is_array($chunkEmbedding) || count($chunkEmbedding) !== $currentDimension) {
                 continue;
             }
 
-            // Incompatible embedding space protection: calculate vector similarity ONLY when provider and model match identically.
-            // Old generations embedded with different models/providers fail closed and are excluded from search.
+            // Incompatible embedding space protection: calculate vector similarity ONLY when provider, model, and dimension match identically.
             $chunkProvider = $chunk->embedding_provider ?: 'local_semantic';
             $chunkModel = $chunk->embedding_model ?: 'semantic_ngram_768';
+            $chunkDimension = (int) ($chunk->embedding_dimension ?? 768);
 
-            if ($chunkProvider !== $currentProvider || $chunkModel !== $currentModel) {
+            if ($chunkProvider !== $currentProvider || $chunkModel !== $currentModel || $chunkDimension !== $currentDimension) {
                 continue;
             }
 
@@ -178,10 +180,12 @@ class VectorSearchService
         return array_slice($scoredChunks, 0, $finalLimit);
     }
 
-    private function usesPostgresVectorSearch(): bool
+    private function usesPostgresVectorSearch(int $dimension = 768): bool
     {
+        $column = $dimension === 1024 ? 'embedding_vector_1024' : 'embedding_vector';
+
         return DB::connection()->getDriverName() === 'pgsql'
-            && Schema::hasColumn('knowledge_chunks', 'embedding_vector');
+            && Schema::hasColumn('knowledge_chunks', $column);
     }
 
     private function searchPostgres(
@@ -189,14 +193,17 @@ class VectorSearchService
         array $vector,
         string $provider,
         string $model,
+        int $dimension,
         int $candidateLimit,
         int $finalLimit,
         float $minSimilarity,
     ): array {
-        $literal = self::toPgVectorLiteral($vector);
-        $distanceSql = 'knowledge_chunks.embedding_vector <=> CAST(? AS vector)';
+        $column = $dimension === 1024 ? 'embedding_vector_1024' : 'embedding_vector';
+        $cast = $dimension === 1024 ? 'vector(1024)' : 'vector(768)';
+        $literal = self::toPgVectorLiteral($vector, $dimension);
+        $distanceSql = "knowledge_chunks.{$column} <=> CAST(? AS {$cast})";
 
-        $rows = DB::transaction(function () use ($businessId, $provider, $model, $candidateLimit, $literal, $distanceSql) {
+        $rows = DB::transaction(function () use ($businessId, $provider, $model, $dimension, $column, $candidateLimit, $literal, $distanceSql) {
             DB::statement("SET LOCAL hnsw.iterative_scan = 'relaxed_order'");
 
             return KnowledgeChunk::query()
@@ -208,7 +215,8 @@ class VectorSearchService
                 ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
                 ->where('knowledge_chunks.embedding_provider', $provider)
                 ->where('knowledge_chunks.embedding_model', $model)
-                ->whereNotNull('knowledge_chunks.embedding_vector')
+                ->where('knowledge_chunks.embedding_dimension', $dimension)
+                ->whereNotNull("knowledge_chunks.{$column}")
                 ->select([
                     'knowledge_chunks.id',
                     'knowledge_chunks.source_id',
@@ -246,9 +254,9 @@ class VectorSearchService
         return array_slice($results, 0, $finalLimit);
     }
 
-    private function isValidVector(array $vector): bool
+    private function isValidVector(array $vector, int $expectedDimension = 768): bool
     {
-        if (count($vector) !== self::VECTOR_DIMENSION) {
+        if (count($vector) !== $expectedDimension) {
             return false;
         }
 
@@ -261,10 +269,10 @@ class VectorSearchService
         return true;
     }
 
-    public static function toPgVectorLiteral(array $vector): string
+    public static function toPgVectorLiteral(array $vector, int $expectedDimension = 768): string
     {
-        if (count($vector) !== self::VECTOR_DIMENSION) {
-            throw new \InvalidArgumentException('Embedding vector must contain exactly '.self::VECTOR_DIMENSION.' values.');
+        if (count($vector) !== $expectedDimension) {
+            throw new \InvalidArgumentException('Embedding vector must contain exactly '.$expectedDimension.' values.');
         }
 
         foreach ($vector as $value) {

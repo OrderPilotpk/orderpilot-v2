@@ -1580,7 +1580,13 @@ class KnowledgeHardeningPhase1Test extends TestCase
         [$biz] = $this->createBusinessWithUser();
         BusinessAiSetting::create([
             'business_id' => $biz->id,
-            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_MANAGED,
+            'provider_mode' => BusinessAiSetting::PROVIDER_MODE_BUSINESS_API,
+        ]);
+        BusinessAiCredential::create([
+            'business_id' => $biz->id,
+            'provider' => BusinessAiCredential::PROVIDER_GEMINI,
+            'encrypted_secret' => 'test_key',
+            'status' => BusinessAiCredential::STATUS_VALID,
         ]);
         Config::set('ai.gemini.api_key', 'test_key');
 
