@@ -8,14 +8,33 @@ import {
   Truck,
   AlertCircle,
   FileText,
+  GripVertical,
 } from 'lucide-react';
 
-interface KitchenOrderCardProps {
+export interface KitchenOrderCardProps {
   order: Order;
+  onClick?: () => void;
+  isOverlay?: boolean;
+  isDragging?: boolean;
+  isDraggable?: boolean;
 }
 
-export function KitchenOrderCard({ order }: KitchenOrderCardProps) {
+export function KitchenOrderCard({
+  order,
+  onClick,
+  isOverlay = false,
+  isDragging = false,
+  isDraggable = true,
+}: KitchenOrderCardProps) {
   const { openOrderDetail } = useUIStore();
+
+  const handleClick = () => {
+    if (onClick) {
+      onClick();
+    } else {
+      openOrderDetail(order.id);
+    }
+  };
 
   const totalItemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -48,28 +67,38 @@ export function KitchenOrderCard({ order }: KitchenOrderCardProps) {
 
   return (
     <div
-      onClick={() => openOrderDetail(order.id)}
+      onClick={handleClick}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          openOrderDetail(order.id);
+          handleClick();
         }
       }}
       className={cn(
-        'group text-left p-4 rounded-2xl bg-white border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.03)]',
-        'hover:shadow-md hover:border-slate-300 transition-all duration-150 cursor-pointer flex flex-col gap-3'
+        'group text-left p-4 rounded-2xl bg-white border shadow-[0_1px_3px_rgba(0,0,0,0.03)]',
+        'transition-all duration-150 flex flex-col gap-3 relative select-none',
+        isOverlay
+          ? 'shadow-xl border-[#16A34A] scale-102 cursor-grabbing'
+          : isDragging
+          ? 'opacity-40 border-dashed border-slate-300'
+          : 'border-slate-200/90 hover:shadow-md hover:border-slate-300 cursor-pointer'
       )}
     >
       {/* Header: Order Number, Age & Fulfillment */}
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <span className="font-bold text-base text-slate-900 tracking-tight group-hover:text-[#16A34A] transition-colors">
-            {order.orderNumber}
-          </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            {isDraggable && !isOverlay && (
+              <GripVertical className="w-3.5 h-3.5 text-slate-300 group-hover:text-slate-500 shrink-0 -ml-1 transition-colors" />
+            )}
+            <span className="font-bold text-base text-slate-900 tracking-tight group-hover:text-[#16A34A] transition-colors truncate">
+              {order.orderNumber}
+            </span>
+          </div>
           <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
-            <Clock className="w-3 h-3 text-slate-400" />
+            <Clock className="w-3 h-3 text-slate-400 shrink-0" />
             <span>{timeAgo(order.createdAt)}</span>
           </div>
         </div>

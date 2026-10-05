@@ -1,5 +1,11 @@
 import { Order, OrderStatus } from '../../types';
-import { isPaymentHold, isTerminalStatus } from '../orders/orderActionPolicy';
+import {
+  canConfirmOrder,
+  canStartPreparing,
+  canMarkReady,
+  isPaymentHold,
+  isTerminalStatus,
+} from '../orders/orderActionPolicy';
 
 export type KitchenLaneKey = 'new' | 'to_prepare' | 'preparing' | 'ready';
 
@@ -10,6 +16,7 @@ export interface KitchenLaneConfig {
   color: string;
   badgeBg: string;
   badgeText: string;
+  description: string;
 }
 
 export const KITCHEN_LANES: KitchenLaneConfig[] = [
@@ -20,6 +27,7 @@ export const KITCHEN_LANES: KitchenLaneConfig[] = [
     color: 'border-blue-500',
     badgeBg: 'bg-blue-50 border-blue-200/80',
     badgeText: 'text-blue-700',
+    description: 'Incoming tickets needing confirmation',
   },
   {
     key: 'to_prepare',
@@ -28,6 +36,7 @@ export const KITCHEN_LANES: KitchenLaneConfig[] = [
     color: 'border-amber-500',
     badgeBg: 'bg-amber-50 border-amber-200/80',
     badgeText: 'text-amber-700',
+    description: 'Confirmed & queued for preparation',
   },
   {
     key: 'preparing',
@@ -36,6 +45,7 @@ export const KITCHEN_LANES: KitchenLaneConfig[] = [
     color: 'border-purple-500',
     badgeBg: 'bg-purple-50 border-purple-200/80',
     badgeText: 'text-purple-700',
+    description: 'Currently in the kitchen / on the line',
   },
   {
     key: 'ready',
@@ -44,8 +54,20 @@ export const KITCHEN_LANES: KitchenLaneConfig[] = [
     color: 'border-emerald-500',
     badgeBg: 'bg-emerald-50 border-emerald-200/80',
     badgeText: 'text-emerald-700',
+    description: 'Food prepared & ready for pickup / service',
   },
 ];
+
+/**
+ * Strict kitchen lane transitions:
+ * Forward only, single step, no skipping, no backward transitions, Ready is terminal on Kitchen.
+ */
+export const ALLOWED_KITCHEN_TRANSITIONS: Record<KitchenLaneKey, KitchenLaneKey[]> = {
+  new: ['to_prepare'],
+  to_prepare: ['preparing'],
+  preparing: ['ready'],
+  ready: [], // Read-only on Kitchen
+};
 
 /**
  * Determines whether an order should be visible on the Kitchen board foundation.
@@ -66,7 +88,7 @@ export function isKitchenVisibleOrder(order: Partial<Order>): boolean {
   }
 
   // 2. Exclude payment-held manual-online orders
-  // isPaymentHold allows Dine-In cash/Pay-at-Table with pending payment status
+  // isPaymentHold correctly allows Dine-In cash/Pay-at-Table with pending payment status
   if (isPaymentHold(order)) {
     return false;
   }
@@ -96,6 +118,102 @@ export function getKitchenLane(order: Partial<Order>): KitchenLaneKey | null {
     default:
       return null;
   }
+}
+
+/**
+ * Determines whether an order is allowed to be dragged on the Kitchen board.
+ * Only active orders in 'new', 'to_prepare', or 'preparing' can be dragged forward.
+ * Ready cards are read-only on Kitchen.
+ */
+export function isKitchenDraggable(order: Partial<Order>): boolean {
+  if (!order || !order.status) return false;
+  if (isTerminalStatus(order.status)) return false;
+  if (isPaymentHold(order)) return false;
+
+  const lane = getKitchenLane(order);
+  return lane === 'new' || lane === 'to_prepare' || lane === 'preparing';
+}
+
+/**
+ * Validates a proposed drag-and-drop transition on the Kitchen board.
+ */
+export function validateKitchenTransition(
+  order: Partial<Order>,
+  targetLane: KitchenLaneKey,
+  role?: string
+): {
+  allowed: boolean;
+  reason?: string;
+  requiresConfirmationModal?: boolean;
+  targetStatus?: OrderStatus;
+} {
+  if (!order || !order.status) {
+    return { allowed: false, reason: 'Invalid order' };
+  }
+
+  if (isTerminalStatus(order.status)) {
+    return { allowed: false, reason: 'Terminal orders cannot be moved.' };
+  }
+
+  if (isPaymentHold(order)) {
+    return { allowed: false, reason: 'Payment hold must be resolved before order can proceed in kitchen.' };
+  }
+
+  const currentLane = getKitchenLane(order);
+  if (!currentLane) {
+    return { allowed: false, reason: 'Order is not eligible for kitchen workflow.' };
+  }
+
+  if (currentLane === targetLane) {
+    return { allowed: false, reason: 'Order is already in this lane.' };
+  }
+
+  const allowedTransitions = ALLOWED_KITCHEN_TRANSITIONS[currentLane] || [];
+  if (!allowedTransitions.includes(targetLane)) {
+    if (currentLane === 'ready') {
+      return { allowed: false, reason: 'Ready orders are read-only on the Kitchen screen.' };
+    }
+    return { allowed: false, reason: `Invalid transition: cannot move order from ${currentLane} to ${targetLane}.` };
+  }
+
+  // Specific forward steps with shared orderActionPolicy checks
+  if (targetLane === 'to_prepare') {
+    const check = canConfirmOrder(order, role);
+    if (!check.allowed) {
+      return { allowed: false, reason: check.reason };
+    }
+    return {
+      allowed: true,
+      requiresConfirmationModal: true,
+      targetStatus: 'confirmed',
+    };
+  }
+
+  if (targetLane === 'preparing') {
+    const check = canStartPreparing(order, role);
+    if (!check.allowed) {
+      return { allowed: false, reason: check.reason };
+    }
+    return {
+      allowed: true,
+      requiresConfirmationModal: false,
+      targetStatus: 'preparing',
+    };
+  }
+
+  if (targetLane === 'ready') {
+    const check = canMarkReady(order, role);
+    if (!check.allowed) {
+      return { allowed: false, reason: check.reason };
+    }
+    return {
+      allowed: true,
+      requiresConfirmationModal: false,
+      targetStatus: 'ready',
+    };
+  }
+
+  return { allowed: false, reason: 'Unsupported transition.' };
 }
 
 /**
