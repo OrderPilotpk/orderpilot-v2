@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\NativeChatbotEngine;
-use App\Enums\BusinessType;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\AiRun;
 use App\Models\Business;
@@ -13,8 +12,7 @@ use App\Models\Customer;
 use App\Models\Message;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SensitiveDataRedactorTest extends TestCase
@@ -63,7 +61,7 @@ class SensitiveDataRedactorTest extends TestCase
     public function test_simulated_gemini_exception_does_not_leak_secrets_into_db_and_alerts(): void
     {
         $business = Business::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'name' => 'Pizza House',
             'slug' => 'pizza-house',
             'type' => 'restaurant',
@@ -74,14 +72,14 @@ class SensitiveDataRedactorTest extends TestCase
         ]);
 
         $customer = Customer::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'name' => 'Ali Khan',
             'phone' => '+923009988776',
         ]);
 
         $conversation = Conversation::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'customer_id' => $customer->id,
             'status' => 'active',
@@ -90,7 +88,7 @@ class SensitiveDataRedactorTest extends TestCase
         ]);
 
         $incomingMsg = Message::create([
-            'id' => (string) \Illuminate\Support\Str::uuid(),
+            'id' => (string) Str::uuid(),
             'business_id' => $business->id,
             'conversation_id' => $conversation->id,
             'client_message_id' => 'msg_in_001',
@@ -104,9 +102,12 @@ class SensitiveDataRedactorTest extends TestCase
         $rawErrorWithSecret = "cURL error 6: Failed for https://generativelanguage.googleapis.com/chat?key={$secretApiKey}&model=gemini";
 
         // Mock ChatbotEngine that throws exception containing the raw secret URL
-        $mockEngine = new class($rawErrorWithSecret) implements ChatbotEngine {
+        $mockEngine = new class($rawErrorWithSecret) implements ChatbotEngine
+        {
             public function __construct(private string $errorMsg) {}
-            public function respond(Conversation $conversation, Message $message, array $options = []): array {
+
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
                 // Mimic NativeChatbotEngine catch behavior with sanitizer
                 $sanitized = SensitiveDataRedactor::redact($this->errorMsg);
                 AiRun::create([

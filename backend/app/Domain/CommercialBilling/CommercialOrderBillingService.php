@@ -6,7 +6,6 @@ use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Throwable;
 
 final class CommercialOrderBillingService
 {
@@ -64,7 +63,7 @@ final class CommercialOrderBillingService
                 $entryData['exclusion_reason'] = 'missing_pricing';
             } elseif ($result['eligible']) {
                 $reconciliation = $this->reconciliation->reconcile($order);
-                if (!$reconciliation['consistent']) {
+                if (! $reconciliation['consistent']) {
                     $entryData['billing_status'] = OrderBillingEntry::STATUS_PENDING;
                     $entryData['exclusion_reason'] = 'data_inconsistent';
                     $entryData['calculation_breakdown'] = array_merge($entryData['calculation_breakdown'], [
@@ -74,8 +73,10 @@ final class CommercialOrderBillingService
 
                     if ($existing) {
                         $existing->fill($entryData)->save();
+
                         return $existing->refresh();
                     }
+
                     return OrderBillingEntry::create($entryData);
                 }
                 $calculation = $this->values->calculate($order, [
@@ -109,13 +110,14 @@ final class CommercialOrderBillingService
 
             if ($existing) {
                 $existing->fill($entryData)->save();
+
                 return $existing->refresh();
             }
 
             try {
                 return OrderBillingEntry::create($entryData);
             } catch (QueryException $exception) {
-                if (!$this->isUniqueViolation($exception)) {
+                if (! $this->isUniqueViolation($exception)) {
                     throw $exception;
                 }
 

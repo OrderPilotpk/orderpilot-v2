@@ -20,6 +20,7 @@ class AiModel extends Model
     public const STATUS_DEPRECATED = 'deprecated';
 
     public const APPROVAL_DISCOVERED = 'discovered';
+
     public const APPROVAL_APPROVED = 'approved';
 
     protected $fillable = [
@@ -51,13 +52,19 @@ class AiModel extends Model
 
     public function isRuntimeCompatible(): bool
     {
-        if ($this->runtime_compatible !== null) return (bool) $this->runtime_compatible;
+        if ($this->runtime_compatible !== null) {
+            return (bool) $this->runtime_compatible;
+        }
+
         return ($this->capabilities ?? []) === [] || in_array('function_calling', $this->capabilities ?? [], true);
     }
 
     public function isBusinessSelectable(): bool
     {
-        if ($this->business_selectable !== null) return (bool) $this->business_selectable;
+        if ($this->business_selectable !== null) {
+            return (bool) $this->business_selectable;
+        }
+
         return (bool) $this->enabled_for_businesses && $this->isRuntimeCompatible() && $this->status === self::STATUS_ACTIVE;
     }
 

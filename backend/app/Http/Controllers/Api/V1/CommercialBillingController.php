@@ -3,17 +3,22 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialBillingReminderService;
 use App\Domain\CommercialBilling\CommercialPaymentProofService;
 use App\Domain\CommercialBilling\CommercialPaymentProofStorageService;
 use App\Domain\CommercialBilling\CommercialPaymentReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialReadService;
+use App\Domain\CommercialBilling\CommercialReceivingAccountService;
+use App\Domain\CommercialBilling\CommercialStatementPdfDownloadService;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Http\Controllers\Controller;
+use App\Models\BusinessBillingStatement;
 use App\Models\CommercialPaymentProof;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use InvalidArgumentException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -26,11 +31,24 @@ class CommercialBillingController extends Controller
         private readonly CommercialPaymentService $payments,
         private readonly CommercialPaymentProofService $proofs,
         private readonly CommercialPaymentProofStorageService $proofStorage,
+        private readonly CommercialReceivingAccountService $receivingAccounts,
+        private readonly CommercialStatementPdfDownloadService $pdfDownload,
+        private readonly CommercialBillingReminderService $reminders,
     ) {}
+
+    public function reminders(): JsonResponse
+    {
+        return ApiResponse::success($this->reminders->getDashboardReminderState($this->business()));
+    }
 
     public function overview(): JsonResponse
     {
         return ApiResponse::success($this->read->overview($this->business()));
+    }
+
+    public function receivingAccounts(): JsonResponse
+    {
+        return ApiResponse::success($this->receivingAccounts->listActiveTenantAccounts());
     }
 
     public function orders(Request $request): JsonResponse
@@ -64,6 +82,21 @@ class CommercialBillingController extends Controller
     public function statement(string $statement): JsonResponse
     {
         return ApiResponse::success($this->read->statement($this->business(), $statement));
+    }
+
+    public function statementPdf(string $statement): Response|JsonResponse
+    {
+        $business = $this->business();
+        $record = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereKey($statement)
+            ->first();
+
+        if ($record === null) {
+            return $this->pdfDownload->unavailableResponse();
+        }
+
+        return $this->pdfDownload->download($record);
     }
 
     public function payments(Request $request): JsonResponse

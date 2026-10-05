@@ -44,10 +44,10 @@ class ResetPasswordMail extends Mailable
             $baseUrl = str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl);
         }
         $baseUrl = rtrim($baseUrl, '/');
-        $resetUrl = "{$baseUrl}/forgot-password?email=" . urlencode($this->userEmail) . "&code=" . urlencode($this->resetCode);
+        $resetUrl = "{$baseUrl}/forgot-password?email=".urlencode($this->userEmail).'&code='.urlencode($this->resetCode);
 
         $buttonHtml = '';
-        if (!empty($this->userEmail)) {
+        if (! empty($this->userEmail)) {
             $buttonHtml = <<<HTML
             <div style="margin: 24px 0; text-align: center;">
                 <a href="{$resetUrl}" target="_blank" style="background-color: #0284c7; color: #ffffff; text-decoration: none; padding: 14px 32px; font-weight: 700; font-size: 15px; border-radius: 10px; display: inline-block; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">

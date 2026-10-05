@@ -56,7 +56,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
         BusinessAiBillingSetting::create(['business_id' => $business->id, 'billing_type' => 'postpaid']);
 
         // 1. Verify BusinessPaymentMethodService returns normalized details for each method
-        $paymentService = new BusinessPaymentMethodService();
+        $paymentService = new BusinessPaymentMethodService;
         $methods = $paymentService->getEnabledMethods($business);
 
         $this->assertCount(4, $methods);
@@ -78,7 +78,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
         $this->assertSame('Bank: Meezan Bank, Account Title: Ebad Ur Rehman, Account Number: 010101010101, IBAN: PK00MEZN010101010101', $bank['details']);
 
         // 2. Verify RestaurantAiProfile::getSystemInstructions() executes without crashing on undefined array key
-        $profile = new RestaurantAiProfile();
+        $profile = new RestaurantAiProfile;
         $systemInstructions = $profile->getSystemInstructions($business);
 
         $this->assertStringContainsString('JazzCash: Account Title: EB Khan, Account Number: 03110139271', $systemInstructions);

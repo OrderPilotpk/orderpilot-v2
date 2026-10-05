@@ -2,18 +2,17 @@
 
 namespace Tests\Feature;
 
-use App\Console\Commands\RepairKnowledgeCommand;
 use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
-use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
 use App\Domain\AI\Tools\SearchKnowledgeTool;
 use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
-use App\Jobs\IndexKnowledgeSource;
 use App\Models\AiProviderCall;
+use App\Models\AiSpendReservation;
 use App\Models\Business;
 use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiBudgetEntry;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Models\BusinessMember;
@@ -24,8 +23,11 @@ use App\Models\KnowledgeSource;
 use App\Models\User;
 use App\Services\SafeExternalUrlValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -37,7 +39,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::swap(new Factory);
         Config::set('ai.gemini.api_key', null);
         GeminiEmbeddingClient::enableTestSemanticFallback(true);
         Artisan::call('ai:sync-pricing-catalog');
@@ -55,7 +57,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
 
     protected function tearDown(): void
     {
-        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::swap(new Factory);
         Config::set('ai.gemini.api_key', null);
         GeminiEmbeddingClient::enableTestSemanticFallback(null);
         parent::tearDown();
@@ -64,7 +66,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
     private function createBusinessWithUser(string $role = 'owner'): array
     {
         $user = User::factory()->create();
-        $slug = 'pizza-pilot-' . Str::random(8);
+        $slug = 'pizza-pilot-'.Str::random(8);
         $business = Business::create([
             'name' => 'Pizza Pilot',
             'slug' => $slug,
@@ -116,6 +118,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
 
         Http::assertSent(function ($request) {
             $data = $request->data();
+
             return $request->hasHeader('x-goog-api-key', 'test_platform_gemini_key')
                 && str_contains($request->url(), 'models/gemini-embedding-001:embedContent')
                 && ($data['taskType'] ?? null) === 'RETRIEVAL_DOCUMENT'
@@ -155,7 +158,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         // Assert BYOK key was used, NOT platform key
         Http::assertSent(function ($request) {
             return $request->hasHeader('x-goog-api-key', 'byok_secret_api_key_123')
-                && !$request->hasHeader('x-goog-api-key', 'forbidden_platform_key');
+                && ! $request->hasHeader('x-goog-api-key', 'forbidden_platform_key');
         });
     }
 
@@ -183,7 +186,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $result = $client->embedResult('Should not be blocked by hard stop', (string) $business->id);
 
         $this->assertCount(768, $result['vector']);
-        $this->assertSame(0, \App\Models\AiSpendReservation::where('business_id', $business->id)->count());
+        $this->assertSame(0, AiSpendReservation::where('business_id', $business->id)->count());
         Http::assertSentCount(1);
     }
 
@@ -386,14 +389,15 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
 
         // 35 chunks should be sliced into 2 requests (20 + 15)
-        $texts = array_map(fn($i) => "Chunk text number {$i}", range(1, 35));
+        $texts = array_map(fn ($i) => "Chunk text number {$i}", range(1, 35));
 
         Http::fake([
             'generativelanguage.googleapis.com/*' => function ($request) {
                 $reqs = $request->data()['requests'] ?? [];
                 $count = count($reqs);
+
                 return Http::response([
-                    'embeddings' => array_map(fn() => ['values' => array_fill(0, 768, 0.01)], range(1, $count)),
+                    'embeddings' => array_map(fn () => ['values' => array_fill(0, 768, 0.01)], range(1, $count)),
                 ], 200);
             },
         ]);
@@ -456,9 +460,9 @@ class KnowledgeHardeningPhase1Test extends TestCase
     {
         $indexer = app(NativeKnowledgeIndexer::class);
 
-        $urduText = "ہمارے پاس بہترین لذیذ پیزا، برگر اور کباب دستیاب ہیں۔ ہم گلبرگ لاہور میں 30 منٹ کے اندر ڈیلیوری فراہم کرتے ہیں۔ ہماری تمام پراڈکٹس 100 فیصد حلال ہیں۔";
-        $arabicText = "نحن نقدم أفضل المأكولات والمشروبات الطازجة يومياً. خدمة التوصيل السريع متوفرة في جميع أنحاء المدينة.";
-        $mixedText = "Pizza Order: ہمارے پاس Chicken Tikka اور Pepperoni دستیاب ہیں! Price: Rs. 1200.";
+        $urduText = 'ہمارے پاس بہترین لذیذ پیزا، برگر اور کباب دستیاب ہیں۔ ہم گلبرگ لاہور میں 30 منٹ کے اندر ڈیلیوری فراہم کرتے ہیں۔ ہماری تمام پراڈکٹس 100 فیصد حلال ہیں۔';
+        $arabicText = 'نحن نقدم أفضل المأكولات والمشروبات الطازجة يومياً. خدمة التوصيل السريع متوفرة في جميع أنحاء المدينة.';
+        $mixedText = 'Pizza Order: ہمارے پاس Chicken Tikka اور Pepperoni دستیاب ہیں! Price: Rs. 1200.';
 
         $urduChunks = $indexer->chunkContent($urduText, 50, 10);
         $arabicChunks = $indexer->chunkContent($arabicText, 50, 10);
@@ -500,7 +504,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
 
         // Manually acquire the lock
-        $lock = \Illuminate\Support\Facades\Cache::lock("knowledge_source_lock_{$source->id}", 60);
+        $lock = Cache::lock("knowledge_source_lock_{$source->id}", 60);
         $lock->get();
 
         $indexer = app(NativeKnowledgeIndexer::class);
@@ -539,12 +543,14 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
 
         // Simulate CAS activation attempt by stale job
-        $activated = \Illuminate\Support\Facades\DB::transaction(function () use ($source, $genStale) {
+        $activated = DB::transaction(function () use ($source, $genStale) {
             $fresh = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
             if ((string) $fresh->pending_generation_id !== (string) $genStale) {
                 KnowledgeChunk::where('source_id', $source->id)->where('generation_id', $genStale)->delete();
+
                 return false;
             }
+
             return true;
         });
 
@@ -931,8 +937,10 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $progressFn = function ($ch, $downloadTotal, $downloadNow) use (&$downloadAborted, $maxBytes) {
             if ($downloadNow > $maxBytes) {
                 $downloadAborted = true;
+
                 return 1;
             }
+
             return 0;
         };
 
@@ -980,6 +988,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
 
         Http::assertSent(function ($request) {
             $data = $request->data();
+
             return str_contains($request->url(), 'models/gemini-embedding-001:embedContent')
                 && ($data['taskType'] ?? null) === 'RETRIEVAL_QUERY'
                 && ($data['outputDimensionality'] ?? null) === 768;
@@ -1014,7 +1023,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
 
         Http::assertSent(function ($request) {
             return $request->hasHeader('x-goog-api-key', 'byok_search_key_999')
-                && !$request->hasHeader('x-goog-api-key', 'forbidden_platform_key_search');
+                && ! $request->hasHeader('x-goog-api-key', 'forbidden_platform_key_search');
         });
     }
 
@@ -1259,7 +1268,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
             'hard_stop_enabled' => true,
             'managed_fee_percent' => '10.000',
         ]);
-        \App\Models\BusinessAiBudgetEntry::create([
+        BusinessAiBudgetEntry::create([
             'business_id' => $biz->id,
             'currency' => 'PKR',
             'amount_minor' => 100000,
@@ -1297,7 +1306,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $this->assertNull($call->billable_ai_total_pkr);
 
         // Managed runtime no longer creates restaurant billing reservations.
-        $reservation = \App\Models\AiSpendReservation::where('business_id', $biz->id)->latest()->first();
+        $reservation = AiSpendReservation::where('business_id', $biz->id)->latest()->first();
         $this->assertNull($reservation);
     }
 
@@ -1362,7 +1371,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
 
         $initialCalls = AiProviderCall::count();
-        $initialReservations = \App\Models\AiSpendReservation::count();
+        $initialReservations = AiSpendReservation::count();
 
         // Run repair command
         $exitCode1 = Artisan::call('orderpilot:repair-knowledge');
@@ -1370,14 +1379,14 @@ class KnowledgeHardeningPhase1Test extends TestCase
 
         // Assert ZERO provider calls and ZERO spend reservations created
         $this->assertSame($initialCalls, AiProviderCall::count());
-        $this->assertSame($initialReservations, \App\Models\AiSpendReservation::count());
+        $this->assertSame($initialReservations, AiSpendReservation::count());
 
         // Run repair command a second time to verify idempotency
         $exitCode2 = Artisan::call('orderpilot:repair-knowledge');
         $this->assertSame(0, $exitCode2);
 
         $this->assertSame($initialCalls, AiProviderCall::count());
-        $this->assertSame($initialReservations, \App\Models\AiSpendReservation::count());
+        $this->assertSame($initialReservations, AiSpendReservation::count());
     }
 
     public function test_51_provider_failure_does_not_fall_back_to_local_semantic_in_search(): void
@@ -1435,7 +1444,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
             'managed_fee_percent' => '10.000',
         ]);
 
-        \App\Models\BusinessAiBudgetEntry::create([
+        BusinessAiBudgetEntry::create([
             'business_id' => $biz->id,
             'currency' => 'PKR',
             'amount_minor' => 500000, // 5,000 PKR
@@ -1455,11 +1464,11 @@ class KnowledgeHardeningPhase1Test extends TestCase
         $client = app(GeminiEmbeddingClient::class);
         $client->embedResult('Test cost coverage text', (string) $biz->id);
 
-        $call = \App\Models\AiProviderCall::where('business_id', $biz->id)->latest()->firstOrFail();
+        $call = AiProviderCall::where('business_id', $biz->id)->latest()->firstOrFail();
         $this->assertSame('calculated', $call->cost_status);
         $this->assertNotNull($call->provider_cost_usd);
         $this->assertNotNull($call->provider_cost_pkr);
-        $this->assertSame(0, \App\Models\AiSpendReservation::where('business_id', $biz->id)->count());
+        $this->assertSame(0, AiSpendReservation::where('business_id', $biz->id)->count());
     }
 
     public function test_53_cosine_similarity_normalizes_non_unit_vectors_correctly(): void
@@ -1542,7 +1551,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         ]);
 
         // Allocate a modest 10 PKR budget (1000 minor)
-        \App\Models\BusinessAiBudgetEntry::create([
+        BusinessAiBudgetEntry::create([
             'business_id' => $biz->id,
             'currency' => 'PKR',
             'amount_minor' => 1000,
@@ -1550,9 +1559,9 @@ class KnowledgeHardeningPhase1Test extends TestCase
             'status' => 'posted',
         ]);
 
-        $authService = app(\App\Domain\AI\Accounting\AiSpendAuthorizationService::class);
-        $contextA = new \App\Domain\AI\Metering\AiProviderCallContext((string) $biz->id, null, null, 'managed', null, null, 'gemini-embedding-001');
-        $contextB = new \App\Domain\AI\Metering\AiProviderCallContext((string) $biz->id, null, null, 'managed', null, null, 'gemini-embedding-001');
+        $authService = app(AiSpendAuthorizationService::class);
+        $contextA = new AiProviderCallContext((string) $biz->id, null, null, 'managed', null, null, 'gemini-embedding-001');
+        $contextB = new AiProviderCallContext((string) $biz->id, null, null, 'managed', null, null, 'gemini-embedding-001');
 
         // Request A authorizes 1 query (2048 tokens max ~ 0.10 PKR)
         $resA = $authService->authorize($contextA, 'gemini-embedding-001', 2048);
@@ -1590,6 +1599,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
         Http::assertSent(function ($request) {
             $data = $request->data();
             $sentText = $data['content']['parts'][0]['text'] ?? '';
+
             return mb_strlen($sentText, 'UTF-8') <= VectorSearchService::MAX_QUERY_CHARS;
         });
     }
@@ -1748,6 +1758,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
                 'embedding_provider' => 'gemini', 'embedding_model' => 'gemini-embedding-001', 'content' => $name,
                 'embedding' => array_fill(0, 768, 0.1),
             ]);
+
             return $source;
         };
 

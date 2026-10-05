@@ -16,7 +16,7 @@ final class TableIdentifier
     public static function normalize(string $value): string
     {
         $normalized = trim($value);
-        if (!self::isValid($normalized)) {
+        if (! self::isValid($normalized)) {
             throw new InvalidArgumentException('INVALID_TABLE_IDENTIFIER: Use letters, numbers, hyphens, or underscores only.');
         }
 

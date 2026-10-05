@@ -49,6 +49,7 @@ import {
   parseDecimalToMinor,
   type CommercialBusiness,
   type BusinessDetailResponse,
+  type CommercialAccountLimitPayload,
   type OrderEntry,
   type OrderDetail,
   type Statement,
@@ -56,6 +57,11 @@ import {
   type CommercialPayment,
 } from '../api/commercialBillingAdminApi';
 import { CommercialOrderDrawer } from '../components/CommercialOrderDrawer';
+import {
+  AccountProtectionOverviewCard,
+  AccountProtectionSettingsSection,
+} from './AccountProtectionSection';
+import { WeeklyBillDetailDialog } from './WeeklyBillDetailDialog';
 
 interface RestaurantBillingDetailSheetProps {
   businessId: string | null;
@@ -78,6 +84,12 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
   const businessQuery = useQuery({
     queryKey: ['admin-commercial-business', businessId],
     queryFn: () => commercialBillingAdminApi.business(businessId!),
+    enabled: !!businessId,
+  });
+
+  const accountLimitQuery = useQuery({
+    queryKey: ['admin-commercial-account-limit', businessId],
+    queryFn: () => commercialBillingAdminApi.accountLimit(businessId!),
     enabled: !!businessId,
   });
 
@@ -161,7 +173,10 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
           ) : (
             <>
               {activeTab === 'overview' && businessData && (
-                <DetailOverviewTab data={businessData} />
+                <DetailOverviewTab
+                  data={businessData}
+                  accountLimitQuery={accountLimitQuery}
+                />
               )}
               {activeTab === 'orders' && (
                 <DetailOrdersTab
@@ -188,8 +203,10 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
                 <DetailSettingsTab
                   businessId={businessId}
                   data={businessData}
+                  accountLimitQuery={accountLimitQuery}
                   onUpdateSuccess={() => {
                     businessQuery.refetch();
+                    accountLimitQuery.refetch();
                     queryClient.invalidateQueries({ queryKey: ['admin-commercial-businesses'] });
                   }}
                 />
@@ -221,7 +238,18 @@ export function RestaurantBillingDetailSheet({ businessId, onClose }: Restaurant
 // ==========================================
 // 1. DETAIL OVERVIEW TAB
 // ==========================================
-function DetailOverviewTab({ data }: { data: BusinessDetailResponse }) {
+function DetailOverviewTab({
+  data,
+  accountLimitQuery,
+}: {
+  data: BusinessDetailResponse;
+  accountLimitQuery: {
+    data?: CommercialAccountLimitPayload;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+  };
+}) {
   const { overview, billing_status } = data;
   const currentWeek = overview.current_week;
   const receivables = overview.receivables;
@@ -273,6 +301,14 @@ function DetailOverviewTab({ data }: { data: BusinessDetailResponse }) {
           </p>
         </div>
       </div>
+
+      {/* Account Protection Compact Summary */}
+      <AccountProtectionOverviewCard
+        payload={accountLimitQuery.data}
+        isLoading={accountLimitQuery.isLoading}
+        isError={accountLimitQuery.isError}
+        onRetry={() => accountLimitQuery.refetch()}
+      />
 
       {/* Secondary Parameters */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
@@ -790,10 +826,17 @@ function DetailPaymentsTab({
 function DetailSettingsTab({
   businessId,
   data,
+  accountLimitQuery,
   onUpdateSuccess,
 }: {
   businessId: string;
   data: BusinessDetailResponse;
+  accountLimitQuery: {
+    data?: CommercialAccountLimitPayload;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => void;
+  };
   onUpdateSuccess: () => void;
 }) {
   const { billing_status, current_pricing_version, pricing_versions } = data;
@@ -1082,6 +1125,20 @@ function DetailSettingsTab({
         </div>
       </div>
 
+      {/* 4. Account Limit & Collection Protection Section */}
+      <AccountProtectionSettingsSection
+        businessId={businessId}
+        businessCurrency={data.business?.currency || 'PKR'}
+        payload={accountLimitQuery.data}
+        isLoading={accountLimitQuery.isLoading}
+        isError={accountLimitQuery.isError}
+        onRetry={() => accountLimitQuery.refetch()}
+        onUpdated={() => {
+          accountLimitQuery.refetch();
+          onUpdateSuccess();
+        }}
+      />
+
       {/* Dialog: Billing Status Change */}
       <Dialog open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>
         <DialogContent className="max-w-md">
@@ -1349,116 +1406,5 @@ function DetailSettingsTab({
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-// ==========================================
-// WEEKLY BILL DETAIL DIALOG
-// ==========================================
-function WeeklyBillDetailDialog({
-  statement,
-  onClose,
-}: {
-  statement: Statement;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="border-slate-200 bg-slate-50 text-[10px]">
-              Weekly Bill
-            </Badge>
-            <span className="font-mono text-xs text-slate-500">{statement.statement_number}</span>
-          </div>
-          <DialogTitle className="text-lg">Bill Details</DialogTitle>
-          <DialogDescription>
-            Period: {new Date(statement.period.start).toLocaleDateString()} to {new Date(statement.period.end).toLocaleDateString()}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 py-2 text-xs">
-          {/* Key Totals */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg bg-slate-50 p-3">
-              <span className="text-slate-500 font-medium">Amount Due</span>
-              <div className="text-base font-bold text-slate-900">{statement.final_payable.formatted}</div>
-            </div>
-            <div className="rounded-lg bg-slate-50 p-3">
-              <span className="text-slate-500 font-medium">Remaining Balance</span>
-              <div className={`text-base font-bold ${statement.outstanding.minor > 0 ? 'text-amber-700' : 'text-slate-900'}`}>
-                {statement.outstanding.formatted}
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2 border-t border-slate-100 pt-3">
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Billable Orders:</span>
-              <span className="font-semibold text-slate-900">{statement.billable_orders}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Billable Sales:</span>
-              <span className="font-semibold text-slate-900">{statement.eligible_order_value.formatted}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">OrderPilot Fee:</span>
-              <span className="font-semibold text-slate-900">{statement.gross_fee.formatted}</span>
-            </div>
-            <div className="flex justify-between py-1 border-b border-slate-50">
-              <span className="text-slate-500">Due Date:</span>
-              <span className="font-semibold text-slate-900">
-                {statement.due_at ? new Date(statement.due_at).toLocaleDateString() : 'None'}
-              </span>
-            </div>
-          </div>
-
-          {/* Payment Allocations Received */}
-          <div className="space-y-2 border-t border-slate-100 pt-3">
-            <h5 className="font-semibold text-slate-900">Settled Payments Received</h5>
-            {statement.collections && statement.collections.filter(c => c.status !== 'reversed').length > 0 ? (
-              <div className="space-y-1.5">
-                {statement.collections.filter(c => c.status !== 'reversed').map(c => (
-                  <div key={c.id} className="flex justify-between rounded bg-emerald-50/60 p-2 border border-emerald-100 text-emerald-900">
-                    <span>{c.reference || 'Settlement allocation'}</span>
-                    <span className="font-semibold">{c.amount.formatted}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-slate-500">No verified payment allocations recorded for this bill.</p>
-            )}
-          </div>
-
-          {/* Reversed Allocations Section (Distinct Audit Only) */}
-          {statement.collections && statement.collections.some(c => c.status === 'reversed') && (
-            <div className="space-y-2 border-t border-slate-100 pt-3">
-              <h5 className="font-semibold text-slate-600">Reversed Allocation History (Audit Record)</h5>
-              <div className="space-y-1.5">
-                {statement.collections.filter(c => c.status === 'reversed').map(c => (
-                  <div key={c.id} className="flex justify-between rounded bg-slate-50 p-2 border border-slate-200 text-slate-600">
-                    <div>
-                      <span>{c.reference || 'Reversed payment allocation'}</span>
-                      <span className="ml-2 text-[10px] text-rose-600">(Reversed)</span>
-                    </div>
-                    <span className="line-through">{c.amount.formatted}</span>
-                  </div>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Reversed allocations do not reduce remaining balance. They are retained strictly for audit tracking.
-              </p>
-            </div>
-          )}
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            Close
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

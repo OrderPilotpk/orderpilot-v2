@@ -96,6 +96,12 @@ Route::prefix('v1')->group(function () {
 
             // Commercial Billing is separate from internal AI & Platform Costs.
             Route::prefix('commercial-billing')->group(function () {
+                Route::get('setup/policy', [CommercialBillingAdminController::class, 'getPlatformPolicy']);
+                Route::patch('setup/policy', [CommercialBillingAdminController::class, 'updatePlatformPolicy']);
+                Route::get('setup/receiving-accounts', [CommercialBillingAdminController::class, 'receivingAccounts']);
+                Route::post('setup/receiving-accounts', [CommercialBillingAdminController::class, 'createReceivingAccount']);
+                Route::patch('setup/receiving-accounts/{account}', [CommercialBillingAdminController::class, 'updateReceivingAccount'])->whereUuid('account');
+                Route::get('setup/audit', [CommercialBillingAdminController::class, 'setupAudit']);
                 Route::get('overview', [CommercialBillingAdminController::class, 'overview']);
                 Route::get('businesses', [CommercialBillingAdminController::class, 'businesses']);
                 Route::get('statements', [CommercialBillingAdminController::class, 'allStatements']);
@@ -107,6 +113,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('payments/{payment}/reverse', [CommercialBillingAdminController::class, 'reversePayment'])->whereUuid('payment');
                 Route::get('businesses/{business}', [CommercialBillingAdminController::class, 'business']);
                 Route::patch('businesses/{business}/billing-status', [CommercialBillingAdminController::class, 'updateStatus']);
+                Route::get('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'accountLimit']);
+                Route::patch('businesses/{business}/account-limit', [CommercialBillingAdminController::class, 'updateAccountLimit']);
+                Route::patch('businesses/{business}/restriction', [CommercialBillingAdminController::class, 'updateRestriction']);
                 Route::get('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'pricing']);
                 Route::post('businesses/{business}/pricing-versions', [CommercialBillingAdminController::class, 'createPricing']);
                 Route::post('businesses/{business}/pricing-versions/supersede', [CommercialBillingAdminController::class, 'supersedePricing']);
@@ -115,6 +124,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/statements', [CommercialBillingAdminController::class, 'statements']);
                 Route::post('businesses/{business}/statements', [CommercialBillingAdminController::class, 'generateStatement']);
                 Route::get('businesses/{business}/statements/{statement}', [CommercialBillingAdminController::class, 'statement']);
+                Route::get('businesses/{business}/statements/{statement}/pdf', [CommercialBillingAdminController::class, 'statementPdf'])->whereUuid('statement');
                 Route::post('businesses/{business}/statements/{statement}/finalize', [CommercialBillingAdminController::class, 'finalize']);
                 Route::get('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'adjustments']);
                 Route::post('businesses/{business}/adjustments', [CommercialBillingAdminController::class, 'addAdjustment']);
@@ -122,6 +132,7 @@ Route::prefix('v1')->group(function () {
                 Route::post('businesses/{business}/statements/{statement}/collections', [CommercialBillingAdminController::class, 'collections']);
                 Route::post('businesses/{business}/collections/{collection}/reverse', [CommercialBillingAdminController::class, 'reverseCollection']);
                 Route::get('businesses/{business}/audit', [CommercialBillingAdminController::class, 'audit']);
+                Route::get('businesses/{business}/reminders', [CommercialBillingAdminController::class, 'reminders']);
             });
 
             // AI usage and billing administration
@@ -158,11 +169,14 @@ Route::prefix('v1')->group(function () {
 
             // Restaurant commercial Billing & Usage reads plus payment submission.
             Route::middleware('business.role:owner,manager')->prefix('billing')->group(function () {
+                Route::get('receiving-accounts', [CommercialBillingController::class, 'receivingAccounts']);
                 Route::get('overview', [CommercialBillingController::class, 'overview']);
+                Route::get('reminders', [CommercialBillingController::class, 'reminders']);
                 Route::get('orders', [CommercialBillingController::class, 'orders']);
                 Route::get('orders/{order}', [CommercialBillingController::class, 'order'])->whereUuid('order');
                 Route::get('statements', [CommercialBillingController::class, 'statements']);
                 Route::get('statements/{statement}', [CommercialBillingController::class, 'statement'])->whereUuid('statement');
+                Route::get('statements/{statement}/pdf', [CommercialBillingController::class, 'statementPdf'])->whereUuid('statement');
                 Route::get('payments', [CommercialBillingController::class, 'payments']);
                 Route::post('payments', [CommercialBillingController::class, 'submitPayment']);
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
@@ -313,6 +327,12 @@ Route::prefix('v1')->group(function () {
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                     Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                    Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
+                    Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
+                    Route::post('orders/{id}/start-preparing', [RestaurantOrderController::class, 'startPreparing']);
+                    Route::post('orders/{id}/mark-ready', [RestaurantOrderController::class, 'markReady']);
+                    Route::post('orders/{id}/complete', [RestaurantOrderController::class, 'complete']);
+                    Route::post('orders/{id}/cancel', [RestaurantOrderController::class, 'cancel']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                     Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                     Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
@@ -325,6 +345,12 @@ Route::prefix('v1')->group(function () {
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                 Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
+                Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
+                Route::post('orders/{id}/start-preparing', [RestaurantOrderController::class, 'startPreparing']);
+                Route::post('orders/{id}/mark-ready', [RestaurantOrderController::class, 'markReady']);
+                Route::post('orders/{id}/complete', [RestaurantOrderController::class, 'complete']);
+                Route::post('orders/{id}/cancel', [RestaurantOrderController::class, 'cancel']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                 Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                 Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);

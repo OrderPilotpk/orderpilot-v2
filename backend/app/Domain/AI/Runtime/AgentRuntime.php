@@ -7,6 +7,7 @@ use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Tools\AiToolRegistry;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Log;
 
 class AgentRuntime
@@ -49,7 +50,7 @@ class AgentRuntime
         }
 
         $userParts = [];
-        if (!empty($context['audio_base64'])) {
+        if (! empty($context['audio_base64'])) {
             $rawMime = (string) ($context['audio_mime_type'] ?? 'audio/ogg');
             $cleanMime = str_contains($rawMime, ';') ? trim(explode(';', $rawMime)[0]) : $rawMime;
             if (empty($cleanMime) || str_contains($cleanMime, 'opus')) {
@@ -86,7 +87,7 @@ class AgentRuntime
                 $lastProvider = $response->provider ?? $lastProvider;
                 $lastModel = $response->model ?? $lastModel;
             } catch (\Throwable $e) {
-                $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
+                $sanitizedError = SensitiveDataRedactor::redact($e->getMessage());
                 Log::error("AgentRuntime generation failed on turn {$turns}: {$sanitizedError}");
 
                 // If a mutation already succeeded in this run, do NOT fail or re-run mutations.
@@ -95,7 +96,7 @@ class AgentRuntime
                     $mTool = $lastSuccessfulMutation['tool'];
                     $mRes = $lastSuccessfulMutation['result'];
 
-                    $orderNum = !empty($mRes['order_number']) ? "Order #" . $mRes['order_number'] : "Order";
+                    $orderNum = ! empty($mRes['order_number']) ? 'Order #'.$mRes['order_number'] : 'Order';
                     $status = $mRes['status'] ?? 'new';
                     $statusText = $status === 'confirmed' ? 'confirm ho gaya hai' : 'receive ho gaya hai';
 
@@ -103,15 +104,15 @@ class AgentRuntime
                     $total = $mRes['total'] ?? '';
 
                     $finalReply = match ($mTool) {
-                        'Create_Order' => !empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
-                            ? "{$orderNum} {$statusText}. Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: {$total} PKR. Shukriya!"
+                        'Create_Order' => ! empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
+                            ? "{$orderNum} {$statusText}. Subtotal ".($mRes['subtotal'] ?? '').' PKR + Delivery '.($mRes['delivery_fee'] ?? '')." PKR = Total: {$total} PKR. Shukriya!"
                             : "{$orderNum} {$statusText}. Total: {$total} PKR. Shukriya!",
                         'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
                         'Add_Deal_To_Cart' => "{$itemName} note kar li hai! Abhi tak ka total: {$total} PKR.",
                         'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
                         'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
-                        'Remove_From_Cart' => "Item order se hata diya gaya hai.",
-                        default => "Aap ki request process kar di gayi hai.",
+                        'Remove_From_Cart' => 'Item order se hata diya gaya hai.',
+                        default => 'Aap ki request process kar di gayi hai.',
                     };
                     $lastHttpStatus = 200;
                     break;
@@ -159,7 +160,7 @@ class AgentRuntime
 
                     // Track mutation tools for transactional safety
                     if (in_array($toolName, ['Add_To_Cart', 'Add_Deal_To_Cart', 'Update_Quantity', 'Update_Cart_Addons', 'Remove_From_Cart', 'Create_Order'], true)) {
-                        if (!empty($result['success'])) {
+                        if (! empty($result['success'])) {
                             $lastSuccessfulMutation = [
                                 'tool' => $toolName,
                                 'result' => $result,
@@ -183,11 +184,11 @@ class AgentRuntime
                             && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
 
                     if ($isEmpty) {
-                        $finalReply = "Maazrat! Hamara menu filhal available nahi hai.";
-                    } elseif (!empty($lastBrowseCatalogResult['has_flyer_images'])) {
-                        $finalReply = "Yeh raha hamara menu! 📜";
+                        $finalReply = 'Maazrat! Hamara menu filhal available nahi hai.';
+                    } elseif (! empty($lastBrowseCatalogResult['has_flyer_images'])) {
+                        $finalReply = 'Yeh raha hamara menu! 📜';
                     } else {
-                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? "Maazrat! Menu info available nahi hai.");
+                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? 'Maazrat! Menu info available nahi hai.');
                     }
                     break;
                 }
@@ -209,20 +210,20 @@ class AgentRuntime
             $itemName = $mRes['added_item']['name'] ?? ($mRes['deal_name'] ?? 'Item');
             $total = $mRes['total'] ?? '';
             $finalReply = match ($mTool) {
-                'Create_Order' => !empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
-                    ? "Order #" . ($mRes['order_number'] ?? '') . " receive ho gaya hai. Subtotal " . ($mRes['subtotal'] ?? '') . " PKR + Delivery " . ($mRes['delivery_fee'] ?? '') . " PKR = Total: {$total} PKR. Shukriya!"
-                    : "Order #" . ($mRes['order_number'] ?? '') . " receive ho gaya hai. Total: {$total} PKR. Shukriya!",
+                'Create_Order' => ! empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
+                    ? 'Order #'.($mRes['order_number'] ?? '').' receive ho gaya hai. Subtotal '.($mRes['subtotal'] ?? '').' PKR + Delivery '.($mRes['delivery_fee'] ?? '')." PKR = Total: {$total} PKR. Shukriya!"
+                    : 'Order #'.($mRes['order_number'] ?? '')." receive ho gaya hai. Total: {$total} PKR. Shukriya!",
                 'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
                 'Add_Deal_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
                 'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
                 'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
-                'Remove_From_Cart' => "Item order se hata diya gaya hai.",
-                default => "Aap ki request process kar di gayi hai.",
+                'Remove_From_Cart' => 'Item order se hata diya gaya hai.',
+                default => 'Aap ki request process kar di gayi hai.',
             };
         }
 
         if (empty($finalReply) && empty($usedTools)) {
-            $finalReply = "Ji batayein, main aapki kya madad kar sakta hoon?";
+            $finalReply = 'Ji batayein, main aapki kya madad kar sakta hoon?';
         }
 
         // Determine intent based on tools and text
@@ -231,7 +232,7 @@ class AgentRuntime
             $intent = 'catalog_query';
         }
 
-        $confidence = !empty($usedTools) ? 0.98 : 0.90;
+        $confidence = ! empty($usedTools) ? 0.98 : 0.90;
 
         return [
             'reply' => trim($finalReply),

@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Domain\AI\Pricing;
 
 use App\Models\AiModel;
@@ -11,12 +12,18 @@ final class GeminiModelDiscoveryService
     public function sync(): array
     {
         $key = trim((string) config('ai.gemini.api_key', ''));
-        if ($key === '') throw new RuntimeException('The managed Gemini credential is not configured.');
+        if ($key === '') {
+            throw new RuntimeException('The managed Gemini credential is not configured.');
+        }
         $response = Http::timeout(15)->withHeaders(['x-goog-api-key' => $key, 'Accept' => 'application/json'])
             ->get('https://generativelanguage.googleapis.com/v1beta/models', ['pageSize' => 1000]);
-        if (!$response->successful()) throw new RuntimeException('Gemini model discovery failed.');
+        if (! $response->successful()) {
+            throw new RuntimeException('Gemini model discovery failed.');
+        }
         $models = $response->json('models');
-        if (!is_array($models)) throw new RuntimeException('Gemini model discovery returned an invalid response.');
+        if (! is_array($models)) {
+            throw new RuntimeException('Gemini model discovery returned an invalid response.');
+        }
 
         $summary = ['discovered' => count($models), 'created' => 0, 'updated' => 0, 'unknown' => 0];
         DB::transaction(function () use ($models, &$summary): void {
@@ -24,13 +31,15 @@ final class GeminiModelDiscoveryService
             $discoveredIds = [];
             foreach ($models as $remote) {
                 $id = preg_replace('#^models/#', '', (string) ($remote['name'] ?? ''));
-                if ($id === '') continue;
+                if ($id === '') {
+                    continue;
+                }
                 $discoveredIds[] = $id;
                 $definition = $known->get($id);
                 $methods = array_map('strtolower', (array) ($remote['supportedGenerationMethods'] ?? []));
-                $internal = str_contains(strtolower($id), 'embedding') || (in_array('embedcontent', $methods, true) && !in_array('generatecontent', $methods, true));
+                $internal = str_contains(strtolower($id), 'embedding') || (in_array('embedcontent', $methods, true) && ! in_array('generatecontent', $methods, true));
                 $preview = (bool) preg_match('/preview|experimental|exp(?:-|$)/i', $id.' '.($remote['displayName'] ?? ''));
-                $compatible = $definition !== null && !$internal && in_array('generatecontent', $methods, true);
+                $compatible = $definition !== null && ! $internal && in_array('generatecontent', $methods, true);
                 $model = AiModel::query()->where('provider', AiModel::PROVIDER_GEMINI)->where('provider_model_id', $id)->first();
                 $data = [
                     'display_name' => $remote['displayName'] ?? ($definition['model']['display_name'] ?? $id),
@@ -42,7 +51,7 @@ final class GeminiModelDiscoveryService
                     'business_selectable' => $compatible && $definition !== null && (bool) $definition['model']['enabled_for_businesses'],
                     'discovered_at' => now(),
                 ];
-                if (!$model) {
+                if (! $model) {
                     $status = $definition !== null ? AiModel::STATUS_ACTIVE : AiModel::STATUS_DISABLED;
                     $enabled = $definition !== null ? (bool) ($definition['model']['enabled_for_businesses'] ?? false) : false;
                     $tier = $definition !== null ? ($definition['model']['tier'] ?? 'unclassified') : 'unclassified';
@@ -56,8 +65,13 @@ final class GeminiModelDiscoveryService
                         'capabilities' => $internal ? ['embeddings'] : ['text', 'function_calling'],
                     ], $data));
                     $summary['created']++;
-                    if ($definition === null) $summary['unknown']++;
-                } else { $model->forceFill($data)->save(); $summary['updated']++; }
+                    if ($definition === null) {
+                        $summary['unknown']++;
+                    }
+                } else {
+                    $model->forceFill($data)->save();
+                    $summary['updated']++;
+                }
             }
 
             // Stale models no longer returned by Gemini API: mark disabled and non-selectable without deleting history
@@ -101,6 +115,7 @@ final class GeminiModelDiscoveryService
                 }
             }
         });
+
         return $summary;
     }
 }

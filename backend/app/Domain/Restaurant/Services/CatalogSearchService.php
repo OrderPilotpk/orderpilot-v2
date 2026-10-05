@@ -2,8 +2,9 @@
 
 namespace App\Domain\Restaurant\Services;
 
-use App\Models\MenuFlyer;
+use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
 
 class CatalogSearchService
 {
@@ -20,26 +21,26 @@ class CatalogSearchService
             ->with(['category', 'variants', 'addOns']);
 
         $query = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
-        if (!empty($query)) {
+        if (! empty($query)) {
             $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
             $itemsQuery->where(function ($q) use ($query, $words) {
                 $q->where('name', 'like', "%{$query}%")
-                  ->orWhere('description', 'like', "%{$query}%")
-                  ->orWhere('aliases', 'like', "%{$query}%")
-                  ->orWhereHas('addOns', function ($aq) use ($query, $words) {
-                      $aq->where('name', 'like', "%{$query}%");
-                      foreach ($words as $w) {
-                          $aq->orWhere('name', 'like', "%{$w}%");
-                      }
-                  });
+                    ->orWhere('description', 'like', "%{$query}%")
+                    ->orWhere('aliases', 'like', "%{$query}%")
+                    ->orWhereHas('addOns', function ($aq) use ($query, $words) {
+                        $aq->where('name', 'like', "%{$query}%");
+                        foreach ($words as $w) {
+                            $aq->orWhere('name', 'like', "%{$w}%");
+                        }
+                    });
                 foreach ($words as $w) {
                     $q->orWhere('name', 'like', "%{$w}%")
-                      ->orWhere('aliases', 'like', "%{$w}%");
+                        ->orWhere('aliases', 'like', "%{$w}%");
                 }
             });
         }
 
-        if (!empty($category)) {
+        if (! empty($category)) {
             $itemsQuery->whereHas('category', function ($q) use ($category) {
                 $q->where('name', 'like', "%{$category}%");
             });
@@ -89,7 +90,7 @@ class CatalogSearchService
         $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
 
         // Respect parent item availability (P0-63)
-        $addOnsQuery = \App\Models\MenuItemAddOn::where('business_id', $businessId)
+        $addOnsQuery = MenuItemAddOn::where('business_id', $businessId)
             ->where('is_available', true)
             ->whereHas('item', function ($iq) {
                 $iq->where('is_available', true);
@@ -103,7 +104,7 @@ class CatalogSearchService
             }
         });
 
-        return $addOnsQuery->limit($limit)->get()->map(function (\App\Models\MenuItemAddOn $addon) {
+        return $addOnsQuery->limit($limit)->get()->map(function (MenuItemAddOn $addon) {
             return [
                 'id' => (string) $addon->id,
                 'name' => (string) $addon->name,
@@ -128,7 +129,7 @@ class CatalogSearchService
             ->where('is_available', true)
             ->with(['category', 'variants', 'addOns']);
 
-        if (!empty($category)) {
+        if (! empty($category)) {
             $query->whereHas('category', function ($q) use ($category) {
                 $q->where('name', 'like', "%{$category}%");
             });
@@ -184,7 +185,7 @@ class CatalogSearchService
         ])->values()->all();
 
         // Fetch active deals & combos grouped by group_name with serving fields (P0-64)
-        $deals = \App\Models\MenuDeal::where('business_id', $businessId)
+        $deals = MenuDeal::where('business_id', $businessId)
             ->where('is_available', true)
             ->with(['items.menuItem'])
             ->get();
@@ -193,9 +194,10 @@ class CatalogSearchService
         foreach ($deals->groupBy(fn ($d) => $d->group_name ?: 'Special Deals') as $groupName => $groupDeals) {
             $groupedDeals[] = [
                 'group_name' => (string) $groupName,
-                'deals' => $groupDeals->map(function (\App\Models\MenuDeal $deal) {
-                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x " . ($i->menuItem?->name ?? 'Item'))->implode(', ');
+                'deals' => $groupDeals->map(function (MenuDeal $deal) {
+                    $itemSummary = $deal->items->map(fn ($i) => "{$i->quantity}x ".($i->menuItem?->name ?? 'Item'))->implode(', ');
                     $savings = ($deal->original_price && $deal->original_price > $deal->price) ? round($deal->original_price - $deal->price, 2) : 0;
+
                     return [
                         'id' => (string) $deal->id,
                         'name' => (string) $deal->name,
@@ -215,7 +217,7 @@ class CatalogSearchService
 
         $totalItems = $items->count();
         $totalDeals = $deals->count();
-        $isEmpty = !$hasFlyers && $totalItems === 0 && $totalDeals === 0;
+        $isEmpty = ! $hasFlyers && $totalItems === 0 && $totalDeals === 0;
         $catalogStatus = $isEmpty ? 'empty' : 'available';
 
         if ($isEmpty) {
@@ -225,36 +227,36 @@ class CatalogSearchService
             // Generate clean formatted text menu as fallback or reference
             $textMenuLines = ["📜 *Menu Catalog*\n"];
 
-            if (!empty($groupedDeals)) {
-                $textMenuLines[] = "🔥 *SPECIAL DEALS & COMBO OFFERS*";
+            if (! empty($groupedDeals)) {
+                $textMenuLines[] = '🔥 *SPECIAL DEALS & COMBO OFFERS*';
                 foreach ($groupedDeals as $g) {
-                    $textMenuLines[] = "--- *" . $g['group_name'] . "* ---";
+                    $textMenuLines[] = '--- *'.$g['group_name'].'* ---';
                     foreach ($g['deals'] as $d) {
-                        $savingsText = $d['savings'] > 0 ? " (Save PKR " . number_format($d['savings'], 0) . "!)" : "";
-                        $textMenuLines[] = "• *" . $d['name'] . "* - PKR " . number_format($d['price'], 0) . $savingsText;
-                        $textMenuLines[] = "  Includes: _" . $d['items_included'] . "_";
+                        $savingsText = $d['savings'] > 0 ? ' (Save PKR '.number_format($d['savings'], 0).'!)' : '';
+                        $textMenuLines[] = '• *'.$d['name'].'* - PKR '.number_format($d['price'], 0).$savingsText;
+                        $textMenuLines[] = '  Includes: _'.$d['items_included'].'_';
                     }
-                    $textMenuLines[] = "";
+                    $textMenuLines[] = '';
                 }
             }
 
             foreach ($grouped as $cat) {
-                $textMenuLines[] = "*" . $cat['name'] . "*";
+                $textMenuLines[] = '*'.$cat['name'].'*';
                 foreach ($cat['items'] as $it) {
-                    $priceStr = "PKR " . number_format($it['price'], 0);
-                    $line = "• " . $it['name'] . " - " . $priceStr;
-                    if (!empty($it['description'])) {
-                        $line .= "\n  _" . $it['description'] . "_";
+                    $priceStr = 'PKR '.number_format($it['price'], 0);
+                    $line = '• '.$it['name'].' - '.$priceStr;
+                    if (! empty($it['description'])) {
+                        $line .= "\n  _".$it['description'].'_';
                     }
                     $textMenuLines[] = $line;
                 }
-                $textMenuLines[] = "";
+                $textMenuLines[] = '';
             }
             $formattedTextMenu = trim(implode("\n", $textMenuLines));
 
             $instruction = $hasFlyers
-                ? "Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu."
-                : "No menu flyers uploaded. Share the text_menu directly with the customer.";
+                ? 'Uploaded flyer image(s) are available. Share the flyer image URLs with the customer so they can view the visual menu.'
+                : 'No menu flyers uploaded. Share the text_menu directly with the customer.';
         }
 
         return [

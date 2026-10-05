@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Domain\AI\Pricing\GeminiModelDiscoveryService;
+use App\Domain\AI\Runtime\GlobalAiModelService;
 use App\Models\AiModel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -38,21 +39,30 @@ class AiModelDiscoveryTest extends TestCase
         config(['ai.gemini.api_key' => 'test-key']);
         Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 503)]);
         $this->expectException(\RuntimeException::class);
-        try { app(GeminiModelDiscoveryService::class)->sync(); } finally { $this->assertDatabaseHas('ai_models', ['id' => $model->id, 'provider_model_id' => 'local-model']); }
+        try {
+            app(GeminiModelDiscoveryService::class)->sync();
+        } finally {
+            $this->assertDatabaseHas('ai_models', ['id' => $model->id, 'provider_model_id' => 'local-model']);
+        }
     }
 
     public function test_global_default_rejects_incompatible_discovered_model(): void
     {
         $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => 'unknown', 'display_name' => 'Unknown', 'tier' => 'unclassified', 'status' => 'disabled', 'enabled_for_businesses' => false, 'is_default' => false, 'capabilities' => [], 'metadata' => [], 'approval_status' => 'discovered', 'runtime_compatible' => false, 'business_selectable' => false]);
         $this->expectException(InvalidArgumentException::class);
-        app(\App\Domain\AI\Runtime\GlobalAiModelService::class)->setDefault($model->id, null, 'test');
+        app(GlobalAiModelService::class)->setDefault($model->id, null, 'test');
     }
 
     public function test_deprecated_and_embedding_models_are_not_runtime_selectable(): void
     {
         foreach ([['deprecated', 'deprecated-model'], ['active', 'embedding-model']] as [$status, $id]) {
             $model = AiModel::create(['provider' => 'gemini', 'provider_model_id' => $id, 'display_name' => $id, 'tier' => 'internal', 'status' => $status, 'enabled_for_businesses' => false, 'is_default' => false, 'capabilities' => ['embeddings'], 'metadata' => [], 'runtime_compatible' => false, 'business_selectable' => false]);
-            try { app(\App\Domain\AI\Runtime\GlobalAiModelService::class)->setDefault($model->id, null, 'test'); $this->fail('incompatible model was accepted'); } catch (InvalidArgumentException) { $this->assertTrue(true); }
+            try {
+                app(GlobalAiModelService::class)->setDefault($model->id, null, 'test');
+                $this->fail('incompatible model was accepted');
+            } catch (InvalidArgumentException) {
+                $this->assertTrue(true);
+            }
         }
     }
 

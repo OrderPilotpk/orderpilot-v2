@@ -2,35 +2,25 @@
 
 namespace Tests\Feature;
 
-use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
-use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
+use App\Domain\AI\Api\AiBillingApiService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Financial\AiProviderCallFinancializer;
-use App\Domain\AI\Financial\FxRateResolutionException;
-use App\Domain\AI\Financial\FxRateSnapshotResolver;
-use App\Domain\AI\Financial\ManagedFeePolicyResolver;
 use App\Domain\AI\Metering\AiProviderCallContext;
-use App\Domain\AI\Metering\GeminiProviderCallRecorder;
 use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\AI\Pricing\ProviderCallPricingService;
-use App\Domain\AI\Runtime\BusinessAiCredentialResolver;
-use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
-use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Domain\AI\Services\NativeChatbotEngine;
-use App\Domain\AI\Statements\BillingStatementException;
 use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Domain\AI\Statements\BusinessAiStatementCollectionService;
+use App\Http\Controllers\Api\V1\AiBillingController;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiModel;
 use App\Models\AiModelPricingVersion;
 use App\Models\AiProviderCall;
-use App\Models\AiSpendReservation;
 use App\Models\Business;
 use App\Models\BusinessAiBillingEvent;
 use App\Models\BusinessAiBillingSetting;
-use App\Models\BusinessAiBillingStatement;
 use App\Models\BusinessAiBudgetEntry;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
@@ -38,16 +28,12 @@ use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
 use App\Models\Message;
-use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
-use RuntimeException;
 use Tests\TestCase;
 
 class BusinessApiFinancialHardeningTest extends TestCase
@@ -55,7 +41,9 @@ class BusinessApiFinancialHardeningTest extends TestCase
     use RefreshDatabase;
 
     private const PLATFORM_KEY = 'platform-managed-gemini-key-12345';
+
     private const BUSINESS_KEY = 'business-owned-gemini-key-99999';
+
     private const MODEL_ID = 'gemini-2.5-flash';
 
     protected function setUp(): void
@@ -429,7 +417,7 @@ class BusinessApiFinancialHardeningTest extends TestCase
         ]);
 
         // 3. Update global managed fee
-        app(\App\Domain\AI\Api\AiBillingApiService::class)->updateGlobalFee('25.000');
+        app(AiBillingApiService::class)->updateGlobalFee('25.000');
 
         // 4. Run pricing and financializer on the historical call
         app(ProviderCallPricingService::class)->price($call);
@@ -489,6 +477,7 @@ class BusinessApiFinancialHardeningTest extends TestCase
         // Simulate admin changing setting to business_api before finalization
         Http::fake(function () use ($business) {
             $business->aiSetting()->update(['provider_mode' => 'business_api']);
+
             return Http::response($this->geminiSuccessPayload(1000, 500), 200);
         });
 
@@ -580,7 +569,7 @@ class BusinessApiFinancialHardeningTest extends TestCase
         $client = new GeminiLlmClient(self::PLATFORM_KEY, self::MODEL_ID);
         $client->generateContent([], [], null, new AiProviderCallContext($business->id, null, null, 'business_api', null, null, self::MODEL_ID));
 
-        $apiService = app(\App\Domain\AI\Api\AiBillingApiService::class);
+        $apiService = app(AiBillingApiService::class);
 
         // Owner Overview
         $ownerOverview = $apiService->ownerOverview($business);
@@ -596,8 +585,8 @@ class BusinessApiFinancialHardeningTest extends TestCase
         $this->assertTrue(bccomp($callData['provider_cost_pkr']['amount'], '0', 2) > 0);
 
         // SuperAdmin sees real internal provider cost, never a customer receivable.
-        $adminRequest = new \Illuminate\Http\Request(['date_from' => now()->subDay()->toDateTimeString(), 'date_to' => now()->addMinute()->toDateTimeString()]);
-        $adminOverview = app(\App\Http\Controllers\Api\V1\AiBillingController::class)->adminOverview($adminRequest)->getData(true)['data'];
+        $adminRequest = new Request(['date_from' => now()->subDay()->toDateTimeString(), 'date_to' => now()->addMinute()->toDateTimeString()]);
+        $adminOverview = app(AiBillingController::class)->adminOverview($adminRequest)->getData(true)['data'];
         $this->assertArrayNotHasKey('financial', $adminOverview);
         $this->assertTrue(bccomp($adminOverview['internal_provider_cost']['pkr']['amount'], '0', 2) > 0);
         $this->assertSame(0, $adminOverview['unresolved_cost_calls']);

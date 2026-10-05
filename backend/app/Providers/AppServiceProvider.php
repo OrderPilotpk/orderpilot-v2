@@ -2,6 +2,26 @@
 
 namespace App\Providers;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
+use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Tools\AddDealToCartTool;
+use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\AiToolRegistry;
+use App\Domain\AI\Tools\BrowseCatalogTool;
+use App\Domain\AI\Tools\BusinessInfoTool;
+use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\AI\Tools\GetCurrentOrderTool;
+use App\Domain\AI\Tools\RemoveFromCartTool;
+use App\Domain\AI\Tools\SearchCatalogTool;
+use App\Domain\AI\Tools\SearchKnowledgeTool;
+use App\Domain\AI\Tools\SetDeliveryAddressTool;
+use App\Domain\AI\Tools\UpdateCartAddonsTool;
+use App\Domain\AI\Tools\UpdateQuantityTool;
+use App\Domain\Knowledge\Contracts\KnowledgeIndexer;
+use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
+use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Domain\WhatsApp\Services\DualWhatsAppGateway;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -12,31 +32,32 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(
-            \App\Domain\WhatsApp\Contracts\WhatsAppGateway::class,
-            \App\Domain\WhatsApp\Services\DualWhatsAppGateway::class
+            WhatsAppGateway::class,
+            DualWhatsAppGateway::class
         );
 
-        $this->app->singleton(\App\Domain\AI\Tools\AiToolRegistry::class, function ($app) {
-            $registry = new \App\Domain\AI\Tools\AiToolRegistry();
-            $registry->register($app->make(\App\Domain\AI\Tools\SearchCatalogTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\BrowseCatalogTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\BusinessInfoTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\SearchKnowledgeTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\GetCartTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\SetDeliveryAddressTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\AddToCartTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\AddDealToCartTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\UpdateQuantityTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\UpdateCartAddonsTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\RemoveFromCartTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\CreateOrderTool::class));
-            $registry->register($app->make(\App\Domain\AI\Tools\GetCurrentOrderTool::class));
+        $this->app->singleton(AiToolRegistry::class, function ($app) {
+            $registry = new AiToolRegistry;
+            $registry->register($app->make(SearchCatalogTool::class));
+            $registry->register($app->make(BrowseCatalogTool::class));
+            $registry->register($app->make(BusinessInfoTool::class));
+            $registry->register($app->make(SearchKnowledgeTool::class));
+            $registry->register($app->make(GetCartTool::class));
+            $registry->register($app->make(SetDeliveryAddressTool::class));
+            $registry->register($app->make(AddToCartTool::class));
+            $registry->register($app->make(AddDealToCartTool::class));
+            $registry->register($app->make(UpdateQuantityTool::class));
+            $registry->register($app->make(UpdateCartAddonsTool::class));
+            $registry->register($app->make(RemoveFromCartTool::class));
+            $registry->register($app->make(CreateOrderTool::class));
+            $registry->register($app->make(GetCurrentOrderTool::class));
+
             return $registry;
         });
 
         $this->app->bind(
-            \App\Domain\AI\Contracts\ChatbotEngine::class,
-            \App\Domain\AI\Services\NativeChatbotEngine::class
+            ChatbotEngine::class,
+            NativeChatbotEngine::class
         );
 
         $this->app->bind(
@@ -45,8 +66,8 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
-            \App\Domain\Knowledge\Contracts\KnowledgeIndexer::class,
-            \App\Domain\Knowledge\Services\NativeKnowledgeIndexer::class
+            KnowledgeIndexer::class,
+            NativeKnowledgeIndexer::class
         );
     }
 

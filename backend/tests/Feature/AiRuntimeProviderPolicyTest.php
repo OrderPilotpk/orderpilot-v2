@@ -7,16 +7,13 @@ use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
-use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Jobs\ProcessConversationMessage;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\AiModel;
 use App\Models\AiProviderCall;
-use App\Models\AiSpendReservation;
 use App\Models\Business;
-use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiBillingSetting;
+use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
 use App\Models\Conversation;
 use App\Models\Customer;
@@ -24,7 +21,6 @@ use App\Models\Message;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
-use RuntimeException;
 use Tests\TestCase;
 
 class AiRuntimeProviderPolicyTest extends TestCase
@@ -114,7 +110,8 @@ class AiRuntimeProviderPolicyTest extends TestCase
         $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
         $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
         Queue::fake([SendWhatsAppMessage::class]);
-        $engine = new class implements ChatbotEngine {
+        $engine = new class implements ChatbotEngine
+        {
             public function respond(Conversation $conversation, Message $message, array $options = []): array
             {
                 return [

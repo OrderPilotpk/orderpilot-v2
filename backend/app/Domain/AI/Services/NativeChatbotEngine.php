@@ -2,11 +2,13 @@
 
 namespace App\Domain\AI\Services;
 
-use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
-use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
+use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Pricing\AiPricingVersionResolver;
+use App\Domain\AI\Profiles\AiProfileResolver;
 use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
@@ -16,6 +18,9 @@ use App\Models\AiRun;
 use App\Models\AiToolCall;
 use App\Models\Conversation;
 use App\Models\Message;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessProfileService;
+use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -23,22 +28,22 @@ class NativeChatbotEngine implements ChatbotEngine
 {
     public function __construct(
         private readonly AgentRuntime $runtime,
-        private readonly \App\Domain\AI\Profiles\AiProfileResolver $profileResolver,
-        private readonly \App\Services\BusinessOperatingHoursService $operatingHoursService = new \App\Services\BusinessOperatingHoursService(),
-        private readonly \App\Services\BusinessProfileService $businessProfileService = new \App\Services\BusinessProfileService(),
-        private readonly \App\Domain\AI\Services\ConversationStateSnapshotService $stateSnapshotService = new \App\Domain\AI\Services\ConversationStateSnapshotService(),
-        private readonly \App\Domain\AI\Services\EffectiveCapabilitiesResolver $capabilitiesResolver = new \App\Domain\AI\Services\EffectiveCapabilitiesResolver(),
-        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder(),
-        private readonly \App\Domain\AI\Services\SystemPromptComposer $promptComposer = new \App\Domain\AI\Services\SystemPromptComposer(),
-        private readonly \App\Domain\AI\Services\ConversationSessionManager $sessionManager = new \App\Domain\AI\Services\ConversationSessionManager(),
-        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new \App\Domain\AI\Pricing\AiPricingVersionResolver())
+        private readonly AiProfileResolver $profileResolver,
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService,
+        private readonly BusinessProfileService $businessProfileService = new BusinessProfileService,
+        private readonly ConversationStateSnapshotService $stateSnapshotService = new ConversationStateSnapshotService,
+        private readonly EffectiveCapabilitiesResolver $capabilitiesResolver = new EffectiveCapabilitiesResolver,
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder,
+        private readonly SystemPromptComposer $promptComposer = new SystemPromptComposer,
+        private readonly ConversationSessionManager $sessionManager = new ConversationSessionManager,
+        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver)
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
     {
-        $isDiagnosticReadOnly = !empty($options['diagnostic_read_only'])
-            || !empty($incomingMessage->metadata['is_diagnostic'])
-            || !empty($incomingMessage->metadata['diagnostic_read_only']);
+        $isDiagnosticReadOnly = ! empty($options['diagnostic_read_only'])
+            || ! empty($incomingMessage->metadata['is_diagnostic'])
+            || ! empty($incomingMessage->metadata['diagnostic_read_only']);
 
         // 0. Intercept deterministic session reset commands before LLM execution
         if ($this->sessionManager->isResetCommand($incomingMessage->content)) {
@@ -60,7 +65,6 @@ class NativeChatbotEngine implements ChatbotEngine
             ? $business->type->value
             : (string) $business->type;
 
-
         // Resolve vertical AI profile and filter through physical business capabilities
         $profile = $this->profileResolver->resolve($business);
         $profileTools = $profile->getAllowedTools($business);
@@ -76,7 +80,7 @@ class NativeChatbotEngine implements ChatbotEngine
                 'Remove_From_Cart',
                 'Create_Order',
             ];
-            $allowedTools = array_values(array_filter($allowedTools, fn($t) => !in_array($t, $mutatingTools, true)));
+            $allowedTools = array_values(array_filter($allowedTools, fn ($t) => ! in_array($t, $mutatingTools, true)));
         }
 
         // Derive greeting state deterministically from conversation metadata / lifecycle
@@ -89,7 +93,7 @@ class NativeChatbotEngine implements ChatbotEngine
             ->where('id', '!=', $incomingMessage->id)
             ->where(function ($q) {
                 $q->whereNull('metadata->is_diagnostic')
-                  ->orWhere('metadata->is_diagnostic', false);
+                    ->orWhere('metadata->is_diagnostic', false);
             });
 
         if ($sessionStart) {
@@ -117,16 +121,16 @@ class NativeChatbotEngine implements ChatbotEngine
 
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
-        $voiceFilePath = $incomingMessage->metadata['voice_file_path'] 
-            ?? $incomingMessage->metadata['media_path'] 
-            ?? $incomingMessage->metadata['file_path'] 
+        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
+            ?? $incomingMessage->metadata['media_path']
+            ?? $incomingMessage->metadata['file_path']
             ?? null;
 
-        if (empty($audioBase64) && !empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
+        if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
                 $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
             } catch (\Throwable $e) {
-                Log::warn('Failed to read voice file contents for AI runtime: ' . $e->getMessage());
+                Log::warn('Failed to read voice file contents for AI runtime: '.$e->getMessage());
             }
         }
 
@@ -142,7 +146,7 @@ class NativeChatbotEngine implements ChatbotEngine
             'audio_base64' => $audioBase64,
             'audio_mime_type' => $audioMimeType,
             'diagnostic_read_only' => $isDiagnosticReadOnly,
-            'trusted_programmatic_context' => !empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
+            'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
         ];
 
         $startTime = microtime(true);
@@ -178,16 +182,16 @@ class NativeChatbotEngine implements ChatbotEngine
             ]);
 
             // Record tool calls with precise status & redacted inputs/outputs (P0-51)
-            if (!empty($result['tool_traces'])) {
+            if (! empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
                     $toolName = (string) ($trace['tool'] ?? '');
-                    $isError = !empty($trace['result']['error']);
+                    $isError = ! empty($trace['result']['error']);
                     AiToolCall::create([
                         'ai_run_id' => $aiRun->id,
                         'tool_name' => $toolName,
                         'status' => $isError ? 'failed' : 'success',
-                        'input' => \App\Services\SensitiveDataRedactor::redactArray($trace['args'] ?? []),
-                        'output' => \App\Services\SensitiveDataRedactor::redactArray($trace['result'] ?? []),
+                        'input' => SensitiveDataRedactor::redactArray($trace['args'] ?? []),
+                        'output' => SensitiveDataRedactor::redactArray($trace['result'] ?? []),
                     ]);
                 }
             } else {
@@ -213,7 +217,7 @@ class NativeChatbotEngine implements ChatbotEngine
             }
 
             // Record greeting state on successful AI response if not already greeted (and not in diagnostic read-only mode)
-            if (!empty($reply) && !$alreadyGreeted && !$isDiagnosticReadOnly) {
+            if (! empty($reply) && ! $alreadyGreeted && ! $isDiagnosticReadOnly) {
                 $this->grounder->recordGreeting($conversation);
             }
 
@@ -234,10 +238,10 @@ class NativeChatbotEngine implements ChatbotEngine
 
         } catch (\Throwable $e) {
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
-            $sanitizedError = \App\Services\SensitiveDataRedactor::redact($e->getMessage());
-            $sanitizedTrace = \App\Services\SensitiveDataRedactor::redact($e->getTraceAsString());
+            $sanitizedError = SensitiveDataRedactor::redact($e->getMessage());
+            $sanitizedTrace = SensitiveDataRedactor::redact($e->getTraceAsString());
 
-            Log::error('Exception in NativeChatbotEngine: ' . $sanitizedError, [
+            Log::error('Exception in NativeChatbotEngine: '.$sanitizedError, [
                 'request_id' => $requestId,
                 'trace' => $sanitizedTrace,
             ]);

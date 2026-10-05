@@ -44,12 +44,13 @@ class MenuItemAddOn extends Model
         if ($this->relationLoaded('addonItem') && $this->addonItem) {
             return (float) $this->addonItem->price;
         }
-        if ($this->addon_item_id && !$this->relationLoaded('addonItem')) {
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
             $addon = $this->addonItem()->first();
             if ($addon) {
                 return (float) $addon->price;
             }
         }
+
         return (float) ($value ?? 0);
     }
 
@@ -58,12 +59,13 @@ class MenuItemAddOn extends Model
         if ($this->relationLoaded('addonItem') && $this->addonItem) {
             return (string) $this->addonItem->name;
         }
-        if ($this->addon_item_id && !$this->relationLoaded('addonItem')) {
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
             $addon = $this->addonItem()->first();
             if ($addon) {
                 return (string) $addon->name;
             }
         }
+
         return (string) ($value ?? '');
     }
 
@@ -73,12 +75,13 @@ class MenuItemAddOn extends Model
         if ($this->relationLoaded('addonItem') && $this->addonItem) {
             return $baseAvail && (bool) $this->addonItem->is_available;
         }
-        if ($this->addon_item_id && !$this->relationLoaded('addonItem')) {
+        if ($this->addon_item_id && ! $this->relationLoaded('addonItem')) {
             $addon = $this->addonItem()->first();
             if ($addon) {
                 return $baseAvail && (bool) $addon->is_available;
             }
         }
+
         return $baseAvail;
     }
 }

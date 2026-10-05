@@ -25,6 +25,36 @@
 - Business-local commercial periods are converted to UTC before timestamp filtering, preserving orders at month boundaries across SQLite/PostgreSQL and business timezones.
 - Tenant `GET /api/v1/billing/overview` preserves historical monthly period fields (`period`, `orders_handled`, `eligible_order_value`, `current_fee_rate`, `estimated_charges`, `pricing_explanation`) while providing additive `current_week` (Monday 00:00 to next Monday 00:00 business-local `[start,end)` with charged-only `billable_orders`, `billable_sales`, `gross_fee`, attributable adjustments, and `estimated_fee`) and `receivables` (`amount_due` summing positive outstanding minor from finalized statements, `overdue` subset where `due_at < now`, statement counts, and earliest non-overdue `next_due_at`). Open statements and pending payment claims never affect receivables.
 
+## Commercial billing platform policy (Task 10A.2)
+
+- `commercial_billing_platform_settings` stores the authoritative SuperAdmin singleton platform policy.
+- Global pricing fields (`default_rate_basis_points`, `default_billable_sources`, `default_eligible_components`, `default_discount_treatment`) serve as provisioning templates only; they NEVER dynamically override or mutate existing restaurant pricing versions or historical order entries.
+- Unconfigured template preserves `default_rate_basis_points = null`, `default_billable_sources = null`, `default_eligible_components = null`, `default_discount_treatment = null`; no global rate, sources, components, or discount treatment are fabricated.
+- Template `configured` status is derived strictly: evaluates to `true` only when rate, billable sources, eligible components, and discount treatment are all non-empty/non-null and valid.
+- Weekly billing schedule (`frequency = 'weekly'`, `week_start = 'monday'`, `semantics = 'business_local_closed_week'`) is a read-only V1 policy invariant; mutation is rejected.
+- Layered payment terms: DB setting takes precedence over `config('commercial_billing.payment_terms_days', 7)` fallback. Finalized statement `due_at` is permanently frozen at finalization time; policy updates apply strictly to future finalized statements.
+- `pdf_generation_enabled` boolean flag is persisted in platform settings (default false); no PDF generation pipeline is executed in this phase.
+- Platform policy mutations require a non-empty reason and transactionally record structured old/new snapshots to dedicated global audit table `commercial_platform_policy_audits`.
+
+## OrderPilot receiving accounts & statement snapshot (Task 10A.3A)
+
+- Authoritative OrderPilot receiving accounts (`commercial_receiving_accounts`) are managed exclusively by SuperAdmin for restaurant commercial settlement (not restaurant <-> customer payments).
+- Supported methods in V1: `bank_transfer`, `raast`, `easypaisa`, `jazzcash`. No banking secrets, credentials, or private keys are ever collected or stored.
+- Method-specific validation rules:
+  - `bank_transfer`: requires `account_title`, `provider_name`, and at least one of `account_number` or `iban`.
+  - `raast`: requires `account_title` and `raast_id`.
+  - `easypaisa` / `jazzcash`: requires `account_title` and `account_number`.
+  - General: strings trimmed, display order `>= 0`.
+- Multiple simultaneously active accounts are supported; deterministic ordering uses `display_order ASC`, `created_at ASC`.
+- Mutations (`create`, `update`, `deactivate`, `reactivate`) require a non-empty reason and are audited to `commercial_platform_policy_audits`.
+- Tenant read-only API (`GET /api/v1/billing/receiving-accounts`): owner/manager only; returns strictly active destinations formatted with safe payment instruction fields (no internal timestamps, audit data, or `is_active` flags).
+- Statement Snapshot Immutability:
+  - On new statement finalization (`statement_status = 'finalized'`), active receiving accounts are snapshotted into `business_billing_statements.receiving_accounts_snapshot` (safe payment fields only).
+  - If zero accounts are configured at finalization, `[]` is snapshotted.
+  - Finalized statements' snapshots are permanently immutable; subsequent edits or deactivations to receiving accounts affect future statements only.
+  - Historical statements with `NULL` remain `NULL` (never backfilled).
+  - Open statements do not expose a snapshot (`null`).
+
 ## Commercial payment lifecycle
 
 - Restaurant payment submission is evidence of a claimed payment, not verification. Owner/Manager submissions create `commercial_payments` in `pending_verification`; no statement balance changes and no allocation exists at submission time.
@@ -159,3 +189,470 @@
 - **Owner / Tenant Mutation Boundary**: All owner/tenant AI provider, model, and credential mutation endpoints remain retired/disabled (`410 FEATURE_DISABLED` / `410`). SuperAdmin is the single mutation authority.
 - **Provider Pricing Copy**: Provider pricing metadata displays in Platform Settings as provider API pricing metadata for operational planning, explicitly distinct from restaurant or commercial customer pricing.
 - **Audit Secret Safety**: Secret values (`encrypted_secret`, decrypted key, raw key) are never exposed in API responses or configuration audit records (`ai_configuration_audits`).
+
+## Task 7 — Business 360 Truthfulness, Information Architecture, and De-Duplication Invariants
+
+- **Canonical 7-Tab Information Architecture**:
+  - The Business 360 workspace is reduced to exactly 7 canonical tabs:
+    1. `overview`: Operational status strip, dynamic vertical performance, compact OrderPilot Billing summary, recent operations list.
+    2. `users`: Authoritative business users and memberships.
+    3. `whatsapp`: Socket transport status, diagnostic issues, live QR when ready, verified connection method.
+    4. `ai_knowledge`: Operational AI overview, knowledge sources, and deep-linkable `ai=configuration` panel (`BusinessUsageApiPanel`).
+    5. `plan_access`: Unified subscription tier details, plan entitlements, and SuperAdmin feature overrides.
+    6. `activity`: "Recent Business Activity" operational event stream.
+    7. `settings`: Factual, read-only configuration parameters.
+  - **Removed Standalone Tabs**:
+    - `commercial_billing` (belongs in Finance)
+    - `features` (merged into `plan_access`)
+    - `subscription` (merged into `plan_access`)
+  - **URL Legacy Normalization**:
+    - `tab=commercial_billing` -> `tab=overview` (with OrderPilot Billing summary visible)
+    - `tab=features` -> `tab=plan_access`
+    - `tab=subscription` -> `tab=plan_access`
+    - Unknown/invalid tab -> `tab=overview`
+    - Normalization uses replace navigation; deep links (`?tab=ai_knowledge&ai=configuration`) are preserved.
+
+- **Finance vs Business 360 Separation (No Commercial Duplication)**:
+  - Finance (`/admin/finance?section=restaurant-billing`) is the canonical commercial workspace for pricing versions, rate changes, pause/resume billing, statement generation, finalization, adjustments, and payment allocation.
+  - Business 360 contains NO pricing mutation forms, statement finalization controls, or payment recording dialogs.
+  - Business 360 Overview renders a read-only, compact **OrderPilot Billing Summary** (Billing Status, Current Fee Rate, Current Week Estimated Fee, Amount Due, Overdue) backed by `commercialBillingAdminApi.business(businessId)`.
+  - The summary provides a direct deep link CTA: `Open in Finance` -> `/admin/finance?section=restaurant-billing&business_id={id}&detail_tab=overview`.
+  - Commercial summary errors or missing data fail gracefully and independently without crashing the Business 360 page.
+  - `BusinessCommercialBillingPanel.tsx` has zero production references and has been deleted.
+
+- **Authoritative Membership & User Truth**:
+  - `SuperAdminController::showBusiness()` returns user memberships using factual `business_members` table values:
+    - `role`: derived from pivot `business_members.role` (owner, manager, staff, etc.), never hardcoded to Owner.
+    - `status`: derived from pivot `business_members.is_active` (`active` or `disabled`).
+    - `phone`: derived from `users.phone` (or null), never substituted with business contact phone.
+    - `lastLoginAt`: returns `null` (since User has no authoritative login timestamp field). Never substituted with `updated_at`.
+    - Frontend displays `Not available` when `lastLoginAt` is null.
+
+- **Truthful Plan & Access Contract**:
+  - `showBusiness()` exposes an additive `plan_access` block with actual `Subscription` model data:
+    - `active_subscription`: contains `{ id, plan_id, plan_name, status, billing_cycle, amount, currency, starts_at, trial_ends_at, current_period_ends_at }`, or `null` if no active subscription exists.
+    - No synthesized active status, monthly cycle, or amounts when `active_subscription == null`.
+    - `requested_plan`: clearly distinguished from `active_subscription.plan_name` as pending review.
+  - **Feature Entitlement Resolution**:
+    - `planAccess`: derived from actual active plan (`$activeSub->plan->hasFeature($featureKey)`). If no active plan exists, `planAccess` is strictly `null`.
+    - Frontend renders `planAccess === null` as `No active plan` rather than `false` / `Not Included`.
+    - `adminOverride`: explicit SuperAdmin toggle (`true`, `false`, or `null`).
+    - `finalAccess`: resolved effective entitlement after applying explicit overrides (`Effective Access = plan entitlement after explicit SuperAdmin override`).
+
+- **WhatsApp Connection Truth**:
+  - When no WhatsApp connection record exists, `connectionMethod` returns `null` and phone returns `null`.
+  - The backend never infers or fabricates "Baileys Multi-Device" in the absence of a connection record.
+  - Phone number is never populated with placeholder strings like "Linked".
+  - Frontend renders `Not configured` when `connectionMethod` is null.
+
+- **Activity Privacy & Terminology**:
+  - Activity is explicitly labeled **Recent Business Activity** (never "Audit Trail" or "Audit Log", reserving those terms for canonical system audit stores).
+  - Raw customer chat message contents (`body`) are NEVER included or exposed in Business 360 activity summaries.
+  - Message events only expose safe metadata: `Customer message received`, `AI reply sent`, `Human reply sent`, and event direction.
+
+- **Read-Only Settings (Fake Save Form Removed)**:
+  - The previous unpersisted form with `alert('Business settings updated')` is completely removed.
+  - Business 360 Settings renders an authoritative, clean, read-only configuration view (Name, Type, Phone, Address, Timezone, Currency, ID/Slug, Created Date).
+  - No fake inputs or fake save buttons exist.
+
+- **Impersonation Handshake Contract**:
+  - SuperAdmin "View as Business" requires a verified backend handshake before any local session state mutation.
+  - Action sequence:
+    1. Call backend `superAdminApi.impersonateStore(business.id)`.
+    2. Validate response confirms the requested business context (`res.business.id === business.id`).
+    3. Only upon verification, write `orderpilot_business_id`, `orderpilot_impersonating_from_admin`, and `orderpilot_impersonated_business_name` to `localStorage` and navigate to `/dashboard`.
+    4. On handshake failure/error, localStorage is untouched, no navigation occurs, and an inline error is surfaced.
+  - Destructive actions (Archive, Delete Permanently) are grouped under "More Actions" overflow and retain explicit confirmation modals.
+
+## Weekly bill PDF document & async generation foundation (Task 10A.4A)
+
+- **PDF Generation Pipeline**:
+  - Library: `dompdf/dompdf` (v3.1.6) used directly without external microservices or wrappers. Remote asset fetching is explicitly disabled (`isRemoteEnabled = false`), using standard PDF core fonts (`Helvetica`).
+  - Lifecycle Table: `commercial_statement_documents` decouples generation state and file metadata from the accounting statement.
+    - Schema: `id` (UUID), `business_id` (FK), `business_billing_statement_id` (FK), `document_type` (`weekly_bill_pdf`), `status` (`queued`, `generating`, `ready`, `failed`), `snapshot` (JSON), `storage_disk`, `storage_path`, `content_sha256` (64-char hex), `requested_at`, `generated_at`, `failed_at`, `last_error`.
+    - Constraints: `UNIQUE(business_billing_statement_id, document_type)` enforces one PDF document per finalized statement; indexed on `(business_id, status)`.
+  - Binary PDF bytes are stored on private disk, never in database rows.
+
+- **Platform Policy Integration & Finalization Invariants**:
+  - When `pdf_generation_enabled = false`: statement finalizes normally; zero document rows are created.
+  - When `pdf_generation_enabled = true`: queued document row is created within the SAME accounting transaction as finalization, capturing the issue-time immutable snapshot.
+  - Accounting transaction NEVER renders the PDF.
+  - After-commit dispatch: `GenerateCommercialStatementPdf` job is dispatched only after successful DB commit (`DB::afterCommit`). Dispatch failure is caught and logged safely without invalidating or rolling back statement finalization.
+  - Enabling toggle later does NOT retroactively create document requests for previously-finalized statements.
+
+- **Immutable Issue-Time Snapshot & Pricing Truthfulness**:
+  - Document snapshot captures only issue-time data needed to render the bill:
+    - Statement financial values: `billable_orders`, `eligible_order_value_minor`, `gross_fee_minor`, `adjustments_minor`, `final_payable_minor`, `currency`, `period_start`, `period_end`, `finalized_at`, `due_at`.
+    - Business details: `id`, `name`, `slug`, `timezone`.
+    - Truthful rate snapshot: unique `rate_snapshot_basis_points` from included `OrderBillingEntry` records, sorted ascending.
+    - Exact `receiving_accounts_snapshot` written to statement.
+  - Rendering semantics for pricing:
+    - 0 unique rates: fee rate line omitted.
+    - 1 unique rate: "Fee Rate: X%".
+    - >1 unique rates: "Fee Rates Applied: X%, Y% (applied per order)".
+  - PDF represents AMOUNT DUE AT ISSUE; never includes live settlement, collection status, or fluctuating balance data.
+  - Snapshot is completely immutable: subsequent business name updates, receiving account alterations, or pricing version changes do not affect existing document snapshots.
+
+- **Private Storage Security**:
+  - Deterministic path: `commercial-statements/{business_id}/{statement_id}.pdf`.
+  - Config key: `COMMERCIAL_BILLING_STATEMENT_PDF_DISK` (`statement_pdf_disk` in `config/commercial_billing.php`).
+  - Strict validation: rejects disks named `public` or declaring `visibility = 'public'` with `COMMERCIAL_STATEMENT_PDF_PUBLIC_DISK_FORBIDDEN`.
+  - SHA-256 digest is calculated upon successful render/storage and persisted to `content_sha256`.
+
+- **Lifecycle, Idempotency & Failure Recovery**:
+  - Valid transitions: `queued -> generating -> ready`.
+  - Generation failure: `generating -> failed`, updating `failed_at` and recording sanitized message in `last_error` (no stack traces or secrets). Statement accounting remains completely untouched.
+  - Recovery: `failed -> generating -> ready` upon re-dispatch.
+  - Idempotency: repeated generation of a `ready` document with existing file on disk is an immediate no-op. If file is deleted from disk, generator safely re-creates it from the immutable snapshot.
+  - Repeated statement `finalize()` calls never duplicate documents.
+
+- **Statement Read Contract**:
+  - `CommercialReadService::statement()` exposes safe PDF metadata:
+    - `pdf: null` when no document exists.
+    - `pdf: { status: 'queued|generating|ready|failed', generated_at: string|null, available: bool }`.
+  - Internal filesystem details (`storage_disk`, `storage_path`, `last_error`) are never exposed to clients.
+
+## PDF Pipeline Concurrency, Recovery & Snapshot Hardening (Task 10A.4A1)
+
+- **Exact Receiving Account Snapshot Reuse**:
+  - `snapshot['receiving_accounts']` strictly reuses `statement.receiving_accounts_snapshot` verbatim (`===`).
+  - No live `CommercialReceivingAccount` rows are queried or enriched during document creation or PDF generation.
+  - Mutations or deactivations of live receiving accounts do not affect document snapshot or rendered accounts.
+
+- **Business-Local Date Rendering from Snapshot Timezone**:
+  - Dates (`period_start`, `period_end`, `finalized_at` as issue date, `due_at`) are rendered in the business-local timezone stored in `snapshot.business.timezone` (defaulting to UTC).
+  - The live `Business` model is never queried during rendering; mutating live business timezone does not alter date display.
+  - Inclusive weekly display: exclusive UTC boundary `period_end` (Monday 00:00:00 UTC) is converted to local time and decremented by one second (`subSecond()`) for the user-facing period label (e.g. `28 Sep 2026 – 4 Oct 2026`), matching Monday–Sunday business expectations while preserving exact `[start, end)` timestamps in the snapshot.
+
+- **Atomic Job Claim Algorithm**:
+  - To prevent duplicate concurrent job execution or race conditions across queue workers, `CommercialStatementPdfService::generate` claims the document inside a short DB transaction using `lockForUpdate()`:
+    1. If `READY` and file exists on disk: returns immediately as a no-op without rendering.
+    2. If `GENERATING` and recent ($\le 300$ seconds): another worker owns the generation; returns immediately as a no-op.
+    3. If `QUEUED`, `FAILED`, stale `GENERATING` ($> 300$ seconds), or `READY` with missing file on disk: updates status to `GENERATING`, clears `last_error` and `failed_at`, commits the transaction, and proceeds to render.
+  - The DB row lock is released *before* Dompdf rendering begins, ensuring database connection pools and row locks are not held during PDF rendering or disk I/O.
+
+- **Queue Retry & Safe Error Storage**:
+  - `GenerateCommercialStatementPdf` job configures bounded retries: `$tries = 3`, `$backoff = 30` seconds, `$timeout = 120` seconds.
+  - On render or storage exception:
+    - Sanitizes the error message (`Str::limit(strip_tags(...), 500)`) without stack traces, database credentials, or disk secrets.
+    - Marks document `FAILED`, sets `failed_at = now()`, persists sanitized `last_error`.
+    - Rethrows the exception so Laravel queue retry mechanics remain active.
+    - Statement accounting state is completely untouched.
+
+- **Stranded & Stale Claim Recovery Command & Scheduler (Task 10A.4A2)**:
+  - Artisan command: `commercial:recover-statement-pdfs {--threshold-minutes=2} {--limit=50}`.
+  - Dual recovery scope:
+    1. `QUEUED` PDF documents older than the safety threshold (`requested_at <= now() - threshold_minutes`, default 2 minutes).
+    2. `GENERATING` PDF documents whose worker claim is stale (`updated_at <= now() - STALE_GENERATING_TIMEOUT_SECONDS`, 300 seconds), protecting against hard-crashed or timed-out workers.
+  - `FAILED` documents are intentionally NOT automatically redispatched forever by this periodic command; they participate in bounded queue retries (`$tries = 3`).
+  - Selection is bounded by `--limit` with deterministic ordering (`requested_at ASC, id ASC`).
+  - Dispatches normal `GenerateCommercialStatementPdf` jobs without direct inline status mutations; atomic DB row claims in `generate()` remain the authority.
+  - Does NOT generate PDFs synchronously; does NOT touch accounting statements; does NOT retroactively create document rows for old finalized statements that never had a document request.
+  - Distinct console reporting: `queued_dispatched`, `stale_generating_dispatched`, `failed_dispatches`.
+  - Scheduled in `routes/console.php`:
+    - `everyFiveMinutes()`
+    - `withoutOverlapping(10)`
+    - `onOneServer()`
+    - `name('commercial-statement-pdf-recovery')`
+
+## Authenticated Weekly Bill PDF Download & Authorization (Task 10A.4B)
+
+- **Dedicated Bounded Service**:
+  - `App\Domain\CommercialBilling\CommercialStatementPdfDownloadService` encapsulates verification, disk safety, integrity checking, self-healing dispatch, and streaming HTTP responses.
+  - Authorization and business scoping remain strictly outside the storage service, resolved by controllers before download dispatch.
+
+- **Route Endpoints & Strict Authorization**:
+  - **Tenant Route**: `GET /api/v1/billing/statements/{statement}/pdf`
+    - Middleware: `auth:sanctum`, `tenant`, `business.member`, `business.role:owner,manager`.
+    - Scoped strictly to `CurrentBusinessResolver::id()`.
+    - Operator role returns `403 Forbidden`. Unauthenticated requests return `401 Unauthorized`.
+  - **SuperAdmin Route**: `GET /api/v1/superadmin/commercial-billing/businesses/{business}/statements/{statement}/pdf`
+    - Middleware: `auth:sanctum`, `EnsureSuperAdmin`.
+    - Route model verification: confirms `statement.business_id === route.business.id` and document `business_id === route.business.id`.
+    - Mismatched route business and statement IDs return safe `404 Not Found`.
+
+- **Download Eligibility & Invariants**:
+  - A PDF is downloadable ONLY when:
+    1. Statement is in `statement_status = 'finalized'`. Open/draft statements are rejected.
+    2. Weekly document exists with `document_type = 'weekly_bill_pdf'`.
+    3. Document status is `ready`.
+    4. Stored disk is configured and private (public disks or disks with `visibility = 'public'` fail closed).
+    5. Backing object exists on disk and is non-empty.
+    6. Bytes begin with `%PDF-` file signature.
+    7. SHA-256 of read bytes matches persisted `content_sha256` using constant-time `hash_equals()`.
+  - Internal filesystem details (`storage_disk`, `storage_path`, `content_sha256`, `last_error`) are NEVER exposed in HTTP headers or JSON.
+
+- **Integrity Verification & Corrupt/Missing File Recovery**:
+  - If a `ready` document is missing from disk, has an invalid signature, or fails checksum verification:
+    - Accounting statements are completely untouched (zero financial mutation).
+    - Inside a DB transaction with row locking (`lockForUpdate()`), status transitions from `ready` to `queued` (preventing concurrent duplicates and ensuring the generator's `ready + existing file` no-op check does not block regeneration).
+    - Dispatches `GenerateCommercialStatementPdf` after commit to asynchronously heal the file.
+    - Returns generic safe `404 Not Found` (`COMMERCIAL_STATEMENT_PDF_UNAVAILABLE`).
+    - No second document row is ever created.
+    - Generation failures participate in standard queue retries (`$tries = 3`) and transition to `failed` without creating infinite HTTP request retry loops.
+
+- **HTTP Response & Attachment Headers**:
+  - Successful download returns `HTTP 200`:
+    - `Content-Type: application/pdf`
+    - `Content-Disposition: attachment; filename="orderpilot-weekly-bill-{sanitized_statement_number}.pdf"`
+    - `X-Content-Type-Options: nosniff`
+    - `Cache-Control: private, no-store`
+    - `Content-Length: {byte_count}`
+  - Safe filename generation strips path separators (`/`, `\`), control characters, and quotes, preventing header injection.
+
+- **Uniform Unavailable Response Semantics**:
+  - Consistent `404 Not Found` response with `ApiResponse::error('COMMERCIAL_STATEMENT_PDF_UNAVAILABLE', 'Statement PDF is temporarily unavailable.', 404)` is returned for:
+    - Non-existent statement
+    - Cross-tenant statement requests
+    - Non-finalized (open) statements
+    - Missing document
+    - Queued, generating, or failed document states
+    - Corrupt file or checksum mismatch
+  - Cross-tenant requests never reveal whether another business has generated a PDF.
+
+- **Historical Toggle Semantics**:
+  - `pdf_generation_enabled` toggle controls automated document creation at statement finalization only.
+  - Historical `ready` PDFs remain downloadable even if SuperAdmin subsequently disables the platform toggle (`pdf_generation_enabled = false`).
+
+## Commercial Billing Reminder Engine & Dashboard History (Task 10A.5A)
+
+- **Dedicated Bounded Service**:
+  - `App\Domain\CommercialBilling\CommercialBillingReminderService` encapsulates reminder stage evaluation, business+currency pending payment coverage, idempotent reminder event recording, and dashboard payment/reminder state derivation.
+  - Channel-agnostic event layer: dashboard and backend only for this phase; WhatsApp delivery is strictly deferred to a separate dedicated adapter (never reuse restaurant customer-facing `WhatsAppConnection`).
+
+- **Authoritative Platform Policy**:
+  - `reminders_enabled` boolean added to `commercial_billing_platform_settings` (approved default `true`).
+  - Read-only fixed V1 cadence exposed via `GET /api/v1/superadmin/commercial-billing/setup/policy`:
+    - `bill_ready`: immediate on finalization
+    - `pre_due`: 2 calendar days before due date
+    - `due`: on due date
+    - `overdue_3`: 3 calendar days overdue
+    - `overdue_7`: 7 calendar days overdue
+  - Attempts to mutate cadence fields (`pre_due_days`, `overdue_days`, `due_date`, `bill_ready`, `schedule`, `automatic_reminders`, `editable_schedule`) are rejected with `422 Unprocessable Entity`.
+  - SuperAdmin may toggle `reminders_enabled` with required reason and structured audit logging in `commercial_platform_policy_audits`.
+
+- **Immutable Reminder Event Schema (`commercial_billing_reminder_events`)**:
+  - `id` (UUID primary key), `business_id` (FK -> businesses), `business_billing_statement_id` (FK -> business_billing_statements).
+  - `event_type`: `bill_ready`, `pre_due`, `due`, `overdue_3`, `overdue_7`.
+  - `title`, `message`, `currency` (3), `amount_due_minor`, `due_at` (nullable), `pending_payment_minor` (default 0), `payment_coverage_state` (`none`, `partial`), `created_at`.
+  - Unique constraint: `UNIQUE(business_billing_statement_id, event_type)` ensures strict idempotency and safe concurrent execution.
+  - Indexes: `(business_id, created_at)` and `(business_billing_statement_id, created_at)`.
+  - Immutable: past events are never edited, overwritten, or deleted when payment states change.
+
+- **Bill Ready Event Semantics**:
+  - Integrated directly into `CommercialStatementService::finalize()`.
+  - Evaluates `reminders_enabled`: if true, creates exactly one `bill_ready` event using finalized statement values (statement number, final payable/outstanding-at-issue amount, currency, due date).
+  - Repeated `finalize()` calls are idempotent and never duplicate `bill_ready`.
+  - If reminders are disabled at finalization, `bill_ready` is not created and is NEVER retroactively created when reminders are re-enabled later.
+
+- **Business-Local Calendar Date Semantics**:
+  - Reminder calculations and message text use the restaurant's local timezone (`business.timezone`, fallback `UTC`).
+  - Pre-due triggers when `local_today == local_due_date - 2 days`.
+  - Due triggers when `local_today == local_due_date`.
+  - Overdue 3 triggers when `local_today >= local_due_date + 3 days` and `< local_due_date + 7 days`.
+  - Overdue 7 triggers when `local_today >= local_due_date + 7 days`.
+  - Server UTC time is never accidentally used for stage boundaries or presentation strings; reminder title/message formats the date in the validated business timezone, while API/DB `due_at` remains the authoritative ISO UTC timestamp.
+
+- **Missed-Run / Current-Stage Semantics**:
+  - The engine determines the single HIGHEST CURRENT APPLICABLE stage for each statement.
+  - If the scheduler was offline and runs on Day +8, only `overdue_7` is created; it does NOT backfill `pre_due`, `due`, and `overdue_3`.
+  - If the highest current stage event already exists, the statement is safely skipped with zero duplicates.
+
+- **Pending Payment Coverage & Suppression**:
+  - Pending payments are evaluated at the BUSINESS + CURRENCY level (never allocated to individual statements until SuperAdmin verification).
+  - `business_outstanding_minor`: sum of `outstanding_minor` for finalized statements in that currency.
+  - `pending_payment_minor`: sum of `amount_minor` for `CommercialPayment` in `pending_verification` for that business/currency.
+  - `FULL PENDING COVERAGE` (`pending >= outstanding`):
+    - Completely suppresses aggressive unpaid reminders (`pre_due`, `due`, `overdue_3`, `overdue_7`).
+    - Dashboard reports `payment_awaiting_verification` with truthful message: "Payment submitted — awaiting verification."
+    - Accounting outstanding is NEVER reduced until payment is verified.
+  - `PARTIAL COVERAGE` (`0 < pending < outstanding`):
+    - Emits current-stage reminder with `payment_coverage_state = 'partial'` and `pending_payment_minor`.
+    - Message explicitly explains payment is submitted for verification, accounting outstanding remains due until verified, and further action may be required.
+    - Never subtracts unverified payment from accounting amount due.
+  - `REJECTION / RESUME`:
+    - When pending payment is rejected after previously suppressing reminders, subsequent engine runs evaluate the current date again and emit only the CURRENT applicable stage (e.g. `overdue_3` or `overdue_7`), never a burst of historical stages.
+
+- **Settled Statements & Reversals**:
+  - Statements with `outstanding_minor <= 0` are excluded from scheduled reminders. Verified payment stopping outstanding stops future reminders.
+  - Reversals restoring positive outstanding allow the next current applicable reminder stage to be created.
+
+- **Read APIs**:
+  - **Tenant Route**: `GET /api/v1/billing/reminders`
+    - Middleware: `tenant`, `business.member`, `business.role:owner,manager`. Operator denied (`403`).
+    - Returns current dashboard payment/reminder state, root amounts (never combined across currencies), per-currency breakdown, `latest_event`, and bounded event history (`limit 50`).
+  - **SuperAdmin Route**: `GET /api/v1/superadmin/commercial-billing/businesses/{business}/reminders`
+    - Middleware: `auth:sanctum`, `EnsureSuperAdmin`.
+    - Returns read-only reminder state and event history for the requested business.
+
+- **Hourly Scheduler**:
+  - Scheduled command: `commercial:process-billing-reminders` running `hourly()`, `withoutOverlapping(15)`, `onOneServer()`, `name('commercial-billing-process-reminders')`.
+  - Chunks eligible businesses (`chunk-size = 100`) and wraps each in an isolated try-catch so one broken business cannot block others.
+
+---
+
+### Commercial Account Limit & Exposure Foundation (Task 10A.6A)
+
+- **Dedicated Control Schema**:
+  - Table: `commercial_billing_account_controls`
+  - Columns:
+    - `id` UUID primary key
+    - `business_id` UUID FK `businesses`, cascade delete, UNIQUE (strictly one control per restaurant)
+    - `account_limit_minor` unsignedBigInteger nullable (null indicates unconfigured limit; zero rejected)
+    - `currency` string(3) snapshots business currency at time of configuration
+    - `created_at`, `updated_at` timestamps
+  - Model: `CommercialBillingAccountControl` (`BelongsToBusiness`, `HasUuid`, `HasFactory`).
+  - Relationship: `Business::commercialBillingAccountControl()`.
+
+- **Exposure Definition (`CommercialAccountExposureService`)**:
+  - Calculated **PER CURRENCY**. Currencies are NEVER added together mathematically.
+  - Core formula:
+    `exposure_minor = finalized_outstanding_minor + unbilled_accrued_minor`
+  - **Finalized Outstanding Component**:
+    - Sum of `business_billing_statements.outstanding_minor` where `business_id` matches, `statement_status = 'finalized'`, `currency` matches, and `outstanding_minor > 0`.
+    - Verified payments reduce statement outstanding via canonical accounting; pending or rejected payments never reduce finalized outstanding; reversals restore outstanding.
+  - **Unbilled Accrued Fees Component**:
+    - Sum of `order_billing_entries.fee_amount_minor` where `business_id` matches, `billing_status = 'charged'`, `currency` matches, and `whereDoesntHave('statementItem')`.
+    - Canonical statement-item membership check prevents double-counting charged entries already claimed into finalized statements.
+    - Pending or excluded entries do not contribute.
+  - **Unbilled Adjustments Component**:
+    - Sum of `billing_adjustments.amount_minor` where `business_id` matches, `currency` matches, and:
+      - (A) Adjustment is linked to an OPEN commercial statement, OR
+      - (B) Adjustment is linked to a CHARGED entry not claimed by any statement item (`whereDoesntHave('statementItem')`).
+    - Handled via single query with `OR` grouping so each row is counted exactly once even if linked to both.
+    - Reversals naturally reduce via signed `amount_minor`.
+    - Clamped: `unbilled_accrued_minor = max(0, unbilled_charged_fee_minor + unbilled_adjustments_minor)`.
+    - Clamping ensures negative future adjustments never erode or reduce finalized debt.
+
+- **Limit State Semantics**:
+  - When no control exists or `account_limit_minor === null`:
+    - `state = "not_configured"`, `configured = false`, `account_limit = null`, `remaining_headroom_minor = null`, `over_limit_minor = null`.
+  - When control exists with non-null `account_limit_minor`:
+    - `configured = true`.
+    - `exposure_minor <= account_limit_minor` => `state = "within_limit"`, `remaining_headroom_minor = max(0, limit - exposure)`, `over_limit_minor = 0`.
+    - `exposure_minor > account_limit_minor` => `state = "limit_exceeded"`, `remaining_headroom_minor = 0`, `over_limit_minor = exposure - limit`.
+    - Exact rule: Equality (`exposure == limit`) is `within_limit`. Exceeded requires strictly `exposure > limit`.
+
+- **Multi-Currency Reporting**:
+  - Account limit evaluation applies to the control's snapshot currency.
+  - Any exposure in other currencies across statements, entries, or adjustments is reported separately in `other_currency_exposure` array and never merged mathematically.
+
+- **SuperAdmin APIs**:
+  - `GET /api/v1/superadmin/commercial-billing/businesses/{business}/account-limit`
+  - `PATCH /api/v1/superadmin/commercial-billing/businesses/{business}/account-limit`
+    - Input: `account_limit_minor` (nullable, integer >= 1), `reason` (required, string, 1-500 chars).
+    - Setting positive value creates/updates control row, snapshots business currency, records `account_limit_updated` audit.
+    - Setting `null` sets `account_limit_minor = null`, records `account_limit_cleared` audit.
+    - Also exposed in `GET /api/v1/superadmin/commercial-billing/businesses/{business}` under `account_limit`.
+    - List endpoint `GET /api/v1/superadmin/commercial-billing/businesses` deliberately avoids per-row exposure queries in this task to prevent N+1 overhead.
+
+- **Atomicity & Currency Hardening (Task 10A.6A1)**:
+  - Dedicated service: `CommercialAccountLimitService::update()`.
+  - **Transaction & Lock Ordering**:
+    - Atomic `DB::transaction` wraps target Business lock (`whereKey($businessId)->lockForUpdate()`), existing control row lock (`where('business_id', $businessId)->lockForUpdate()`), control create/update, and `CommercialAuditRecord` creation.
+    - If audit creation fails or any exception occurs, the account-limit mutation completely rolls back.
+  - **Currency Snapshot & Preservation Invariants**:
+    - *First configuration*: Snapshots restaurant's current `business.currency` (e.g. PKR).
+    - *Existing configured control*: When updating an existing configured limit (e.g. 6,000,000 -> 8,000,000), `control.currency` is strictly PRESERVED, even if `business.currency` was changed to another currency later.
+    - *Clear + Reconfigure*: Setting `account_limit_minor = null` clears the configured limit (`not_configured`). A subsequent configuration after clearing is a fresh configuration that snapshots the restaurant's CURRENT business currency.
+  - **Limit Evaluation Currency**:
+    - Account limit comparison is strictly evaluated against `control.currency`, NEVER a mutated `business.currency`.
+  - **Multi-Currency Discovery**:
+    - Currency discovery explicitly collects `primaryCurrency`, `business.currency`, `control.currency`, and all currencies from finalized statements, charged order entries, and billing adjustments. Real exposures in any currency are always surfaced in `other_currency_exposure` and never mathematically combined.
+
+- **Tenant Read API**:
+  - `GET /api/v1/billing/overview` exposes read-only `account_protection`:
+    - `configured`, `state`, `account_limit`, `exposure`, `remaining_headroom_minor`, `over_limit_minor`.
+    - Internal audit details are strictly excluded from tenant visibility.
+    - Protected by `business.role:owner,manager` middleware (operator denied `403`).
+
+- **Strict No-Enforcement Invariant**:
+  - `limit_exceeded` is purely a financial calculation state in Task 10A.6A.
+  - Exceeding limit does NOT mutate `business.is_active` or `commercial_billing_status`.
+  - It does NOT block login, order placement, order completion, statements, payments, or owner dashboard. Enforcement is strictly reserved for Task 10A.6B.
+
+## Manual Commercial Restriction & New Billable Order Intake Guard (Task 10A.6B)
+
+- **Locked Product Rule (No Automatic Restriction or Unrestriction)**:
+  - `limit_exceeded` is strictly a financial state (`exposure > account_limit`). It NEVER automatically restricts anything.
+  - Commercial restriction is a separate, manual human decision made by SuperAdmin.
+  - Flow: Limit Exceeded -> SuperAdmin reviews -> SuperAdmin manually sets `restricted = true`.
+  - When verified payments lower exposure below account limit: NO automatic unrestriction. Restaurant remains Restricted until SuperAdmin explicitly sets `restricted = false`.
+  - There are NO jobs, listeners, observers, or schedulers modifying `is_restricted`.
+
+- **Operational Meaning of Restricted**:
+  - **BLOCKED**: Creation of NEW orders from OrderPilot-managed billable channels:
+    - WhatsApp AI (`whatsapp_ai`)
+    - Table QR / Storefront (`table_qr`, `qr_menu`)
+    - Web / Storefront / Online billable channels (`web`, `storefront`, `online`)
+  - **ALLOWED**:
+    - Existing orders continue normally through full Kanban workflow (`new` -> `confirmed` -> `preparing` -> `ready` -> `completed`).
+    - Payment verification and cash settlement for existing orders.
+    - Public status tracking for already-created QR orders (`GET /orders/{orderId}/status`).
+    - Restaurant Owner / Manager dashboard access and navigation.
+    - Finance & Billing reads (`GET /api/v1/billing/overview`, statements, PDF downloads).
+    - Commercial payment submission, proof uploads, verification, rejection, reversal.
+    - Menu browsing / Storefront catalog access.
+    - Dashboard / manual non-billable order creation (`source = 'dashboard'` / `manual` / `pos` / `admin`).
+
+- **Non-Negotiable Isolation Invariants**:
+  - STRICTLY DO NOT mutate `business.is_active = false`. Commercial restriction is NOT global restaurant suspension.
+  - DO NOT repurpose `commercial_billing_status = paused`. Paused billing has distinct billing semantics.
+  - Restriction state is tracked in dedicated columns on `commercial_billing_account_controls`.
+
+- **Database Schema (`2026_10_04_000019_add_restriction_to_commercial_billing_account_controls.php`)**:
+  - Added to `commercial_billing_account_controls`:
+    - `is_restricted` boolean NOT NULL default false, indexed.
+    - `restricted_at` timestamp nullable.
+    - `restricted_by_id` foreignUuid nullable references `users.id` nullOnDelete().
+    - `restriction_reason` string(500) nullable.
+  - Current operational state lives on `commercial_billing_account_controls`.
+  - Complete historical restriction / unrestriction events remain in `CommercialAuditRecord` (`account_restricted` and `account_unrestricted`).
+
+- **Domain Services & Locking Order**:
+  - `CommercialAccountRestrictionService::update(string $businessId, array $data, string $actorId)`:
+    - Atomic `DB::transaction`.
+    - **Canonical Lock Order**:
+      1. Lock `Business` row (`whereKey($businessId)->lockForUpdate()->firstOrFail()`).
+      2. Lock `CommercialBillingAccountControl` row (`where('business_id', $businessId)->lockForUpdate()->first()`).
+    - **Restrict Eligibility (`restricted = true`)**:
+      - Requires configured account limit; otherwise `422 COMMERCIAL_ACCOUNT_LIMIT_NOT_CONFIGURED`.
+      - Requires current financial state `limit_exceeded`; otherwise `422 COMMERCIAL_ACCOUNT_RESTRICTION_REQUIRES_LIMIT_EXCEEDED`.
+      - Already restricted => `422 COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE` (no audit, no timestamp mutation).
+      - Populates `is_restricted = true`, `restricted_at = now()`, `restricted_by_id = $actorId`, `restriction_reason = $reason`.
+      - Writes `account_restricted` audit with full snapshots inside the same transaction.
+    - **Unrestrict Eligibility (`restricted = false`)**:
+      - Permitted regardless of current exposure level.
+      - Already unrestricted => `422 COMMERCIAL_ACCOUNT_RESTRICTION_NO_CHANGE`.
+      - Populates `is_restricted = false`, nulls operational fields.
+      - Writes `account_unrestricted` audit inside the same transaction.
+
+- **Central Order Intake Guard (`CommercialOrderIntakeGuard`)**:
+  - Evaluates whether new order intake is permitted based on source channel and restriction state.
+  - Managed billable channels: `CommercialSourceNormalizer::WHATSAPP_AI`, `CommercialSourceNormalizer::TABLE_QR`, `CommercialSourceNormalizer::WEB`.
+  - Non-billable channels (`manual`, `dashboard`, `pos`, `admin`) are always permitted without database restriction checks.
+  - **Concurrency Boundary**: Executed inside order-creation transactions AFTER the `Business` row is locked `FOR UPDATE`.
+  - **Idempotency Invariant**:
+    - Idempotency replay check for existing orders executes BEFORE the restriction guard.
+    - If a valid existing order is found for the idempotency key, it is returned successfully even if the restaurant is currently restricted.
+    - Only genuinely NEW order creation encounters the intake restriction guard.
+
+- **Channel Integrations & Customer Debt Privacy**:
+  - **Storefront Table QR (`StorefrontController::placeOrder`)**:
+    - Executed after Business row lock and after idempotency check.
+    - If restricted, throws `CommercialOrderRestrictedException`. Transaction aborts immediately.
+    - Returns HTTP 403 with `error.code = 'ORDERING_TEMPORARILY_UNAVAILABLE'` and safe message:
+      *"New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly."*
+    - Zero side effects: no `RestaurantOrder`, no `RestaurantOrderItem`, no `Customer`, no sequence increment, no tracking tokens.
+    - Debt, account limit, or billing details are never leaked publicly.
+  - **WhatsApp AI (`RestaurantOrderService::createFromCart`)**:
+    - Executed after Business row lock and after idempotency check.
+    - If restricted, throws `CommercialOrderRestrictedException` (`ORDERING_TEMPORARILY_UNAVAILABLE`).
+    - Zero side effects: no `RestaurantOrder`, cart remains `active` (not converted), order sequence is not incremented.
+
+- **Read Contracts**:
+  - **SuperAdmin (`CommercialAdminReadService` & `/account-limit`)**:
+    - Returns full restriction object: `state` (`restricted`/`unrestricted`), `is_restricted`, `new_billable_orders_allowed`, `restricted_at`, `reason`, `restricted_by_id`.
+  - **Tenant (`CommercialReadService` & `/billing/overview`)**:
+    - Returns masked safe restriction object under `account_protection.restriction`: `state`, `is_restricted`, `new_billable_orders_allowed`, `restricted_at`.
+    - Internal `reason` / `restriction_reason` and `restricted_by_id` are strictly withheld from restaurant tenants.

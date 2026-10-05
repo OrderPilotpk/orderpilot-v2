@@ -2,8 +2,11 @@
 
 namespace App\Domain\AI\Tools;
 
-use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Knowledge\Services\FaqSearchService;
+use App\Domain\Knowledge\Services\VectorSearchService;
+use App\Models\Business;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
 
 class SearchKnowledgeTool implements AiToolInterface
 {
@@ -39,7 +42,7 @@ class SearchKnowledgeTool implements AiToolInterface
     public function execute(array $args, array $context): array
     {
         $businessId = $context['business_id'] ?? null;
-        if (!$businessId) {
+        if (! $businessId) {
             return ['error' => 'Missing business_id in tool context', 'results' => []];
         }
 
@@ -61,16 +64,16 @@ class SearchKnowledgeTool implements AiToolInterface
         $results = $this->mergeEvidence($vectorResults, $faqResults);
 
         // 3. Structured Operational Truth Reconciliation (RAG is informational, structured backend truth ALWAYS wins - Section 2)
-        $business = \App\Models\Business::find($businessId);
+        $business = Business::find($businessId);
         $structuredPrecedenceRules = [];
 
         if ($business) {
-            $paymentService = new \App\Services\BusinessPaymentMethodService();
+            $paymentService = new BusinessPaymentMethodService;
             $paymentRes = $paymentService->resolve($business);
-            $enabledMethodNames = array_map(fn($m) => strtolower((string)($m['name'] ?? '')), $paymentRes['methods'] ?? []);
-            $displayMethods = array_map(fn($m) => (string)($m['name'] ?? ''), $paymentRes['methods'] ?? []);
+            $enabledMethodNames = array_map(fn ($m) => strtolower((string) ($m['name'] ?? '')), $paymentRes['methods'] ?? []);
+            $displayMethods = array_map(fn ($m) => (string) ($m['name'] ?? ''), $paymentRes['methods'] ?? []);
 
-            $hoursService = new \App\Services\BusinessOperatingHoursService();
+            $hoursService = new BusinessOperatingHoursService;
             $operatingStatus = $hoursService->resolve($business);
 
             // Reconcile each result against canonical structured state
@@ -99,8 +102,8 @@ class SearchKnowledgeTool implements AiToolInterface
                             }
                         }
 
-                        if (!$isMethodEnabled) {
-                            $res['content'] = "[CANONICAL PAYMENT OVERRIDE: '{$kw}' is currently DISABLED in store settings. You MUST state that {$kw} is NOT accepted and only offer: " . (empty($displayMethods) ? 'no active methods (staff will confirm)' : implode(', ', $displayMethods)) . "]\n" . $res['content'];
+                        if (! $isMethodEnabled) {
+                            $res['content'] = "[CANONICAL PAYMENT OVERRIDE: '{$kw}' is currently DISABLED in store settings. You MUST state that {$kw} is NOT accepted and only offer: ".(empty($displayMethods) ? 'no active methods (staff will confirm)' : implode(', ', $displayMethods))."]\n".$res['content'];
                             $structuredPrecedenceRules[] = "Payment method '{$kw}' is DISABLED. Do not state it is accepted.";
                             break;
                         }
@@ -112,12 +115,12 @@ class SearchKnowledgeTool implements AiToolInterface
                     $statusText = $operatingStatus['status_text'] ?? 'Open';
                     $openTime = $operatingStatus['today_open_time'] ?? 'Not configured';
                     $closeTime = $operatingStatus['today_close_time'] ?? 'Not configured';
-                    $res['content'] = "[CANONICAL OPERATING HOURS OVERRIDE: Current status is {$statusText}. Today's Hours: {$openTime} - {$closeTime}. Live status overrides any document text.]\n" . $res['content'];
+                    $res['content'] = "[CANONICAL OPERATING HOURS OVERRIDE: Current status is {$statusText}. Today's Hours: {$openTime} - {$closeTime}. Live status overrides any document text.]\n".$res['content'];
                 }
 
                 // Pricing check: if document mentions prices, remind AI to use catalog tools
                 if (preg_match('/(?:rs\.?|pkr|price|\bcost\b)\s*\d+/i', $contentLower)) {
-                    $res['content'] = "[CANONICAL PRICING OVERRIDE: Product prices must come ONLY from live catalog tools (Search_Catalog/Browse_Catalog/Get_Cart). Never quote prices from knowledge documents.]\n" . $res['content'];
+                    $res['content'] = "[CANONICAL PRICING OVERRIDE: Product prices must come ONLY from live catalog tools (Search_Catalog/Browse_Catalog/Get_Cart). Never quote prices from knowledge documents.]\n".$res['content'];
                 }
             }
             unset($res);
@@ -198,7 +201,7 @@ class SearchKnowledgeTool implements AiToolInterface
                 return $fusionOrder;
             }
 
-            return (($left['origin'] . '/' . $left['id']) <=> ($right['origin'] . '/' . $right['id']));
+            return ($left['origin'].'/'.$left['id']) <=> ($right['origin'].'/'.$right['id']);
         });
 
         return array_slice($results, 0, $finalLimit);
@@ -207,6 +210,7 @@ class SearchKnowledgeTool implements AiToolInterface
     private function evidenceKey(string $content): string
     {
         $normalized = preg_replace('/\s+/u', ' ', trim($content)) ?? trim($content);
+
         return mb_strtolower($normalized, 'UTF-8');
     }
 }

@@ -154,7 +154,62 @@ describe('commercialBillingApi contract and helpers', () => {
       expect(blob).toBe(mockBlob);
     });
 
-    it('getStatement returns statement with payment_allocations', async () => {
+    it('getReceivingAccounts calls /billing/receiving-accounts', async () => {
+      const mockAccounts = [
+        {
+          id: 'acc-1',
+          method: 'bank_transfer',
+          label: 'Meezan Bank - Main Business',
+          provider_name: 'Meezan Bank',
+          account_title: 'OrderPilot Private Limited',
+          account_number: '010203040506',
+          iban: 'PK00MEZN0102030405060708',
+          raast_id: null,
+          instructions: 'Include restaurant ID in payment reference',
+        },
+      ];
+
+      vi.mocked(apiClient).mockResolvedValueOnce({ data: mockAccounts });
+      const accounts = await commercialBillingApi.getReceivingAccounts();
+      expect(apiClient).toHaveBeenCalledWith('/billing/receiving-accounts');
+      expect(accounts).toEqual(mockAccounts);
+      expect(accounts[0].method).toBe('bank_transfer');
+    });
+
+    it('getReminders calls /billing/reminders and returns reminder state', async () => {
+      const mockReminders = {
+        state: 'payment_awaiting_verification',
+        outstanding: { amount_minor: 500000, currency: 'PKR' },
+        pending_verification: { amount_minor: 500000, currency: 'PKR' },
+        latest_event: null,
+        events: [],
+        currencies: [
+          {
+            currency: 'PKR',
+            state: 'payment_awaiting_verification',
+            outstanding: { amount_minor: 500000, currency: 'PKR' },
+            pending_verification: { amount_minor: 500000, currency: 'PKR' },
+          },
+        ],
+      };
+
+      vi.mocked(apiClient).mockResolvedValueOnce({ data: mockReminders });
+      const res = await commercialBillingApi.getReminders();
+      expect(apiClient).toHaveBeenCalledWith('/billing/reminders');
+      expect(res.state).toBe('payment_awaiting_verification');
+      expect(res.currencies).toHaveLength(1);
+    });
+
+    it('getStatementPdfBlob calls /billing/statements/{id}/pdf via apiBlob', async () => {
+      const mockBlob = new Blob(['pdf-binary-data'], { type: 'application/pdf' });
+      vi.mocked(apiBlob).mockResolvedValueOnce(mockBlob);
+
+      const blob = await commercialBillingApi.getStatementPdfBlob('st-123');
+      expect(apiBlob).toHaveBeenCalledWith('/billing/statements/st-123/pdf');
+      expect(blob).toBe(mockBlob);
+    });
+
+    it('getStatement returns statement with payment_allocations, receiving_accounts_snapshot, and pdf metadata', async () => {
       const mockStatement: CommercialStatementRow = {
         id: 'st-1',
         statement_number: 'ST-2026-W40',
@@ -171,6 +226,23 @@ describe('commercialBillingApi contract and helpers', () => {
         collection_status: 'paid',
         finalized_at: '2026-10-08T00:00:00Z',
         due_at: '2026-10-15T00:00:00Z',
+        receiving_accounts_snapshot: [
+          {
+            method: 'bank_transfer',
+            label: 'Meezan Bank - Main Business',
+            provider_name: 'Meezan Bank',
+            account_title: 'OrderPilot Private Limited',
+            account_number: '010203040506',
+            iban: 'PK00MEZN0102030405060708',
+            raast_id: null,
+            instructions: 'Historical instruction',
+          },
+        ],
+        pdf: {
+          status: 'ready',
+          generated_at: '2026-10-08T01:00:00Z',
+          available: true,
+        },
         payment_allocations: [
           {
             id: 'alloc-1',
@@ -190,6 +262,11 @@ describe('commercialBillingApi contract and helpers', () => {
       expect(apiClient).toHaveBeenCalledWith('/billing/statements/st-1');
       expect(statement.payment_allocations).toHaveLength(1);
       expect(statement.payment_allocations![0].amount.formatted).toBe('Rs. 25.00');
+      expect(statement.receiving_accounts_snapshot).toHaveLength(1);
+      expect(statement.receiving_accounts_snapshot![0].account_number).toBe('010203040506');
+      expect((statement.receiving_accounts_snapshot![0] as any).id).toBeUndefined();
+      expect(statement.pdf?.available).toBe(true);
+      expect(statement.pdf?.status).toBe('ready');
     });
   });
 });

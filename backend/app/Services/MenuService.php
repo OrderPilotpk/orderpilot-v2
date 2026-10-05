@@ -2,11 +2,16 @@
 
 namespace App\Services;
 
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Models\MenuCategory;
+use App\Models\MenuDealItem;
+use App\Models\MenuImportLog;
 use App\Models\MenuItem;
 use App\Models\MenuItemAddOn;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class MenuService
 {
@@ -25,7 +30,7 @@ class MenuService
     public function createCategory(array $data): MenuCategory
     {
         $businessId = $data['business_id']
-            ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+            ?? CurrentBusinessResolver::id()
             ?? auth()->user()?->business_id
             ?? throw new \RuntimeException('Business context required.');
 
@@ -35,7 +40,7 @@ class MenuService
             ->exists();
 
         if ($exists) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'name' => ['A category with this name already exists.'],
             ]);
         }
@@ -59,7 +64,7 @@ class MenuService
                 ->exists();
 
             if ($exists) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'name' => ['A category with this name already exists.'],
                 ]);
             }
@@ -79,7 +84,7 @@ class MenuService
     public function deleteCategory(MenuCategory $category): bool
     {
         if ($category->items()->exists()) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'category' => ['Cannot delete category that contains items. Please reassign or delete items first.'],
             ]);
         }
@@ -104,14 +109,14 @@ class MenuService
     {
         return DB::transaction(function () use ($data) {
             $businessId = $data['business_id']
-                ?? \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+                ?? CurrentBusinessResolver::id()
                 ?? auth()->user()?->business_id
                 ?? throw new \RuntimeException('Business context required.');
 
             // Tenant isolation: verify category belongs to current business
             $category = MenuCategory::where('business_id', $businessId)->find($data['category_id']);
-            if (!$category) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+            if (! $category) {
+                throw ValidationException::withMessages([
                     'category_id' => ['The selected category does not belong to this business.'],
                 ]);
             }
@@ -120,22 +125,24 @@ class MenuService
                 'business_id' => $businessId,
                 'category_id' => $category->id,
                 'name' => trim($data['name']),
-                'description' => isset($data['description']) && trim((string)$data['description']) !== '' ? trim((string)$data['description']) : null,
+                'description' => isset($data['description']) && trim((string) $data['description']) !== '' ? trim((string) $data['description']) : null,
                 'price' => $data['price'],
-                'image_url' => isset($data['image_url']) && trim((string)$data['image_url']) !== '' ? trim((string)$data['image_url']) : null,
+                'image_url' => isset($data['image_url']) && trim((string) $data['image_url']) !== '' ? trim((string) $data['image_url']) : null,
                 'is_available' => $data['is_available'] ?? true,
                 'sort_order' => $data['sort_order'] ?? 0,
-                'aliases' => !empty($data['aliases']) ? array_values(array_filter(array_map('trim', (array)$data['aliases']))) : null,
-                'ingredients' => !empty($data['ingredients']) ? array_values(array_filter(array_map('trim', (array)$data['ingredients']))) : null,
-                'spice_level' => !empty($data['spice_level']) ? trim((string)$data['spice_level']) : null,
-                'dietary_type' => !empty($data['dietary_type']) ? trim((string)$data['dietary_type']) : null,
-                'serving_size' => !empty($data['serving_size']) ? trim((string)$data['serving_size']) : null,
-                'prep_time_minutes' => isset($data['prep_time_minutes']) && $data['prep_time_minutes'] !== '' && $data['prep_time_minutes'] !== null ? (int)$data['prep_time_minutes'] : null,
+                'aliases' => ! empty($data['aliases']) ? array_values(array_filter(array_map('trim', (array) $data['aliases']))) : null,
+                'ingredients' => ! empty($data['ingredients']) ? array_values(array_filter(array_map('trim', (array) $data['ingredients']))) : null,
+                'spice_level' => ! empty($data['spice_level']) ? trim((string) $data['spice_level']) : null,
+                'dietary_type' => ! empty($data['dietary_type']) ? trim((string) $data['dietary_type']) : null,
+                'serving_size' => ! empty($data['serving_size']) ? trim((string) $data['serving_size']) : null,
+                'prep_time_minutes' => isset($data['prep_time_minutes']) && $data['prep_time_minutes'] !== '' && $data['prep_time_minutes'] !== null ? (int) $data['prep_time_minutes'] : null,
             ]);
 
-            if (!empty($data['variants'])) {
+            if (! empty($data['variants'])) {
                 foreach ($data['variants'] as $index => $v) {
-                    if (empty($v['name']) || trim($v['name']) === '') continue;
+                    if (empty($v['name']) || trim($v['name']) === '') {
+                        continue;
+                    }
                     $item->variants()->create([
                         'business_id' => $businessId,
                         'name' => trim($v['name']),
@@ -145,27 +152,27 @@ class MenuService
                 }
             }
 
-            if (!empty($data['add_ons'])) {
+            if (! empty($data['add_ons'])) {
                 foreach ($data['add_ons'] as $a) {
                     $addonItemId = $a['addon_item_id'] ?? $a['addonItemId'] ?? null;
-                    $aName = trim((string)($a['name'] ?? ''));
-                    $aPrice = isset($a['price']) && $a['price'] !== '' ? (float)$a['price'] : 0.00;
+                    $aName = trim((string) ($a['name'] ?? ''));
+                    $aPrice = isset($a['price']) && $a['price'] !== '' ? (float) $a['price'] : 0.00;
 
                     if ($addonItemId) {
                         $addonMenuItem = MenuItem::where('business_id', $businessId)->find($addonItemId);
-                        if (!$addonMenuItem) {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
-                                'add_ons' => ["The selected add-on item does not belong to this business."],
+                        if (! $addonMenuItem) {
+                            throw ValidationException::withMessages([
+                                'add_ons' => ['The selected add-on item does not belong to this business.'],
                             ]);
                         }
                         if ($addonMenuItem->id === $item->id) {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
-                                'add_ons' => ["A menu item cannot attach itself as an add-on."],
+                            throw ValidationException::withMessages([
+                                'add_ons' => ['A menu item cannot attach itself as an add-on.'],
                             ]);
                         }
                         $aName = $addonMenuItem->name;
                         $aPrice = (float) $addonMenuItem->price;
-                    } elseif (!empty($a['id']) && !str_starts_with((string)$a['id'], 'add_') && !str_starts_with((string)$a['id'], 'var_')) {
+                    } elseif (! empty($a['id']) && ! str_starts_with((string) $a['id'], 'add_') && ! str_starts_with((string) $a['id'], 'var_')) {
                         $addonMenuItem = MenuItem::where('business_id', $businessId)->find($a['id']);
                         if ($addonMenuItem && $addonMenuItem->id !== $item->id) {
                             $addonItemId = $addonMenuItem->id;
@@ -174,7 +181,9 @@ class MenuService
                         }
                     }
 
-                    if (empty($aName)) continue;
+                    if (empty($aName)) {
+                        continue;
+                    }
 
                     $item->addOns()->create([
                         'business_id' => $businessId,
@@ -195,10 +204,10 @@ class MenuService
         // Concurrent edit / lost update conflict detection
         $incomingTimestamp = $data['updated_at'] ?? $data['last_updated_at'] ?? null;
         if ($incomingTimestamp && $item->updated_at) {
-            $parsedIncoming = \Carbon\Carbon::parse($incomingTimestamp)->timestamp;
+            $parsedIncoming = Carbon::parse($incomingTimestamp)->timestamp;
             $serverTimestamp = $item->updated_at->timestamp;
             if (abs($serverTimestamp - $parsedIncoming) > 1 && $serverTimestamp > $parsedIncoming) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'updated_at' => ['STALE_UPDATE_CONFLICT: This menu item was modified by another user. Please refresh and review before saving.'],
                 ]);
             }
@@ -209,8 +218,8 @@ class MenuService
             $categoryExists = MenuCategory::where('business_id', $item->business_id)
                 ->where('id', $data['category_id'])
                 ->exists();
-            if (!$categoryExists) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+            if (! $categoryExists) {
+                throw ValidationException::withMessages([
                     'category_id' => ['The selected category does not belong to this business.'],
                 ]);
             }
@@ -226,24 +235,24 @@ class MenuService
                 if (array_key_exists($field, $data)) {
                     $val = $data[$field];
                     if ($field === 'image_url') {
-                        $fieldsToUpdate[$field] = !empty($val) && trim((string)$val) !== '' ? trim((string)$val) : null;
+                        $fieldsToUpdate[$field] = ! empty($val) && trim((string) $val) !== '' ? trim((string) $val) : null;
                     } elseif ($field === 'description') {
-                        $fieldsToUpdate[$field] = $val !== null && trim((string)$val) !== '' ? trim((string)$val) : null;
+                        $fieldsToUpdate[$field] = $val !== null && trim((string) $val) !== '' ? trim((string) $val) : null;
                     } elseif ($field === 'name') {
-                        $fieldsToUpdate[$field] = trim((string)$val);
+                        $fieldsToUpdate[$field] = trim((string) $val);
                     } elseif ($field === 'aliases' || $field === 'ingredients') {
-                        $fieldsToUpdate[$field] = is_array($val) && !empty($val) ? array_values(array_filter(array_map('trim', $val))) : null;
+                        $fieldsToUpdate[$field] = is_array($val) && ! empty($val) ? array_values(array_filter(array_map('trim', $val))) : null;
                     } elseif ($field === 'spice_level' || $field === 'dietary_type' || $field === 'serving_size') {
-                        $fieldsToUpdate[$field] = !empty($val) && trim((string)$val) !== '' ? trim((string)$val) : null;
+                        $fieldsToUpdate[$field] = ! empty($val) && trim((string) $val) !== '' ? trim((string) $val) : null;
                     } elseif ($field === 'prep_time_minutes') {
-                        $fieldsToUpdate[$field] = $val !== null && $val !== '' ? (int)$val : null;
+                        $fieldsToUpdate[$field] = $val !== null && $val !== '' ? (int) $val : null;
                     } else {
                         $fieldsToUpdate[$field] = $val;
                     }
                 }
             }
 
-            if (!empty($fieldsToUpdate)) {
+            if (! empty($fieldsToUpdate)) {
                 $item->update($fieldsToUpdate);
             }
 
@@ -254,7 +263,9 @@ class MenuService
                 $keptVariantIds = [];
 
                 foreach ($incomingVariants as $index => $v) {
-                    if (empty($v['name']) || trim($v['name']) === '') continue;
+                    if (empty($v['name']) || trim($v['name']) === '') {
+                        continue;
+                    }
                     $vId = $v['id'] ?? null;
                     if ($vId && $existingVariants->has($vId)) {
                         $variant = $existingVariants->get($vId);
@@ -287,8 +298,8 @@ class MenuService
 
                 foreach ($incomingAddOns as $a) {
                     $addonItemId = $a['addon_item_id'] ?? $a['addonItemId'] ?? null;
-                    $aName = trim((string)($a['name'] ?? ''));
-                    $aPrice = isset($a['price']) && $a['price'] !== '' ? (float)$a['price'] : 0.00;
+                    $aName = trim((string) ($a['name'] ?? ''));
+                    $aPrice = isset($a['price']) && $a['price'] !== '' ? (float) $a['price'] : 0.00;
 
                     // Handle explicit retirement of a specific legacy add-on replaced by this new relational add-on
                     $replacesLegacyId = $a['replaces_addon_id'] ?? $a['legacy_addon_id'] ?? null;
@@ -302,19 +313,19 @@ class MenuService
 
                     if ($addonItemId) {
                         $addonMenuItem = MenuItem::where('business_id', $item->business_id)->find($addonItemId);
-                        if (!$addonMenuItem) {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
-                                'add_ons' => ["The selected add-on item does not belong to this business."],
+                        if (! $addonMenuItem) {
+                            throw ValidationException::withMessages([
+                                'add_ons' => ['The selected add-on item does not belong to this business.'],
                             ]);
                         }
                         if ($addonMenuItem->id === $item->id) {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
-                                'add_ons' => ["A menu item cannot attach itself as an add-on."],
+                            throw ValidationException::withMessages([
+                                'add_ons' => ['A menu item cannot attach itself as an add-on.'],
                             ]);
                         }
                         $aName = $addonMenuItem->name;
                         $aPrice = (float) $addonMenuItem->price;
-                    } elseif (!empty($a['id']) && !str_starts_with((string)$a['id'], 'add_') && !str_starts_with((string)$a['id'], 'var_') && !$existingAddOns->has($a['id'])) {
+                    } elseif (! empty($a['id']) && ! str_starts_with((string) $a['id'], 'add_') && ! str_starts_with((string) $a['id'], 'var_') && ! $existingAddOns->has($a['id'])) {
                         $addonMenuItem = MenuItem::where('business_id', $item->business_id)->find($a['id']);
                         if ($addonMenuItem && $addonMenuItem->id !== $item->id) {
                             $addonItemId = $addonMenuItem->id;
@@ -323,7 +334,9 @@ class MenuService
                         }
                     }
 
-                    if (empty($aName)) continue;
+                    if (empty($aName)) {
+                        continue;
+                    }
 
                     $aId = $a['id'] ?? null;
                     if ($aId && $existingAddOns->has($aId)) {
@@ -351,7 +364,7 @@ class MenuService
                 $item->addOns()->whereNotNull('addon_item_id')->whereNotIn('id', $keptAddOnIds)->delete();
 
                 // If explicit retired legacy add-on IDs are specified, delete only those exact IDs
-                if (!empty($data['retired_legacy_addon_ids']) && is_array($data['retired_legacy_addon_ids'])) {
+                if (! empty($data['retired_legacy_addon_ids']) && is_array($data['retired_legacy_addon_ids'])) {
                     $item->addOns()->whereNull('addon_item_id')->whereIn('id', $data['retired_legacy_addon_ids'])->delete();
                 }
             }
@@ -363,12 +376,12 @@ class MenuService
     public function deleteMenuItem(MenuItem $item): bool
     {
         // Prevent deleting items that belong to active deals
-        $hasActiveDeals = \App\Models\MenuDealItem::where('menu_item_id', $item->id)
-            ->whereHas('deal', fn($q) => $q->where('is_available', true))
+        $hasActiveDeals = MenuDealItem::where('menu_item_id', $item->id)
+            ->whereHas('deal', fn ($q) => $q->where('is_available', true))
             ->exists();
 
         if ($hasActiveDeals) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'item' => ['Cannot delete menu item that is part of an active deal. Please update or deactivate the deal first.'],
             ]);
         }
@@ -380,7 +393,7 @@ class MenuService
     {
         $hasItems = MenuItem::whereIn('category_id', $ids)->exists();
         if ($hasItems) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'category' => ['Cannot delete categories that contain items. Please reassign or delete items first.'],
             ]);
         }
@@ -390,12 +403,12 @@ class MenuService
 
     public function bulkDeleteMenuItems(array $ids): int
     {
-        $hasActiveDeals = \App\Models\MenuDealItem::whereIn('menu_item_id', $ids)
-            ->whereHas('deal', fn($q) => $q->where('is_available', true))
+        $hasActiveDeals = MenuDealItem::whereIn('menu_item_id', $ids)
+            ->whereHas('deal', fn ($q) => $q->where('is_available', true))
             ->exists();
 
         if ($hasActiveDeals) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'items' => ['Cannot delete menu items that are part of active deals. Please update or deactivate the deals first.'],
             ]);
         }
@@ -405,7 +418,7 @@ class MenuService
 
     public function detachAddOn(string $addonId, ?string $parentItemId = null): int
     {
-        $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+        $businessId = CurrentBusinessResolver::id()
             ?? auth()->user()?->business_id
             ?? throw new \RuntimeException('Business context required.');
 
@@ -416,18 +429,18 @@ class MenuService
 
         return $query->where(function ($q) use ($addonId) {
             $q->where('id', $addonId)
-              ->orWhere('addon_item_id', $addonId);
+                ->orWhere('addon_item_id', $addonId);
         })->delete();
     }
 
     public function bulkImportMenuItems(array $itemsData, ?string $idempotencyKey = null): array
     {
-        $businessId = \App\Domain\MultiTenancy\CurrentBusinessResolver::id()
+        $businessId = CurrentBusinessResolver::id()
             ?? auth()->user()?->business_id
             ?? throw new \RuntimeException('Business context required.');
 
         if ($idempotencyKey) {
-            $existingLog = \App\Models\MenuImportLog::where('business_id', $businessId)
+            $existingLog = MenuImportLog::where('business_id', $businessId)
                 ->where('idempotency_key', $idempotencyKey)
                 ->first();
 
@@ -446,8 +459,8 @@ class MenuService
                 $createdItems[] = $this->createMenuItem($itemData);
             }
 
-            if ($idempotencyKey && !empty($createdItems)) {
-                \App\Models\MenuImportLog::create([
+            if ($idempotencyKey && ! empty($createdItems)) {
+                MenuImportLog::create([
                     'business_id' => $businessId,
                     'idempotency_key' => $idempotencyKey,
                     'created_item_ids' => collect($createdItems)->pluck('id')->all(),

@@ -12,17 +12,19 @@ use Symfony\Component\HttpFoundation\Response;
 class ThrottlePublicOrderTracking
 {
     private const VALID_LIMIT = 60;
+
     private const INVALID_IP_LIMIT = 30;
+
     private const DECAY_SECONDS = 60;
 
     public static function validKey(string $ip, string $tokenHash): string
     {
-        return 'public-tracking:valid:' . hash('sha256', $ip . '|' . $tokenHash);
+        return 'public-tracking:valid:'.hash('sha256', $ip.'|'.$tokenHash);
     }
 
     public static function invalidIpKey(string $ip): string
     {
-        return 'public-tracking:invalid-ip:' . hash('sha256', $ip);
+        return 'public-tracking:invalid-ip:'.hash('sha256', $ip);
     }
 
     public function handle(Request $request, Closure $next): Response

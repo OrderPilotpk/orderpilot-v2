@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useUIStore } from '../../store/ui.store';
+import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { ordersApi } from '../../api/orders.api';
 import {
@@ -17,8 +19,8 @@ import {
   DialogFooter,
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
-import { StatusBadge } from '../../components/shared/StatusBadge';
-import { formatPKR, timeAgo } from '../../lib/utils';
+import { OrderStatusBadge, PaymentStatusBadge } from '../../components/shared/StatusBadge';
+import { formatPKR, timeAgo, cn } from '../../lib/utils';
 import {
   Clock,
   MapPin,
@@ -27,7 +29,7 @@ import {
   MessageSquare,
   AlertCircle,
   Eye,
-  Image as ImageIcon,
+  ImageIcon,
   FileText,
   ShieldCheck,
   CreditCard,
@@ -36,16 +38,26 @@ import {
   Store,
   Truck,
   Globe,
+  RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
-import { OrderStatus } from '../../types';
+import { getOrderActions, isTerminalStatus } from './orderActionPolicy';
 
 export function OrderDetailDrawer() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { orderDetailOpen, selectedOrderId, closeOrderDetail } = useUIStore();
+  const currentUser = useWorkspaceStore((state) => state.currentUser);
+  const userRole = currentUser?.role || 'owner';
+
   const {
     orders,
-    updateStatus,
+    confirmOrderAsync,
+    unconfirmOrderAsync,
+    startPreparingAsync,
+    markReadyAsync,
+    completeOrderAsync,
+    cancelOrderAsync,
     verifyPaymentAsync,
     isVerifyingPayment,
     settleCashPayment,
@@ -58,12 +70,18 @@ export function OrderDetailDrawer() {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [unconfirmModalOpen, setUnconfirmModalOpen] = useState(false);
+  const [unconfirmReason, setUnconfirmReason] = useState('Manual unconfirm by staff');
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [isActionPending, setIsActionPending] = useState(false);
+
   const [receiptBlobUrl, setReceiptBlobUrl] = useState<string | null>(null);
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState(false);
 
   // Authoritative fresh order detail fetch on drawer open
-  const { data: freshOrder, isLoading: isFreshLoading } = useQuery({
+  const { data: freshOrder } = useQuery({
     queryKey: ['order', selectedOrderId],
     queryFn: () => (selectedOrderId ? ordersApi.getOrderById(selectedOrderId) : undefined),
     enabled: orderDetailOpen && Boolean(selectedOrderId),
@@ -109,26 +127,11 @@ export function OrderDetailDrawer() {
 
   if (!order) return null;
 
-  const nextStatusMap: Partial<Record<OrderStatus, { next: OrderStatus; label: string }>> = {
-    new: { next: 'confirmed', label: 'Confirm Order' },
-    confirmed: { next: 'preparing', label: 'Send to Kitchen' },
-    preparing: { next: 'ready', label: 'Mark Ready' },
-    ready: { next: 'completed', label: 'Mark as Completed' },
-  };
-
-  const nextAction = nextStatusMap[order.status];
   const hasReceipt = Boolean(order.paymentReceiptPath);
   const isPdfReceipt = Boolean(order.paymentReceiptPath?.toLowerCase().endsWith('.pdf'));
+  const isReceiptRelevant = order.paymentMethod !== 'cod' && order.paymentMethod !== 'cash';
 
-  // Check if status advancement is gated by payment
-  const isPaymentPending =
-    order.paymentStatus === 'awaiting_receipt' || order.paymentStatus === 'verification_pending';
-  const isStatusAdvancementBlocked =
-    isPaymentPending && ['new', 'confirmed', 'preparing', 'ready'].includes(order.status);
-  const isDineInCashOrder =
-    order.fulfillmentType === 'dine_in' &&
-    (order.paymentMethod === 'cod' || order.paymentMethod === 'cash');
-  const canMarkCashPaid = isDineInCashOrder && order.paymentStatus !== 'paid' && order.status !== 'cancelled';
+  const actions = getOrderActions(order, { role: userRole });
 
   const getSourceIconAndLabel = () => {
     switch (order.source) {
@@ -146,6 +149,110 @@ export function OrderDetailDrawer() {
 
   const sourceInfo = getSourceIconAndLabel();
 
+  const handleAction = async (key: string) => {
+    try {
+      setIsActionPending(true);
+      switch (key) {
+        case 'confirm':
+          setConfirmModalOpen(true);
+          break;
+        case 'unconfirm':
+          setUnconfirmModalOpen(true);
+          break;
+        case 'start_preparing':
+          await startPreparingAsync(order.id);
+          toast.success(`Order ${order.orderNumber} sent to preparation`);
+          break;
+        case 'mark_ready':
+          await markReadyAsync(order.id);
+          toast.success(`Order ${order.orderNumber} marked as ready`);
+          break;
+        case 'complete':
+          await completeOrderAsync(order.id);
+          toast.success(`Order ${order.orderNumber} completed`);
+          break;
+        case 'settle_cash':
+          await settleCashPayment(order.id);
+          toast.success(`Cash collected for order ${order.orderNumber}`);
+          break;
+        case 'verify_payment':
+          await verifyPaymentAsync(order.id);
+          toast.success(`Payment verified for order ${order.orderNumber}`);
+          break;
+        case 'reject_payment':
+          setRejectModalOpen(true);
+          break;
+        case 'cancel':
+          setCancelModalOpen(true);
+          break;
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Action failed');
+    } finally {
+      setIsActionPending(false);
+    }
+  };
+
+  const handleConfirmOrder = async () => {
+    try {
+      setIsActionPending(true);
+      await confirmOrderAsync(order.id);
+      setConfirmModalOpen(false);
+      toast.success(`Order ${order.orderNumber} confirmed`, {
+        duration: 8000,
+        action: userRole !== 'operator' ? {
+          label: 'Undo',
+          onClick: async () => {
+            try {
+              await unconfirmOrderAsync({ id: order.id, reason: 'Quick undo' });
+              toast.success(`Order ${order.orderNumber} returned to New`);
+            } catch (err: any) {
+              toast.error(err.message || 'Failed to undo confirmation');
+            }
+          },
+        } : undefined,
+      });
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to confirm order');
+    } finally {
+      setIsActionPending(false);
+    }
+  };
+
+  const handleUnconfirmOrder = async () => {
+    if (!unconfirmReason.trim()) {
+      toast.error('Please specify a reason for undoing confirmation');
+      return;
+    }
+    try {
+      setIsActionPending(true);
+      await unconfirmOrderAsync({ id: order.id, reason: unconfirmReason.trim() });
+      setUnconfirmModalOpen(false);
+      toast.success(`Order ${order.orderNumber} returned to New`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to undo confirmation');
+    } finally {
+      setIsActionPending(false);
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    if (!cancelReason.trim() || cancelReason.trim().length < 3) {
+      toast.error('Cancellation reason must be at least 3 characters');
+      return;
+    }
+    try {
+      setIsActionPending(true);
+      await cancelOrderAsync({ id: order.id, reason: cancelReason.trim() });
+      setCancelModalOpen(false);
+      toast.success(`Order ${order.orderNumber} cancelled`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to cancel order');
+    } finally {
+      setIsActionPending(false);
+    }
+  };
+
   return (
     <>
       <Sheet open={orderDetailOpen} onOpenChange={(open) => !open && closeOrderDetail()}>
@@ -157,7 +264,7 @@ export function OrderDetailDrawer() {
                 <span className="text-xl font-bold text-slate-900">
                   {order.orderNumber}
                 </span>
-                <StatusBadge status={order.status} />
+                <OrderStatusBadge status={order.status} fulfillmentType={order.fulfillmentType} />
               </div>
             </div>
             <div className="flex items-center gap-3 text-xs text-slate-500">
@@ -185,7 +292,7 @@ export function OrderDetailDrawer() {
                     {order.customerPhone || 'No phone provided'}
                   </p>
                 </div>
-                {order.customerPhone && (
+                {order.hasConversation && (
                   <button
                     onClick={() => {
                       closeOrderDetail();
@@ -194,7 +301,7 @@ export function OrderDetailDrawer() {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-200/60 text-xs font-semibold hover:bg-emerald-100 transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    WhatsApp
+                    Open Chat
                   </button>
                 )}
               </div>
@@ -253,22 +360,32 @@ export function OrderDetailDrawer() {
                   <CreditCard className="w-3.5 h-3.5 text-[#16A34A]" />
                   Payment Details
                 </h4>
-                <StatusBadge status={order.paymentStatus} />
+                <PaymentStatusBadge
+                  status={order.paymentStatus}
+                  isCod={order.paymentMethod === 'cod' || order.paymentMethod === 'cash'}
+                  fulfillmentType={order.fulfillmentType}
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+              <div className={cn("grid gap-2 text-xs pt-1", isReceiptRelevant ? "grid-cols-2" : "grid-cols-1")}>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Payment Method</span>
                   <span className="font-semibold uppercase tracking-wider text-slate-900">
-                    {order.paymentMethod ? order.paymentMethod.replace('_', ' ') : 'Not set'}
+                    {order.fulfillmentType === 'dine_in' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
+                      ? 'Pay at Table'
+                      : order.paymentMethod
+                      ? order.paymentMethod.replace('_', ' ')
+                      : 'Not set'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
-                  <span className="font-semibold text-slate-900">
-                    {hasReceipt ? (isPdfReceipt ? 'PDF Document' : 'Image Proof') : 'No Receipt'}
-                  </span>
-                </div>
+                {isReceiptRelevant && (
+                  <div>
+                    <span className="text-slate-400 block text-[11px]">Receipt Attached</span>
+                    <span className="font-semibold text-slate-900">
+                      {hasReceipt ? (isPdfReceipt ? 'PDF Document' : 'Image Proof') : 'No Receipt'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {order.paymentRejectionReason && (
@@ -281,139 +398,56 @@ export function OrderDetailDrawer() {
                 </div>
               )}
 
-              {/* Receipt Preview Thumbnail / PDF Action */}
-              {hasReceipt && order.paymentReceiptPath && (
-                <div className="pt-3 border-t border-slate-100">
-                  <span className="text-xs font-semibold text-slate-900 block mb-2">
-                    Payment Receipt Proof
+              {/* Receipt Preview if Available */}
+              {isReceiptRelevant && hasReceipt && (
+                <div className="pt-2 border-t border-slate-100">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
+                    Customer Payment Proof
                   </span>
-                  <div className="flex items-center gap-3">
-                    {isPdfReceipt ? (
-                      <div className="w-16 h-16 rounded-xl border border-slate-200 bg-rose-50 flex items-center justify-center shrink-0 text-rose-600">
-                        <FileText className="w-8 h-8" />
+                  {receiptLoading ? (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 flex items-center justify-center gap-2">
+                      <Clock className="w-4 h-4 animate-spin text-[#16A34A]" />
+                      Loading receipt...
+                    </div>
+                  ) : receiptError ? (
+                    <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-600">
+                      Failed to load receipt proof.
+                    </div>
+                  ) : isPdfReceipt ? (
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                        <FileText className="w-4 h-4 text-red-500" />
+                        <span>PDF Payment Receipt</span>
                       </div>
-                    ) : (
-                      <div
-                        onClick={() => {
-                          if (receiptBlobUrl) setLightboxOpen(true);
-                        }}
-                        className="relative group cursor-pointer w-20 h-20 rounded-xl border border-slate-200 overflow-hidden bg-slate-100 flex items-center justify-center shrink-0 hover:border-[#16A34A] transition-all shadow-xs"
-                        title={receiptBlobUrl ? "Click to enlarge" : "Loading receipt..."}
-                      >
-                        {receiptLoading ? (
-                          <div className="w-4 h-4 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
-                        ) : receiptError ? (
-                          <span className="text-[10px] text-rose-500 font-medium text-center px-1">Failed to load</span>
-                        ) : receiptBlobUrl ? (
-                          <>
-                            <img
-                              src={receiptBlobUrl}
-                              alt="Payment Receipt"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                            />
-                            <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                              <Eye className="w-4 h-4" />
-                            </div>
-                          </>
-                        ) : (
-                          <ImageIcon className="w-6 h-6 text-slate-400" />
-                        )}
-                      </div>
-                    )}
-
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-medium text-slate-600 flex items-center gap-1">
-                        {isPdfReceipt ? <FileText className="w-3.5 h-3.5 text-rose-500" /> : <ImageIcon className="w-3.5 h-3.5 text-slate-400" />}
-                        {isPdfReceipt ? 'PDF Receipt Document' : 'Uploaded Receipt Image'}
-                      </p>
-                      {isPdfReceipt ? (
-                        receiptBlobUrl ? (
-                          <a
-                            href={receiptBlobUrl}
-                            download={`receipt-${order.orderNumber}.pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 h-8 text-xs px-3 rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 font-semibold"
-                          >
-                            <Download className="w-3.5 h-3.5 mr-1" />
-                            View / Download PDF
-                          </a>
-                        ) : receiptLoading ? (
-                          <span className="text-xs text-slate-400">Loading document...</span>
-                        ) : (
-                          <span className="text-xs text-rose-500">Failed to load PDF</span>
-                        )
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!receiptBlobUrl || receiptLoading}
-                          className="h-8 text-xs px-3 rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
-                          onClick={() => setLightboxOpen(true)}
+                      {receiptBlobUrl && (
+                        <a
+                          href={receiptBlobUrl}
+                          download={`order-${order.orderNumber}-receipt.pdf`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
-                          <Eye className="w-3.5 h-3.5 mr-1" />
-                          Preview Full Receipt
-                        </Button>
+                          <Download className="w-3.5 h-3.5" />
+                          Download
+                        </a>
                       )}
                     </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Informational Banner for Awaiting Receipt */}
-              {order.paymentStatus === 'awaiting_receipt' && (
-                <div className="pt-3 border-t border-slate-100">
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Waiting for customer payment receipt. Order advancement is gated.</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Operator Verification Actions - Only for verification_pending */}
-              {order.paymentStatus === 'verification_pending' && (
-                <div className="pt-3.5 border-t border-slate-100 flex items-center gap-2.5">
-                  <Button
-                    className="flex-1 bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 text-xs rounded-xl shadow-xs"
-                    disabled={isVerifyingPayment || isRejectingPayment}
-                    onClick={async () => {
-                      await verifyPaymentAsync(order.id);
-                      queryClient.invalidateQueries({ queryKey: ['order', order.id] });
-                    }}
-                  >
-                    <ShieldCheck className="w-4 h-4 mr-1.5" />
-                    {isVerifyingPayment ? 'Verifying...' : 'Verify Payment'}
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-10 text-xs font-semibold rounded-xl"
-                    disabled={isVerifyingPayment || isRejectingPayment}
-                    onClick={() => {
-                      setRejectReason('');
-                      setRejectModalOpen(true);
-                    }}
-                  >
-                    <XCircle className="w-4 h-4 mr-1.5" />
-                    Reject Payment
-                  </Button>
-                </div>
-              )}
-
-              {canMarkCashPaid && (
-                <div className="pt-3.5 border-t border-slate-100">
-                  <Button
-                    className="w-full bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold h-10 text-xs rounded-xl shadow-xs"
-                    disabled={isSettlingCash}
-                    onClick={async () => {
-                      await settleCashPayment(order.id);
-                      queryClient.invalidateQueries({ queryKey: ['order', order.id] });
-                    }}
-                  >
-                    <CreditCard className="w-4 h-4 mr-1.5" />
-                    {isSettlingCash ? 'Saving...' : 'Mark Paid / Cash Collected'}
-                  </Button>
+                  ) : receiptBlobUrl ? (
+                    <div className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
+                      <img
+                        src={receiptBlobUrl}
+                        alt="Receipt"
+                        className="w-full h-40 object-cover"
+                      />
+                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                        <button
+                          onClick={() => setLightboxOpen(true)}
+                          className="px-3 py-1.5 rounded-lg bg-white text-slate-900 text-xs font-semibold flex items-center gap-1.5 shadow-md hover:bg-slate-100"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View Full
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>
@@ -443,16 +477,6 @@ export function OrderDetailDrawer() {
                           <p className="text-xs text-slate-500 mt-0.5">
                             Add-ons: {item.addOns.map((a) => a.name).join(', ')}
                           </p>
-                        )}
-                        {item.dealComponents && item.dealComponents.length > 0 && (
-                          <div className="mt-1 text-xs text-slate-500">
-                            {item.dealComponents.map((component, index) => (
-                              <p key={`${component.item_name ?? 'component'}-${index}`}>
-                                + {component.quantity}× {component.item_name ?? 'Included item'}
-                                {component.variant_name ? ` (${component.variant_name})` : ''}
-                              </p>
-                            ))}
-                          </div>
                         )}
                         {item.specialInstructions && (
                           <p className="text-xs text-slate-500 italic mt-0.5">
@@ -492,35 +516,68 @@ export function OrderDetailDrawer() {
                 <span className="text-base text-[#16A34A]">{formatPKR(order.total)}</span>
               </div>
             </div>
+
+            {/* Cancellation info if cancelled */}
+            {order.status === 'cancelled' && (
+              <div className="p-4 rounded-2xl border border-rose-200 bg-rose-50/50 space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                  <XCircle className="w-4 h-4 text-rose-600" />
+                  Order Cancelled
+                </div>
+                <p className="text-rose-700">
+                  Reason: <strong>{order.cancellationReason || 'No reason specified'}</strong>
+                </p>
+                {order.cancelledAt && (
+                  <p className="text-slate-400 text-[11px]">
+                    Cancelled {timeAgo(order.cancelledAt)}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Drawer Action Footer */}
-          <div className="p-4 border-t border-slate-100 bg-white sticky bottom-0 flex items-center gap-2.5">
-            {nextAction && (
+          <div className="p-4 border-t border-slate-100 bg-white sticky bottom-0 flex flex-wrap items-center gap-2.5">
+            {actions.primaryAction && (
               <Button
                 className="flex-1 font-semibold h-11 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white shadow-xs disabled:opacity-50"
-                disabled={isStatusAdvancementBlocked}
-                title={isStatusAdvancementBlocked ? 'Payment verification required before order can be advanced.' : undefined}
-                onClick={() => {
-                  updateStatus({ id: order.id, status: nextAction.next });
-                  closeOrderDetail();
-                }}
+                disabled={actions.primaryAction.disabled || isActionPending}
+                title={actions.primaryAction.disabledReason}
+                onClick={() => handleAction(actions.primaryAction!.key)}
               >
                 <CheckCircle2 className="w-4 h-4 mr-2" />
-                {nextAction.label}
+                {actions.primaryAction.label}
               </Button>
             )}
 
-            {order.status !== 'cancelled' && order.status !== 'completed' && (
+            {actions.secondaryActions.map((sec) => (
               <Button
+                key={sec.key}
                 variant="outline"
+                disabled={sec.disabled || isActionPending}
+                title={sec.disabledReason}
+                onClick={() => handleAction(sec.key)}
+                className="h-11 rounded-xl font-semibold border-slate-200 hover:bg-slate-50 text-slate-700"
+              >
+                {sec.key === 'unconfirm' && <RotateCcw className="w-4 h-4 mr-1.5" />}
+                {sec.key === 'settle_cash' && <CreditCard className="w-4 h-4 mr-1.5" />}
+                {sec.label}
+              </Button>
+            ))}
+
+            {actions.dangerActions.map((dang) => (
+              <Button
+                key={dang.key}
+                variant="outline"
+                disabled={dang.disabled || isActionPending}
+                title={dang.disabledReason}
+                onClick={() => handleAction(dang.key)}
                 className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 h-11 rounded-xl font-semibold"
-                onClick={() => setCancelModalOpen(true)}
               >
                 <XCircle className="w-4 h-4 mr-1" />
-                Cancel
+                {dang.label}
               </Button>
-            )}
+            ))}
           </div>
         </SheetContent>
       </Sheet>
@@ -542,6 +599,83 @@ export function OrderDetailDrawer() {
               />
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Order Modal */}
+      <Dialog open={confirmModalOpen} onOpenChange={setConfirmModalOpen}>
+        <DialogContent className="max-w-md p-6 rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Confirm Order {order.orderNumber}</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">
+              Confirm order for <strong>{order.customerName || 'Walk-in'}</strong> ({formatPKR(order.total)}).
+              This acknowledges receipt and sends the order into active kitchen workflow.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmModalOpen(false)}
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
+            >
+              Back
+            </Button>
+            <Button
+              size="sm"
+              disabled={isActionPending}
+              onClick={handleConfirmOrder}
+              className="rounded-xl font-semibold h-10 px-4 text-xs bg-[#16A34A] hover:bg-[#15803D] text-white"
+            >
+              {isActionPending ? 'Confirming...' : 'Yes, Confirm Order'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Undo Confirmation Reason Modal */}
+      <Dialog open={unconfirmModalOpen} onOpenChange={setUnconfirmModalOpen}>
+        <DialogContent className="max-w-md p-6 rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">Undo Confirmation</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">
+              Return order <strong>{order.orderNumber}</strong> to New state. This is allowed only before kitchen preparation begins.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-2 my-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+              Reason for Undo <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              value={unconfirmReason}
+              onChange={(e) => setUnconfirmReason(e.target.value)}
+              placeholder="e.g. Accidental confirmation or customer called immediately to edit items."
+              rows={3}
+              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] outline-none resize-none"
+            />
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-slate-100">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setUnconfirmModalOpen(false)}
+              disabled={isActionPending}
+              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={!unconfirmReason.trim() || isActionPending}
+              onClick={handleUnconfirmOrder}
+              className="rounded-xl font-semibold h-10 px-4 text-xs bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              {isActionPending ? 'Undoing...' : 'Confirm Undo'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -596,15 +730,38 @@ export function OrderDetailDrawer() {
         </DialogContent>
       </Dialog>
 
-      {/* Terminal Cancellation Confirmation Modal (Fix 21) */}
+      {/* Terminal Cancellation Confirmation Modal with Mandatory Reason */}
       <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
         <DialogContent className="max-w-md p-6 rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-900">Cancel Order {order.orderNumber}</DialogTitle>
             <DialogDescription className="text-xs text-slate-500 mt-1">
-              Are you sure you want to cancel order <strong>{order.orderNumber}</strong>? This action is terminal and cannot be undone.
+              Cancelling an order is permanent and cannot be undone. Please state why this order is being cancelled.
             </DialogDescription>
           </DialogHeader>
+
+          {order.paymentStatus === 'paid' && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5 my-2">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block font-semibold">Payment Notice</strong>
+                This order is marked as paid. Cancelling it does not automatically refund the customer. You must process any refund manually.
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2 my-2">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+              Cancellation Reason <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="e.g. Customer cancelled order, out of stock ingredients, or kitchen closing."
+              rows={3}
+              className="w-full text-xs p-3.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 outline-none resize-none"
+            />
+          </div>
 
           <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
             <Button
@@ -618,14 +775,11 @@ export function OrderDetailDrawer() {
             <Button
               variant="destructive"
               size="sm"
-              onClick={() => {
-                updateStatus({ id: order.id, status: 'cancelled' });
-                setCancelModalOpen(false);
-                closeOrderDetail();
-              }}
+              disabled={!cancelReason.trim() || cancelReason.trim().length < 3 || isActionPending}
+              onClick={handleCancelOrder}
               className="rounded-xl font-semibold h-10 px-4 text-xs bg-rose-600 hover:bg-rose-700 text-white"
             >
-              Confirm Cancellation
+              {isActionPending ? 'Cancelling...' : 'Confirm Cancellation'}
             </Button>
           </DialogFooter>
         </DialogContent>

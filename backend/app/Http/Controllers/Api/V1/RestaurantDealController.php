@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\MenuDealService;
 use App\Http\Controllers\Controller;
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,13 +19,14 @@ class RestaurantDealController extends Controller
     {
         return CurrentBusinessResolver::id()
             ?? auth()->user()?->business_id
-            ?? throw new \RuntimeException("Business ID could not be resolved.");
+            ?? throw new \RuntimeException('Business ID could not be resolved.');
     }
 
     public function index(): JsonResponse
     {
         $businessId = $this->getBusinessId();
         $deals = $this->dealService->getDeals($businessId);
+
         return ApiResponse::success($deals);
     }
 

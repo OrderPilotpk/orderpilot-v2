@@ -20,8 +20,11 @@ class RestaurantOrderLifecycleTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Business $business;
+
     private Conversation $conversation;
+
     private Customer $customer;
 
     protected function setUp(): void
@@ -191,7 +194,7 @@ class RestaurantOrderLifecycleTest extends TestCase
             'business_id' => $this->business->id,
             'customer_id' => $this->customer->id,
             'conversation_id' => $this->conversation->id,
-            'order_number' => 'OP-' . random_int(1000, 9999),
+            'order_number' => 'OP-'.random_int(1000, 9999),
             'status' => $status,
             'fulfillment_type' => 'delivery',
             'subtotal' => 1000,
@@ -232,4 +235,3 @@ class RestaurantOrderLifecycleTest extends TestCase
             ->postJson("/api/v1/restaurant/orders/{$order->id}/{$action}", $payload);
     }
 }
-

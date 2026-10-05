@@ -31,7 +31,10 @@ final class BusinessAiCredentialVerificationService
             'last_verified_at' => now(),
         ])->save();
         $this->audit->record($valid ? 'byok_credential_verified' : 'byok_credential_verification_failed', $business->id, $actorId, 'SuperAdmin connection test', null, ['status' => $credential->status]);
-        if (!$valid) throw new \RuntimeException('Gemini rejected the configured business credential.');
+        if (! $valid) {
+            throw new \RuntimeException('Gemini rejected the configured business credential.');
+        }
+
         return $credential->fresh();
     }
 }

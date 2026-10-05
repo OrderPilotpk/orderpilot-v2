@@ -42,6 +42,7 @@ class PlatformSettingsService
     public function getTrialDays(): int
     {
         $days = $this->getSettings()['defaults']['trialDays'] ?? 14;
+
         return is_numeric($days) ? min(365, max(0, (int) $days)) : 14;
     }
 

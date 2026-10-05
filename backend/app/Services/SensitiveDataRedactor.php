@@ -67,6 +67,7 @@ class SensitiveDataRedactor
                 $sanitized[$key] = $value;
             }
         }
+
         return $sanitized;
     }
 }

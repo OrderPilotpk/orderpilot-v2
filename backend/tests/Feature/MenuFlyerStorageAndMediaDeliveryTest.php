@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\Restaurant\Services\CatalogSearchService;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\WhatsApp\Services\BaileysWhatsAppGateway;
@@ -14,9 +15,7 @@ use App\Models\BusinessAiBudgetEntry;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\FxRateSnapshot;
-use App\Models\MenuCategory;
 use App\Models\MenuFlyer;
-use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\WhatsAppConnection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,8 +31,11 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $conversation;
+
     private MenuFlyerService $flyerService;
 
     protected function setUp(): void
@@ -54,7 +56,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
 
         $this->business = Business::create([
             'name' => 'Flyer Hardened Cafe',
-            'slug' => 'flyer-hardened-' . uniqid(),
+            'slug' => 'flyer-hardened-'.uniqid(),
             'type' => 'restaurant',
             'plan' => 'Pro',
             'is_active' => true,
@@ -76,7 +78,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
             'entry_type' => 'top_up',
             'amount_minor' => 10000000,
             'currency' => 'PKR',
-            'reference' => 'topup_' . uniqid(),
+            'reference' => 'topup_'.uniqid(),
         ]);
 
         $this->customer = Customer::create([
@@ -101,7 +103,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
             'phone' => '+923009990000',
         ]);
 
-        $this->flyerService = new MenuFlyerService();
+        $this->flyerService = new MenuFlyerService;
 
         Http::fake([
             'https://generativelanguage.googleapis.com/*' => Http::response([
@@ -170,7 +172,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
             'status' => 'ready',
         ]);
 
-        $catalogService = new CatalogSearchService();
+        $catalogService = new CatalogSearchService;
         $browseResult = $catalogService->browse($this->business->id);
 
         $this->assertFalse($browseResult['has_flyer_images']);
@@ -201,7 +203,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // Verify native image message was created in DB
@@ -256,7 +258,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
         ]);
 
         $connection = WhatsAppConnection::where('business_id', $this->business->id)->first();
-        $gateway = new BaileysWhatsAppGateway();
+        $gateway = new BaileysWhatsAppGateway;
 
         // Image send
         $imageRes = $gateway->sendMessage($connection, '+923001234567', '', [
@@ -294,7 +296,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
             'meta_access_token' => 'meta_token_123',
         ]);
 
-        $gateway = new MetaCloudGateway();
+        $gateway = new MetaCloudGateway;
 
         $res = $gateway->sendMessage($connection, '+923001234567', 'Yeh raha menu', [
             'media_url' => 'https://example.com/flyer.jpg',
@@ -305,6 +307,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
 
         Http::assertSent(function ($request) {
             $data = json_decode($request->body(), true);
+
             return ($data['type'] ?? '') === 'image'
                 && ($data['image']['link'] ?? '') === 'https://example.com/flyer.jpg';
         });
@@ -315,7 +318,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
      */
     public function test_8_empty_catalog_yields_truthful_unavailable_response()
     {
-        $catalogService = new CatalogSearchService();
+        $catalogService = new CatalogSearchService;
         $browseResult = $catalogService->browse($this->business->id);
 
         $this->assertEquals('empty', $browseResult['catalog_status']);
@@ -332,7 +335,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
         $file = UploadedFile::fake()->create('stand_menu.jpg', 300, 'image/jpeg');
         $flyer = $this->flyerService->storeFlyer($file, $this->business->id, 'public');
 
-        $catalogService = new CatalogSearchService();
+        $catalogService = new CatalogSearchService;
         $browseResult = $catalogService->browse($this->business->id);
 
         $this->assertEquals('available', $browseResult['catalog_status']);
@@ -362,7 +365,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
         ]);
 
         $job1 = new ProcessConversationMessage($this->conversation->id, $msg1->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job1->handle($engine);
 
         // Turn 2: Repeated explicit menu request
@@ -416,7 +419,7 @@ class MenuFlyerStorageAndMediaDeliveryTest extends TestCase
         ]);
 
         $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
-        $engine = app(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $engine = app(ChatbotEngine::class);
         $job->handle($engine);
 
         // Verify native image message was dispatched with deliverable URL

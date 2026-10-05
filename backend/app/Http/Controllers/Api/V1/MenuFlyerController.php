@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 class MenuFlyerController extends Controller
 {
     public function __construct(
-        private readonly MenuFlyerService $flyerService = new MenuFlyerService()
+        private readonly MenuFlyerService $flyerService = new MenuFlyerService
     ) {}
 
     /**
@@ -25,7 +25,7 @@ class MenuFlyerController extends Controller
             ?? $request->user()?->business_id
             ?? $request->header('X-Business-Id')
         );
-        if (!$businessId) {
+        if (! $businessId) {
             $flyers = MenuFlyer::latest()->get();
         } else {
             // Retrieve verified flyers with deliverable URLs

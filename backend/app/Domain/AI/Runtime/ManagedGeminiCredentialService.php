@@ -14,6 +14,7 @@ final class ManagedGeminiCredentialService
         $configured = trim((string) config('ai.gemini.api_key', '')) !== '';
         $record = DB::table('system_settings')->where('key', self::STATUS_KEY)->first();
         $metadata = $record ? json_decode((string) $record->value, true) : [];
+
         return [
             'configured' => $configured,
             'status' => $configured ? ($metadata['status'] ?? 'unverified') : 'missing',
@@ -27,13 +28,18 @@ final class ManagedGeminiCredentialService
     public function test(): array
     {
         $key = trim((string) config('ai.gemini.api_key', ''));
-        if ($key === '') throw new \RuntimeException('The managed Gemini credential is not configured.');
+        if ($key === '') {
+            throw new \RuntimeException('The managed Gemini credential is not configured.');
+        }
         $response = Http::timeout(10)->withHeaders(['x-goog-api-key' => $key, 'Accept' => 'application/json'])
             ->get('https://generativelanguage.googleapis.com/v1beta/models', ['pageSize' => 1]);
         $status = $response->successful() ? 'connected' : 'error';
         $metadata = ['status' => $status, 'last_verified_at' => now()->toIso8601String()];
         DB::table('system_settings')->updateOrInsert(['key' => self::STATUS_KEY], ['value' => json_encode($metadata), 'created_at' => now(), 'updated_at' => now()]);
-        if (!$response->successful()) throw new \RuntimeException('The managed Gemini connection test failed.');
+        if (! $response->successful()) {
+            throw new \RuntimeException('The managed Gemini connection test failed.');
+        }
+
         return $this->status();
     }
 }

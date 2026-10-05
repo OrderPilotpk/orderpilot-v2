@@ -3,8 +3,8 @@
 namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Models\Business;
-use App\Models\BusinessBillingPricingVersion;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
@@ -27,7 +27,7 @@ class CommercialBillingPeriodBoundaryTest extends TestCase
             'is_active' => true,
         ]);
 
-        app(\App\Domain\CommercialBilling\CommercialPricingVersionService::class)->create($business->id, [
+        app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 1000,
             'billable_sources' => ['web'],
             'eligible_value_components' => ['items'],
@@ -103,7 +103,7 @@ class CommercialBillingPeriodBoundaryTest extends TestCase
 
         // Overview
         $overview = $this->actingAs($admin)
-            ->getJson('/api/v1/superadmin/commercial-billing/overview?' . http_build_query($params))
+            ->getJson('/api/v1/superadmin/commercial-billing/overview?'.http_build_query($params))
             ->assertOk()
             ->json('data');
 
@@ -112,7 +112,7 @@ class CommercialBillingPeriodBoundaryTest extends TestCase
 
         // Businesses Table
         $businesses = $this->actingAs($admin)
-            ->getJson('/api/v1/superadmin/commercial-billing/businesses?' . http_build_query($params))
+            ->getJson('/api/v1/superadmin/commercial-billing/businesses?'.http_build_query($params))
             ->assertOk()
             ->json('data');
 

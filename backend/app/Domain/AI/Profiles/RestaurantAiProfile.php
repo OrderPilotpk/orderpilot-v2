@@ -3,6 +3,8 @@
 namespace App\Domain\AI\Profiles;
 
 use App\Models\Business;
+use App\Services\BusinessPaymentMethodService;
+use App\Services\DeliveryZoneService;
 
 class RestaurantAiProfile implements AiProfileInterface
 {
@@ -32,18 +34,18 @@ class RestaurantAiProfile implements AiProfileInterface
 
     public function getSystemInstructions(Business $business, array $extra = []): string
     {
-        $deliveryService = new \App\Services\DeliveryZoneService();
+        $deliveryService = new DeliveryZoneService;
         $defaultQuote = $deliveryService->quote($business);
         $deliveryZones = $business->metadata['delivery_zones'] ?? [];
 
-        $zonesListText = "";
-        if (!empty($deliveryZones) && is_array($deliveryZones)) {
+        $zonesListText = '';
+        if (! empty($deliveryZones) && is_array($deliveryZones)) {
             $zonesListText .= "CONFIGURED DELIVERY ZONES & AREA-SPECIFIC RATES:\n";
             foreach ($deliveryZones as $index => $z) {
-                $zName = $z['name'] ?? ('Zone ' . ($index + 1));
-                $zFee = isset($z['fee']) && $z['fee'] !== '' ? "PKR " . (float)$z['fee'] : "Not configured / confirmed by staff";
-                $zMin = isset($z['min_order']) && $z['min_order'] !== '' ? " (Min Order: PKR " . (float)$z['min_order'] . ")" : "";
-                $zKw = !empty($z['keywords']) && is_array($z['keywords']) ? implode(', ', $z['keywords']) : '';
+                $zName = $z['name'] ?? ('Zone '.($index + 1));
+                $zFee = isset($z['fee']) && $z['fee'] !== '' ? 'PKR '.(float) $z['fee'] : 'Not configured / confirmed by staff';
+                $zMin = isset($z['min_order']) && $z['min_order'] !== '' ? ' (Min Order: PKR '.(float) $z['min_order'].')' : '';
+                $zKw = ! empty($z['keywords']) && is_array($z['keywords']) ? implode(', ', $z['keywords']) : '';
                 $kwText = $zKw ? " [Keywords: {$zKw}]" : '';
                 $zonesListText .= "- {$zName}: Delivery Fee {$zFee}{$zMin}{$kwText}\n";
             }
@@ -53,7 +55,7 @@ class RestaurantAiProfile implements AiProfileInterface
                 : "No delivery zones or base delivery fee configured. Delivery rates will be confirmed by staff.\n";
         }
 
-        $paymentService = new \App\Services\BusinessPaymentMethodService();
+        $paymentService = new BusinessPaymentMethodService;
         $paymentResolution = $paymentService->resolve($business);
         $enabledMethods = $paymentResolution['methods'];
 
@@ -70,13 +72,13 @@ class RestaurantAiProfile implements AiProfileInterface
                 $methodNames[] = $methodName;
             }
         }
-        if (!empty($paymentResolution['instructions'])) {
-            $paymentInfoLines[] = "- Payment Instructions: " . trim($paymentResolution['instructions']);
+        if (! empty($paymentResolution['instructions'])) {
+            $paymentInfoLines[] = '- Payment Instructions: '.trim($paymentResolution['instructions']);
         }
-        $paymentText = !empty($paymentInfoLines) ? implode("\n", $paymentInfoLines) : "No payment methods configured.";
+        $paymentText = ! empty($paymentInfoLines) ? implode("\n", $paymentInfoLines) : 'No payment methods configured.';
 
         if (empty($methodNames)) {
-            $paymentQuestion = "Hamare payment methods abhi update ho rahe hain, order confirm karne ke liye staff aapse rabta karega.";
+            $paymentQuestion = 'Hamare payment methods abhi update ho rahe hain, order confirm karne ke liye staff aapse rabta karega.';
         } elseif (count($methodNames) === 1) {
             $paymentQuestion = "Aap ka order {$methodNames[0]} ke zariye process hoga.";
         } else {
@@ -85,15 +87,15 @@ class RestaurantAiProfile implements AiProfileInterface
         }
 
         $operatingStatus = $extra['operating_status'] ?? [];
-        $openingFormatted = $operatingStatus['today_open_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
-        $closingFormatted = $operatingStatus['today_close_time'] ?? (!empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+        $openingFormatted = $operatingStatus['today_open_time'] ?? (! empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
+        $closingFormatted = $operatingStatus['today_close_time'] ?? (! empty($operatingStatus['is_closed_today']) ? 'Closed Today' : null);
         $hoursNotice = ($openingFormatted && $closingFormatted)
             ? "Hamari opening timing {$openingFormatted} se {$closingFormatted} tak hai."
-            : "Hamare operating hours jald update hon ge.";
+            : 'Hamare operating hours jald update hon ge.';
 
         $deliveryRateRule = $defaultQuote['fee'] !== null
             ? "3. If the customer's area does NOT match any configured delivery zone, use the business's configured default delivery fee (PKR {$defaultQuote['fee']})."
-            : "3. If no delivery zones or default fee are configured, inform the customer that delivery rates will be confirmed by staff (delivery_fee is null). Never imply free delivery.";
+            : '3. If no delivery zones or default fee are configured, inform the customer that delivery rates will be confirmed by staff (delivery_fee is null). Never imply free delivery.';
 
         return <<<PROMPT
 RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES:

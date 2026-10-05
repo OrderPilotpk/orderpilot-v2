@@ -22,6 +22,7 @@ import {
   TagIcon,
   TruckIcon,
   UploadCloudIcon,
+  UtensilsCrossedIcon,
   XIcon,
 } from "lucide-react"
 
@@ -223,9 +224,9 @@ export function CustomerCheckoutPage({
 
     const nextErrors: CheckoutErrors = {}
     if (!customer.fullName.trim())
-      nextErrors.fullName = isDineIn ? "Name is required for table ordering." : "Full name is required."
+      nextErrors.fullName = isDineIn ? "Enter your name." : "Full name is required."
     if (!customer.phone.trim())
-      nextErrors.phone = isDineIn ? "WhatsApp number is required for table ordering." : "Phone number is required."
+      nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Phone number is required."
     if (!isDineIn) {
       if (!customer.deliveryAddress.trim()) {
         nextErrors.deliveryAddress = "Delivery address is required."
@@ -262,9 +263,20 @@ export function CustomerCheckoutPage({
       )}
     >
       <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-[30px] sm:leading-[38px]">
-          {isDineIn ? `Dine-In Checkout — Table ${tableNumber || ''}` : "Checkout"}
-        </h1>
+        {isDineIn ? (
+          <div className="mb-8">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-[38px]">
+              Dine-In Order
+            </h1>
+            <p className="mt-1 text-base font-semibold text-[#196E19] sm:text-lg">
+              Table {tableNumber || ""}
+            </p>
+          </div>
+        ) : (
+          <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-[30px] sm:leading-[38px]">
+            Checkout
+          </h1>
+        )}
 
         {isWebOrderingDisabled && !isDineIn && (
           <div className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-900 shadow-sm">
@@ -283,7 +295,11 @@ export function CustomerCheckoutPage({
           <div className="space-y-6 lg:col-span-7">
             <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
               <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
-                <TruckIcon className="size-5 text-[#196E19]" />
+                {isDineIn ? (
+                  <UtensilsCrossedIcon className="size-5 text-[#196E19]" />
+                ) : (
+                  <TruckIcon className="size-5 text-[#196E19]" />
+                )}
                 <CardTitle className="text-xl font-semibold">
                   {isDineIn ? `Table ${tableNumber || ''} Details` : "Delivery Details"}
                 </CardTitle>
@@ -309,7 +325,7 @@ export function CustomerCheckoutPage({
                       onChange={(event) =>
                         updateCustomerField("fullName", event.target.value)
                       }
-                       placeholder={isDineIn ? "Guest" : "John Doe"}
+                       placeholder={isDineIn ? "Enter your name" : "John Doe"}
                        required={isDineIn}
                        value={customer.fullName}
                     />
@@ -342,6 +358,11 @@ export function CustomerCheckoutPage({
                        required={isDineIn}
                        value={customer.phone}
                     />
+                    {isDineIn && (
+                      <p className="text-xs text-[#707a6b]">
+                        Used for your order updates and customer record.
+                      </p>
+                    )}
                     <FieldError
                       id={`${formId}-phone-error`}
                       message={errors.phone}
@@ -419,8 +440,8 @@ export function CustomerCheckoutPage({
                     ? [
                         {
                           id: "cash_on_delivery",
-                          title: "Cash / Pay at Table",
-                          description: "Pay with cash at your table or counter when your food arrives.",
+                          title: "Pay at Table",
+                          description: "Pay the restaurant at your table or counter.",
                         },
                       ] as const
                     : [
@@ -690,10 +711,17 @@ export function CustomerCheckoutPage({
                     <span className="text-[#40493c]">Subtotal</span>
                     <span>{formatMoney(subtotal, currencyLabel)}</span>
                   </div>
-                  <div className="flex justify-between gap-4">
-                    <span className="text-[#40493c]">Delivery Fee</span>
-                    <span>{formatMoney(deliveryFee, currencyLabel)}</span>
-                  </div>
+                  {isDineIn ? (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-[#40493c]">Dine-In</span>
+                      <span className="font-medium text-[#196E19]">Included</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-[#40493c]">Delivery Fee</span>
+                      <span>{formatMoney(deliveryFee, currencyLabel)}</span>
+                    </div>
+                  )}
                   {tax > 0 ? (
                     <div className="flex justify-between gap-4">
                       <span className="text-[#40493c]">Tax</span>
@@ -703,14 +731,14 @@ export function CustomerCheckoutPage({
                   <div className="flex justify-between gap-4 border-t border-[#bfcab8] pt-4 text-xl font-semibold">
                     <span>Total</span>
                     <span className="text-[#196E19]">
-                      {formatMoney(total, currencyLabel)}
+                      {formatMoney(isDineIn ? subtotal + tax : total, currencyLabel)}
                     </span>
                   </div>
                 </div>
 
                 <Button
                   className="h-14 w-full rounded-xl text-lg font-semibold shadow-md"
-                  disabled={!items.length || isSubmitting || isWebOrderingDisabled}
+                  disabled={!items.length || isSubmitting || (isWebOrderingDisabled && !isDineIn)}
                   type="submit"
                 >
                   {isSubmitting ? (
@@ -720,9 +748,9 @@ export function CustomerCheckoutPage({
                   )}
                   {isSubmitting
                     ? "Placing Order..."
-                    : isWebOrderingDisabled
+                    : isWebOrderingDisabled && !isDineIn
                     ? "Ordering Unavailable"
-                    : "Place Order"}
+                    : `Place Order • ${formatMoney(isDineIn ? subtotal + tax : total, currencyLabel)}`}
                 </Button>
                 <p className="mt-4 text-center text-xs leading-5 text-[#40493c]">
                   By placing this order, you agree to our{" "}

@@ -2,16 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Enums\BusinessMemberRole;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
-use App\Models\MenuCategory;
 use App\Models\Conversation;
 use App\Models\Customer;
-use App\Models\KnowledgeFaq;
-use App\Models\MenuItem;
+use App\Models\MenuCategory;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
@@ -24,8 +21,11 @@ class RestaurantRbacTest extends TestCase
     use RefreshDatabase;
 
     private Business $business;
+
     private User $ownerUser;
+
     private User $managerUser;
+
     private User $operatorUser;
 
     protected function setUp(): void
@@ -301,7 +301,7 @@ class RestaurantRbacTest extends TestCase
         $readResponse->assertStatus(200);
     }
 
-    public function test_operator_can_process_orders_and_verify_manual_payment(): void
+    public function test_operator_cannot_verify_manual_payment_but_manager_can_and_operator_processes_confirmed(): void
     {
         $customer = Customer::create([
             'business_id' => $this->business->id,
@@ -328,12 +328,17 @@ class RestaurantRbacTest extends TestCase
             'placed_at' => now(),
         ]);
 
-        // Operator verifies manual payment first
+        // Operator cannot verify manual payment (403 forbidden)
         $paymentResponse = $this->actingAsMember($this->operatorUser)
             ->postJson("/api/v1/restaurant/orders/{$order->id}/verify-payment");
-        $paymentResponse->assertStatus(200);
+        $paymentResponse->assertStatus(403);
 
-        // Operator updates status (allowed now that payment is verified)
+        // Manager can verify manual payment
+        $managerPaymentResponse = $this->actingAsMember($this->managerUser)
+            ->postJson("/api/v1/restaurant/orders/{$order->id}/verify-payment");
+        $managerPaymentResponse->assertStatus(200);
+
+        // Operator can confirm once payment is verified
         $statusResponse = $this->actingAsMember($this->operatorUser)
             ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", [
                 'status' => 'confirmed',

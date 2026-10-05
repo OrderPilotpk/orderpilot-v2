@@ -22,9 +22,13 @@ class CustomerImpersonationProtectionTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Business $business;
+
     private Customer $customer;
+
     private Conversation $realConversation;
+
     private string $token;
 
     protected function setUp(): void

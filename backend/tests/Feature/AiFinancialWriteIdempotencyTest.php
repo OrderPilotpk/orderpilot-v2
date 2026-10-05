@@ -160,7 +160,7 @@ class AiFinancialWriteIdempotencyTest extends TestCase
     {
         $user = User::factory()->create();
         $business = Business::create(['name' => 'Idempotent Bakery', 'slug' => 'idempotent-bakery', 'type' => 'restaurant']);
-        
+
         // Test Waiver Idempotency / Single-Application
         $statementForWaive = BusinessAiBillingStatement::create([
             'business_id' => $business->id,

@@ -27,28 +27,73 @@ export function useOrders(options: {
     refetchInterval: options.pollingInterval ?? false,
   });
 
+  const syncOrderCaches = (updatedOrder: Order) => {
+    // 1. Authoritative single order cache
+    queryClient.setQueryData(['order', updatedOrder.id], updatedOrder);
+
+    // 2. Synchronize all order collection queries
+    queryClient.setQueriesData<Order[]>({ queryKey: ['orders'] }, (old) => {
+      if (!Array.isArray(old)) return old;
+      return old.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o));
+    });
+
+    // 3. Invalidate to guarantee freshness
+    queryClient.invalidateQueries({ queryKey: ['orders'] });
+    queryClient.invalidateQueries({ queryKey: ['order', updatedOrder.id] });
+  };
+
   const updateStatusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: OrderStatus }) =>
       ordersApi.updateOrderStatus(id, status),
-    onMutate: async ({ id, status }) => {
-      await queryClient.cancelQueries({ queryKey: ['orders', businessId] });
-      const previousOrders = queryClient.getQueryData<Order[]>(['orders', businessId, options.limit]);
-
-      if (previousOrders) {
-        queryClient.setQueryData<Order[]>(
-          ['orders', businessId, options.limit],
-          previousOrders.map((o) => (o.id === id ? { ...o, status } : o))
-        );
-      }
-      return { previousOrders };
-    },
-    onError: (_err, _variables, context) => {
-      if (context?.previousOrders) {
-        queryClient.setQueryData(['orders', businessId, options.limit], context.previousOrders);
-      }
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders', businessId] });
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+
+  const confirmOrderMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.confirmOrder(id),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
+    },
+  });
+
+  const unconfirmOrderMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
+      ordersApi.unconfirmOrder(id, reason),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
+    },
+  });
+
+  const startPreparingMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.startPreparing(id),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
+    },
+  });
+
+  const markReadyMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.markReady(id),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
+    },
+  });
+
+  const completeOrderMutation = useMutation({
+    mutationFn: (id: string) => ordersApi.completeOrder(id),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
+    },
+  });
+
+  const cancelOrderMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      ordersApi.cancelOrder(id, reason),
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
     },
   });
 
@@ -61,23 +106,23 @@ export function useOrders(options: {
 
   const verifyPaymentMutation = useMutation({
     mutationFn: (id: string) => ordersApi.verifyPayment(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
     },
   });
 
   const rejectPaymentMutation = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) =>
       ordersApi.rejectPayment(id, reason),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
     },
   });
 
   const settleCashMutation = useMutation({
     mutationFn: (id: string) => ordersApi.settleCashPayment(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['orders', businessId] });
+    onSuccess: (updatedOrder) => {
+      syncOrderCaches(updatedOrder);
     },
   });
 
@@ -86,18 +131,49 @@ export function useOrders(options: {
     isLoading: ordersQuery.isLoading,
     error: ordersQuery.error,
     refetch: ordersQuery.refetch,
+
+    // Legacy status update
     updateStatus: updateStatusMutation.mutate,
     updateStatusAsync: updateStatusMutation.mutateAsync,
+    isUpdatingStatus: updateStatusMutation.isPending,
+
+    // Explicit command actions
+    confirmOrder: confirmOrderMutation.mutate,
+    confirmOrderAsync: confirmOrderMutation.mutateAsync,
+    isConfirmingOrder: confirmOrderMutation.isPending,
+
+    unconfirmOrder: unconfirmOrderMutation.mutate,
+    unconfirmOrderAsync: unconfirmOrderMutation.mutateAsync,
+    isUnconfirmingOrder: unconfirmOrderMutation.isPending,
+
+    startPreparing: startPreparingMutation.mutate,
+    startPreparingAsync: startPreparingMutation.mutateAsync,
+    isStartingPreparing: startPreparingMutation.isPending,
+
+    markReady: markReadyMutation.mutate,
+    markReadyAsync: markReadyMutation.mutateAsync,
+    isMarkingReady: markReadyMutation.isPending,
+
+    completeOrder: completeOrderMutation.mutate,
+    completeOrderAsync: completeOrderMutation.mutateAsync,
+    isCompletingOrder: completeOrderMutation.isPending,
+
+    cancelOrder: cancelOrderMutation.mutate,
+    cancelOrderAsync: cancelOrderMutation.mutateAsync,
+    isCancellingOrder: cancelOrderMutation.isPending,
+
     createOrder: createOrderMutation.mutateAsync,
     isCreatingOrder: createOrderMutation.isPending,
+
     verifyPayment: verifyPaymentMutation.mutate,
     verifyPaymentAsync: verifyPaymentMutation.mutateAsync,
     isVerifyingPayment: verifyPaymentMutation.isPending,
+
     rejectPayment: rejectPaymentMutation.mutate,
     rejectPaymentAsync: rejectPaymentMutation.mutateAsync,
     isRejectingPayment: rejectPaymentMutation.isPending,
+
     settleCashPayment: settleCashMutation.mutateAsync,
     isSettlingCash: settleCashMutation.isPending,
   };
 }
-

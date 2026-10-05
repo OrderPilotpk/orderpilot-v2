@@ -3,7 +3,6 @@
 namespace App\Domain\CommercialBilling;
 
 use App\Models\RestaurantOrder;
-use InvalidArgumentException;
 
 final class EligibleOrderValueCalculator
 {

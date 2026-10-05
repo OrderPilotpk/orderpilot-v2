@@ -54,3 +54,17 @@ Schedule::command('commercial:reconcile-order-billing')
     ->withoutOverlapping(15)
     ->onOneServer()
     ->name('commercial-order-billing-reconciliation');
+
+Schedule::command('commercial:recover-statement-pdfs')
+    ->everyFiveMinutes()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(10)
+    ->onOneServer()
+    ->name('commercial-statement-pdf-recovery');
+
+Schedule::command('commercial:process-billing-reminders')
+    ->hourly()
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping(15)
+    ->onOneServer()
+    ->name('commercial-billing-process-reminders');

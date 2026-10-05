@@ -2,15 +2,18 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\Restaurant\Exceptions\DealClarificationException;
 use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Models\Business;
+use App\Models\Conversation;
 use App\Models\MenuDeal;
 
 class AddDealToCartTool implements AiToolInterface
 {
     public function __construct(
         private readonly RestaurantCartService $cartService,
-        private readonly \App\Domain\AI\Services\CustomerChoiceGrounder $grounder = new \App\Domain\AI\Services\CustomerChoiceGrounder()
+        private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder
     ) {}
 
     public function getName(): string
@@ -61,13 +64,13 @@ class AddDealToCartTool implements AiToolInterface
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
 
-        if (!$businessId || !$conversationId) {
+        if (! $businessId || ! $conversationId) {
             return ['error' => 'Missing business_id or conversation_id in tool context'];
         }
 
         // 0. Defense-in-depth: Verify capability
-        $business = \App\Models\Business::find($businessId);
-        if ($business && !$business->hasFeature('order_placement')) {
+        $business = Business::find($businessId);
+        if ($business && ! $business->hasFeature('order_placement')) {
             return [
                 'error' => 'ORDER_PLACEMENT_DISABLED',
                 'message' => 'Automated ordering is currently unavailable for this store.',
@@ -83,7 +86,7 @@ class AddDealToCartTool implements AiToolInterface
         }
 
         // Defense-in-depth: Reject mutations in diagnostic read-only mode
-        if (!empty($context['diagnostic_read_only'])) {
+        if (! empty($context['diagnostic_read_only'])) {
             return [
                 'error' => 'MUTATION_DISABLED_IN_DIAGNOSTIC_MODE',
                 'message' => 'Mutations are strictly prohibited in diagnostic read-only mode.',
@@ -91,11 +94,11 @@ class AddDealToCartTool implements AiToolInterface
         }
 
         $rawDealId = trim((string) ($args['deal_id'] ?? ''));
-        $conversation = $conversationId ? \App\Models\Conversation::find($conversationId) : null;
+        $conversation = $conversationId ? Conversation::find($conversationId) : null;
         $customerText = $context['incoming_text'] ?? null;
-        $isTrustedProgrammatic = !empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
+        $isTrustedProgrammatic = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
 
-        if ($customerText === null && !$isTrustedProgrammatic) {
+        if ($customerText === null && ! $isTrustedProgrammatic) {
             return [
                 'success' => false,
                 'error' => 'CUSTOMER_GROUNDING_CONTEXT_REQUIRED',
@@ -129,7 +132,7 @@ class AddDealToCartTool implements AiToolInterface
                     'success' => false,
                     'clarification_required' => true,
                     'error' => $dealResolution['error'] ?? 'DEAL_SELECTION_REQUIRED',
-                    'candidate_deals' => collect($dealResolution['candidate_deals'] ?? [])->map(fn($d) => [
+                    'candidate_deals' => collect($dealResolution['candidate_deals'] ?? [])->map(fn ($d) => [
                         'id' => (string) $d->id,
                         'name' => $d->name,
                     ])->values()->all(),
@@ -143,34 +146,35 @@ class AddDealToCartTool implements AiToolInterface
         } else {
             // Trusted programmatic direct execution
             $deal = null;
-            if (!empty($rawDealId)) {
+            if (! empty($rawDealId)) {
                 $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])->find($rawDealId)
                     ?? MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])
                         ->where(function ($q) use ($rawDealId) {
                             $q->where('name', 'like', "%{$rawDealId}%")
-                              ->orWhere('description', 'like', "%{$rawDealId}%")
-                              ->orWhere('ai_aliases', 'like', "%{$rawDealId}%");
+                                ->orWhere('description', 'like', "%{$rawDealId}%")
+                                ->orWhere('ai_aliases', 'like', "%{$rawDealId}%");
                         })->first();
             }
 
-            if (!$deal && $conversation) {
+            if (! $deal && $conversation) {
                 $peek = $this->grounder->peekPendingClarification($conversation);
-                if ($peek && in_array($peek['type'] ?? '', ['deal_selection', 'deal_option_selection']) && !empty($peek['deal_id'])) {
+                if ($peek && in_array($peek['type'] ?? '', ['deal_selection', 'deal_option_selection']) && ! empty($peek['deal_id'])) {
                     $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])->find($peek['deal_id']);
                 }
             }
 
-            if (!$deal) {
+            if (! $deal) {
                 if (empty($rawDealId)) {
                     return ['error' => 'deal_id is required to add a deal to cart.'];
                 }
+
                 return ['error' => "Deal '{$rawDealId}' not found in this restaurant."];
             }
 
             $quantity = $proposedQuantity;
         }
 
-        if (!$deal->is_available) {
+        if (! $deal->is_available) {
             return ['error' => "Deal '{$deal->name}' is currently unavailable."];
         }
 
@@ -187,18 +191,18 @@ class AddDealToCartTool implements AiToolInterface
         }
 
         $pending = $conversation ? $this->grounder->peekPendingClarification($conversation) : null;
-        $isPendingDealOption = ($pending && ($pending['type'] ?? '') === 'deal_option_selection' && (string)($pending['deal_id'] ?? '') === (string)$deal->id && ($pending['_validity'] ?? '') === 'active');
+        $isPendingDealOption = ($pending && ($pending['type'] ?? '') === 'deal_option_selection' && (string) ($pending['deal_id'] ?? '') === (string) $deal->id && ($pending['_validity'] ?? '') === 'active');
         $resolvedSelections = $isPendingDealOption ? ($pending['resolved_selections'] ?? []) : [];
 
         // Check programmatic selections if trusted programmatic
-        if ($customerText === null && $isTrustedProgrammatic && !empty($args['selections'])) {
+        if ($customerText === null && $isTrustedProgrammatic && ! empty($args['selections'])) {
             foreach ($itemsRequiringChoice as $mItem) {
                 foreach ($args['selections'] as $val) {
-                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string)$val;
+                    $valStr = is_array($val) ? ($val['variant_id'] ?? $val['name'] ?? $val['choice'] ?? '') : (string) $val;
                     $matched = $mItem->variants->firstWhere('id', $valStr)
-                        ?? $mItem->variants->first(fn($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
+                        ?? $mItem->variants->first(fn ($v) => mb_strtolower($v->name) === mb_strtolower($valStr));
                     if ($matched) {
-                        $resolvedSelections[(string)$mItem->id] = (string)$matched->id;
+                        $resolvedSelections[(string) $mItem->id] = (string) $matched->id;
                         break;
                     }
                 }
@@ -208,24 +212,24 @@ class AddDealToCartTool implements AiToolInterface
         // Determine which items still need selection
         $unresolvedItems = [];
         foreach ($itemsRequiringChoice as $mItem) {
-            if (!isset($resolvedSelections[(string)$mItem->id])) {
+            if (! isset($resolvedSelections[(string) $mItem->id])) {
                 $unresolvedItems[] = $mItem;
             }
         }
 
-        if (!empty($unresolvedItems)) {
+        if (! empty($unresolvedItems)) {
             // Determine target item to resolve this turn
             $targetItem = null;
-            if ($isPendingDealOption && !empty($pending['pending_menu_item_id'])) {
+            if ($isPendingDealOption && ! empty($pending['pending_menu_item_id'])) {
                 $targetItem = collect($unresolvedItems)->firstWhere('id', $pending['pending_menu_item_id']);
             }
-            if (!$targetItem) {
+            if (! $targetItem) {
                 $targetItem = $unresolvedItems[0];
             }
 
             // Try to resolve targetItem from customer text
             $chosenVariant = null;
-            if (!empty($customerText)) {
+            if (! empty($customerText)) {
                 foreach ($targetItem->variants as $v) {
                     if ($this->grounder->textMatchesVariant($customerText, $v)) {
                         $chosenVariant = $v;
@@ -236,21 +240,21 @@ class AddDealToCartTool implements AiToolInterface
 
             if ($chosenVariant) {
                 // Resolved the current target item!
-                $resolvedSelections[(string)$targetItem->id] = (string)$chosenVariant->id;
+                $resolvedSelections[(string) $targetItem->id] = (string) $chosenVariant->id;
 
                 // Re-evaluate unresolved items
                 $unresolvedItems = [];
                 foreach ($itemsRequiringChoice as $mItem) {
-                    if (!isset($resolvedSelections[(string)$mItem->id])) {
+                    if (! isset($resolvedSelections[(string) $mItem->id])) {
                         $unresolvedItems[] = $mItem;
                     }
                 }
             }
 
             // If still unresolved items remain, ask next item!
-            if (!empty($unresolvedItems)) {
+            if (! empty($unresolvedItems)) {
                 $nextTargetItem = $unresolvedItems[0];
-                $remainingIds = collect($unresolvedItems)->slice(1)->pluck('id')->map(fn($id) => (string)$id)->all();
+                $remainingIds = collect($unresolvedItems)->slice(1)->pluck('id')->map(fn ($id) => (string) $id)->all();
 
                 if ($conversation) {
                     $this->grounder->storePendingDealOptionClarification(
@@ -263,7 +267,7 @@ class AddDealToCartTool implements AiToolInterface
                     );
                 }
 
-                $variantOptions = $nextTargetItem->variants->map(fn($v) => [
+                $variantOptions = $nextTargetItem->variants->map(fn ($v) => [
                     'variant_id' => (string) $v->id,
                     'name' => $v->name,
                 ])->values()->all();
@@ -291,12 +295,14 @@ class AddDealToCartTool implements AiToolInterface
         }
 
         $groundedSelections = [];
-        if (!empty($deal->items)) {
+        if (! empty($deal->items)) {
             foreach ($deal->items as $dealItem) {
                 $mItem = $dealItem->menuItem;
-                if (!$mItem) continue;
-                if (isset($resolvedSelections[(string)$mItem->id])) {
-                    $vId = $resolvedSelections[(string)$mItem->id];
+                if (! $mItem) {
+                    continue;
+                }
+                if (isset($resolvedSelections[(string) $mItem->id])) {
+                    $vId = $resolvedSelections[(string) $mItem->id];
                     $v = $mItem->variants ? $mItem->variants->firstWhere('id', $vId) : null;
                     $groundedSelections[] = [
                         'item_id' => (string) $mItem->id,

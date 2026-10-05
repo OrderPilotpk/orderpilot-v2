@@ -1,8 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-const commercialPage = readFileSync(
-  new URL('../features/superadmin/pages/CommercialBillingPage.tsx', import.meta.url),
+const financeOverview = readFileSync(
+  new URL('../features/superadmin/finance/FinanceOverview.tsx', import.meta.url),
+  'utf8',
+);
+const financeRestaurantBilling = readFileSync(
+  new URL('../features/superadmin/finance/FinanceRestaurantBilling.tsx', import.meta.url),
+  'utf8',
+);
+const weeklyBillDialog = readFileSync(
+  new URL('../features/superadmin/finance/WeeklyBillDetailDialog.tsx', import.meta.url),
+  'utf8',
+);
+const restaurantSheet = readFileSync(
+  new URL('../features/superadmin/finance/RestaurantBillingDetailSheet.tsx', import.meta.url),
+  'utf8',
+);
+const financePayments = readFileSync(
+  new URL('../features/superadmin/finance/FinancePayments.tsx', import.meta.url),
+  'utf8',
+);
+const financeSetup = readFileSync(
+  new URL('../features/superadmin/finance/FinanceSetup.tsx', import.meta.url),
   'utf8',
 );
 const aiPage = readFileSync(
@@ -25,10 +45,6 @@ const aiDiagnostics = readFileSync(
   new URL('../features/superadmin/ai/AiDiagnostics.tsx', import.meta.url),
   'utf8',
 );
-const businessCommercial = readFileSync(
-  new URL('../features/superadmin/components/BusinessCommercialBillingPanel.tsx', import.meta.url),
-  'utf8',
-);
 const business360Detail = readFileSync(
   new URL('../features/superadmin/pages/Business360DetailPage.tsx', import.meta.url),
   'utf8',
@@ -47,41 +63,47 @@ const ownerBilling = readFileSync(
 );
 
 describe('Commercial Billing & AI Hardening UI integration', () => {
-  describe('SuperAdmin → Commercial Billing', () => {
-    it('renders unified page without inner main tabs', () => {
-      expect(commercialPage).toContain('Platform Finance');
-      expect(commercialPage).toContain('Commercial Billing');
-      expect(commercialPage).toContain('Commercial order ledger');
-      expect(commercialPage).not.toContain('value="overview"');
-      expect(commercialPage).not.toContain('value="businesses"');
-      expect(commercialPage).not.toContain('value="statements"');
+  describe('SuperAdmin → Finance Commercial Billing', () => {
+    it('renders unified Finance overview with canonical accounting metrics', () => {
+      expect(financeOverview).toContain('accrued_gross_fee');
+      expect(financeOverview).toContain('finalized_payable');
+      expect(financeOverview).toContain('collected');
+      expect(financeOverview).toContain('amount_due');
+      expect(financeOverview).toContain('overdue');
+      expect(financeOverview).toContain('eligible_order_value');
+      expect(financeOverview).toContain('Finalized Payable');
+      expect(financeOverview).toContain('Billable Sales');
     });
 
-    it('implements correct accrual and settlement KPI groups', () => {
-      expect(commercialPage).toContain('Active Billed Businesses');
-      expect(commercialPage).toContain('Billable Orders');
-      expect(commercialPage).toContain('Eligible Order Value');
-      expect(commercialPage).toContain('Accrued Gross Fee');
-      expect(commercialPage).toContain('Finalized Payable');
-      expect(commercialPage).toContain('Adjustments');
-      expect(commercialPage).toContain('Collected');
-      expect(commercialPage).toContain('Outstanding');
+    it('provides period controls and error retry in Finance Overview without page reload', () => {
+      expect(financeOverview).toContain('Current Month');
+      expect(financeOverview).toContain('Previous Month');
+      expect(financeOverview).toContain('Custom');
+      expect(financeOverview).toContain('refetch()');
+      expect(financeOverview).not.toContain('window.location.reload');
     });
 
-    it('uses large shadcn Sheets for View All without pseudo event dispatchers', () => {
-      expect(commercialPage).toContain('SheetContent');
-      expect(commercialPage).toContain('All Billed Businesses');
-      expect(commercialPage).toContain('All Billing Statements');
-      expect(commercialPage).not.toContain('window.dispatchEvent');
-      expect(commercialPage).not.toContain('commercial-view-all');
+    it('provides Restaurant Billing with Browse Weekly Bills sheet and cross-business filters', () => {
+      expect(financeRestaurantBilling).toContain('Browse Weekly Bills');
+      expect(financeRestaurantBilling).toContain('allStatements');
+      expect(financeRestaurantBilling).toContain('SheetContent');
+      expect(financeRestaurantBilling).not.toContain('window.dispatchEvent');
     });
 
-    it('provides period controls and error retry without page reload', () => {
-      expect(commercialPage).toContain('Current month');
-      expect(commercialPage).toContain('Previous month');
-      expect(commercialPage).toContain('Custom range');
-      expect(commercialPage).toContain('refetch()');
-      expect(commercialPage).not.toContain('window.location.reload');
+    it('renders Weekly Bill detail dialog and restaurant sheet with full accounting parity', () => {
+      expect(weeklyBillDialog).toContain('Included Orders');
+      expect(weeklyBillDialog).toContain('adjustment_history');
+      expect(weeklyBillDialog).toContain('Settled Payments Received');
+      expect(weeklyBillDialog).toContain('Reversed Allocation History');
+      expect(restaurantSheet).toContain('Pricing Version');
+      expect(restaurantSheet).toContain('Account Limit & Collection Protection');
+    });
+
+    it('provides Finance Payments and Setup sections for financial operations', () => {
+      expect(financePayments).toContain('Verify Payment');
+      expect(financePayments).toContain('Apply payment to bills');
+      expect(financeSetup).toContain('Commercial Billing Setup');
+      expect(financeSetup).toContain('Commercial Billing Rules');
     });
   });
 
@@ -133,14 +155,12 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
     });
   });
 
-  describe('Business 360 → Commercial Billing', () => {
-    it('provides Summary, Orders, Statements, and Activity sub-tabs', () => {
-      expect(businessCommercial).toContain("type Section = 'summary' | 'orders' | 'statements' | 'activity'");
-      expect(businessCommercial).toContain('Change Pricing');
-      expect(businessCommercial).toContain('Generate Statement');
-      expect(businessCommercial).toContain('Finalize Statement');
-      expect(businessCommercial).toContain('Record Payment');
-      expect(businessCommercial).not.toContain('window.prompt');
+  describe('Business 360 → Commercial Billing Separation', () => {
+    it('separates financial mutation workspaces into Finance while keeping OrderPilot Billing summary in Overview', () => {
+      expect(business360Detail).toContain('OrderPilot Billing');
+      expect(business360Detail).not.toContain('Change Pricing');
+      expect(business360Detail).not.toContain('Finalize Statement');
+      expect(business360Detail).not.toContain('Record Payment');
     });
   });
 
@@ -186,6 +206,18 @@ describe('Commercial Billing & AI Hardening UI integration', () => {
       expect(ownerBilling).not.toContain('Gemini API Key');
       expect(ownerBilling).not.toContain('Provider Cost');
       expect(ownerBilling).not.toContain('Input Tokens');
+      expect(ownerBilling).not.toContain('Verify Payment');
+      expect(ownerBilling).not.toContain('Commercial Billing Setup');
+    });
+
+    it('integrates receiving accounts, billing reminders, and weekly bill pdf download', () => {
+      expect(ownerBilling).toContain('Pay OrderPilot');
+      expect(ownerBilling).toContain('getReceivingAccounts');
+      expect(ownerBilling).toContain('getReminders');
+      expect(ownerBilling).toContain('payment_awaiting_verification');
+      expect(ownerBilling).toContain('receiving_accounts_snapshot');
+      expect(ownerBilling).toContain('Download Weekly Bill PDF');
+      expect(ownerBilling).toContain('getStatementPdfBlob');
     });
   });
 });

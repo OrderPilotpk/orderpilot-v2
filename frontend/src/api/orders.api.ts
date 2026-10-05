@@ -115,6 +115,50 @@ export const ordersApi = {
     });
     return res.data;
   },
+
+  confirmOrder: async (id: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/confirm`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  unconfirmOrder: async (id: string, reason?: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/unconfirm`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || 'Manual unconfirm' }),
+    });
+    return res.data;
+  },
+
+  startPreparing: async (id: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/start-preparing`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  markReady: async (id: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/mark-ready`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  completeOrder: async (id: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/complete`, {
+      method: 'POST',
+    });
+    return res.data;
+  },
+
+  cancelOrder: async (id: string, reason: string): Promise<Order> => {
+    const res = await apiClient<ApiResponse<Order>>(`/restaurant/orders/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    return res.data;
+  },
 };
 
 

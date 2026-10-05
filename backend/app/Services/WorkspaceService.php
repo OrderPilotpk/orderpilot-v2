@@ -11,8 +11,8 @@ use Illuminate\Support\Str;
 class WorkspaceService
 {
     public function __construct(
-        private readonly BusinessProfileService $profileService = new BusinessProfileService(),
-        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService()
+        private readonly BusinessProfileService $profileService = new BusinessProfileService,
+        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService
     ) {}
 
     public function getCurrentWorkspace(User $user): array
@@ -31,18 +31,18 @@ class WorkspaceService
         $metadata = $business->metadata ?? [];
         $profile = $this->profileService->resolve($business);
         $operatingStatus = $this->operatingHoursService->resolve($business);
-        $paymentResolution = (new BusinessPaymentMethodService())->resolve($business);
+        $paymentResolution = (new BusinessPaymentMethodService)->resolve($business);
 
         $paymentSettings = $metadata['payment_settings'] ?? null;
         $formattedPaymentSettings = null;
         if (is_array($paymentSettings)) {
             $formattedPaymentSettings = array_merge([
                 'status' => $paymentResolution['status'],
-                'cod_enabled' => !empty($paymentSettings['cod_enabled']),
+                'cod_enabled' => ! empty($paymentSettings['cod_enabled']),
                 'jazzcash' => $paymentSettings['jazzcash'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'easypaisa' => $paymentSettings['easypaisa'] ?? ['enabled' => false, 'account_title' => '', 'account_number' => ''],
                 'bank_transfer' => $paymentSettings['bank_transfer'] ?? ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
-                'receipt_required' => !empty($paymentSettings['receipt_required']),
+                'receipt_required' => ! empty($paymentSettings['receipt_required']),
                 'instructions' => $paymentSettings['instructions'] ?? '',
                 'default_payment_method' => $paymentResolution['default_payment_method'],
             ], $paymentSettings);
@@ -65,11 +65,11 @@ class WorkspaceService
         $aiEffectiveEnabled = $business->isAiEnabled();
 
         $aiDisabledReason = null;
-        if (!$aiEntitled) {
+        if (! $aiEntitled) {
             $aiDisabledReason = empty($business->plan) ? 'PLAN_NOT_CONFIGURED' : 'FEATURE_NOT_ENTITLED';
-        } elseif (!$aiRequestedActive) {
+        } elseif (! $aiRequestedActive) {
             $aiDisabledReason = 'AI_REQUESTED_DISABLED';
-        } elseif (!$aiEffectiveEnabled) {
+        } elseif (! $aiEffectiveEnabled) {
             $aiDisabledReason = 'ADMIN_OVERRIDE_DISABLED';
         }
 
@@ -150,42 +150,81 @@ class WorkspaceService
             $fillables['ai_enabled'] = (bool) $data['ai_active'];
         }
 
-        if (!empty($fillables)) {
+        if (! empty($fillables)) {
             $business->update($fillables);
         }
 
         $currentMeta = $business->metadata ?? [];
         $updatedMeta = $currentMeta;
 
-        if (array_key_exists('whatsapp_phone', $data)) $updatedMeta['whatsapp_phone'] = $data['whatsapp_phone'];
-        if (array_key_exists('email', $data)) $updatedMeta['email'] = $data['email'];
-        if (array_key_exists('description', $data)) $updatedMeta['description'] = $data['description'];
-        if (array_key_exists('tagline', $data)) $updatedMeta['tagline'] = $data['tagline'];
-        if (array_key_exists('address', $data)) $updatedMeta['address'] = $data['address'];
-        if (array_key_exists('city', $data)) $updatedMeta['city'] = $data['city'];
-        if (array_key_exists('area', $data)) $updatedMeta['area'] = $data['area'];
-        if (array_key_exists('delivery_fee', $data)) $updatedMeta['delivery_fee'] = $data['delivery_fee'] !== null && $data['delivery_fee'] !== '' ? (float) $data['delivery_fee'] : null;
-        if (array_key_exists('min_order', $data)) $updatedMeta['min_order_amount'] = $data['min_order'] !== null && $data['min_order'] !== '' ? (float) $data['min_order'] : null;
-        if (array_key_exists('payment_methods', $data)) $updatedMeta['payment_methods'] = $data['payment_methods'];
-        if (array_key_exists('payment_settings', $data)) $updatedMeta['payment_settings'] = $data['payment_settings'];
-        if (array_key_exists('ai_instructions', $data)) $updatedMeta['ai_instructions'] = $data['ai_instructions'];
+        if (array_key_exists('whatsapp_phone', $data)) {
+            $updatedMeta['whatsapp_phone'] = $data['whatsapp_phone'];
+        }
+        if (array_key_exists('email', $data)) {
+            $updatedMeta['email'] = $data['email'];
+        }
+        if (array_key_exists('description', $data)) {
+            $updatedMeta['description'] = $data['description'];
+        }
+        if (array_key_exists('tagline', $data)) {
+            $updatedMeta['tagline'] = $data['tagline'];
+        }
+        if (array_key_exists('address', $data)) {
+            $updatedMeta['address'] = $data['address'];
+        }
+        if (array_key_exists('city', $data)) {
+            $updatedMeta['city'] = $data['city'];
+        }
+        if (array_key_exists('area', $data)) {
+            $updatedMeta['area'] = $data['area'];
+        }
+        if (array_key_exists('delivery_fee', $data)) {
+            $updatedMeta['delivery_fee'] = $data['delivery_fee'] !== null && $data['delivery_fee'] !== '' ? (float) $data['delivery_fee'] : null;
+        }
+        if (array_key_exists('min_order', $data)) {
+            $updatedMeta['min_order_amount'] = $data['min_order'] !== null && $data['min_order'] !== '' ? (float) $data['min_order'] : null;
+        }
+        if (array_key_exists('payment_methods', $data)) {
+            $updatedMeta['payment_methods'] = $data['payment_methods'];
+        }
+        if (array_key_exists('payment_settings', $data)) {
+            $updatedMeta['payment_settings'] = $data['payment_settings'];
+        }
+        if (array_key_exists('ai_instructions', $data)) {
+            $updatedMeta['ai_instructions'] = $data['ai_instructions'];
+        }
         if (array_key_exists('delivery_zones', $data)) {
             $updatedMeta['delivery_zones'] = array_map(
                 static function (array $zone): array {
                     $id = trim((string) ($zone['id'] ?? ''));
-                    $zone['id'] = $id !== '' ? $id : 'zone_' . Str::uuid()->toString();
+                    $zone['id'] = $id !== '' ? $id : 'zone_'.Str::uuid()->toString();
+
                     return $zone;
                 },
                 $data['delivery_zones']
             );
         }
-        if (array_key_exists('ai_reply_style', $data)) $updatedMeta['ai_reply_style'] = $data['ai_reply_style'];
-        if (array_key_exists('ai_response_length', $data)) $updatedMeta['ai_response_length'] = $data['ai_response_length'];
-        if (array_key_exists('ai_languages', $data)) $updatedMeta['ai_languages'] = $data['ai_languages'];
-        if (array_key_exists('ai_active', $data)) $updatedMeta['ai_active'] = (bool) $data['ai_active'];
-        if (array_key_exists('allow_human_takeover', $data)) $updatedMeta['allow_human_takeover'] = (bool) $data['allow_human_takeover'];
-        if (array_key_exists('fallback_message', $data)) $updatedMeta['fallback_message'] = $data['fallback_message'];
-        if (array_key_exists('logo_url', $data)) $updatedMeta['logo_url'] = $data['logo_url'];
+        if (array_key_exists('ai_reply_style', $data)) {
+            $updatedMeta['ai_reply_style'] = $data['ai_reply_style'];
+        }
+        if (array_key_exists('ai_response_length', $data)) {
+            $updatedMeta['ai_response_length'] = $data['ai_response_length'];
+        }
+        if (array_key_exists('ai_languages', $data)) {
+            $updatedMeta['ai_languages'] = $data['ai_languages'];
+        }
+        if (array_key_exists('ai_active', $data)) {
+            $updatedMeta['ai_active'] = (bool) $data['ai_active'];
+        }
+        if (array_key_exists('allow_human_takeover', $data)) {
+            $updatedMeta['allow_human_takeover'] = (bool) $data['allow_human_takeover'];
+        }
+        if (array_key_exists('fallback_message', $data)) {
+            $updatedMeta['fallback_message'] = $data['fallback_message'];
+        }
+        if (array_key_exists('logo_url', $data)) {
+            $updatedMeta['logo_url'] = $data['logo_url'];
+        }
 
         // Remove legacy metadata hours if still present
         unset($updatedMeta['opening_time'], $updatedMeta['closing_time']);

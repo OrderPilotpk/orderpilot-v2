@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
 use Illuminate\Console\Command;
@@ -26,7 +25,7 @@ class RepairKnowledgeCommand extends Command
         $this->info('=================================================');
 
         $query = KnowledgeSource::withoutGlobalScopes();
-        if (!empty($tenantId)) {
+        if (! empty($tenantId)) {
             $query->where('business_id', $tenantId);
             $this->info("Filtering by tenant: {$tenantId}");
         }
@@ -45,10 +44,11 @@ class RepairKnowledgeCommand extends Command
 
             // Check if there is an active recent in-progress indexing job (< 15 mins old)
             $isRecent = $source->updated_at && $source->updated_at->gt(now()->subMinutes(15));
-            if (!empty($source->pending_generation_id)) {
+            if (! empty($source->pending_generation_id)) {
                 if ($isRecent) {
                     $this->line("  [INFO] Source ID {$source->id} ('{$source->name}') has pending_generation_id but was updated recently ({$source->updated_at->diffForHumans()}). Active indexing job may be in progress. Skipping to prevent race.");
                     $skipped++;
+
                     continue;
                 }
                 $anomalies[] = "Stale pending_generation_id '{$source->pending_generation_id}' detected (inactive since {$source->updated_at})";
@@ -67,7 +67,7 @@ class RepairKnowledgeCommand extends Command
 
             // 2. Detect stuck pending or processing sources
             if (in_array($source->status, ['pending', 'processing'], true)) {
-                if (!empty($source->current_generation_id)) {
+                if (! empty($source->current_generation_id)) {
                     $activeChunks = KnowledgeChunk::where('source_id', $source->id)
                         ->where('business_id', $source->business_id)
                         ->where('generation_id', $source->current_generation_id)
@@ -81,7 +81,7 @@ class RepairKnowledgeCommand extends Command
                         $action = 'mark_failed_no_chunks';
                     }
                 } else {
-                    if (!$isRecent || empty($source->pending_generation_id)) {
+                    if (! $isRecent || empty($source->pending_generation_id)) {
                         $anomalies[] = "Stale orphan in '{$source->status}' state with no active generation";
                         $action = 'mark_failed_orphan';
                     }
@@ -99,6 +99,7 @@ class RepairKnowledgeCommand extends Command
 
             if (empty($anomalies)) {
                 $healthy++;
+
                 continue;
             }
 
@@ -110,6 +111,7 @@ class RepairKnowledgeCommand extends Command
             if ($isDryRun) {
                 $this->info("  -> [DRY-RUN] Would reconcile state via action '{$action}'.");
                 $reconciled++;
+
                 continue;
             }
 
@@ -117,12 +119,12 @@ class RepairKnowledgeCommand extends Command
             try {
                 DB::transaction(function () use ($source, $action) {
                     $freshSource = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
-                    if (!$freshSource) {
+                    if (! $freshSource) {
                         return;
                     }
 
                     // Clean up abandoned pending chunks if pending_generation_id was stale
-                    if (!empty($freshSource->pending_generation_id)) {
+                    if (! empty($freshSource->pending_generation_id)) {
                         KnowledgeChunk::where('source_id', $freshSource->id)
                             ->where('generation_id', $freshSource->pending_generation_id)
                             ->delete();
@@ -181,7 +183,7 @@ class RepairKnowledgeCommand extends Command
                 $this->info("  -> SUCCESS: Reconciled state for source {$source->id}.");
                 $reconciled++;
             } catch (\Throwable $e) {
-                $this->error("  -> EXCEPTION during reconciliation: " . $e->getMessage());
+                $this->error('  -> EXCEPTION during reconciliation: '.$e->getMessage());
                 $failed++;
             }
         }

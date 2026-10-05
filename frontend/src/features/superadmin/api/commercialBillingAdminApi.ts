@@ -92,9 +92,67 @@ export interface BusinessDetailOverview {
   };
 }
 
+export type CommercialAccountLimitState =
+  | 'not_configured'
+  | 'within_limit'
+  | 'limit_exceeded';
+
+export interface CommercialAccountRestriction {
+  state: 'restricted' | 'unrestricted';
+  is_restricted: boolean;
+  new_billable_orders_allowed: boolean;
+  restricted_at: string | null;
+  reason: string | null;
+  restricted_by_id: string | null;
+}
+
+export interface CommercialAccountMoney {
+  amount_minor: number;
+  currency: string;
+}
+
+export interface CommercialExposureBreakdown {
+  finalized_outstanding_minor: number;
+  unbilled_fee_minor: number;
+  unbilled_adjustments_minor: number;
+  unbilled_accrued_minor: number;
+}
+
+export interface CommercialOtherCurrencyExposure {
+  currency: string;
+  amount_minor: number;
+  exposure: CommercialAccountMoney;
+  breakdown: CommercialExposureBreakdown;
+  exposure_minor: number;
+}
+
+export interface CommercialAccountLimitPayload {
+  configured: boolean;
+  account_limit: CommercialAccountMoney | null;
+  state: CommercialAccountLimitState;
+  restriction: CommercialAccountRestriction;
+  exposure: CommercialAccountMoney;
+  breakdown: CommercialExposureBreakdown;
+  remaining_headroom_minor: number | null;
+  over_limit_minor: number | null;
+  other_currency_exposure: CommercialOtherCurrencyExposure[];
+}
+
+export interface UpdateAccountLimitPayload {
+  account_limit_minor: number | null;
+  reason: string;
+}
+
+export interface UpdateCommercialRestrictionPayload {
+  restricted: boolean;
+  reason: string;
+}
+
 export interface BusinessDetailResponse {
   business: { id: string; name: string; slug: string; currency?: string };
   billing_status: 'active' | 'paused';
+  account_limit?: CommercialAccountLimitPayload;
+  restriction?: CommercialAccountRestriction;
   overview: BusinessDetailOverview;
   current_pricing_version?: PricingVersion | null;
   pricing_versions: PricingVersion[];
@@ -150,6 +208,145 @@ export function parseDecimalToMinor(value: string): number | null {
   return minor;
 }
 
+export function formatAccountLimitMoney(amountMinor: number | null | undefined, currency: string = 'PKR'): string {
+  if (amountMinor === null || amountMinor === undefined || isNaN(amountMinor)) {
+    return '—';
+  }
+  const major = amountMinor / 100;
+  const curr = (currency || 'PKR').toUpperCase();
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: amountMinor % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(major);
+  return `${curr} ${formatted}`;
+}
+
+export function basisPointsToPercentString(basisPoints: number | null | undefined): string {
+  if (basisPoints === null || basisPoints === undefined || isNaN(basisPoints)) {
+    return '';
+  }
+  const whole = Math.floor(basisPoints / 100);
+  const remainder = basisPoints % 100;
+  if (remainder === 0) {
+    return `${whole}`;
+  }
+  const decimal = remainder.toString().padStart(2, '0').replace(/0+$/, '');
+  return `${whole}.${decimal}`;
+}
+
+export interface CommercialPricingTemplate {
+  configured: boolean;
+  rate_percent: string | null;
+  rate_basis_points: number | null;
+  billable_sources: string[];
+  eligible_components: string[];
+  discount_treatment: 'before_discount' | 'after_discount' | null;
+}
+
+export interface CommercialBillingSchedule {
+  frequency: string;
+  week_start: string;
+  semantics: string;
+  editable: boolean;
+}
+
+export interface CommercialAutomaticRemindersSchedule {
+  bill_ready: string;
+  pre_due_days: number;
+  due_date: boolean;
+  overdue_days: number[];
+}
+
+export interface CommercialAutomaticReminders {
+  enabled: boolean;
+  schedule: CommercialAutomaticRemindersSchedule;
+  editable_schedule: boolean;
+}
+
+export interface CommercialPlatformPolicy {
+  pricing_template: CommercialPricingTemplate;
+  billing_schedule: CommercialBillingSchedule;
+  payment_terms_days: number;
+  pdf_generation_enabled: boolean;
+  automatic_reminders: CommercialAutomaticReminders;
+}
+
+export interface UpdateCommercialPlatformPolicyPayload {
+  reason: string;
+  default_rate_basis_points?: number | null;
+  default_billable_sources?: string[];
+  default_eligible_components?: string[];
+  default_discount_treatment?: 'before_discount' | 'after_discount';
+  payment_terms_days?: number;
+  pdf_generation_enabled?: boolean;
+  reminders_enabled?: boolean;
+}
+
+export interface CommercialPolicyAuditActor {
+  name?: string;
+  email?: string;
+}
+
+export interface CommercialPolicyAuditRow {
+  id: string;
+  action: string;
+  reason: string;
+  actor_id: string | null;
+  actor: CommercialPolicyAuditActor | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export type CommercialReceivingAccountMethod =
+  | 'bank_transfer'
+  | 'raast'
+  | 'easypaisa'
+  | 'jazzcash';
+
+export interface CommercialReceivingAccount {
+  id: string;
+  method: CommercialReceivingAccountMethod;
+  label: string;
+  provider_name: string | null;
+  account_title: string;
+  account_number: string | null;
+  iban: string | null;
+  raast_id: string | null;
+  instructions: string | null;
+  is_active: boolean;
+  display_order: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreateReceivingAccountPayload {
+  reason: string;
+  method: CommercialReceivingAccountMethod;
+  label: string;
+  account_title: string;
+  provider_name?: string | null;
+  account_number?: string | null;
+  iban?: string | null;
+  raast_id?: string | null;
+  instructions?: string | null;
+  is_active?: boolean;
+  display_order?: number;
+}
+
+export interface UpdateReceivingAccountPayload {
+  reason: string;
+  method?: CommercialReceivingAccountMethod;
+  label?: string;
+  account_title?: string;
+  provider_name?: string | null;
+  account_number?: string | null;
+  iban?: string | null;
+  raast_id?: string | null;
+  instructions?: string | null;
+  is_active?: boolean;
+  display_order?: number;
+}
 
 const query = (values: Record<string, unknown>) => { const params = new URLSearchParams(); Object.entries(values).forEach(([key, value]) => { if (value !== '' && value !== undefined && value !== false && value !== null) params.set(key, value === true ? '1' : String(value)); }); return params.toString(); };
 const paymentDateBoundary = (value: string | undefined, boundary: 'start' | 'end') => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${boundary === 'start' ? '00:00:00.000' : '23:59:59.999'}Z` : value;
@@ -181,4 +378,22 @@ export const commercialBillingAdminApi = {
   collect: async (businessId: string, statementId: string, body: Record<string, unknown>) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/statements/${statementId}/collections`, { method: 'POST', body: JSON.stringify(body) }),
   reverseCollection: async (businessId: string, collectionId: string, reason: string) => apiClient(`/superadmin/commercial-billing/businesses/${businessId}/collections/${collectionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) }),
   audit: async (id: string, page = 1) => apiClient<{ data: CommercialAuditLog[]; meta?: Page<CommercialAuditLog>['meta'] }>(`/superadmin/commercial-billing/businesses/${id}/audit?page=${page}&per_page=30`),
+  setupPolicy: async () => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy')).data,
+  updateSetupPolicy: async (body: UpdateCommercialPlatformPolicyPayload) => (await apiClient<{ data: CommercialPlatformPolicy }>('/superadmin/commercial-billing/setup/policy', { method: 'PATCH', body: JSON.stringify(body) })).data,
+  setupAudit: async (filters: { page?: number; per_page?: number } = {}) => apiClient<{ data: CommercialPolicyAuditRow[]; meta: Page<CommercialPolicyAuditRow>['meta'] }>(`/superadmin/commercial-billing/setup/audit?${query({ per_page: filters.per_page ?? 15, ...filters })}`),
+  receivingAccounts: async () => (await apiClient<{ data: CommercialReceivingAccount[] }>('/superadmin/commercial-billing/setup/receiving-accounts')).data,
+  createReceivingAccount: async (body: CreateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>('/superadmin/commercial-billing/setup/receiving-accounts', { method: 'POST', body: JSON.stringify(body) })).data,
+  updateReceivingAccount: async (id: string, body: UpdateReceivingAccountPayload) => (await apiClient<{ data: CommercialReceivingAccount }>(`/superadmin/commercial-billing/setup/receiving-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(body) })).data,
+  accountLimit: async (businessId: string) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`)).data,
+  updateAccountLimit: async (businessId: string, body: UpdateAccountLimitPayload) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/account-limit`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })).data,
+  updateRestriction: async (businessId: string, body: UpdateCommercialRestrictionPayload) =>
+    (await apiClient<{ data: CommercialAccountLimitPayload }>(`/superadmin/commercial-billing/businesses/${businessId}/restriction`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })).data,
 };

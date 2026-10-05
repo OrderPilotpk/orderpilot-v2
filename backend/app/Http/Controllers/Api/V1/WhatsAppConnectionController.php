@@ -7,7 +7,6 @@ use App\Http\Controllers\Controller;
 use App\Services\WhatsAppService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class WhatsAppConnectionController extends Controller
 {
@@ -27,18 +26,18 @@ class WhatsAppConnectionController extends Controller
         $qrCode = $conn->qr_code;
 
         // If Baileys is disabled, suppress Baileys QR code and pending statuses
-        if (!$baileysEnabled) {
+        if (! $baileysEnabled) {
             $qrCode = null;
             if ($conn->transport === 'baileys' && $status !== 'connected') {
                 $status = 'disconnected';
             }
         }
 
-        if (!$metaEnabled && $conn->transport === 'meta_cloud' && $status !== 'connected') {
+        if (! $metaEnabled && $conn->transport === 'meta_cloud' && $status !== 'connected') {
             $status = 'disconnected';
         }
 
-        if (!$baileysEnabled && !$metaEnabled && $status !== 'connected') {
+        if (! $baileysEnabled && ! $metaEnabled && $status !== 'connected') {
             $status = 'disconnected';
             $qrCode = null;
         }
@@ -68,7 +67,7 @@ class WhatsAppConnectionController extends Controller
     public function connect(): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        if (!$business->hasFeature('baileys_gateway')) {
+        if (! $business->hasFeature('baileys_gateway')) {
             return ApiResponse::error('FEATURE_DISABLED', 'Baileys Web Gateway is not enabled for this workspace. Please contact administrator.', 403);
         }
         $result = $this->whatsAppService->connect($business);
@@ -79,7 +78,7 @@ class WhatsAppConnectionController extends Controller
     public function qr(): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        if (!$business->hasFeature('baileys_gateway')) {
+        if (! $business->hasFeature('baileys_gateway')) {
             return ApiResponse::error('FEATURE_DISABLED', 'Baileys Web Gateway is not enabled for this workspace.', 403);
         }
         $conn = $this->whatsAppService->getConnection($business);
@@ -94,7 +93,7 @@ class WhatsAppConnectionController extends Controller
     public function reconnect(): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
-        if (!$business->hasFeature('baileys_gateway')) {
+        if (! $business->hasFeature('baileys_gateway')) {
             return ApiResponse::error('FEATURE_DISABLED', 'Baileys Web Gateway is not enabled for this workspace.', 403);
         }
         $result = $this->whatsAppService->reconnect($business);
@@ -111,7 +110,7 @@ class WhatsAppConnectionController extends Controller
         $business = CurrentBusinessResolver::get();
         $success = $this->whatsAppService->disconnect($business);
 
-        if (!$success) {
+        if (! $success) {
             return ApiResponse::error('DISCONNECT_FAILED', 'Failed to disconnect WhatsApp gateway session.', 500);
         }
 

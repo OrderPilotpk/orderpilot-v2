@@ -144,9 +144,9 @@ class CustomerController extends Controller
         $lastOrderDate = 'New Lead';
         if ($customer->last_active_at) {
             if ($customer->last_active_at->isToday()) {
-                $lastOrderDate = 'Today, ' . $customer->last_active_at->format('g:i A');
+                $lastOrderDate = 'Today, '.$customer->last_active_at->format('g:i A');
             } elseif ($customer->last_active_at->isYesterday()) {
-                $lastOrderDate = 'Yesterday, ' . $customer->last_active_at->format('g:i A');
+                $lastOrderDate = 'Yesterday, '.$customer->last_active_at->format('g:i A');
             } else {
                 $lastOrderDate = $customer->last_active_at->format('M d, Y');
             }

@@ -24,6 +24,9 @@ vi.mock('../features/superadmin/api/commercialBillingAdminApi', async (importOri
       createPricing: vi.fn(),
       supersedePricing: vi.fn(),
       updateStatus: vi.fn(),
+      accountLimit: vi.fn(),
+      updateAccountLimit: vi.fn(),
+      updateRestriction: vi.fn(),
     },
   };
 });
@@ -49,6 +52,30 @@ describe('Finance Workspace Operational UI', () => {
     });
 
     // Provide default successful mock responses
+    mockedApi.accountLimit.mockResolvedValue({
+      configured: false,
+      account_limit: null,
+      state: 'not_configured',
+      restriction: {
+        state: 'unrestricted',
+        is_restricted: false,
+        new_billable_orders_allowed: true,
+        restricted_at: null,
+        reason: null,
+        restricted_by_id: null,
+      },
+      exposure: { amount_minor: 0, currency: 'PKR' },
+      breakdown: {
+        finalized_outstanding_minor: 0,
+        unbilled_fee_minor: 0,
+        unbilled_adjustments_minor: 0,
+        unbilled_accrued_minor: 0,
+      },
+      remaining_headroom_minor: null,
+      over_limit_minor: null,
+      other_currency_exposure: [],
+    });
+
     mockedApi.overview.mockResolvedValue({
       period: { start: '2026-10-01T00:00:00Z', end: '2026-11-01T00:00:00Z', semantics: '[start,end)' },
       active_billed_businesses: 4,

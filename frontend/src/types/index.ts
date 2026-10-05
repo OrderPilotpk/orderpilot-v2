@@ -165,6 +165,22 @@ export interface Order {
   source: 'whatsapp' | 'manual' | 'qr_menu' | 'web';
   tableNumber?: string | null;
   fulfillmentType?: 'delivery' | 'pickup' | 'dine_in';
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+  cancellationReason?: string | null;
+  conversationId?: string | null;
+  hasConversation?: boolean;
+  statusEvents?: Array<{
+    id: string;
+    fromStatus?: string | null;
+    toStatus: string;
+    action: string;
+    actorId?: string | null;
+    actorType?: string | null;
+    reason?: string | null;
+    metadata?: Record<string, unknown> | null;
+    createdAt?: string;
+  }>;
 }
 
 export interface AddOnVariation {

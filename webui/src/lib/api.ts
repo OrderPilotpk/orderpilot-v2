@@ -84,6 +84,8 @@ export type PlaceOrderResponse = {
   id: string
   orderNumber: string
   status: string
+  fulfillmentType?: string
+  paymentStatus?: string
   tableNumber: string
   trackingToken?: string
   items: Array<{
@@ -97,7 +99,7 @@ export type PlaceOrderResponse = {
   }>
   subtotal: number
   total: number
-  paymentMethod: string
+  paymentMethod?: string
   placedAt: string
   createdAt: string
 }

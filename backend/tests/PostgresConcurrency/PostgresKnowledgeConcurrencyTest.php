@@ -2,7 +2,6 @@
 
 namespace Tests\PostgresConcurrency;
 
-use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Models\Business;
 use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
@@ -22,8 +21,8 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
         $this->assertSame('orderpilot_concurrency_test', config('database.connections.pgsql.database'), 'PostgreSQL suite refused a non-disposable database.');
 
         $this->business = Business::create([
-            'name' => 'PG Knowledge Bistro ' . uniqid(),
-            'slug' => 'pg-knowledge-' . uniqid(),
+            'name' => 'PG Knowledge Bistro '.uniqid(),
+            'slug' => 'pg-knowledge-'.uniqid(),
             'type' => 'restaurant',
             'phone' => '+923001234567',
             'is_active' => true,
@@ -72,7 +71,7 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
         // Competing Transaction 1: tries to activate Gen A (which matches pending_generation_id)
         $activatedA = DB::transaction(function () use ($source, $genA) {
             $freshSource = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
-            if (!$freshSource || (string) $freshSource->pending_generation_id !== (string) $genA) {
+            if (! $freshSource || (string) $freshSource->pending_generation_id !== (string) $genA) {
                 return false;
             }
 
@@ -81,17 +80,19 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
                 'current_generation_id' => $genA,
                 'pending_generation_id' => null,
             ]);
+
             return true;
         });
 
         // Competing Transaction 2: tries to activate Gen B (which does NOT match pending_generation_id anymore)
         $activatedB = DB::transaction(function () use ($source, $genB) {
             $freshSource = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
-            if (!$freshSource || (string) $freshSource->pending_generation_id !== (string) $genB) {
+            if (! $freshSource || (string) $freshSource->pending_generation_id !== (string) $genB) {
                 // Stale job cleanup
                 KnowledgeChunk::where('source_id', $source->id)
                     ->where('generation_id', $genB)
                     ->delete();
+
                 return false;
             }
 
@@ -100,6 +101,7 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
                 'current_generation_id' => $genB,
                 'pending_generation_id' => null,
             ]);
+
             return true;
         });
 
@@ -149,7 +151,7 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
         // Late worker arrives trying to activate genOld
         $activatedOld = DB::transaction(function () use ($source, $genOld) {
             $freshSource = KnowledgeSource::where('id', $source->id)->lockForUpdate()->first();
-            if (!$freshSource || (string) $freshSource->pending_generation_id !== (string) $genOld) {
+            if (! $freshSource || (string) $freshSource->pending_generation_id !== (string) $genOld) {
                 return false;
             }
             $freshSource->update([
@@ -157,6 +159,7 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
                 'current_generation_id' => $genOld,
                 'pending_generation_id' => null,
             ]);
+
             return true;
         });
 
@@ -298,12 +301,14 @@ class PostgresKnowledgeConcurrencyTest extends TestCase
         $res1 = DB::transaction(function () use ($source1, $gen1) {
             $s = KnowledgeSource::where('id', $source1->id)->lockForUpdate()->first();
             $s->update(['status' => 'ready', 'current_generation_id' => $gen1, 'pending_generation_id' => null]);
+
             return true;
         });
 
         $res2 = DB::transaction(function () use ($source2, $gen2) {
             $s = KnowledgeSource::where('id', $source2->id)->lockForUpdate()->first();
             $s->update(['status' => 'ready', 'current_generation_id' => $gen2, 'pending_generation_id' => null]);
+
             return true;
         });
 

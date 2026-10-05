@@ -45,6 +45,7 @@ class AiPricingCatalogSyncTest extends TestCase
         foreach ($rows as $row) {
             if ($row['dynamic_alias']) {
                 $this->assertSame('gemini-flash-lite-latest', $row['model']);
+
                 continue;
             }
             $this->assertTrue($row['catalog'], $row['model']);

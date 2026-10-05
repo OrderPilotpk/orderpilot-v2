@@ -4,6 +4,8 @@ namespace App\Domain\AI\Statements;
 
 use App\Models\BusinessAiBillingStatement;
 use App\Models\BusinessAiStatementCollection;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 class BusinessAiStatementCollectionService
@@ -63,18 +65,20 @@ class BusinessAiStatementCollectionService
 
     private function isUniqueViolation(\Throwable $e): bool
     {
-        if ($e instanceof \Illuminate\Database\UniqueConstraintViolationException) {
+        if ($e instanceof UniqueConstraintViolationException) {
             return true;
         }
-        if ($e instanceof \Illuminate\Database\QueryException) {
+        if ($e instanceof QueryException) {
             $code = (string) $e->getCode();
             $msg = $e->getMessage();
+
             return $code === '23505'
                 || $code === '23000'
                 || str_contains($msg, '23505')
                 || str_contains($msg, 'UNIQUE constraint failed')
                 || str_contains($msg, 'duplicate key value');
         }
+
         return false;
     }
 

@@ -20,7 +20,7 @@ class BusinessAiRuntimePolicyResolver
         $setting = $business->aiSetting()->first();
         $mode = $setting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
 
-        if (!in_array($mode, [BusinessAiSetting::PROVIDER_MODE_MANAGED, BusinessAiSetting::PROVIDER_MODE_BUSINESS_API], true)) {
+        if (! in_array($mode, [BusinessAiSetting::PROVIDER_MODE_MANAGED, BusinessAiSetting::PROVIDER_MODE_BUSINESS_API], true)) {
             throw new RuntimeException('AI provider configuration is not supported.');
         }
 

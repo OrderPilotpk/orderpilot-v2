@@ -13,6 +13,7 @@ class CommercialBillingCollection extends Model
     use BelongsToBusiness, HasFactory, HasUuid;
 
     public const STATUS_RECORDED = 'recorded';
+
     public const STATUS_REVERSAL = 'reversal';
 
     protected $fillable = [

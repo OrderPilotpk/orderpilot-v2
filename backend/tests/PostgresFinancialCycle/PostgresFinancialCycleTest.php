@@ -3,17 +3,13 @@
 namespace Tests\PostgresFinancialCycle;
 
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
-use App\Domain\AI\Accounting\AiSpendAuthorizationService;
 use App\Domain\AI\Accounting\BusinessAiBillingAccountService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Metering\GeminiProviderCallRecorder;
-use App\Domain\AI\Pricing\DecimalMath;
 use App\Domain\AI\Pricing\OfficialGeminiPricingCatalog;
 use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
-use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
-use App\Domain\AI\Statements\BillingStatementException;
 use App\Domain\AI\Statements\BusinessAiBillingStatementService;
 use App\Domain\AI\Statements\BusinessAiStatementCollectionService;
 use App\Models\AiModel;
@@ -40,7 +36,9 @@ use Tests\TestCase;
 class PostgresFinancialCycleTest extends TestCase
 {
     private const MODEL_ID = 'gemini-3.1-flash-lite';
+
     private const FX_RATE = '280.000000000000';
+
     private const MANAGED_FEE_PERCENT = '15.000';
 
     protected function setUp(): void
@@ -417,7 +415,8 @@ class PostgresFinancialCycleTest extends TestCase
         ]);
 
         // Inject fault on persistFinalization
-        $failingRecorder = new class extends GeminiProviderCallRecorder {
+        $failingRecorder = new class extends GeminiProviderCallRecorder
+        {
             protected function persistFinalization(AiProviderCall $call, array $values): AiProviderCall
             {
                 throw new \RuntimeException('simulated database finalization failure');
