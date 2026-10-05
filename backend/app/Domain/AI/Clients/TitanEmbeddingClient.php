@@ -103,12 +103,28 @@ class TitanEmbeddingClient implements AiEmbeddingClient
             }
         }
 
-        $allResults = [];
-        $chunks = array_chunk($texts, max(1, $this->concurrency));
+        $effectiveConcurrency = min(5, max(1, (int) $this->concurrency));
+        $indexedTexts = array_values($texts);
+        $allResults = array_fill(0, count($indexedTexts), null);
+        $slices = array_chunk(array_keys($indexedTexts), $effectiveConcurrency);
 
-        foreach ($chunks as $chunkSlice) {
-            foreach ($chunkSlice as $text) {
-                $allResults[] = $this->executeSingleRequestWithRetry($text, $businessId);
+        foreach ($slices as $indexSlice) {
+            $promises = [];
+            foreach ($indexSlice as $idx) {
+                $text = $indexedTexts[$idx];
+                $promises[$idx] = \GuzzleHttp\Promise\Create::promiseFor(null)->then(function () use ($text, $businessId) {
+                    return $this->executeSingleRequestWithRetry($text, $businessId);
+                });
+            }
+
+            $settled = \GuzzleHttp\Promise\Utils::settle($promises)->wait();
+            foreach ($settled as $idx => $resultInfo) {
+                if ($resultInfo['state'] === 'fulfilled') {
+                    $allResults[$idx] = $resultInfo['value'];
+                } else {
+                    $reason = $resultInfo['reason'];
+                    throw $reason instanceof \Throwable ? $reason : new \RuntimeException('Titan embedding request rejected');
+                }
             }
         }
 

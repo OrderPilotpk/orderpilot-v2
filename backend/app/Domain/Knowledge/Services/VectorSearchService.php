@@ -65,8 +65,11 @@ class VectorSearchService
         string $businessId,
         string $query,
         int $limit = 5,
-        ?array $queryEmbedding = null,
-        ?float $minSimilarity = null
+        AiEmbeddingResult|array|null $queryEmbedding = null,
+        ?float $minSimilarity = null,
+        ?string $queryProvider = null,
+        ?string $queryModel = null,
+        ?int $queryDimension = null
     ): array {
         $minSimilarity ??= (float) config('knowledge.retrieval.vector_min_similarity');
         $boundedQuery = mb_substr(trim($query), 0, self::MAX_QUERY_CHARS, 'UTF-8');
@@ -74,19 +77,33 @@ class VectorSearchService
             return [];
         }
 
-        try {
-            $embeddingResult = $queryEmbedding ? null : $this->generateEmbeddingResult($boundedQuery, $businessId);
-        } catch (\Throwable $e) {
-            $redacted = SensitiveDataRedactor::redact($e->getMessage());
-            Log::warning('VectorSearchService query embedding failed, failing closed: '.$redacted);
+        if ($queryEmbedding instanceof AiEmbeddingResult) {
+            $vector = $queryEmbedding->vector;
+            $currentProvider = $queryEmbedding->provider;
+            $currentModel = $queryEmbedding->model;
+            $currentDimension = $queryEmbedding->dimension;
+        } elseif (is_array($queryEmbedding)) {
+            if (empty($queryProvider) || empty($queryModel) || empty($queryDimension)) {
+                throw new \InvalidArgumentException('Precomputed query array embeddings require explicit provider, model, and dimension provenance.');
+            }
+            $vector = $queryEmbedding;
+            $currentProvider = $queryProvider;
+            $currentModel = $queryModel;
+            $currentDimension = (int) $queryDimension;
+        } else {
+            try {
+                $embeddingResult = $this->embeddingClient->embedResult($boundedQuery, $businessId, 'RETRIEVAL_QUERY');
+                $vector = $embeddingResult->vector;
+                $currentProvider = $embeddingResult->provider;
+                $currentModel = $embeddingResult->model;
+                $currentDimension = $embeddingResult->dimension;
+            } catch (\Throwable $e) {
+                $redacted = SensitiveDataRedactor::redact($e->getMessage());
+                Log::warning('VectorSearchService query embedding failed, failing closed: '.$redacted);
 
-            return [];
+                return [];
+            }
         }
-
-        $vector = $queryEmbedding ?: ($embeddingResult['vector'] ?? []);
-        $currentProvider = $embeddingResult['provider'] ?? $this->getEmbeddingProvider($businessId);
-        $currentModel = $embeddingResult['model'] ?? $this->getEmbeddingModel($businessId);
-        $currentDimension = (int) ($embeddingResult['dimension'] ?? count($vector));
 
         if (! $this->isValidVector($vector, $currentDimension)) {
             return [];
@@ -119,6 +136,7 @@ class VectorSearchService
             ->where('knowledge_chunks.business_id', $businessId)
             ->where('knowledge_sources.business_id', $businessId)
             ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
+            ->where('knowledge_sources.status', '!=', 'reindex_required')
             ->whereNotNull('knowledge_sources.current_generation_id')
             ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
             ->select('knowledge_chunks.*')
@@ -211,6 +229,7 @@ class VectorSearchService
                 ->where('knowledge_chunks.business_id', $businessId)
                 ->where('knowledge_sources.business_id', $businessId)
                 ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
+                ->where('knowledge_sources.status', '!=', 'reindex_required')
                 ->whereNotNull('knowledge_sources.current_generation_id')
                 ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
                 ->where('knowledge_chunks.embedding_provider', $provider)

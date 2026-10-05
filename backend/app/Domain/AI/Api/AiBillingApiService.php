@@ -16,6 +16,8 @@ use App\Models\BusinessAiBillingStatement;
 use App\Models\BusinessAiBudgetEntry;
 use App\Models\BusinessAiCredential;
 use App\Models\BusinessAiSetting;
+use App\Models\KnowledgeChunk;
+use App\Models\KnowledgeSource;
 use App\Services\PlatformSettingsService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
@@ -132,11 +134,71 @@ class AiBillingApiService
             'selected_model_id' => $model?->id, 'configured_by_type' => $configuredByType,
             'configured_by_id' => $configuredById, 'connection_status' => $setting->connection_status ?: BusinessAiSetting::CONNECTION_UNVERIFIED,
         ])->save();
+
+        $reindexCount = $this->auditAndFlagIncompatibleKnowledgeSources($business, $mode);
+
         $this->configurationAudit->record('business_ai_configuration_changed', $business->id, $configuredById, $data['reason'] ?? null, $old, [
-            'provider_mode' => $mode, 'selected_model_id' => $model?->id,
+            'provider_mode' => $mode, 'selected_model_id' => $model?->id, 'reindex_required_sources_count' => $reindexCount,
         ]);
 
         return $setting->refresh()->load('selectedModel');
+    }
+
+    private function auditAndFlagIncompatibleKnowledgeSources(Business $business, string $targetMode): int
+    {
+        $isByok = ($targetMode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API);
+        $targetProvider = $isByok ? 'gemini' : 'bedrock';
+        $targetModel = $isByok ? 'gemini-embedding-001' : 'amazon.titan-embed-text-v2:0';
+        $targetDimension = $isByok ? 768 : 1024;
+
+        $sources = KnowledgeSource::where('business_id', $business->id)->get();
+        $reindexRequiredCount = 0;
+
+        foreach ($sources as $source) {
+            if (empty($source->current_generation_id)) {
+                continue;
+            }
+
+            $incompatible = KnowledgeChunk::query()
+                ->where('source_id', $source->id)
+                ->where('business_id', $business->id)
+                ->where('generation_id', $source->current_generation_id)
+                ->where(function ($q) use ($targetProvider, $targetModel, $targetDimension) {
+                    $q->where('embedding_provider', '!=', $targetProvider)
+                        ->orWhere('embedding_model', '!=', $targetModel)
+                        ->orWhere('embedding_dimension', '!=', $targetDimension)
+                        ->orWhereNull('embedding_provider');
+                })
+                ->exists();
+
+            if ($incompatible) {
+                $reindexRequiredCount++;
+                $config = array_merge($source->config ?? [], [
+                    'reindex_required' => true,
+                    'reindex_reason' => 'provider_mode_changed',
+                    'incompatible_target' => [
+                        'provider' => $targetProvider,
+                        'model' => $targetModel,
+                        'dimension' => $targetDimension,
+                    ],
+                    'flagged_at' => now()->toIso8601String(),
+                ]);
+
+                $source->update([
+                    'status' => 'reindex_required',
+                    'config' => $config,
+                ]);
+            } elseif ($source->status === 'reindex_required') {
+                $config = $source->config ?? [];
+                unset($config['reindex_required'], $config['reindex_reason'], $config['incompatible_target'], $config['flagged_at']);
+                $source->update([
+                    'status' => 'ready',
+                    'config' => $config,
+                ]);
+            }
+        }
+
+        return $reindexRequiredCount;
     }
 
     /** @param array<string, mixed> $data */

@@ -94,7 +94,7 @@ class KnowledgePhase2BRetrievalTest extends TestCase
             (string) $business->id,
             'current generation',
             20,
-            $queryVector,
+            new \App\Domain\AI\DTOs\AiEmbeddingResult($queryVector, 'local_semantic', 'semantic_ngram_768', 768),
         );
 
         $this->assertCount(1, $results);

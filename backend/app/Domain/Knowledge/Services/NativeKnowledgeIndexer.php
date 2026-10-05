@@ -20,8 +20,6 @@ class NativeKnowledgeIndexer implements KnowledgeIndexer
 
     public const MAX_CHUNKS = 250;
 
-    public const MAX_BATCH_REQUESTS = 25;
-
     public function __construct(
         private readonly VectorSearchService $vectorService,
         private ?AiEmbeddingClient $embeddingClient = null

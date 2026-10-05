@@ -1095,7 +1095,7 @@ class KnowledgeHardeningPhase1Test extends TestCase
             (string) $business->id,
             'BYOK query',
             5,
-            array_merge([1.0], array_fill(1, 767, 0.0)),
+            new \App\Domain\AI\DTOs\AiEmbeddingResult(array_merge([1.0], array_fill(1, 767, 0.0)), 'gemini', GeminiEmbeddingClient::DEFAULT_MODEL, 768),
             0.99,
         );
 

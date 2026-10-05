@@ -36,6 +36,17 @@ class ReindexEmbeddingsCommand extends Command
         $sourceId = trim((string) $this->option('source'));
         $query = KnowledgeSource::query()->where('business_id', $business->id)->whereIn('type', ['website', 'manual', 'faq']);
         if (! empty($sourceId)) {
+            $specifiedSource = KnowledgeSource::query()
+                ->where('business_id', $business->id)
+                ->where('id', $sourceId)
+                ->first();
+
+            if (! $specifiedSource) {
+                $this->error("Error: Specified source ID {$sourceId} does not exist for business {$business->id}.");
+
+                return self::FAILURE;
+            }
+
             $query->where('id', $sourceId);
         }
 
@@ -48,11 +59,17 @@ class ReindexEmbeddingsCommand extends Command
 
         $aiSetting = $business->aiSetting;
         $providerMode = $aiSetting?->provider_mode ?: BusinessAiSetting::PROVIDER_MODE_MANAGED;
-        $targetProvider = $providerMode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API ? 'Gemini (BYOK 768-dim)' : 'AWS Bedrock Titan (Managed 1024-dim)';
+        $isByok = ($providerMode === BusinessAiSetting::PROVIDER_MODE_BUSINESS_API);
+        $targetProvider = $isByok ? 'gemini' : 'bedrock';
+        $targetModel = $isByok ? 'gemini-embedding-001' : 'amazon.titan-embed-text-v2:0';
+        $targetDimension = $isByok ? 768 : 1024;
 
-        $this->info("=== Knowledge Embedding Reindex Dry-Run ===");
+        $this->info("=== Knowledge Embedding Reindex ===");
         $this->info("Business: {$business->name} ({$business->id})");
-        $this->info("Provider Mode: {$providerMode} -> {$targetProvider}");
+        $this->info("Provider Mode: {$providerMode}");
+        $this->info("Target Provider: {$targetProvider}");
+        $this->info("Target Model: {$targetModel}");
+        $this->info("Target Dimension: {$targetDimension}");
         $this->info("Sources to process: {$sources->count()}");
         $this->newLine();
 

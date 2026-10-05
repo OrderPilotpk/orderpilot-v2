@@ -181,4 +181,46 @@ class TitanEmbeddingClientTest extends TestCase
 
         $client->embedResult('Test text', $business->id);
     }
+
+    public function test_max_in_flight_requests_never_exceeds_configured_concurrency(): void
+    {
+        $business = $this->createBusiness();
+        $dummyVector = $this->createDummyVector(1024);
+        $mockResponseBody = json_encode([
+            'embedding' => $dummyVector,
+            'inputTextTokenCount' => 10,
+        ]);
+
+        $mockStream = Mockery::mock();
+        $mockStream->shouldReceive('getContents')->andReturn($mockResponseBody);
+        $mockStream->shouldReceive('__toString')->andReturn($mockResponseBody);
+
+        $mockResult = Mockery::mock();
+        $mockResult->shouldReceive('get')->with('body')->andReturn($mockStream);
+        $mockResult->shouldReceive('get')->with('@metadata')->andReturn(['statusCode' => 200]);
+
+        $inFlight = 0;
+        $maxObservedInFlight = 0;
+
+        $mockBedrockClient = Mockery::mock(BedrockRuntimeClient::class);
+        $mockBedrockClient->shouldReceive('invokeModel')
+            ->times(12)
+            ->andReturnUsing(function () use (&$inFlight, &$maxObservedInFlight, $mockResult) {
+                $inFlight++;
+                if ($inFlight > $maxObservedInFlight) {
+                    $maxObservedInFlight = $inFlight;
+                }
+                usleep(1000);
+                $inFlight--;
+
+                return $mockResult;
+            });
+
+        $client = new TitanEmbeddingClient(bedrockClient: $mockBedrockClient, concurrency: 5);
+        $texts = array_map(fn ($i) => "Text chunk number {$i}", range(1, 12));
+        $results = $client->batchEmbedResults($texts, $business->id);
+
+        $this->assertCount(12, $results);
+        $this->assertLessThanOrEqual(5, $maxObservedInFlight);
+    }
 }
