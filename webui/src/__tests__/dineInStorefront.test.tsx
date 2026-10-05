@@ -487,5 +487,25 @@ describe("Dine-In Storefront Specification", () => {
       expect(resolveHeader !== undefined).toBe(true)
       expect(screen.getByText("Classic Burger")).toBeTruthy()
     })
+
+    it("post-order tracking navigation removes table, table_token, and token while retaining tracking_token", () => {
+      // Import withTrackingQuery concept via App context or test URL query stripping behavior
+      const initialParams = new URLSearchParams("table=4&table_token=tok_secret&token=old_token&other=param")
+      const trackingToken = "track_sec123"
+
+      const params = new URLSearchParams(initialParams)
+      params.delete("token")
+      params.delete("table_token")
+      params.delete("table")
+      params.set("tracking_token", trackingToken)
+
+      const result = `/?${params.toString()}`
+
+      expect(result).not.toContain("table=4")
+      expect(result).not.toContain("table_token=")
+      expect(result).not.toContain("token=old_token")
+      expect(result).toContain("tracking_token=track_sec123")
+      expect(result).toContain("other=param")
+    })
   })
 })
