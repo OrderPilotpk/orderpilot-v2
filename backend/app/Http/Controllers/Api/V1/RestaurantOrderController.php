@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
 use App\Domain\Restaurant\Services\OrderAuthorizationContext;
+use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
 use App\Events\ConversationUpdated;
@@ -20,6 +21,7 @@ use App\Services\DeliveryZoneService;
 use App\Services\PaymentReceiptStorageService;
 use App\Support\ApiResponse;
 use App\Support\PhoneNormalizer;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +31,16 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class RestaurantOrderController extends Controller
 {
+    public function __construct(
+        private readonly ?RestaurantOrderActionService $actionService = null
+    ) {
+    }
+
+    private function getActionService(): RestaurantOrderActionService
+    {
+        return $this->actionService ?? app(RestaurantOrderActionService::class);
+    }
+
     /**
      * List all orders for current tenant.
      */
@@ -40,7 +52,7 @@ class RestaurantOrderController extends Controller
         $limit = $request->query('limit');
 
         $query = RestaurantOrder::where('business_id', $business->id)
-            ->with(['customer', 'items']);
+            ->with(['customer', 'items', 'statusEvents']);
 
         if ($status && $status !== 'all') {
             if ($status === 'active') {
@@ -98,7 +110,7 @@ class RestaurantOrderController extends Controller
     {
         $business = CurrentBusinessResolver::get();
         $order = RestaurantOrder::where('business_id', $business->id)
-            ->with(['customer', 'items'])
+            ->with(['customer', 'items', 'statusEvents'])
             ->findOrFail($id);
 
         return ApiResponse::success($this->transformOrder($order));
@@ -133,19 +145,21 @@ class RestaurantOrderController extends Controller
     }
 
     /**
-     * Update order status (Kanban stage change or status update).
+     * Update order status (legacy generic endpoint for backwards compatibility).
      */
     public function updateStatus(Request $request, string $id): JsonResponse
     {
         $validated = $request->validate([
             'status' => 'required|string|in:new,confirmed,preparing,ready,completed,cancelled',
+            'reason' => 'nullable|string|max:1000',
+            'cancellation_reason' => 'nullable|string|max:1000',
         ]);
 
         $business = CurrentBusinessResolver::get();
 
-        return DB::transaction(function () use ($id, $business, $validated) {
+        return DB::transaction(function () use ($request, $id, $business, $validated) {
             $order = RestaurantOrder::where('business_id', $business->id)
-                ->with(['customer', 'items', 'conversation'])
+                ->with(['customer', 'items', 'conversation', 'statusEvents'])
                 ->lockForUpdate()
                 ->findOrFail($id);
 
@@ -156,19 +170,11 @@ class RestaurantOrderController extends Controller
                 RestaurantOrderStateMachine::assertCanTransition($oldStatus, $newStatus);
                 RestaurantOrderStateMachine::assertCanAdvanceStatus($order, $newStatus);
             } catch (\InvalidArgumentException $e) {
-                $code = 'INVALID_ORDER_STATUS_TRANSITION';
-                $msg = $e->getMessage();
-                if (str_contains($msg, ':')) {
-                    $parts = explode(':', $msg, 2);
-                    $code = trim($parts[0]);
-                    $msg = trim($parts[1]);
-                }
-
-                return ApiResponse::error($code, $msg, 422);
+                return $this->handleDomainException($e);
             }
 
             if ($oldStatus === $newStatus) {
-                return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+                return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items', 'statusEvents'])));
             }
 
             $updateData = ['status' => $newStatus];
@@ -176,15 +182,28 @@ class RestaurantOrderController extends Controller
                 $updateData['completed_at'] = now();
             }
 
+            $reason = $validated['reason'] ?? $validated['cancellation_reason'] ?? null;
+            if ($newStatus === 'cancelled') {
+                $updateData['cancelled_at'] = now();
+                $updateData['cancelled_by'] = $request->user()?->id;
+                $updateData['cancellation_reason'] = $reason ?? 'Status updated to cancelled';
+            }
+
             $order->update($updateData);
+
+            $this->getActionService()->recordStatusEvent(
+                $order,
+                $oldStatus,
+                $newStatus,
+                $newStatus === 'cancelled' ? 'cancel' : 'status_update',
+                $request->user(),
+                $reason
+            );
 
             if ($newStatus === 'completed') {
                 try {
                     CommercialOrderBillingJob::dispatch((string) $order->id)->afterCommit();
                 } catch (\Throwable $exception) {
-                    // Operational completion must remain durable even if queue
-                    // dispatch is temporarily unavailable. Reconciliation can
-                    // retry pending commercial entries explicitly.
                     Log::error('Commercial billing dispatch failed after order completion.', [
                         'order_id' => $order->id,
                         'business_id' => $order->business_id,
@@ -193,155 +212,188 @@ class RestaurantOrderController extends Controller
                 }
             }
 
-            // Update Customer metrics (Fix 18)
             if ($order->customer_id) {
                 CustomerMetricsService::recalculate($order->customer_id);
             }
 
-            // Send WhatsApp notification if status changed (Fix 22)
             if ($oldStatus !== $newStatus) {
                 $this->notifyCustomerOnStatusChange($order, $newStatus);
             }
 
-            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
+            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items', 'statusEvents'])));
         });
+    }
+
+    /**
+     * Explicit human confirmation: new/pending -> confirmed.
+     * POST /api/v1/restaurant/orders/{id}/confirm
+     */
+    public function confirm(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        try {
+            $updated = $this->getActionService()->confirm($order, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
+
+    /**
+     * Controlled undo of confirmation: confirmed -> new.
+     * POST /api/v1/restaurant/orders/{id}/unconfirm
+     */
+    public function unconfirm(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+        $reason = (string) ($request->input('reason') ?? 'quick_undo');
+
+        try {
+            $updated = $this->getActionService()->unconfirm($order, $reason, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
+
+    /**
+     * Start preparing food: confirmed -> preparing.
+     * POST /api/v1/restaurant/orders/{id}/start-preparing
+     */
+    public function startPreparing(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        try {
+            $updated = $this->getActionService()->startPreparing($order, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
+
+    /**
+     * Mark order ready: preparing -> ready.
+     * POST /api/v1/restaurant/orders/{id}/mark-ready
+     */
+    public function markReady(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        try {
+            $updated = $this->getActionService()->markReady($order, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
+
+    /**
+     * Complete order: ready -> completed.
+     * POST /api/v1/restaurant/orders/{id}/complete
+     */
+    public function complete(Request $request, string $id): JsonResponse
+    {
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        try {
+            $updated = $this->getActionService()->complete($order, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
+
+    /**
+     * Cancel an active order with required reason.
+     * POST /api/v1/restaurant/orders/{id}/cancel
+     */
+    public function cancel(Request $request, string $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => 'nullable|string|max:1000',
+            'cancellation_reason' => 'nullable|string|max:1000',
+        ]);
+
+        $reason = $validated['reason'] ?? $validated['cancellation_reason'] ?? '';
+        $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
+
+        try {
+            $updated = $this->getActionService()->cancel($order, $reason, $request->user());
+
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
     }
 
     /**
      * Verify manual payment for an order.
-     * POST /api/v1/orders/{id}/verify-payment
+     * POST /api/v1/restaurant/orders/{id}/verify-payment
      */
     public function verifyPayment(Request $request, string $id): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
 
-        return DB::transaction(function () use ($request, $id, $business) {
-            $order = RestaurantOrder::where('business_id', $business->id)
-                ->lockForUpdate()
-                ->findOrFail($id);
+        try {
+            $updated = $this->getActionService()->verifyPayment($order, $request->user());
 
-            // Prevent duplicate verification / invalid state transition
-            if ($order->payment_status === 'paid') {
-                return ApiResponse::error(
-                    'PAYMENT_ALREADY_VERIFIED',
-                    'This order payment has already been verified and marked as paid.',
-                    422
-                );
-            }
-
-            try {
-                RestaurantOrderStateMachine::assertPaymentVerificationAllowed($order);
-            } catch (\InvalidArgumentException $e) {
-                $code = 'PAYMENT_VERIFICATION_NOT_ALLOWED';
-                $msg = $e->getMessage();
-                if (str_contains($msg, ':')) {
-                    $parts = explode(':', $msg, 2);
-                    $code = trim($parts[0]);
-                    $msg = trim($parts[1]);
-                }
-
-                return ApiResponse::error($code, $msg, 422);
-            }
-
-            $isManualOnline = in_array(strtolower((string) $order->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
-
-            // For receipt-required manual online payments, require verification_pending AND payment_receipt_path
-            if ($isManualOnline) {
-                if ($order->payment_status !== 'verification_pending' || empty($order->payment_receipt_path)) {
-                    return ApiResponse::error(
-                        'RECEIPT_REQUIRED',
-                        'Payment receipt must be uploaded and in verification_pending status before payment can be verified.',
-                        422
-                    );
-                }
-            } else {
-                if (! in_array($order->payment_status, ['verification_pending', 'pending'], true)) {
-                    return ApiResponse::error(
-                        'INVALID_PAYMENT_STATUS',
-                        "Order payment cannot be verified from status '{$order->payment_status}'.",
-                        422
-                    );
-                }
-            }
-
-            $userId = $request->user()?->id;
-
-            $updateData = [
-                'payment_status' => 'paid',
-                'payment_verified_at' => now(),
-                'payment_verified_by' => $userId,
-                'payment_rejected_at' => null,
-                'payment_rejection_reason' => null,
-            ];
-
-            $nextStatus = RestaurantOrderStateMachine::statusAfterPaymentVerification((string) $order->status);
-            if ($nextStatus !== null) {
-                $updateData['status'] = $nextStatus;
-            }
-
-            $order->update($updateData);
-
-            // Update Customer metrics (Fix 18)
-            if ($order->customer_id) {
-                CustomerMetricsService::recalculate($order->customer_id);
-            }
-
-            // Dispatch transactional notification to customer (Fix 22)
-            $formattedTotal = number_format($order->total);
-            $notificationText = "Payment verify ho gayi ✅\nOrder {$order->order_number} confirm ho gaya hai.\nPaid: {$formattedTotal} PKR.";
-            $this->sendTransactionalWhatsAppNotification($order, $notificationText, 'payment_verified');
-
-            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
-        });
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
     }
 
     /**
      * Mark a dine-in cash/COD order as collected by authorized restaurant staff.
+     * POST /api/v1/restaurant/orders/{id}/settle-cash
      */
     public function settleCash(Request $request, string $id): JsonResponse
     {
         $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
 
-        return DB::transaction(function () use ($request, $id, $business) {
-            $order = RestaurantOrder::where('business_id', $business->id)
-                ->lockForUpdate()
-                ->findOrFail($id);
+        try {
+            $updated = $this->getActionService()->settleCash($order, $request->user());
 
-            try {
-                RestaurantOrderStateMachine::assertCashSettlementAllowed($order);
-            } catch (\InvalidArgumentException $e) {
-                $parts = explode(':', $e->getMessage(), 2);
-
-                return ApiResponse::error(
-                    trim($parts[0]),
-                    trim($parts[1] ?? $e->getMessage()),
-                    422
-                );
-            }
-
-            if ($order->payment_status === 'paid') {
-                return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
-            }
-
-            $order->update([
-                'payment_status' => 'paid',
-                'payment_verified_at' => now(),
-                'payment_verified_by' => $request->user()?->id,
-                'payment_rejected_at' => null,
-                'payment_rejection_reason' => null,
-            ]);
-
-            if ($order->customer_id) {
-                CustomerMetricsService::recalculate($order->customer_id);
-            }
-
-            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
-        });
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
     }
 
     /**
      * Reject manual payment for an order.
-     * POST /api/v1/orders/{id}/reject-payment
+     * POST /api/v1/restaurant/orders/{id}/reject-payment
      */
     public function rejectPayment(Request $request, string $id): JsonResponse
     {
@@ -350,38 +402,30 @@ class RestaurantOrderController extends Controller
         ]);
 
         $business = CurrentBusinessResolver::get();
+        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
 
-        return DB::transaction(function () use ($id, $business, $validated) {
-            $order = RestaurantOrder::where('business_id', $business->id)
-                ->lockForUpdate()
-                ->findOrFail($id);
+        try {
+            $updated = $this->getActionService()->rejectPayment($order, $validated['rejection_reason'], $request->user());
 
-            try {
-                RestaurantOrderStateMachine::assertPaymentRejectionAllowed($order);
-            } catch (\InvalidArgumentException $e) {
-                $code = 'PAYMENT_REJECTION_NOT_ALLOWED';
-                $msg = $e->getMessage();
-                if (str_contains($msg, ':')) {
-                    $parts = explode(':', $msg, 2);
-                    $code = trim($parts[0]);
-                    $msg = trim($parts[1]);
-                }
+            return ApiResponse::success($this->transformOrder($updated));
+        } catch (AuthorizationException $e) {
+            return ApiResponse::error('FORBIDDEN', $e->getMessage() ?: 'Forbidden', 403);
+        } catch (\InvalidArgumentException $e) {
+            return $this->handleDomainException($e);
+        }
+    }
 
-                return ApiResponse::error($code, $msg, 422);
-            }
+    private function handleDomainException(\InvalidArgumentException $e): JsonResponse
+    {
+        $code = 'DOMAIN_VALIDATION_ERROR';
+        $msg = $e->getMessage();
+        if (str_contains($msg, ':')) {
+            $parts = explode(':', $msg, 2);
+            $code = trim($parts[0]);
+            $msg = trim($parts[1]);
+        }
 
-            $order->update([
-                'payment_status' => 'rejected',
-                'payment_rejected_at' => now(),
-                'payment_rejection_reason' => $validated['rejection_reason'],
-            ]);
-
-            // Dispatch transactional notification to customer (Fix 22)
-            $notificationText = "Payment verify nahi ho saki.\nReason: {$validated['rejection_reason']}\nPlease correct payment/receipt bhej dein.";
-            $this->sendTransactionalWhatsAppNotification($order, $notificationText, 'payment_rejected');
-
-            return ApiResponse::success($this->transformOrder($order->fresh(['customer', 'items'])));
-        });
+        return ApiResponse::error($code, $msg, 422);
     }
 
     /**
@@ -669,6 +713,32 @@ class RestaurantOrderController extends Controller
             default => 'manual',
         };
 
+        $conversationId = $order->conversation_id;
+        $hasConversation = ! empty($conversationId);
+        if (! $hasConversation && $order->customer_id) {
+            $conv = Conversation::where('business_id', $order->business_id)
+                ->where('customer_id', $order->customer_id)
+                ->latest('updated_at')
+                ->first();
+            if ($conv) {
+                $conversationId = $conv->id;
+                $hasConversation = true;
+            }
+        }
+
+        $events = $order->relationLoaded('statusEvents')
+            ? $order->statusEvents->map(fn ($e) => [
+                'id' => $e->id,
+                'fromStatus' => $e->from_status,
+                'toStatus' => $e->to_status,
+                'action' => $e->action,
+                'actorId' => $e->actor_id,
+                'actorType' => $e->actor_type,
+                'reason' => $e->reason,
+                'createdAt' => $e->created_at ? $e->created_at->toISOString() : null,
+            ])->values()->all()
+            : [];
+
         return [
             'id' => $order->id,
             'orderNumber' => $order->order_number,
@@ -694,6 +764,12 @@ class RestaurantOrderController extends Controller
             'paymentVerifiedBy' => $order->payment_verified_by,
             'paymentRejectedAt' => $order->payment_rejected_at ? $order->payment_rejected_at->toISOString() : null,
             'paymentRejectionReason' => $order->payment_rejection_reason,
+            'cancelledAt' => $order->cancelled_at ? $order->cancelled_at->toISOString() : null,
+            'cancelledBy' => $order->cancelled_by,
+            'cancellationReason' => $order->cancellation_reason,
+            'conversationId' => $conversationId,
+            'hasConversation' => $hasConversation,
+            'statusEvents' => $events,
             'createdAt' => $order->created_at ? $order->created_at->toISOString() : now()->toISOString(),
             'updatedAt' => $order->updated_at ? $order->updated_at->toISOString() : now()->toISOString(),
             'notes' => $order->notes,

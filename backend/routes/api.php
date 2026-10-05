@@ -327,6 +327,12 @@ Route::prefix('v1')->group(function () {
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                     Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                    Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
+                    Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
+                    Route::post('orders/{id}/start-preparing', [RestaurantOrderController::class, 'startPreparing']);
+                    Route::post('orders/{id}/mark-ready', [RestaurantOrderController::class, 'markReady']);
+                    Route::post('orders/{id}/complete', [RestaurantOrderController::class, 'complete']);
+                    Route::post('orders/{id}/cancel', [RestaurantOrderController::class, 'cancel']);
                     Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                     Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                     Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);
@@ -339,6 +345,12 @@ Route::prefix('v1')->group(function () {
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
                 Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
+                Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
+                Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
+                Route::post('orders/{id}/start-preparing', [RestaurantOrderController::class, 'startPreparing']);
+                Route::post('orders/{id}/mark-ready', [RestaurantOrderController::class, 'markReady']);
+                Route::post('orders/{id}/complete', [RestaurantOrderController::class, 'complete']);
+                Route::post('orders/{id}/cancel', [RestaurantOrderController::class, 'cancel']);
                 Route::post('orders/{id}/verify-payment', [RestaurantOrderController::class, 'verifyPayment']);
                 Route::post('orders/{id}/settle-cash', [RestaurantOrderController::class, 'settleCash']);
                 Route::post('orders/{id}/reject-payment', [RestaurantOrderController::class, 'rejectPayment']);

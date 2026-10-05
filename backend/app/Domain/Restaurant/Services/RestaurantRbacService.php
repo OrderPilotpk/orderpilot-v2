@@ -45,7 +45,16 @@ class RestaurantRbacService
         'orders.view' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
         'orders.create' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
         'orders.update_status' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.confirm' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.unconfirm' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
+        'orders.start_preparing' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.mark_ready' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.complete' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.cancel_unpaid' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.cancel_paid' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
+        'orders.settle_cash' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
         'orders.verify_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'orders.reject_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
 
         // Customers
         'customers.view' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],

@@ -44,6 +44,9 @@ class RestaurantOrder extends Model
         'notes',
         'placed_at',
         'completed_at',
+        'cancelled_at',
+        'cancelled_by',
+        'cancellation_reason',
     ];
 
     protected $casts = [
@@ -54,9 +57,20 @@ class RestaurantOrder extends Model
         'is_test' => 'boolean',
         'placed_at' => 'datetime',
         'completed_at' => 'datetime',
+        'cancelled_at' => 'datetime',
         'payment_verified_at' => 'datetime',
         'payment_rejected_at' => 'datetime',
     ];
+
+    public function statusEvents(): HasMany
+    {
+        return $this->hasMany(RestaurantOrderStatusEvent::class, 'order_id')->orderBy('created_at', 'asc');
+    }
+
+    public function cancelledByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
+    }
 
     public function business(): BelongsTo
     {
