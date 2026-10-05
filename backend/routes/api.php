@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
 use App\Http\Controllers\Api\V1\RestaurantDealController;
+use App\Http\Controllers\Api\V1\RestaurantKitchenController;
 use App\Http\Controllers\Api\V1\RestaurantMenuController;
 use App\Http\Controllers\Api\V1\RestaurantOrderController;
 use App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController;
@@ -334,11 +335,13 @@ Route::prefix('v1')->group(function () {
                     Route::post('order-change-requests/{id}/resolve', [RestaurantOrderChangeRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-requests/{id}/acknowledge', [RestaurantTableServiceRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-requests/{id}/resolve', [RestaurantTableServiceRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
+                    Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                    Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                     Route::get('orders', [RestaurantOrderController::class, 'index']);
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                     Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
-                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
+                    Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt'])->middleware('business.role:owner,manager');
                     Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                     Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
                     Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);
@@ -352,11 +355,13 @@ Route::prefix('v1')->group(function () {
                 });
 
                 // Top-level aliases
+                Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
+                Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
                 Route::get('orders/{id}', [RestaurantOrderController::class, 'show']);
-                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt']);
+                Route::get('orders/{id}/receipt', [RestaurantOrderController::class, 'showReceipt'])->middleware('business.role:owner,manager');
                 Route::patch('orders/{id}/status', [RestaurantOrderController::class, 'updateStatus']);
                 Route::post('orders/{id}/confirm', [RestaurantOrderController::class, 'confirm']);
                 Route::post('orders/{id}/unconfirm', [RestaurantOrderController::class, 'unconfirm']);

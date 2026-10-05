@@ -48,6 +48,8 @@ class RestaurantOrder extends Model
         'cancelled_at',
         'cancelled_by',
         'cancellation_reason',
+        'kitchen_handed_off_at',
+        'kitchen_handed_off_by',
     ];
 
     protected $casts = [
@@ -59,6 +61,7 @@ class RestaurantOrder extends Model
         'placed_at' => 'datetime',
         'completed_at' => 'datetime',
         'cancelled_at' => 'datetime',
+        'kitchen_handed_off_at' => 'datetime',
         'payment_verified_at' => 'datetime',
         'payment_rejected_at' => 'datetime',
     ];
@@ -71,6 +74,11 @@ class RestaurantOrder extends Model
     public function cancelledByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    public function kitchenHandedOffBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'kitchen_handed_off_by');
     }
 
     public function business(): BelongsTo

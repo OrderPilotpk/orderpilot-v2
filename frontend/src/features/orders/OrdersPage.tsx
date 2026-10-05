@@ -25,7 +25,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
-  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 15000 });
+  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
   const { isDateInFilter } = useDateFilterStore();
 
   const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);

@@ -1,39 +1,37 @@
-import { Order } from '../../types';
-import { useUIStore } from '../../store/ui.store';
+import { KitchenOrder } from '../../api/kitchen.api';
 import { timeAgo, cn } from '../../lib/utils';
 import {
   Clock,
   Utensils,
   Store,
   Truck,
-  AlertCircle,
   AlertTriangle,
   GripVertical,
 } from 'lucide-react';
+import { Button } from '../../components/ui/button';
+import { getKitchenHandoffActionLabel } from './kitchenOrderPolicy';
 
 export interface KitchenOrderCardProps {
-  order: Order;
+  order: KitchenOrder;
   onClick?: () => void;
+  onHandoff?: (order: KitchenOrder) => void;
   isOverlay?: boolean;
   isDragging?: boolean;
   isDraggable?: boolean;
+  isHandoffPending?: boolean;
 }
 
 export function KitchenOrderCard({
   order,
   onClick,
+  onHandoff,
   isOverlay = false,
   isDragging = false,
   isDraggable = true,
+  isHandoffPending = false,
 }: KitchenOrderCardProps) {
-  const { openOrderDetail } = useUIStore();
-
   const handleClick = () => {
-    if (onClick) {
-      onClick();
-    } else {
-      openOrderDetail(order.id);
-    }
+    onClick?.();
   };
 
   const totalItemCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -59,7 +57,7 @@ export function KitchenOrderCard({
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-semibold text-xs">
             <Truck className="w-3.5 h-3.5 shrink-0" />
-            <span>Delivery{order.area ? ` • ${order.area}` : ''}</span>
+            <span>Delivery</span>
           </span>
         );
     }
@@ -99,7 +97,7 @@ export function KitchenOrderCard({
           </div>
           <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
             <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-            <span>{timeAgo(order.createdAt)}</span>
+            <span>{timeAgo(order.placedAt || order.createdAt)}</span>
           </div>
         </div>
         {getFulfillmentBadge()}
@@ -129,7 +127,11 @@ export function KitchenOrderCard({
               )}
               {item.addOns && item.addOns.length > 0 && (
                 <p className="text-[11px] text-slate-500 ml-5">
-                  + {item.addOns.map((a) => a.name).join(', ')}
+                  +{' '}
+                  {item.addOns
+                    .map((a) => (typeof a === 'string' ? a : a.name))
+                    .filter(Boolean)
+                    .join(', ')}
                 </p>
               )}
               {item.specialInstructions && (
@@ -147,12 +149,32 @@ export function KitchenOrderCard({
       </div>
 
       {/* Special Instructions / Notes */}
-      {order.notes && (
+      {order.orderNote && (
         <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/70 text-xs text-amber-900 flex items-start gap-1.5">
-          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-          <span className="leading-tight">
-            <strong className="font-semibold">Note:</strong> {order.notes}
-          </span>
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="leading-tight">
+            <span className="font-bold uppercase tracking-wider text-[10px] text-amber-800 block">
+              SPECIAL INSTRUCTION
+            </span>
+            <span className="font-medium mt-0.5 block">{order.orderNote}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Direct Handoff Action on Ready lane */}
+      {order.status === 'ready' && onHandoff && (
+        <div className="mt-1 pt-2 border-t border-slate-100">
+          <Button
+            size="sm"
+            className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shadow-sm text-xs py-1.5"
+            disabled={isHandoffPending}
+            onClick={(e) => {
+              e.stopPropagation();
+              onHandoff(order);
+            }}
+          >
+            {getKitchenHandoffActionLabel(order.fulfillmentType)}
+          </Button>
         </div>
       )}
     </div>

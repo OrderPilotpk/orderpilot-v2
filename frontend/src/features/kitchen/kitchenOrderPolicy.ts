@@ -1,4 +1,5 @@
-import { Order, OrderStatus } from '../../types';
+import { OrderStatus } from '../../types';
+import { KitchenOrder } from '../../api/kitchen.api';
 import {
   canConfirmOrder,
   canStartPreparing,
@@ -54,53 +55,67 @@ export const KITCHEN_LANES: KitchenLaneConfig[] = [
     color: 'border-emerald-500',
     badgeBg: 'bg-emerald-50 border-emerald-200/80',
     badgeText: 'text-emerald-700',
-    description: 'Food prepared & ready for pickup / service',
+    description: 'Food prepared & ready for service / handoff',
   },
 ];
 
 /**
  * Strict kitchen lane transitions:
- * Forward only, single step, no skipping, no backward transitions, Ready is terminal on Kitchen.
+ * Forward only, single step, no skipping, no backward transitions.
  */
 export const ALLOWED_KITCHEN_TRANSITIONS: Record<KitchenLaneKey, KitchenLaneKey[]> = {
   new: ['to_prepare'],
   to_prepare: ['preparing'],
   preparing: ['ready'],
-  ready: [], // Read-only on Kitchen
+  ready: [], // Handoff is performed via direct action
 };
 
 /**
- * Determines whether an order should be visible on the Kitchen board foundation.
- *
- * Rules:
- * - Exclude terminal orders (`completed`, `cancelled`).
- * - Exclude payment-held manual-online orders (`awaiting_receipt`, `verification_pending`, `rejected`).
- * - Dine-In Pay-at-Table with `payment_status=pending` must remain visible.
+ * Returns human-friendly action wording for Kitchen handoff.
  */
-export function isKitchenVisibleOrder(order: Partial<Order>): boolean {
+export function getKitchenHandoffActionLabel(fulfillmentType?: string | null): string {
+  switch (fulfillmentType) {
+    case 'dine_in':
+      return 'Served';
+    case 'pickup':
+      return 'Picked Up by Front Desk';
+    case 'delivery':
+      return 'Handed to Rider';
+    default:
+      return 'Served / Picked Up';
+  }
+}
+
+/**
+ * Determines whether an order should be visible on the Kitchen board foundation.
+ */
+export function isKitchenVisibleOrder(order: Partial<KitchenOrder>): boolean {
   if (!order || !order.status) {
     return false;
   }
 
-  // 1. Exclude completed and cancelled terminal orders
+  // Exclude completed and cancelled terminal orders
   if (isTerminalStatus(order.status)) {
     return false;
   }
 
-  // 2. Exclude payment-held manual-online orders
-  // isPaymentHold correctly allows Dine-In cash/Pay-at-Table with pending payment status
-  if (isPaymentHold(order)) {
+  // If already handed off from kitchen, hide from active board
+  if (order.kitchenHandedOffAt) {
     return false;
   }
 
-  // 3. Must match active kitchen lifecycle stages
+  // Exclude payment-held manual-online orders if payment information is present
+  if (isPaymentHold(order as Parameters<typeof isPaymentHold>[0])) {
+    return false;
+  }
+
   return ['new', 'pending', 'confirmed', 'preparing', 'ready'].includes(order.status);
 }
 
 /**
  * Maps an order to its kitchen lane key, or null if excluded.
  */
-export function getKitchenLane(order: Partial<Order>): KitchenLaneKey | null {
+export function getKitchenLane(order: Partial<KitchenOrder>): KitchenLaneKey | null {
   if (!isKitchenVisibleOrder(order)) {
     return null;
   }
@@ -123,12 +138,12 @@ export function getKitchenLane(order: Partial<Order>): KitchenLaneKey | null {
 /**
  * Determines whether an order is allowed to be dragged on the Kitchen board.
  * Only active orders in 'new', 'to_prepare', or 'preparing' can be dragged forward.
- * Ready cards are read-only on Kitchen.
+ * Ready cards use the direct Handoff button.
  */
-export function isKitchenDraggable(order: Partial<Order>): boolean {
+export function isKitchenDraggable(order: Partial<KitchenOrder>): boolean {
   if (!order || !order.status) return false;
   if (isTerminalStatus(order.status)) return false;
-  if (isPaymentHold(order)) return false;
+  if (order.kitchenHandedOffAt) return false;
 
   const lane = getKitchenLane(order);
   return lane === 'new' || lane === 'to_prepare' || lane === 'preparing';
@@ -138,7 +153,7 @@ export function isKitchenDraggable(order: Partial<Order>): boolean {
  * Validates a proposed drag-and-drop transition on the Kitchen board.
  */
 export function validateKitchenTransition(
-  order: Partial<Order>,
+  order: Partial<KitchenOrder>,
   targetLane: KitchenLaneKey,
   role?: string
 ): {
@@ -155,10 +170,6 @@ export function validateKitchenTransition(
     return { allowed: false, reason: 'Terminal orders cannot be moved.' };
   }
 
-  if (isPaymentHold(order)) {
-    return { allowed: false, reason: 'Payment hold must be resolved before order can proceed in kitchen.' };
-  }
-
   const currentLane = getKitchenLane(order);
   if (!currentLane) {
     return { allowed: false, reason: 'Order is not eligible for kitchen workflow.' };
@@ -171,14 +182,13 @@ export function validateKitchenTransition(
   const allowedTransitions = ALLOWED_KITCHEN_TRANSITIONS[currentLane] || [];
   if (!allowedTransitions.includes(targetLane)) {
     if (currentLane === 'ready') {
-      return { allowed: false, reason: 'Ready orders are read-only on the Kitchen screen.' };
+      return { allowed: false, reason: 'Ready tickets should be handed off using the action button.' };
     }
     return { allowed: false, reason: `Invalid transition: cannot move order from ${currentLane} to ${targetLane}.` };
   }
 
-  // Specific forward steps with shared orderActionPolicy checks
   if (targetLane === 'to_prepare') {
-    const check = canConfirmOrder(order, role);
+    const check = canConfirmOrder(order as Parameters<typeof canConfirmOrder>[0], role);
     if (!check.allowed) {
       return { allowed: false, reason: check.reason };
     }
@@ -190,7 +200,7 @@ export function validateKitchenTransition(
   }
 
   if (targetLane === 'preparing') {
-    const check = canStartPreparing(order, role);
+    const check = canStartPreparing(order as Parameters<typeof canStartPreparing>[0], role);
     if (!check.allowed) {
       return { allowed: false, reason: check.reason };
     }
@@ -202,7 +212,7 @@ export function validateKitchenTransition(
   }
 
   if (targetLane === 'ready') {
-    const check = canMarkReady(order, role);
+    const check = canMarkReady(order as Parameters<typeof canMarkReady>[0], role);
     if (!check.allowed) {
       return { allowed: false, reason: check.reason };
     }
@@ -219,8 +229,8 @@ export function validateKitchenTransition(
 /**
  * Groups orders into the 4 kitchen lanes.
  */
-export function groupKitchenOrders(orders: Order[]): Record<KitchenLaneKey, Order[]> {
-  const lanes: Record<KitchenLaneKey, Order[]> = {
+export function groupKitchenOrders(orders: KitchenOrder[]): Record<KitchenLaneKey, KitchenOrder[]> {
+  const lanes: Record<KitchenLaneKey, KitchenOrder[]> = {
     new: [],
     to_prepare: [],
     preparing: [],

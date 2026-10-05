@@ -55,6 +55,9 @@ class RestaurantRbacService
         'orders.settle_cash' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
         'orders.verify_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
         'orders.reject_payment' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
+        'orders.view_receipt' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value],
+        'kitchen.view' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
+        'kitchen.handoff' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],
 
         // Customers
         'customers.view' => [BusinessMemberRole::OWNER->value, BusinessMemberRole::MANAGER->value, BusinessMemberRole::OPERATOR->value],

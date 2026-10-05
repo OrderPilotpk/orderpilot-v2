@@ -7,6 +7,7 @@ use App\Domain\Restaurant\Services\OrderAuthorizationContext;
 use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Domain\Restaurant\Services\RestaurantOrderStateMachine;
+use App\Domain\Restaurant\Services\RestaurantRbacService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Http\Controllers\Controller;
@@ -121,6 +122,12 @@ class RestaurantOrderController extends Controller
     public function showReceipt(Request $request, string $id): BinaryFileResponse|JsonResponse
     {
         $business = CurrentBusinessResolver::get();
+        $user = $request->user();
+
+        if ($user && ! $user->is_superadmin && ! RestaurantRbacService::can($user, $business, 'orders.view_receipt')) {
+            return ApiResponse::error('FORBIDDEN', 'Operators are not permitted to view payment receipts.', 403);
+        }
+
         $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
 
         if (empty($order->payment_receipt_path)) {

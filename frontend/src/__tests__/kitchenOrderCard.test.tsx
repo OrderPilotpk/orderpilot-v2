@@ -1,45 +1,52 @@
 // @vitest-environment happy-dom
 
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { KitchenOrderCard } from '../features/kitchen/KitchenOrderCard';
-import { Order } from '../types';
+import { KitchenOrder } from '../api/kitchen.api';
 
-const order: Order = {
+const kitchenOrder: KitchenOrder = {
   id: 'order-1',
   orderNumber: '#OP-001',
-  customerId: 'customer-1',
-  customerName: 'Table Guest',
-  customerPhone: '03001234567',
   status: 'new',
+  fulfillmentType: 'dine_in',
+  tableNumber: '07',
+  source: 'qr_menu',
+  placedAt: '2026-10-05T10:00:00Z',
+  createdAt: '2026-10-05T10:00:00Z',
+  kitchenHandedOffAt: null,
+  orderNote: 'Food note at order level',
   items: [{
     id: 'item-1',
-    menuItemId: 'menu-1',
     name: 'Chicken Burger',
-    price: 900,
     quantity: 1,
     specialInstructions: 'NO ONION — EXTRA SPICY',
   }],
-  subtotal: 900,
-  deliveryFee: 0,
-  discount: 0,
-  total: 900,
-  paymentMethod: 'cod',
-  paymentStatus: 'pending',
-  createdAt: '2026-10-05T10:00:00Z',
-  updatedAt: '2026-10-05T10:00:00Z',
-  source: 'qr_menu',
-  fulfillmentType: 'dine_in',
-  tableNumber: '07',
-  deliveryAddress: '',
-  area: '',
 };
 
 describe('KitchenOrderCard', () => {
   it('renders item instructions in a prominent warning block', () => {
-    render(<KitchenOrderCard order={order} />);
+    render(<KitchenOrderCard order={kitchenOrder} />);
 
-    expect(screen.getByText('SPECIAL INSTRUCTION')).toBeTruthy();
+    expect(screen.getAllByText('SPECIAL INSTRUCTION').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('NO ONION — EXTRA SPICY')).toBeTruthy();
+    expect(screen.getByText('#OP-001')).toBeTruthy();
+    expect(screen.getByText('Table 07')).toBeTruthy();
+  });
+
+  it('renders handoff action button for ready orders', () => {
+    const onHandoff = vi.fn();
+    const readyOrder: KitchenOrder = {
+      ...kitchenOrder,
+      status: 'ready',
+    };
+
+    render(<KitchenOrderCard order={readyOrder} onHandoff={onHandoff} />);
+
+    const button = screen.getByRole('button', { name: 'Served' });
+    expect(button).toBeTruthy();
+
+    fireEvent.click(button);
+    expect(onHandoff).toHaveBeenCalledWith(readyOrder);
   });
 });
