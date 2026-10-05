@@ -309,7 +309,7 @@ class PostgresVectorRetrievalTest extends TestCase
         foreach ([512, 767, 1536] as $badDim) {
             $badVec = array_fill(0, $badDim, 0.1);
             $resBad = $vectorService->search(
-                (string) $business->id,
+                (string) $managedBiz->id,
                 'unsupported',
                 5,
                 new \App\Domain\AI\DTOs\AiEmbeddingResult($badVec, 'test-provider', 'test-model', $badDim)
