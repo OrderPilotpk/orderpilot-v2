@@ -89,4 +89,14 @@ Before writing any code or introducing a change, evaluate from top to bottom and
 - **No Over-Engineering:** No single-use interfaces, unused wrappers, or speculative boilerplate.
 - **Security & Safety Non-Negotiable:** Input validation, error handling, database integrity, and security must NEVER be compromised.
 
+---
+
+## 🔒 CREDENTIAL & TOKEN SECURITY PROTOCOL (MANDATORY)
+
+- **NEVER** run `git credential fill` or any credential extractor commands.
+- **NEVER** print, echo, log, save, or paste GitHub OAuth/PAT tokens, API keys, or credentials into code, logs, or scratch files.
+- **NEVER** use raw Authorization headers containing tokens in terminal commands or script files.
+- **ALWAYS** use standard authenticated GitHub tooling or native git commands without exposing credential material.
+
+
 
