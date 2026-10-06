@@ -306,6 +306,11 @@ class AgentRuntime
                     $finalReply = $repairedClean;
                     $qualityRepairSucceeded = true;
                     $qualityFailureReason = null;
+                } elseif ($lastSuccessfulMutation !== null) {
+                    $qualityRepairSucceeded = false;
+                    $qualityFailureReason = 'authoritative_mutation_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = true;
                 } else {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = $repairedEchoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
@@ -315,8 +320,13 @@ class AgentRuntime
             } catch (\Throwable $e) {
                 Log::error('Language quality repair failed: '.SensitiveDataRedactor::redact($e->getMessage()));
                 $qualityRepairSucceeded = false;
-                $qualityFailureReason = $repairReason;
-                $finalReply = $this->getFailSafeMessage($targetLanguage);
+                if ($lastSuccessfulMutation !== null) {
+                    $qualityFailureReason = 'authoritative_mutation_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                } else {
+                    $qualityFailureReason = $repairReason;
+                    $finalReply = $this->getFailSafeMessage($targetLanguage);
+                }
                 $handoffRequired = true;
             }
         }
@@ -336,16 +346,17 @@ class AgentRuntime
             'quality_repair_attempted' => $qualityRepairAttempted,
             'quality_repair_succeeded' => $qualityRepairSucceeded,
             'quality_failure_reason' => $qualityFailureReason,
+            'quality_degraded' => $handoffRequired || ($qualityFailureReason !== null),
         ];
     }
 
     private function getFailSafeMessage(string $targetLanguage): string
     {
         return match (strtolower($targetLanguage)) {
-            CustomerLanguageResolver::LANG_URDU => 'آپ کے پیغام کا شکریہ۔ ہمارا نمائندہ جلد آپ سے رابطہ کرے گا۔',
-            CustomerLanguageResolver::LANG_SINDHI => 'توهان جي پيغام جي مهرباني. اسان جو نمائندو جلد توهان سان رابطو ڪندو.',
-            CustomerLanguageResolver::LANG_ROMAN_URDU => 'Aapke paigham ka shukriya. Hamare staff member jald aap se rabta karenge.',
-            default => 'Thank you for your message. A customer support representative will assist you shortly.',
+            CustomerLanguageResolver::LANG_URDU => 'آپ کے پیغام کا شکریہ۔ ہمارا عملہ اس سلسلے میں آپ کی مدد کر سکتا ہے۔',
+            CustomerLanguageResolver::LANG_SINDHI => 'توهان جي پيغام جي مهرباني. اسان جو عملو ان سلسلي ۾ توهان جي مدد ڪري سگهي ٿو.',
+            CustomerLanguageResolver::LANG_ROMAN_URDU => 'Aapke paigham ka shukriya. Hamare staff member is silsile mein aapki madad kar sakte hain.',
+            default => 'Thank you for your message. A staff member can assist with this request.',
         };
     }
 }

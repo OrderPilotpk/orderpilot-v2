@@ -203,7 +203,8 @@ FORMAT;
         $enabledLangs = [];
         if (!empty($aiLangs['english'])) $enabledLangs[] = 'English';
         if (!empty($aiLangs['urdu'])) $enabledLangs[] = 'Urdu (Pakistani Script)';
-        if (!empty($aiLangs['romanUrdu'])) $enabledLangs[] = 'Roman Urdu';
+        if (!empty($aiLangs['romanUrdu']) || !empty($aiLangs['roman_urdu'])) $enabledLangs[] = 'Roman Urdu';
+        if (!empty($aiLangs['sindhi'])) $enabledLangs[] = 'Sindhi (Sindhi Script)';
         $langList = !empty($enabledLangs) ? implode(', ', $enabledLangs) : 'Roman Urdu, English';
 
         $header = "ALLOWED COMMUNICATION LANGUAGES: {$langList}.";

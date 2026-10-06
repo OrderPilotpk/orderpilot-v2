@@ -10,22 +10,68 @@ class CustomerLanguageResolver
     public const LANG_SINDHI = 'sindhi';
 
     /**
-     * Resolve the target response language strictly from the current incoming customer message.
+     * Resolve the target response language strictly from the current incoming customer message,
+     * filtered through business-allowed language configurations if provided.
      */
     public function resolve(string $incomingText, ?array $allowedLanguages = null): string
     {
         $text = trim($incomingText);
-        if ($text === '') {
-            return self::LANG_ENGLISH;
+        $detected = self::LANG_ENGLISH;
+
+        if ($text !== '') {
+            if (preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $text)) {
+                $detected = $this->resolveArabicScriptLanguage($text);
+            } else {
+                $detected = $this->resolveLatinScriptLanguage($text);
+            }
         }
 
-        // 1. Script-based detection for Arabic/Perso-Arabic script (Urdu vs Sindhi)
-        if (preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $text)) {
-            return $this->resolveArabicScriptLanguage($text);
+        if (empty($allowedLanguages)) {
+            return $detected;
         }
 
-        // 2. Latin script detection (English vs Roman Urdu)
-        return $this->resolveLatinScriptLanguage($text);
+        $normalizedAllowed = $this->normalizeAllowedLanguages($allowedLanguages);
+
+        if (! empty($normalizedAllowed[$detected])) {
+            return $detected;
+        }
+
+        // Fallback to the first enabled language according to policy
+        foreach ([self::LANG_ENGLISH, self::LANG_ROMAN_URDU, self::LANG_URDU, self::LANG_SINDHI] as $fallback) {
+            if (! empty($normalizedAllowed[$fallback])) {
+                return $fallback;
+            }
+        }
+
+        return $detected;
+    }
+
+    public function normalizeAllowedLanguages(array $allowed): array
+    {
+        $map = [];
+        foreach ($allowed as $key => $val) {
+            if (is_string($key)) {
+                $normKey = match (strtolower($key)) {
+                    'romanurdu', 'roman_urdu' => self::LANG_ROMAN_URDU,
+                    'english' => self::LANG_ENGLISH,
+                    'urdu' => self::LANG_URDU,
+                    'sindhi' => self::LANG_SINDHI,
+                    default => strtolower($key),
+                };
+                $map[$normKey] = (bool) $val;
+            } elseif (is_string($val)) {
+                $normKey = match (strtolower($val)) {
+                    'romanurdu', 'roman_urdu' => self::LANG_ROMAN_URDU,
+                    'english' => self::LANG_ENGLISH,
+                    'urdu' => self::LANG_URDU,
+                    'sindhi' => self::LANG_SINDHI,
+                    default => strtolower($val),
+                };
+                $map[$normKey] = true;
+            }
+        }
+
+        return $map;
     }
 
     private function resolveArabicScriptLanguage(string $text): string
@@ -34,14 +80,14 @@ class CustomerLanguageResolver
         $urduScore = 0;
 
         // Distinct Sindhi character codes & unique letter forms
-        // ڪ (U+06AA), ڇ (U+0686), ڙ (U+0695), ڳ (U+06AF), ڄ (U+067F), ڻ (U+06BA), ٺ (U+067B), ڌ (U+0685), ھ (U+06BE)
         if (preg_match('/[\x{06AA}\x{0686}\x{0695}\x{06AF}\x{067F}\x{067B}\x{0685}\x{06BE}]/u', $text)) {
             $sindhiScore += 4;
         }
 
-        // Distinct Sindhi vocabulary tokens
+        // Domain-neutral Sindhi vocabulary & service tokens
         $sindhiTokens = [
-            'آهيو', 'ڪندا', 'توهان', 'توهانجي', 'ڇا', 'جي', 'کي', 'آهي', 'ٿو', 'ٿا', '۾', 'ڪري', 'هئن', 'ڊليوري', 'چارجز', 'ڪيترا', 'اسان'
+            'آهيو', 'ڪندا', 'توهان', 'توهانجي', 'ڇا', 'جي', 'کي', 'آهي', 'ٿو', 'ٿا', '۾', 'ڪري', 'هئن',
+            'اسان', 'اپائنٽمينٽ', 'سروسز', 'رابطو', 'موجود', 'ٽائيم', 'ٽائيمنگ', 'مستقبل', 'ڊليوري'
         ];
 
         foreach ($sindhiTokens as $token) {
@@ -51,14 +97,14 @@ class CustomerLanguageResolver
         }
 
         // Distinct Urdu character codes & unique letter forms
-        // ے (U+06D2), ں (U+06BA), ٹ (U+0679), ڈ (U+0686), ڑ (U+0691)
         if (preg_match('/[\x{06D2}\x{0679}\x{0691}]/u', $text)) {
             $urduScore += 3;
         }
 
-        // Distinct Urdu vocabulary tokens
+        // Domain-neutral Urdu vocabulary & service tokens
         $urduTokens = [
-            'کرتے', 'کرتا', 'کرتی', 'ہیں', 'ہے', 'کا', 'کی', 'کے', 'کو', 'میں', 'سے', 'پر', 'کیا', 'تھا', 'تھے', 'گی', 'گا', 'گے', 'ہم', 'آپ', 'ہمیں', 'نہیں', 'ڈیلیوری'
+            'کرتے', 'کرتا', 'کرتی', 'ہیں', 'ہے', 'کا', 'کی', 'کے', 'کو', 'میں', 'سے', 'پر', 'کیا',
+            'تھا', 'تھے', 'گی', 'گا', 'گے', 'ہم', 'آپ', 'ہمیں', 'نہیں', 'اپائنٹمنٹ', 'سروسز', 'فراہم', 'معلومات'
         ];
 
         foreach ($urduTokens as $token) {
@@ -78,21 +124,25 @@ class CustomerLanguageResolver
     {
         $clean = mb_strtolower($text, 'UTF-8');
 
-        // English phrases (high confidence)
+        // Domain-neutral English phrases (high confidence across restaurant, salon, clinic, agency, ecommerce)
         $englishPhrases = [
             'do you', 'deliver to', 'delivery fee', 'what is', 'how much', 'can i', 'where are',
             'what time', 'is there', 'are you', 'thank you', 'good morning', 'good evening',
             'according to', 'your restaurant', 'which items', 'tell me', 'how to', 'place an order',
-            'my order', 'is available', 'do u'
+            'my order', 'is available', 'do u', 'book an appointment', 'can i book', 'what services',
+            'can i speak', 'are you open', 'schedule a', 'is this service', 'how much is',
+            'appointment tomorrow', 'consultation', 'open today'
         ];
 
-        // Roman Urdu phrases (high confidence)
+        // Domain-neutral Roman Urdu phrases (high confidence)
         $romanUrduPhrases = [
             'kya aap', 'kya ap', 'delivery karte', 'delivery karti', 'delivery karta', 'kitni hai',
             'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'bataen', 'batain',
             'kaise ho', 'kaisa hai', 'miley ga', 'milega', 'milay ga', 'kya u', 'ap log', 'aap log',
             'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
-            'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio'
+            'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio',
+            'appointment mil', 'services dete', 'baat ho', 'open hain', 'schedule ho', 'mil sakti hai',
+            'kya kal', 'aap kon', 'kisi se', 'aaj aap', 'rabta kar', 'fees kitni'
         ];
 
         $englishScore = 0;
@@ -110,15 +160,17 @@ class CustomerLanguageResolver
             }
         }
 
-        // Distinct English lexical words
+        // Domain-neutral English lexical words
         $englishWords = [
             'what', 'where', 'when', 'which', 'how', 'who', 'why', 'deliver', 'delivery', 'fee',
             'time', 'open', 'close', 'menu', 'price', 'item', 'items', 'order', 'cash', 'card',
             'payment', 'accept', 'accepted', 'available', 'discount', 'restaurant', 'information',
-            'address', 'location', 'phone', 'contact', 'thanks', 'please', 'hello', 'hi', 'yes', 'cancel'
+            'address', 'location', 'phone', 'contact', 'thanks', 'please', 'hello', 'hi', 'yes', 'cancel',
+            'appointment', 'book', 'booking', 'service', 'services', 'consultation', 'schedule', 'doctor',
+            'clinic', 'salon', 'agency', 'treatment', 'pricing', 'speak', 'manager', 'opening', 'closing'
         ];
 
-        // Distinct Roman Urdu lexical words
+        // Domain-neutral Roman Urdu lexical words
         $romanUrduWords = [
             'kya', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
             'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
@@ -126,7 +178,8 @@ class CustomerLanguageResolver
             'sakti', 'hian', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
             'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'dena',
             'chahiye', 'chahye', 'ji', 'haa', 'haan', 'dikhao', 'dikhayein', 'dikhain', 'dikhado',
-            'bhejo', 'bhejain', 'bhejdo', 'bhejen', 'dikha', 'krdo', 'kardo', 'bhej'
+            'bhejo', 'bhejain', 'bhejdo', 'bhejen', 'dikha', 'krdo', 'kardo', 'bhej',
+            'appointment', 'booking', 'daktar', 'ilaj', 'rabta', 'baat', 'waqt', 'timing', 'khula', 'band'
         ];
 
         $words = preg_split('/[\s,?.!\-]+/u', $clean);
@@ -150,7 +203,6 @@ class CustomerLanguageResolver
             return self::LANG_ENGLISH;
         }
 
-        // Ambiguous fallback: if any Roman Urdu words exist and no English phrases, treat as Roman Urdu
         if ($romanUrduScore > 0) {
             return self::LANG_ROMAN_URDU;
         }

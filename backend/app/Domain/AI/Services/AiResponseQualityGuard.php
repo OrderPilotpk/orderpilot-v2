@@ -60,7 +60,6 @@ class AiResponseQualityGuard
                 $cleaned = preg_replace('/^[\s"\'“”«»?!\.۔؟:\-]+/u', '', $remaining);
                 $cleaned = trim((string) $cleaned);
 
-                // If stripping leaves non-empty output
                 if ($cleaned !== '') {
                     return [
                         'clean_text' => $cleaned,
@@ -97,16 +96,29 @@ class AiResponseQualityGuard
         $target = strtolower($targetLanguage);
 
         if ($target === CustomerLanguageResolver::LANG_ENGLISH) {
-            // Must not contain strong Roman Urdu markers
-            $romanUrduMarkers = [
-                'ji bilkul', 'hum ', 'karte hain', 'karti hain', 'karta hoon', 'karten hain',
-                'aapko ', 'apko ', 'kya aap', 'kya ap', 'hai.', 'hain.', ' boht ', ' buhat ',
-                'shukriya', 'meherbani', 'maddad', 'karte han', 'karti han'
+            // Must not contain strong Roman Urdu markers (using regex word boundaries to avoid false substring matches like Shanghai)
+            $romanUrduPatterns = [
+                '/\bji bilkul\b/ui',
+                '/\bkarte hain\b/ui',
+                '/\bkarti hain\b/ui',
+                '/\bkarta hoon\b/ui',
+                '/\bkarten hain\b/ui',
+                '/\bkya aap\b/ui',
+                '/\bkya ap\b/ui',
+                '/\baapko\b/ui',
+                '/\bapko\b/ui',
+                '/\bshukriya\b/ui',
+                '/\bmeherbani\b/ui',
+                '/\bboht\b/ui',
+                '/\bbuhat\b/ui',
+                '/\bkarte\b/ui',
+                '/\bkarti\b/ui',
+                '/\bhain\b/ui',
+                '/\bhai\b/ui',
             ];
 
-            $lower = mb_strtolower($clean, 'UTF-8');
-            foreach ($romanUrduMarkers as $marker) {
-                if (str_contains($lower, $marker)) {
+            foreach ($romanUrduPatterns as $pattern) {
+                if (preg_match($pattern, $clean)) {
                     return false;
                 }
             }
@@ -122,16 +134,38 @@ class AiResponseQualityGuard
             $hasLatin = (bool) preg_match('/[a-zA-Z]/u', $clean);
             $hasArabic = (bool) preg_match('/[\x{0600}-\x{06FF}]/u', $clean);
 
-            return $hasLatin && ! $hasArabic;
+            if (! $hasLatin || $hasArabic) {
+                return false;
+            }
+
+            // Conservative Roman Urdu evidence check for multi-word candidate text
+            $words = preg_split('/\s+/u', mb_strtolower($clean, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
+            if (count($words) >= 4) {
+                $englishMarkers = ['the', 'this', 'that', 'with', 'from', 'have', 'what', 'which', 'where', 'when', 'your', 'our', 'would', 'could', 'should', 'about'];
+                $romanUrduMarkers = ['kya', 'aap', 'ap', 'hum', 'ham', 'mein', 'main', 'sy', 'se', 'per', 'par', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin', 'kar', 'kr', 'karo', 'karta', 'karte', 'karti', 'sakta', 'sakte', 'sakti', 'batao', 'dikhao', 'bhej', 'mil', 'hmaray', 'apki', 'aapki', 'shukriya', 'ji'];
+
+                $engScore = 0;
+                $ruScore = 0;
+
+                foreach ($words as $w) {
+                    if (in_array($w, $englishMarkers, true)) {
+                        $engScore++;
+                    }
+                    if (in_array($w, $romanUrduMarkers, true)) {
+                        $ruScore++;
+                    }
+                }
+
+                // If candidate is clearly pure English without any Roman Urdu markers, reject it for Roman Urdu target turn
+                if ($engScore >= 2 && $ruScore === 0) {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
-        if ($target === CustomerLanguageResolver::LANG_URDU) {
-            $hasArabic = (bool) preg_match('/[\x{0600}-\x{06FF}]/u', $clean);
-
-            return $hasArabic;
-        }
-
-        if ($target === CustomerLanguageResolver::LANG_SINDHI) {
+        if ($target === CustomerLanguageResolver::LANG_URDU || $target === CustomerLanguageResolver::LANG_SINDHI) {
             $hasArabic = (bool) preg_match('/[\x{0600}-\x{06FF}]/u', $clean);
 
             return $hasArabic;

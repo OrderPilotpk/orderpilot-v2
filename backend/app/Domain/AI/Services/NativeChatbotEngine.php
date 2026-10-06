@@ -111,8 +111,9 @@ class NativeChatbotEngine implements ChatbotEngine
             ->all();
 
         // Resolve target response language strictly from current incoming customer message
+        $aiLangs = $business->metadata['ai_languages'] ?? null;
         $targetLanguage = $options['target_language']
-            ?? $this->languageResolver->resolve((string) $incomingMessage->content);
+            ?? $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs);
         $options['target_language'] = $targetLanguage;
 
         // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
