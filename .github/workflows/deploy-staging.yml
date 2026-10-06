@@ -1,5 +1,6 @@
 name: Deploy Backend to AWS ECS (Staging)
 
+# Manual staging redeploy trigger
 # OrderPilot AWS ECS Staging Backend Deployment Workflow
 #
 # REQUIRED REPOSITORY-LEVEL SECRETS:
