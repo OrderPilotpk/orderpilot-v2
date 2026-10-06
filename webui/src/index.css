@@ -3,8 +3,16 @@
 
 :root {
   font-family: "inter", sans-serif;
-  color: #141e17;
-  background: #f7fbf7;
+  color: #111827;
+  background: #f7f9f6;
+  --store-primary: #15803d;
+  --store-primary-hover: #166534;
+  --store-primary-soft: #dcfce7;
+  --store-page: #f7f9f6;
+  --store-surface: #ffffff;
+  --store-ink: #111827;
+  --store-muted: #64748b;
+  --store-border: #e2e8f0;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -23,8 +31,8 @@ body {
   margin: 0;
   min-width: 320px;
   background:
-    radial-gradient(circle at top, rgba(191, 238, 198, 0.65), transparent 32%),
-    linear-gradient(180deg, #f7fbf7 0%, #eef8ef 100%);
+    radial-gradient(circle at top, rgba(220, 252, 231, 0.72), transparent 32%),
+    linear-gradient(180deg, var(--store-page) 0%, #f1f7f1 100%);
 }
 
 button,

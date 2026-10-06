@@ -205,7 +205,7 @@ describe("Dine-In Storefront Specification", () => {
         />
       )
 
-      const placeOrderBtn = screen.getByRole("button", { name: /Place Order/i })
+      const placeOrderBtn = screen.getAllByRole("button", { name: /Place Order/i })[0]
       fireEvent.click(placeOrderBtn)
 
       // Validation errors per spec
@@ -271,7 +271,7 @@ describe("Dine-In Storefront Specification", () => {
       expect(screen.queryByPlaceholderText("Enter your name")).toBeNull()
       expect(screen.queryByPlaceholderText("+92 300 1234567")).toBeNull()
       expect(screen.getByText("Pay at Table")).toBeTruthy()
-      fireEvent.click(screen.getByRole("button", { name: /Place Additional Order/i }))
+      fireEvent.click(screen.getAllByRole("button", { name: /Place Additional Order/i })[0])
       expect(onPlaceOrder).toHaveBeenCalled()
     })
   })
@@ -396,9 +396,9 @@ describe("Dine-In Storefront Specification", () => {
       expect(window.location.search).toBe("?table=07&visit=1")
       fireEvent.click(screen.getByRole("button", { name: "Add Classic Burger to cart" }))
       fireEvent.click(screen.getByRole("button", { name: "Proceed to Checkout" }))
-      await waitFor(() => expect(screen.getByRole("button", { name: /Place Additional Order/i })).toBeTruthy())
+      await waitFor(() => expect(screen.getAllByRole("button", { name: /Place Additional Order/i }).length).toBeGreaterThan(0))
       expect(screen.queryByPlaceholderText("Enter your name")).toBeNull()
-      fireEvent.click(screen.getByRole("button", { name: /Place Additional Order/i }))
+      fireEvent.click(screen.getAllByRole("button", { name: /Place Additional Order/i })[0])
       await waitFor(() => expect(screen.getByText("Order OP-1002")).toBeTruthy())
       expect(screen.getByText("Order received")).toBeTruthy()
       const headers = orderRequest?.headers as Record<string, string>

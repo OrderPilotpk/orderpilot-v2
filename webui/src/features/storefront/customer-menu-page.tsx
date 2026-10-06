@@ -5,7 +5,6 @@ import {
   CircleUserRoundIcon,
   MapPinIcon,
   MenuIcon,
-  MinusIcon,
   PhoneIcon,
   PlusIcon,
   SearchIcon,
@@ -20,6 +19,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { ImageWithFallback } from "@/features/storefront/components/image-with-fallback"
+import { QuantityStepper } from "@/features/storefront/components/quantity-stepper"
+import { StorefrontShell } from "@/features/storefront/components/storefront-shell"
+import { MAX_QUANTITY_PER_LINE } from "@/lib/storefrontLimits"
 import { cn } from "@/lib/utils"
 
 type FulfillmentMode = "delivery" | "pickup" | "dine_in"
@@ -28,6 +31,7 @@ type MobileMenuTab = "menu" | "deals" | "cart" | "account"
 type RestaurantSummary = {
   name: string
   imageUrl: string
+  heroImageUrl?: string | null
   address: string
   phone: string
   rating: number
@@ -134,9 +138,10 @@ function ProductCard({
       onClick={() => onSelect?.(product)}
     >
       <div className="relative aspect-16/10 w-full overflow-hidden bg-[#f4f7f4]">
-        <img
+        <ImageWithFallback
           alt={product.name}
           className="size-full object-cover transition-transform duration-300 group-hover:scale-105"
+          fallbackLabel={`${product.name} image unavailable`}
           loading="lazy"
           src={product.imageUrl}
         />
@@ -265,9 +270,10 @@ function CartSummary({
         {items.length ? (
           items.map((item) => (
             <div className="flex items-center gap-3" key={item.id}>
-              <img
+              <ImageWithFallback
                 alt={item.name}
                 className="size-14 shrink-0 rounded-lg object-cover"
+                fallbackLabel={`${item.name} image unavailable`}
                 src={item.imageUrl}
               />
               <div className="min-w-0 flex-1">
@@ -279,36 +285,13 @@ function CartSummary({
                     {item.details}
                   </p>
                 ) : null}
-                <div className="mt-1.5 flex items-center gap-1">
-                  <Button
-                    aria-label={`Decrease ${item.name} quantity`}
-                    className="size-6 rounded-md"
-                    disabled={item.quantity <= 1}
-                    onClick={() =>
-                      onCartItemQuantityChange?.(item, item.quantity - 1)
-                    }
-                    size="icon-xs"
-                    type="button"
-                    variant="outline"
-                  >
-                    <MinusIcon className="size-3" />
-                  </Button>
-                  <span className="w-6 text-center text-xs font-semibold text-[#141e17]">
-                    {item.quantity}
-                  </span>
-                  <Button
-                    aria-label={`Increase ${item.name} quantity`}
-                    className="size-6 rounded-md"
-                    onClick={() =>
-                      onCartItemQuantityChange?.(item, item.quantity + 1)
-                    }
-                    size="icon-xs"
-                    type="button"
-                    variant="outline"
-                  >
-                    <PlusIcon className="size-3" />
-                  </Button>
-                </div>
+                <QuantityStepper
+                  className="mt-2 h-8 [&_button]:size-7"
+                  label={item.name}
+                  maximum={MAX_QUANTITY_PER_LINE}
+                  onChange={(quantity) => onCartItemQuantityChange?.(item, quantity)}
+                  value={item.quantity}
+                />
               </div>
               <div className="flex shrink-0 flex-col items-end gap-2">
                 <span className="text-sm font-semibold text-[#141e17]">
@@ -431,7 +414,9 @@ export function CustomerMenuPage({
         (product) => product.categoryId === category.id,
       ),
     }))
-    .filter(({ products: categoryProducts }) => categoryProducts.length > 0)
+    .filter(({ category, products: categoryProducts }) =>
+      categoryProducts.length > 0 && (searchQuery.trim() ? true : category.id === activeCategoryId),
+    )
 
   useEffect(() => {
     const categoryContainer = categoriesRef.current
@@ -500,20 +485,27 @@ export function CustomerMenuPage({
   }
 
   return (
-    <div
-      className={cn(
-        "min-h-svh bg-[#f7fbf7] pb-20 font-sans text-[#141e17] md:pb-0",
-        className,
-      )}
-    >
-      <main className="mx-auto w-full max-w-[1340px] px-3 py-6 sm:px-4 lg:px-3 lg:py-8">
+    <StorefrontShell className={cn("pb-20 font-sans md:pb-0", className)} isDineIn={isDineIn} tableNumber={tableNumber}>
+      <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
 
 
-        <Card className="mb-10 gap-0 rounded-xl border border-[#e6ece5] bg-white py-0 shadow-md transition-shadow hover:shadow-lg">
-          <CardContent className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:p-6">
-            <img
+        <Card className="relative mb-8 min-h-52 gap-0 overflow-hidden rounded-2xl border-slate-200 bg-white py-0 shadow-sm">
+          {restaurant.heroImageUrl ? (
+            <ImageWithFallback
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 size-full object-cover"
+              fallbackVariant="restaurant"
+              src={restaurant.heroImageUrl}
+            />
+          ) : null}
+          <div className={cn("absolute inset-0", restaurant.heroImageUrl ? "bg-slate-950/60" : "bg-gradient-to-br from-emerald-50 to-white")} />
+          <CardContent className={cn("relative flex min-h-52 flex-col justify-end gap-5 p-5 sm:flex-row sm:items-end sm:p-7", restaurant.heroImageUrl ? "text-white" : "text-slate-950")}>
+            <ImageWithFallback
               alt={restaurant.name}
-              className="size-28 shrink-0 rounded-lg object-cover sm:size-32"
+              className="size-16 shrink-0 rounded-2xl border border-white/60 object-cover shadow-sm sm:size-20"
+              fallbackLabel={`${restaurant.name} image unavailable`}
+              fallbackVariant="restaurant"
               src={restaurant.imageUrl}
             />
             <div className="min-w-0">
@@ -523,27 +515,27 @@ export function CustomerMenuPage({
                 </h1>
                 <span
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white",
-                    restaurant.isOpen ? "bg-[#196E19]" : "bg-red-600",
+                    "inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold",
+                    restaurant.isOpen ? "bg-emerald-600 text-white" : "bg-rose-600 text-white",
                   )}
                 >
                   <span className="size-2 rounded-full bg-white" />
                   {restaurant.isOpen ? "Open" : "Closed"}
                 </span>
               </div>
-              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm text-[#59635a]">
+              <div className={cn("mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm", restaurant.heroImageUrl ? "text-white/85" : "text-slate-500")}>
                 <span className="inline-flex items-center gap-1.5">
                   <MapPinIcon className="size-4" />
                   {restaurant.address}
                 </span>
                 <a
-                  className="inline-flex items-center gap-1.5 hover:text-[#196E19]"
+                  className={cn("inline-flex items-center gap-1.5", restaurant.heroImageUrl ? "hover:text-white" : "hover:text-emerald-700")}
                   href={`tel:${restaurant.phone.replace(/\s/g, "")}`}
                 >
                   <PhoneIcon className="size-4" />
                   {restaurant.phone}
                 </a>
-                <span className="inline-flex items-center gap-1.5">
+                {restaurant.rating ? <span className="inline-flex items-center gap-1.5">
                   <span className="inline-flex text-amber-400">
                     {Array.from({ length: 5 }).map((_, index) => (
                       <StarIcon
@@ -559,7 +551,7 @@ export function CustomerMenuPage({
                   <span className="text-xs font-medium">
                     ({restaurant.rating.toFixed(1)})
                   </span>
-                </span>
+                </span> : null}
               </div>
             </div>
           </CardContent>
@@ -607,9 +599,10 @@ export function CustomerMenuPage({
                 key={deal.id}
                 onClick={() => onDealSelect?.(deal)}
               >
-                <img
+                <ImageWithFallback
                   alt={deal.title}
                   className="h-44 w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  fallbackLabel={`${deal.title} image unavailable`}
                   loading="lazy"
                   src={deal.imageUrl}
                 />
@@ -707,7 +700,7 @@ export function CustomerMenuPage({
                     <h2 className="mb-4 text-xl font-semibold sm:text-2xl">
                       {category.name}
                     </h2>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {categoryProducts.map((product) => (
                         <ProductCard
                           currencyLabel={currencyLabel}
@@ -793,7 +786,7 @@ export function CustomerMenuPage({
           )
         })}
       </nav>
-    </div>
+    </StorefrontShell>
   )
 }
 

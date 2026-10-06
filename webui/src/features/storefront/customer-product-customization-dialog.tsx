@@ -2,8 +2,6 @@ import { useId, useMemo, useState } from "react"
 import {
   ChevronDownIcon,
   ChevronUpIcon,
-  MinusIcon,
-  PlusIcon,
   ShoppingBasketIcon,
   XIcon,
 } from "lucide-react"
@@ -18,6 +16,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
+import { ImageWithFallback } from "@/features/storefront/components/image-with-fallback"
+import { QuantityStepper } from "@/features/storefront/components/quantity-stepper"
 
 type CustomizableProduct = {
   id: string
@@ -187,7 +187,7 @@ export function CustomerProductCustomizationDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
         className={cn(
-          "flex max-h-[92svh] w-[calc(100%-1.5rem)] max-w-[620px] flex-col gap-0 overflow-hidden rounded-xl border-0 bg-white p-0 shadow-2xl sm:w-[calc(100%-2rem)]",
+          "flex max-h-[94svh] w-[calc(100%-1.5rem)] max-w-5xl flex-col gap-0 overflow-hidden rounded-2xl border-0 bg-white p-0 shadow-2xl sm:w-[calc(100%-2rem)]",
           className,
         )}
         showCloseButton={false}
@@ -203,16 +203,18 @@ export function CustomerProductCustomizationDialog({
           <XIcon className="size-5" />
         </Button>
 
-        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#bfcab8_transparent] [scrollbar-width:thin]">
-          <div className="aspect-[1.79] w-full overflow-hidden bg-[#e5f1e5]">
-            <img
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-color:#bfcab8_transparent] [scrollbar-width:thin] md:grid md:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
+          <div className="border-b border-slate-200 md:sticky md:top-0 md:self-start md:border-b-0 md:border-r">
+            <div className="aspect-[1.79] w-full overflow-hidden bg-[#e5f1e5] md:aspect-square">
+            <ImageWithFallback
               alt={product.name}
               className="size-full object-cover"
+              fallbackLabel={`${product.name} image unavailable`}
               src={product.imageUrl}
             />
           </div>
 
-          <div className="border-b border-[#bfcab8] px-4 py-5 sm:px-6">
+          <div className="px-4 py-5 sm:px-6">
             <DialogTitle className="text-2xl font-semibold leading-8 tracking-tight text-[#141e17] sm:text-[30px] sm:leading-[38px]">
               {product.name}
             </DialogTitle>
@@ -225,7 +227,9 @@ export function CustomerProductCustomizationDialog({
                 : formatMoney(basePrice, currencyLabel)}
             </p>
           </div>
+          </div>
 
+          <div className="min-w-0">
           {sizeOptions.length ? <fieldset className="border-b border-[#bfcab8] px-4 py-5 sm:px-6">
             <div className="mb-4 flex items-center justify-between gap-3">
               <legend className="text-sm font-semibold uppercase tracking-wider text-[#40493c]">
@@ -316,9 +320,10 @@ export function CustomerProductCustomizationDialog({
                     >
                       <span className="flex min-w-0 items-center gap-4">
                         {option.imageUrl ? (
-                          <img
+                          <ImageWithFallback
                             alt=""
                             className="size-12 shrink-0 rounded-md object-cover"
+                            fallbackLabel={`${option.name} image unavailable`}
                             loading="lazy"
                             src={option.imageUrl}
                           />
@@ -459,44 +464,18 @@ export function CustomerProductCustomizationDialog({
               </span>
             </div>
           </section>
+          </div>
         </div>
 
         <footer className="flex flex-col gap-3 border-t border-[#bfcab8] bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center justify-between gap-4 sm:justify-start">
-            <div className="flex items-center rounded-full border border-[#bfcab8] bg-[#e5f1e5] p-1">
-              <Button
-                aria-label="Decrease quantity"
-                className="size-10 bg-transparent text-[#141e17] shadow-none hover:bg-white"
-                disabled={quantity <= 1 || isAdding}
-                onClick={() =>
-                  setQuantity((current) => Math.max(1, current - 1))
-                }
-                size="icon"
-                type="button"
-                variant="ghost"
-              >
-                <MinusIcon className="size-4" />
-              </Button>
-              <span
-                aria-live="polite"
-                className="w-10 text-center text-sm font-semibold text-[#141e17]"
-              >
-                {quantity}
-              </span>
-              <Button
-                aria-label="Increase quantity"
-                className="size-10 bg-transparent text-[#141e17] shadow-none hover:bg-white"
-                disabled={quantity >= MAX_QUANTITY_PER_LINE || isAdding}
-                onClick={() =>
-                    setQuantity((current) => Math.min(MAX_QUANTITY_PER_LINE, current + 1))
-                }
-                size="icon"
-                type="button"
-                variant="ghost"
-              >
-                <PlusIcon className="size-4" />
-              </Button>
-            </div>
+            <QuantityStepper
+              disabled={isAdding}
+              label={product.name || "product"}
+              maximum={MAX_QUANTITY_PER_LINE}
+              onChange={setQuantity}
+              value={quantity}
+            />
 
             <div className="text-right sm:hidden">
               <span className="block text-xs text-[#40493c]">Total Price</span>
