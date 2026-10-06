@@ -57,7 +57,8 @@ class SystemPromptComposer
 
         // 4. Allowed Languages
         $aiLangs = $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true];
-        $languageInstruction = $this->buildLanguageInstruction($aiLangs);
+        $targetLanguage = $options['target_language'] ?? null;
+        $languageInstruction = $this->buildLanguageInstruction($aiLangs, $targetLanguage);
 
         // 5. Store Owner Custom Conversational Instructions (Bounded)
         $customInstructionsText = $this->buildCustomInstructions($metadata);
@@ -197,7 +198,7 @@ READABILITY:
 FORMAT;
     }
 
-    public function buildLanguageInstruction(array $aiLangs): string
+    public function buildLanguageInstruction(array $aiLangs, ?string $targetLanguage = null): string
     {
         $enabledLangs = [];
         if (!empty($aiLangs['english'])) $enabledLangs[] = 'English';
@@ -205,7 +206,21 @@ FORMAT;
         if (!empty($aiLangs['romanUrdu'])) $enabledLangs[] = 'Roman Urdu';
         $langList = !empty($enabledLangs) ? implode(', ', $enabledLangs) : 'Roman Urdu, English';
 
-        return "ALLOWED COMMUNICATION LANGUAGES:\nRespond in: {$langList}. Match the language used by the customer.";
+        $header = "ALLOWED COMMUNICATION LANGUAGES: {$langList}.";
+        if (empty($targetLanguage)) {
+            return "{$header}\nMatch the language used by the customer for this turn.";
+        }
+
+        $targetUpper = strtoupper($targetLanguage);
+        $strictDirective = match (strtolower($targetLanguage)) {
+            'english' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ENGLISH\n- The current incoming customer message is in ENGLISH.\n- You MUST answer ONLY in ENGLISH (Latin script).\n- Do NOT answer in Roman Urdu (e.g. do NOT say 'Ji bilkul', 'hum', 'karte hain', etc.).\n- Do not switch to another language.\n- Do not repeat or quote the customer's question. Answer the question directly.",
+            'roman_urdu' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ROMAN URDU\n- The current incoming customer message is in ROMAN URDU.\n- Answer in Roman Urdu using Latin script.\n- Do not repeat or quote the customer's question. Answer directly.",
+            'urdu' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: URDU\n- The current incoming customer message is in URDU.\n- Answer in Urdu script.\n- Do not repeat or quote the customer's question. Answer directly.",
+            'sindhi' => "STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: SINDHI\n- The current incoming customer message is in SINDHI.\n- Respond naturally to the Sindhi customer message in Sindhi script.\n- CRITICAL: Do NOT repeat, quote, or restate the customer's complete question at the beginning of your response. Answer the question directly.",
+            default => "TARGET RESPONSE LANGUAGE FOR THIS TURN: {$targetUpper}\n- Answer strictly in {$targetUpper}.\n- Do not repeat or quote the customer's question.",
+        };
+
+        return "{$header}\n\n{$strictDirective}";
     }
 
     public function buildCustomInstructions(array $metadata): string

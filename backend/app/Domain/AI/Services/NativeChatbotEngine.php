@@ -36,7 +36,8 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder,
         private readonly SystemPromptComposer $promptComposer = new SystemPromptComposer,
         private readonly ConversationSessionManager $sessionManager = new ConversationSessionManager,
-        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver)
+        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver),
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
@@ -109,6 +110,11 @@ class NativeChatbotEngine implements ChatbotEngine
             ->values()
             ->all();
 
+        // Resolve target response language strictly from current incoming customer message
+        $targetLanguage = $options['target_language']
+            ?? $this->languageResolver->resolve((string) $incomingMessage->content);
+        $options['target_language'] = $targetLanguage;
+
         // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
         $systemInstruction = $this->promptComposer->compose(
             $business,
@@ -147,6 +153,7 @@ class NativeChatbotEngine implements ChatbotEngine
             'audio_mime_type' => $audioMimeType,
             'diagnostic_read_only' => $isDiagnosticReadOnly,
             'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
+            'target_language' => $targetLanguage,
         ];
 
         $startTime = microtime(true);
@@ -234,6 +241,11 @@ class NativeChatbotEngine implements ChatbotEngine
                 'provider' => $result['provider'] ?? 'unknown',
                 'model' => $result['model'] ?? 'unknown',
                 'tool_traces' => $result['tool_traces'] ?? [],
+                'target_language' => $result['target_language'] ?? $targetLanguage,
+                'question_echo_removed' => (bool) ($result['question_echo_removed'] ?? false),
+                'quality_repair_attempted' => (bool) ($result['quality_repair_attempted'] ?? false),
+                'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
+                'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
             ];
 
         } catch (\Throwable $e) {

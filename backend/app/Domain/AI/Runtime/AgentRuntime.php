@@ -6,6 +6,9 @@ use App\Domain\AI\Contracts\AiLlmClient;
 use App\Domain\AI\DTOs\AiMessage;
 use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Metering\AiProviderCallContext;
+use App\Domain\AI\Services\AiResponseQualityGuard;
+use App\Domain\AI\Services\AiResponseSanitizer;
+use App\Domain\AI\Services\CustomerLanguageResolver;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Services\SensitiveDataRedactor;
 use Illuminate\Support\Facades\Log;
@@ -16,7 +19,9 @@ class AgentRuntime
 
     public function __construct(
         private readonly AiLlmClient $client,
-        private readonly AiToolRegistry $toolRegistry
+        private readonly AiToolRegistry $toolRegistry,
+        private readonly AiResponseQualityGuard $qualityGuard = new AiResponseQualityGuard(),
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver()
     ) {}
 
     /**
@@ -38,6 +43,7 @@ class AgentRuntime
         ?array $allowedTools = null,
         ?AiProviderCallContext $meteringContext = null,
     ): array {
+        $targetLanguage = $context['target_language'] ?? $this->languageResolver->resolve($incomingText);
         // 1. Build initial contents
         $messages = [];
 
@@ -184,11 +190,27 @@ class AgentRuntime
                             && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
 
                     if ($isEmpty) {
-                        $finalReply = 'Maazrat! Hamara menu filhal available nahi hai.';
+                        $finalReply = match ($targetLanguage) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Maazrat! Our menu is currently unavailable.',
+                            CustomerLanguageResolver::LANG_URDU => 'معذرت! ہمارا مینو فی الحال دستیاب نہیں ہے۔',
+                            CustomerLanguageResolver::LANG_SINDHI => 'معذرت! اسان جو مينو في الحال دستياب ناهي.',
+                            default => 'Maazrat! Hamara menu filhal available nahi hai.',
+                        };
                     } elseif (! empty($lastBrowseCatalogResult['has_flyer_images'])) {
-                        $finalReply = 'Yeh raha hamara menu! 📜';
+                        $finalReply = match ($targetLanguage) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Here is our menu! 📜',
+                            CustomerLanguageResolver::LANG_URDU => 'یہ رہا ہمارا مینو! 📜',
+                            CustomerLanguageResolver::LANG_SINDHI => 'هي رهيو اسان جو مينو! 📜',
+                            default => 'Yeh raha hamara menu! 📜',
+                        };
                     } else {
-                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? 'Maazrat! Menu info available nahi hai.');
+                        $defaultFallback = match ($targetLanguage) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Sorry! Menu info is unavailable.',
+                            CustomerLanguageResolver::LANG_URDU => 'معذرت! مینو کی معلومات دستیاب نہیں ہیں۔',
+                            CustomerLanguageResolver::LANG_SINDHI => 'معذرت! مينو جي معلومات دستياب ناهي.',
+                            default => 'Maazrat! Menu info available nahi hai.',
+                        };
+                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? $defaultFallback);
                     }
                     break;
                 }
@@ -236,16 +258,94 @@ class AgentRuntime
 
         $sanitizedReply = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($finalReply) ?? '';
 
+        $echoRes = $this->qualityGuard->removeQuestionEcho($sanitizedReply, $incomingText);
+        $candidateReply = $echoRes['clean_text'];
+        $questionEchoRemoved = $echoRes['echo_removed'];
+
+        $qualityRepairAttempted = false;
+        $qualityRepairSucceeded = false;
+        $qualityFailureReason = null;
+        $handoffRequired = false;
+
+        $isValidLanguage = ! $echoRes['is_empty'] && $this->qualityGuard->validateLanguage($candidateReply, $targetLanguage);
+
+        if ($isValidLanguage) {
+            $finalReply = $candidateReply;
+        } else {
+            // Attempt maximum ONE same-provider presentation repair
+            $qualityRepairAttempted = true;
+            $repairReason = $echoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
+
+            try {
+                $targetLangName = strtoupper($targetLanguage);
+                $repairInstruction = "Rewrite the candidate response in {$targetLangName} only.\nPreserve all factual claims and numbers exactly.\nDo not introduce any new information.\nDo not remove operational qualifications.\nDo not repeat or quote the customer's question.\nReturn only the rewritten customer-facing answer.";
+
+                $repairInput = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                $repairMessages = [
+                    new AiMessage('user', [AiMessagePart::text("Candidate response to rewrite:\n".$repairInput)]),
+                ];
+
+                $repairTurn = $turns + 1;
+                $repairMetering = $meteringContext !== null ? $meteringContext->forTurn($repairTurn) : null;
+
+                $repairResponse = $this->client->generateContent($repairMessages, [], $repairInstruction, $repairMetering);
+                $lastHttpStatus = $repairResponse->httpStatus;
+                $lastProvider = $repairResponse->provider ?? $lastProvider;
+                $lastModel = $repairResponse->model ?? $lastModel;
+
+                $repairedRaw = (string) ($repairResponse->text ?? '');
+                $repairedSanitized = \App\Domain\AI\Services\AiResponseSanitizer::sanitize($repairedRaw) ?? '';
+                $repairedEchoRes = $this->qualityGuard->removeQuestionEcho($repairedSanitized, $incomingText);
+                $repairedClean = $repairedEchoRes['clean_text'];
+
+                if ($repairedEchoRes['echo_removed']) {
+                    $questionEchoRemoved = true;
+                }
+
+                if (! $repairedEchoRes['is_empty'] && $this->qualityGuard->validateLanguage($repairedClean, $targetLanguage)) {
+                    $finalReply = $repairedClean;
+                    $qualityRepairSucceeded = true;
+                    $qualityFailureReason = null;
+                } else {
+                    $qualityRepairSucceeded = false;
+                    $qualityFailureReason = $repairedEchoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
+                    $finalReply = $this->getFailSafeMessage($targetLanguage);
+                    $handoffRequired = true;
+                }
+            } catch (\Throwable $e) {
+                Log::error('Language quality repair failed: '.SensitiveDataRedactor::redact($e->getMessage()));
+                $qualityRepairSucceeded = false;
+                $qualityFailureReason = $repairReason;
+                $finalReply = $this->getFailSafeMessage($targetLanguage);
+                $handoffRequired = true;
+            }
+        }
+
         return [
-            'reply' => trim($sanitizedReply),
+            'reply' => trim($finalReply),
             'used_tools' => array_values(array_unique($usedTools)),
             'intent' => $intent,
             'confidence' => $confidence,
-            'handoff_required' => false,
+            'handoff_required' => $handoffRequired,
             'provider' => $lastProvider ?? 'unknown',
             'model' => $lastModel ?? $this->client->getModel(),
             'http_status' => $lastHttpStatus,
             'tool_traces' => $toolTraces,
+            'target_language' => $targetLanguage,
+            'question_echo_removed' => $questionEchoRemoved,
+            'quality_repair_attempted' => $qualityRepairAttempted,
+            'quality_repair_succeeded' => $qualityRepairSucceeded,
+            'quality_failure_reason' => $qualityFailureReason,
         ];
+    }
+
+    private function getFailSafeMessage(string $targetLanguage): string
+    {
+        return match (strtolower($targetLanguage)) {
+            CustomerLanguageResolver::LANG_URDU => 'آپ کے پیغام کا شکریہ۔ ہمارا نمائندہ جلد آپ سے رابطہ کرے گا۔',
+            CustomerLanguageResolver::LANG_SINDHI => 'توهان جي پيغام جي مهرباني. اسان جو نمائندو جلد توهان سان رابطو ڪندو.',
+            CustomerLanguageResolver::LANG_ROMAN_URDU => 'Aapke paigham ka shukriya. Hamare staff member jald aap se rabta karenge.',
+            default => 'Thank you for your message. A customer support representative will assist you shortly.',
+        };
     }
 }
