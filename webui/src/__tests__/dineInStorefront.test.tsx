@@ -355,7 +355,7 @@ describe("Dine-In Storefront Specification", () => {
       })
       window.history.pushState({}, "", "/?table=07&visit=1")
       render(<App />)
-      await waitFor(() => expect(screen.getByText(/needs to be reopened from the table QR/)).toBeTruthy())
+      await waitFor(() => expect(screen.getByRole("heading", { name: "Visit complete" })).toBeTruthy())
       expect(tableSessionStorage.clear).toHaveBeenCalledWith(expect.any(String), "07")
       expect(screen.queryByText("Order OP-1001")).toBeNull()
     })
