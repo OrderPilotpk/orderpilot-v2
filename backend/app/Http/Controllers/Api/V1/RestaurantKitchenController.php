@@ -25,7 +25,7 @@ class RestaurantKitchenController extends Controller
 
         $orders = RestaurantOrder::where('business_id', $business->id)
             ->where('is_test', false)
-            ->whereIn('status', ['new', 'pending', 'confirmed', 'preparing', 'ready'])
+            ->whereIn('status', ['confirmed', 'preparing', 'ready'])
             ->whereNull('kitchen_handed_off_at')
             ->where(function ($q) {
                 $q->whereNotIn('payment_status', ['awaiting_receipt', 'verification_pending', 'rejected'])
@@ -39,36 +39,6 @@ class RestaurantKitchenController extends Controller
         $tickets = $orders->map(fn (RestaurantOrder $order) => $this->kitchenDto($order))->values()->all();
 
         return ApiResponse::success($tickets);
-    }
-
-    /**
-     * Record kitchen handoff (Served / Picked Up / Handed to Rider) for a ready order.
-     * POST /api/v1/restaurant/kitchen/orders/{id}/handoff
-     */
-    public function handoff(Request $request, string $id): JsonResponse
-    {
-        $business = CurrentBusinessResolver::get();
-
-        $order = RestaurantOrder::where('business_id', $business->id)->findOrFail($id);
-
-        if ($order->status === 'completed' || $order->status === 'cancelled') {
-            return ApiResponse::error('INVALID_STATUS', 'Cannot hand off a completed or cancelled order.', 422);
-        }
-
-        if ($order->status !== 'ready') {
-            return ApiResponse::error('INVALID_STATUS', 'Only ready orders can be handed off.', 422);
-        }
-
-        if ($order->kitchen_handed_off_at !== null) {
-            return ApiResponse::success($this->kitchenDto($order));
-        }
-
-        $order->update([
-            'kitchen_handed_off_at' => now(),
-            'kitchen_handed_off_by' => $request->user()?->id,
-        ]);
-
-        return ApiResponse::success($this->kitchenDto($order->fresh(['items'])));
     }
 
     /**

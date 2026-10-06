@@ -157,7 +157,7 @@ class RestaurantKitchenApiTest extends TestCase
         $this->assertArrayNotHasKey('trackingToken', $ticket);
     }
 
-    public function test_kitchen_orders_filtering_includes_active_and_excludes_terminal_and_payment_held_orders(): void
+    public function test_kitchen_orders_include_only_preparation_statuses_and_exclude_non_preparation_orders(): void
     {
         $newOrder = $this->createOrder(['status' => 'new', 'order_number' => 'OP-1001']);
         $confirmedOrder = $this->createOrder(['status' => 'confirmed', 'order_number' => 'OP-1002']);
@@ -187,7 +187,7 @@ class RestaurantKitchenApiTest extends TestCase
         $response->assertOk();
         $returnedOrderNumbers = collect($response->json('data'))->pluck('orderNumber')->all();
 
-        $this->assertContains('OP-1001', $returnedOrderNumbers);
+        $this->assertNotContains('OP-1001', $returnedOrderNumbers);
         $this->assertContains('OP-1002', $returnedOrderNumbers);
         $this->assertContains('OP-1003', $returnedOrderNumbers);
         $this->assertContains('OP-1004', $returnedOrderNumbers);
@@ -238,65 +238,15 @@ class RestaurantKitchenApiTest extends TestCase
         $this->assertNotContains('OP-FOREIGN', $returnedOrderNumbers);
     }
 
-    public function test_ready_order_can_be_handed_off_by_owner_manager_and_operator(): void
+    public function test_kitchen_handoff_endpoint_is_not_available_to_the_dashboard_kitchen(): void
     {
-        $order = $this->createOrder(['status' => 'ready', 'order_number' => 'OP-READY1']);
+        $order = $this->createOrder(['status' => 'ready']);
 
-        $response = $this->actingAs($this->operator)
+        $this->actingAs($this->operator)
             ->withHeader('X-Business-Id', $this->business->id)
-            ->postJson("/api/v1/restaurant/kitchen/orders/{$order->id}/handoff");
+            ->postJson("/api/v1/restaurant/kitchen/orders/{$order->id}/handoff")
+            ->assertNotFound();
 
-        $response->assertOk();
-        $this->assertNotNull($response->json('data.kitchenHandedOffAt'));
-
-        $fresh = $order->fresh();
-        $this->assertNotNull($fresh->kitchen_handed_off_at);
-        $this->assertEquals($this->operator->id, $fresh->kitchen_handed_off_by);
-        // Canonical status remains ready (NOT completed)
-        $this->assertEquals('ready', $fresh->status);
-        $this->assertEquals('pending', $fresh->payment_status);
-        $this->assertEquals(1200, $fresh->total);
-
-        // Handed off order now disappears from kitchen queue
-        $queueResponse = $this->actingAs($this->operator)
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->getJson('/api/v1/restaurant/kitchen/orders');
-
-        $queueOrderNumbers = collect($queueResponse->json('data'))->pluck('orderNumber')->all();
-        $this->assertNotContains('OP-READY1', $queueOrderNumbers);
-    }
-
-    public function test_handoff_is_safely_idempotent(): void
-    {
-        $order = $this->createOrder(['status' => 'ready', 'order_number' => 'OP-IDEMPOTENT']);
-
-        $first = $this->actingAs($this->manager)
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->postJson("/api/v1/restaurant/kitchen/orders/{$order->id}/handoff");
-
-        $first->assertOk();
-        $firstTime = $first->json('data.kitchenHandedOffAt');
-
-        $second = $this->actingAs($this->owner)
-            ->withHeader('X-Business-Id', $this->business->id)
-            ->postJson("/api/v1/restaurant/kitchen/orders/{$order->id}/handoff");
-
-        $second->assertOk();
-        $this->assertNotNull($second->json('data.kitchenHandedOffAt'));
-    }
-
-    public function test_non_ready_orders_cannot_be_handed_off(): void
-    {
-        $nonReadyStatuses = ['new', 'confirmed', 'preparing', 'completed', 'cancelled'];
-
-        foreach ($nonReadyStatuses as $status) {
-            $order = $this->createOrder(['status' => $status]);
-            $response = $this->actingAs($this->operator)
-                ->withHeader('X-Business-Id', $this->business->id)
-                ->postJson("/api/v1/restaurant/kitchen/orders/{$order->id}/handoff");
-
-            $response->assertStatus(422);
-            $this->assertNull($order->fresh()->kitchen_handed_off_at);
-        }
+        $this->assertNull($order->fresh()->kitchen_handed_off_at);
     }
 }

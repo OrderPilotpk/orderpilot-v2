@@ -30,14 +30,6 @@ import { KitchenTicketDrawer } from './KitchenTicketDrawer';
 import { SearchInput } from '../../components/shared/SearchInput';
 import { Button } from '../../components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '../../components/ui/dialog';
-import {
   ChefHat,
   RotateCw,
   AlertTriangle,
@@ -49,9 +41,7 @@ import { cn } from '../../lib/utils';
 export function KitchenPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeOrder, setActiveOrder] = useState<KitchenOrder | null>(null);
-  const [orderToConfirm, setOrderToConfirm] = useState<KitchenOrder | null>(null);
   const [selectedTicket, setSelectedTicket] = useState<KitchenOrder | null>(null);
-  const [isConfirmPending, setIsConfirmPending] = useState(false);
 
   const queryClient = useQueryClient();
   const { currentWorkspace, currentUser } = useWorkspaceStore();
@@ -93,17 +83,6 @@ export function KitchenPage() {
     queryClient.invalidateQueries({ queryKey: ['orders'] });
   };
 
-  const confirmOrderMutation = useMutation({
-    mutationFn: (id: string) => ordersApi.confirmOrder(id),
-    onSuccess: invalidateKitchenAndOrders,
-  });
-
-  const unconfirmOrderMutation = useMutation({
-    mutationFn: ({ id, reason }: { id: string; reason?: string }) =>
-      ordersApi.unconfirmOrder(id, reason),
-    onSuccess: invalidateKitchenAndOrders,
-  });
-
   const startPreparingMutation = useMutation({
     mutationFn: (id: string) => ordersApi.startPreparing(id),
     onSuccess: invalidateKitchenAndOrders,
@@ -112,20 +91,6 @@ export function KitchenPage() {
   const markReadyMutation = useMutation({
     mutationFn: (id: string) => ordersApi.markReady(id),
     onSuccess: invalidateKitchenAndOrders,
-  });
-
-  const handoffMutation = useMutation({
-    mutationFn: (id: string) => kitchenApi.handoff(id),
-    onSuccess: (updatedTicket) => {
-      invalidateKitchenAndOrders();
-      if (selectedTicket?.id === updatedTicket.id) {
-        setSelectedTicket(null);
-      }
-      toast.success(`Ticket #${updatedTicket.orderNumber} handed off`);
-    },
-    onError: (err: any) => {
-      toast.error(err.message || 'Failed to hand off order');
-    },
   });
 
   const sensors = useSensors(
@@ -160,11 +125,7 @@ export function KitchenPage() {
     const order = orders.find((o) => o.id === event.active.id);
     if (!order) return;
     if (!isKitchenDraggable(order)) {
-      if (order.status === 'ready') {
-        toast.error('Ready tickets are handed off using the action button.');
-      } else {
-        toast.error('This order cannot be moved on the Kitchen screen.');
-      }
+      toast.error('This ticket cannot be moved on the Kitchen screen.');
       return;
     }
     setActiveOrder(order);
@@ -189,13 +150,7 @@ export function KitchenPage() {
       return;
     }
 
-    // 1. New -> To Prepare (Confirmed): Requires confirmation dialog first
-    if (validation.requiresConfirmationModal && targetLane === 'to_prepare') {
-      setOrderToConfirm(order);
-      return;
-    }
-
-    // 2. To Prepare -> Preparing
+    // To Prepare -> Preparing
     if (targetLane === 'preparing') {
       try {
         await startPreparingMutation.mutateAsync(order.id);
@@ -206,7 +161,7 @@ export function KitchenPage() {
       return;
     }
 
-    // 3. Preparing -> Ready
+    // Preparing -> Ready
     if (targetLane === 'ready') {
       try {
         await markReadyMutation.mutateAsync(order.id);
@@ -216,46 +171,6 @@ export function KitchenPage() {
       }
       return;
     }
-  };
-
-  const handleModalConfirmOrder = async () => {
-    if (!orderToConfirm) return;
-    const confirmedOrder = orderToConfirm;
-    try {
-      setIsConfirmPending(true);
-      await confirmOrderMutation.mutateAsync(confirmedOrder.id);
-      setOrderToConfirm(null);
-
-      // Trigger 8-second Quick Undo Toast for Owner/Manager only
-      toast.success(`Order ${confirmedOrder.orderNumber} confirmed`, {
-        duration: 8000,
-        action:
-          userRole !== 'operator'
-            ? {
-                label: 'Undo',
-                onClick: async () => {
-                  try {
-                    await unconfirmOrderMutation.mutateAsync({
-                      id: confirmedOrder.id,
-                      reason: 'Quick undo from Kitchen',
-                    });
-                    toast.success(`Order ${confirmedOrder.orderNumber} unconfirmed back to New`);
-                  } catch (err: any) {
-                    toast.error(err.message || 'Failed to undo confirmation');
-                  }
-                },
-              }
-            : undefined,
-      });
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to confirm order');
-    } finally {
-      setIsConfirmPending(false);
-    }
-  };
-
-  const handleHandoff = (order: KitchenOrder) => {
-    handoffMutation.mutate(order.id);
   };
 
   return (
@@ -325,9 +240,9 @@ export function KitchenPage() {
         </div>
       )}
 
-      {/* 4-Lane Drag & Drop Kitchen Board */}
+      {/* Three-lane food preparation board */}
       <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
           {KITCHEN_LANES.map((lane) => {
             const laneOrders = lanes[lane.key] || [];
 
@@ -337,8 +252,6 @@ export function KitchenPage() {
                 column={lane}
                 orders={laneOrders}
                 onCardClick={(order) => setSelectedTicket(order)}
-                onHandoff={handleHandoff}
-                isHandoffPending={handoffMutation.isPending}
               />
             );
           })}
@@ -358,10 +271,6 @@ export function KitchenPage() {
         order={selectedTicket}
         open={Boolean(selectedTicket)}
         onClose={() => setSelectedTicket(null)}
-        onConfirm={(order) => {
-          setSelectedTicket(null);
-          setOrderToConfirm(order);
-        }}
         onStartPreparing={async (order) => {
           try {
             await startPreparingMutation.mutateAsync(order.id);
@@ -380,51 +289,12 @@ export function KitchenPage() {
             toast.error(err.message || 'Failed to mark order ready');
           }
         }}
-        onHandoff={handleHandoff}
         isActionPending={
           startPreparingMutation.isPending ||
-          markReadyMutation.isPending ||
-          handoffMutation.isPending
+          markReadyMutation.isPending
         }
       />
 
-      {/* New -> To Prepare Confirmation Modal */}
-      <Dialog
-        open={Boolean(orderToConfirm)}
-        onOpenChange={(open) => !open && setOrderToConfirm(null)}
-      >
-        <DialogContent className="max-w-md p-6 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-slate-900">
-              Confirm Ticket #{orderToConfirm?.orderNumber}
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 mt-1">
-              Confirm ticket for Table {orderToConfirm?.tableNumber || '—'}. This moves the ticket to{' '}
-              <strong>To Prepare</strong> for the kitchen line.
-            </DialogDescription>
-          </DialogHeader>
-
-          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setOrderToConfirm(null)}
-              disabled={isConfirmPending}
-              className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-10 px-4 text-xs"
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={isConfirmPending}
-              onClick={handleModalConfirmOrder}
-              className="rounded-xl font-semibold h-10 px-4 text-xs bg-[#16A34A] hover:bg-[#15803D] text-white"
-            >
-              {isConfirmPending ? 'Confirming...' : 'Yes, Confirm Ticket'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -433,14 +303,10 @@ function DroppableKitchenLane({
   column,
   orders,
   onCardClick,
-  onHandoff,
-  isHandoffPending,
 }: {
   column: KitchenLaneConfig;
   orders: KitchenOrder[];
   onCardClick: (order: KitchenOrder) => void;
-  onHandoff: (order: KitchenOrder) => void;
-  isHandoffPending: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: column.key,
@@ -487,8 +353,6 @@ function DroppableKitchenLane({
               key={order.id}
               order={order}
               onClick={() => onCardClick(order)}
-              onHandoff={onHandoff}
-              isHandoffPending={isHandoffPending}
             />
           ))
         )}
@@ -500,13 +364,9 @@ function DroppableKitchenLane({
 function DraggableKitchenOrderCard({
   order,
   onClick,
-  onHandoff,
-  isHandoffPending,
 }: {
   order: KitchenOrder;
   onClick: () => void;
-  onHandoff: (order: KitchenOrder) => void;
-  isHandoffPending: boolean;
 }) {
   const isDraggable = isKitchenDraggable(order);
 
@@ -538,10 +398,8 @@ function DraggableKitchenOrderCard({
       <KitchenOrderCard
         order={order}
         onClick={onClick}
-        onHandoff={onHandoff}
         isDragging={isDragging}
         isDraggable={isDraggable}
-        isHandoffPending={isHandoffPending}
       />
     </div>
   );

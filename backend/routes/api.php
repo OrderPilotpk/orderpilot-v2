@@ -360,7 +360,6 @@ Route::prefix('v1')->group(function () {
                     Route::post('table-requests/{id}/acknowledge', [RestaurantTableServiceRequestController::class, 'acknowledge'])->middleware('business.role:owner,manager,operator');
                     Route::post('table-requests/{id}/resolve', [RestaurantTableServiceRequestController::class, 'resolve'])->middleware('business.role:owner,manager,operator');
                     Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
-                    Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                     Route::get('orders', [RestaurantOrderController::class, 'index']);
                     Route::post('orders', [RestaurantOrderController::class, 'store']);
                     Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);
@@ -382,7 +381,6 @@ Route::prefix('v1')->group(function () {
                 Route::get('kitchen/orders', [RestaurantKitchenController::class, 'index'])->middleware('business.role:owner,manager,operator');
                 Route::get('table-sessions/{session}/bill', [RestaurantTableSettlementController::class, 'bill'])->middleware('business.role:owner,manager,operator');
                 Route::post('table-sessions/{session}/settle-and-close', [RestaurantTableSettlementController::class, 'settleAndClose'])->middleware('business.role:owner,manager,operator');
-                Route::post('kitchen/orders/{id}/handoff', [RestaurantKitchenController::class, 'handoff'])->middleware('business.role:owner,manager,operator');
                 Route::get('orders', [RestaurantOrderController::class, 'index']);
                 Route::post('orders', [RestaurantOrderController::class, 'store']);
                 Route::post('delivery-quote', [RestaurantOrderController::class, 'deliveryQuote']);

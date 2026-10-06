@@ -19,7 +19,6 @@ export interface KitchenOrder {
   source: 'whatsapp' | 'qr_menu' | 'web' | 'manual';
   placedAt?: string | null;
   createdAt: string;
-  kitchenHandedOffAt?: string | null;
   orderNote?: string | null;
   items: KitchenOrderItem[];
 }
@@ -29,8 +28,4 @@ type ApiResponse<T> = { data: T };
 export const kitchenApi = {
   list: async (): Promise<KitchenOrder[]> =>
     (await apiClient<ApiResponse<KitchenOrder[]>>('/restaurant/kitchen/orders')).data ?? [],
-  handoff: async (id: string): Promise<KitchenOrder> =>
-    (await apiClient<ApiResponse<KitchenOrder>>(`/restaurant/kitchen/orders/${id}/handoff`, {
-      method: 'POST',
-    })).data,
 };
