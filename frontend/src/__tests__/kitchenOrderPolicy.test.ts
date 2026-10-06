@@ -1,211 +1,62 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  getKitchenLane,
-  isKitchenVisibleOrder,
-  isKitchenDraggable,
-  validateKitchenTransition,
-  groupKitchenOrders,
   ALLOWED_KITCHEN_TRANSITIONS,
+  KITCHEN_LANES,
+  getKitchenLane,
+  getKitchenReadyContext,
+  groupKitchenOrders,
+  isKitchenDraggable,
+  isKitchenVisibleOrder,
+  validateKitchenTransition,
 } from '../features/kitchen/kitchenOrderPolicy';
 import { KitchenOrder } from '../api/kitchen.api';
 
 const baseOrder: KitchenOrder = {
-  id: 'order-1',
-  orderNumber: '#ORD-001',
-  status: 'new',
-  items: [
-    {
-      id: 'item-1',
-      name: 'Chicken Karahi',
-      quantity: 1,
-    },
-  ],
-  createdAt: '2026-10-05T10:00:00Z',
-  source: 'whatsapp',
-  fulfillmentType: 'delivery',
-  kitchenHandedOffAt: null,
+  id: 'order-1', orderNumber: '#ORD-001', status: 'confirmed',
+  items: [{ id: 'item-1', name: 'Chicken Karahi', quantity: 1 }],
+  createdAt: '2026-10-05T10:00:00Z', source: 'whatsapp', fulfillmentType: 'delivery',
 };
 
-describe('Kitchen Order Policy & Drag/Drop Transition Rules', () => {
-  describe('Lane Mapping & Visibility', () => {
-    it('maps new and pending to "new" lane', () => {
-      expect(getKitchenLane({ ...baseOrder, status: 'new' })).toBe('new');
-      expect(getKitchenLane({ ...baseOrder, status: 'pending' })).toBe('new');
-    });
-
-    it('maps confirmed to "to_prepare" lane', () => {
-      expect(getKitchenLane({ ...baseOrder, status: 'confirmed' })).toBe('to_prepare');
-    });
-
-    it('maps preparing to "preparing" lane', () => {
-      expect(getKitchenLane({ ...baseOrder, status: 'preparing' })).toBe('preparing');
-    });
-
-    it('maps ready to "ready" lane', () => {
-      expect(getKitchenLane({ ...baseOrder, status: 'ready' })).toBe('ready');
-    });
-
-    it('excludes terminal orders (completed and cancelled)', () => {
-      expect(isKitchenVisibleOrder({ ...baseOrder, status: 'completed' as any })).toBe(false);
-      expect(isKitchenVisibleOrder({ ...baseOrder, status: 'cancelled' as any })).toBe(false);
-    });
-
-    it('excludes payment-held manual online orders', () => {
-      const heldStatuses = [
-        'awaiting_receipt',
-        'verification_pending',
-        'rejected',
-      ];
-      for (const paymentStatus of heldStatuses) {
-        const order = {
-          ...baseOrder,
-          status: 'new' as const,
-          paymentMethod: 'bank_transfer',
-          paymentStatus,
-        };
-        expect(isKitchenVisibleOrder(order as any)).toBe(false);
-        expect(getKitchenLane(order as any)).toBeNull();
-      }
-    });
-
-    it('keeps Dine-In Pay-at-Table pending orders visible', () => {
-      const order = {
-        ...baseOrder,
-        fulfillmentType: 'dine_in' as const,
-        tableNumber: 'Table 3',
-        paymentMethod: 'cash',
-        paymentStatus: 'pending',
-        status: 'new' as const,
-      };
-      expect(isKitchenVisibleOrder(order as any)).toBe(true);
-      expect(getKitchenLane(order as any)).toBe('new');
-    });
+describe('Kitchen preparation policy', () => {
+  it('defines exactly To Prepare, Preparing, and Ready lanes', () => {
+    expect(KITCHEN_LANES.map((lane) => lane.label)).toEqual(['To Prepare', 'Preparing', 'Ready']);
   });
 
-  describe('Allowed Forward Next-Step Transitions', () => {
-    it('allows New -> To Prepare with confirmation required', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'new' };
-      const validation = validateKitchenTransition(order, 'to_prepare', 'owner');
-      expect(validation.allowed).toBe(true);
-      expect(validation.requiresConfirmationModal).toBe(true);
-      expect(validation.targetStatus).toBe('confirmed');
-    });
-
-    it('allows Pending -> To Prepare with confirmation required', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'pending' };
-      const validation = validateKitchenTransition(order, 'to_prepare', 'owner');
-      expect(validation.allowed).toBe(true);
-      expect(validation.requiresConfirmationModal).toBe(true);
-      expect(validation.targetStatus).toBe('confirmed');
-    });
-
-    it('allows To Prepare -> Preparing directly without confirmation modal', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'confirmed' };
-      const validation = validateKitchenTransition(order, 'preparing', 'owner');
-      expect(validation.allowed).toBe(true);
-      expect(validation.requiresConfirmationModal).toBe(false);
-      expect(validation.targetStatus).toBe('preparing');
-    });
-
-    it('allows Preparing -> Ready directly without confirmation modal', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'preparing' };
-      const validation = validateKitchenTransition(order, 'ready', 'owner');
-      expect(validation.allowed).toBe(true);
-      expect(validation.requiresConfirmationModal).toBe(false);
-      expect(validation.targetStatus).toBe('ready');
-    });
+  it('maps only confirmed, preparing, and ready orders to the kitchen', () => {
+    expect(getKitchenLane({ ...baseOrder, status: 'confirmed' })).toBe('to_prepare');
+    expect(getKitchenLane({ ...baseOrder, status: 'preparing' })).toBe('preparing');
+    expect(getKitchenLane({ ...baseOrder, status: 'ready' })).toBe('ready');
+    expect(getKitchenLane({ ...baseOrder, status: 'new' })).toBeNull();
+    expect(getKitchenLane({ ...baseOrder, status: 'pending' })).toBeNull();
+    expect(isKitchenVisibleOrder({ ...baseOrder, status: 'completed' as any })).toBe(false);
+    expect(isKitchenVisibleOrder({ ...baseOrder, status: 'cancelled' as any })).toBe(false);
   });
 
-  describe('Skipped Transitions Rejected', () => {
-    it('rejects New -> Preparing (skipping To Prepare)', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'new' };
-      const validation = validateKitchenTransition(order, 'preparing', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects New -> Ready (skipping To Prepare & Preparing)', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'new' };
-      const validation = validateKitchenTransition(order, 'ready', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects To Prepare -> Ready (skipping Preparing)', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'confirmed' };
-      const validation = validateKitchenTransition(order, 'ready', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
+  it('allows sequential preparation transitions only and leaves Ready terminal', () => {
+    expect(validateKitchenTransition({ ...baseOrder, status: 'confirmed' }, 'preparing', 'operator').allowed).toBe(true);
+    expect(validateKitchenTransition({ ...baseOrder, status: 'preparing' }, 'ready', 'operator').allowed).toBe(true);
+    expect(validateKitchenTransition({ ...baseOrder, status: 'confirmed' }, 'ready', 'operator').allowed).toBe(false);
+    expect(validateKitchenTransition({ ...baseOrder, status: 'ready' }, 'preparing', 'operator').allowed).toBe(false);
+    expect(ALLOWED_KITCHEN_TRANSITIONS.ready).toEqual([]);
+    expect(isKitchenDraggable({ ...baseOrder, status: 'ready' })).toBe(false);
+    expect(isKitchenDraggable({ ...baseOrder, status: 'new' })).toBe(false);
   });
 
-  describe('Backward Transitions Rejected', () => {
-    it('rejects To Prepare -> New', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'confirmed' };
-      const validation = validateKitchenTransition(order, 'new', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects Preparing -> To Prepare', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'preparing' };
-      const validation = validateKitchenTransition(order, 'to_prepare', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects Preparing -> New', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'preparing' };
-      const validation = validateKitchenTransition(order, 'new', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects Ready -> Preparing', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'ready' };
-      const validation = validateKitchenTransition(order, 'preparing', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects Ready -> To Prepare', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'ready' };
-      const validation = validateKitchenTransition(order, 'to_prepare', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
-
-    it('rejects Ready -> New', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'ready' };
-      const validation = validateKitchenTransition(order, 'new', 'owner');
-      expect(validation.allowed).toBe(false);
-    });
+  it('partitions only preparation tickets into the three lanes', () => {
+    const lanes = groupKitchenOrders([
+      { ...baseOrder, id: 'new', status: 'new' },
+      { ...baseOrder, id: 'confirmed', status: 'confirmed' },
+      { ...baseOrder, id: 'preparing', status: 'preparing' },
+      { ...baseOrder, id: 'ready', status: 'ready' },
+    ]);
+    expect(lanes.to_prepare.map((order) => order.id)).toEqual(['confirmed']);
+    expect(lanes.preparing.map((order) => order.id)).toEqual(['preparing']);
+    expect(lanes.ready.map((order) => order.id)).toEqual(['ready']);
   });
 
-  describe('Ready is Read-Only & Has No Forward Transition', () => {
-    it('defines no allowed kitchen transitions for ready lane', () => {
-      expect(ALLOWED_KITCHEN_TRANSITIONS.ready).toEqual([]);
-    });
-
-    it('marks ready cards as non-draggable', () => {
-      const order: KitchenOrder = { ...baseOrder, status: 'ready' };
-      expect(isKitchenDraggable(order)).toBe(false);
-    });
-
-    it('allows new, confirmed, and preparing cards to be dragged', () => {
-      expect(isKitchenDraggable({ ...baseOrder, status: 'new' })).toBe(true);
-      expect(isKitchenDraggable({ ...baseOrder, status: 'pending' })).toBe(true);
-      expect(isKitchenDraggable({ ...baseOrder, status: 'confirmed' })).toBe(true);
-      expect(isKitchenDraggable({ ...baseOrder, status: 'preparing' })).toBe(true);
-    });
-  });
-
-  describe('groupKitchenOrders', () => {
-    it('correctly partitions a mix of orders into lanes', () => {
-      const orders: KitchenOrder[] = [
-        { ...baseOrder, id: '1', status: 'new' },
-        { ...baseOrder, id: '2', status: 'confirmed' },
-        { ...baseOrder, id: '3', status: 'preparing' },
-        { ...baseOrder, id: '4', status: 'ready' },
-        { ...baseOrder, id: '5', status: 'completed' as any }, // excluded
-      ];
-      const lanes = groupKitchenOrders(orders);
-      expect(lanes.new.map((o) => o.id)).toEqual(['1']);
-      expect(lanes.to_prepare.map((o) => o.id)).toEqual(['2']);
-      expect(lanes.preparing.map((o) => o.id)).toEqual(['3']);
-      expect(lanes.ready.map((o) => o.id)).toEqual(['4']);
-    });
+  it('uses fulfillment-aware passive Ready wording', () => {
+    expect(getKitchenReadyContext('dine_in')).toBe('Waiting for service');
+    expect(getKitchenReadyContext('pickup')).toBe('Waiting for pickup');
+    expect(getKitchenReadyContext('delivery')).toBe('Waiting for dispatch');
   });
 });

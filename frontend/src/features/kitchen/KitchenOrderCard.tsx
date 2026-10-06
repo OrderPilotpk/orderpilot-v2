@@ -8,27 +8,22 @@ import {
   AlertTriangle,
   GripVertical,
 } from 'lucide-react';
-import { Button } from '../../components/ui/button';
-import { getKitchenHandoffActionLabel } from './kitchenOrderPolicy';
+import { getKitchenReadyContext } from './kitchenOrderPolicy';
 
 export interface KitchenOrderCardProps {
   order: KitchenOrder;
   onClick?: () => void;
-  onHandoff?: (order: KitchenOrder) => void;
   isOverlay?: boolean;
   isDragging?: boolean;
   isDraggable?: boolean;
-  isHandoffPending?: boolean;
 }
 
 export function KitchenOrderCard({
   order,
   onClick,
-  onHandoff,
   isOverlay = false,
   isDragging = false,
   isDraggable = true,
-  isHandoffPending = false,
 }: KitchenOrderCardProps) {
   const handleClick = () => {
     onClick?.();
@@ -161,21 +156,10 @@ export function KitchenOrderCard({
         </div>
       )}
 
-      {/* Direct Handoff Action on Ready lane */}
-      {order.status === 'ready' && onHandoff && (
-        <div className="mt-1 pt-2 border-t border-slate-100">
-          <Button
-            size="sm"
-            className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shadow-sm text-xs py-1.5"
-            disabled={isHandoffPending}
-            onClick={(e) => {
-              e.stopPropagation();
-              onHandoff(order);
-            }}
-          >
-            {getKitchenHandoffActionLabel(order.fulfillmentType)}
-          </Button>
-        </div>
+      {order.status === 'ready' && (
+        <p className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-800">
+          {getKitchenReadyContext(order.fulfillmentType)}
+        </p>
       )}
     </div>
   );

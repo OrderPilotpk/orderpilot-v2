@@ -3,16 +3,14 @@ import { KitchenOrder } from '../../api/kitchen.api';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet';
 import { Button } from '../../components/ui/button';
 import { Badge } from '../../components/ui/badge';
-import { getKitchenHandoffActionLabel } from './kitchenOrderPolicy';
+import { getKitchenReadyContext } from './kitchenOrderPolicy';
 
 interface KitchenTicketDrawerProps {
   order: KitchenOrder | null;
   open: boolean;
   onClose: () => void;
-  onConfirm?: (order: KitchenOrder) => void;
   onStartPreparing?: (order: KitchenOrder) => void;
   onMarkReady?: (order: KitchenOrder) => void;
-  onHandoff?: (order: KitchenOrder) => void;
   isActionPending?: boolean;
 }
 
@@ -30,10 +28,8 @@ export function KitchenTicketDrawer({
   order,
   open,
   onClose,
-  onConfirm,
   onStartPreparing,
   onMarkReady,
-  onHandoff,
   isActionPending,
 }: KitchenTicketDrawerProps) {
   if (!order) return null;
@@ -55,11 +51,7 @@ export function KitchenTicketDrawer({
       : 'Pickup';
 
   const statusBadge =
-    order.status === 'new' || order.status === 'pending' ? (
-      <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700">
-        New Ticket
-      </Badge>
-    ) : order.status === 'confirmed' ? (
+    order.status === 'confirmed' ? (
       <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700">
         To Prepare
       </Badge>
@@ -166,17 +158,6 @@ export function KitchenTicketDrawer({
             Close Ticket
           </Button>
 
-          {(order.status === 'new' || order.status === 'pending') && onConfirm && (
-            <Button
-              size="sm"
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-              disabled={isActionPending}
-              onClick={() => onConfirm(order)}
-            >
-              Accept Order
-            </Button>
-          )}
-
           {order.status === 'confirmed' && onStartPreparing && (
             <Button
               size="sm"
@@ -200,15 +181,10 @@ export function KitchenTicketDrawer({
             </Button>
           )}
 
-          {order.status === 'ready' && onHandoff && (
-            <Button
-              size="sm"
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-semibold shadow-sm"
-              disabled={isActionPending}
-              onClick={() => onHandoff(order)}
-            >
-              {getKitchenHandoffActionLabel(order.fulfillmentType)}
-            </Button>
+          {order.status === 'ready' && (
+            <span className="text-xs font-semibold text-emerald-700">
+              {getKitchenReadyContext(order.fulfillmentType)}
+            </span>
           )}
         </div>
       </SheetContent>
