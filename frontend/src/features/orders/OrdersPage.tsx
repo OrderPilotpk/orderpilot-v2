@@ -81,6 +81,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
+  const [attentionFilter, setAttentionFilter] = useState<'all' | 'awaiting_receipt' | 'verification_pending'>('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
@@ -97,6 +98,9 @@ export function OrdersPage() {
   const completedCount = filteredByDate.filter(
     (o) => o.status === 'completed'
   ).length;
+
+  const awaitingReceiptCount = filteredByDate.filter((o) => o.paymentStatus === 'awaiting_receipt').length;
+  const verificationPendingCount = filteredByDate.filter((o) => o.paymentStatus === 'verification_pending').length;
 
   return (
     <div className="space-y-6">
@@ -214,13 +218,14 @@ export function OrdersPage() {
             ]}
           />
         )}
-        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
+        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || attentionFilter !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
           <button
             type="button"
             onClick={() => {
               setSourceFilter('all');
               setFulfillmentFilter('all');
               setStatusFilter('all');
+              setAttentionFilter('all');
             }}
             className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
@@ -244,6 +249,18 @@ export function OrdersPage() {
         )}
 
       </div>
+
+      {viewMode === 'board' && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Needs Attention</span>
+          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'awaiting_receipt' ? 'all' : 'awaiting_receipt')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'awaiting_receipt' ? 'border-sky-300 bg-sky-50 text-sky-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Awaiting Receipt <span className="ml-1">{awaitingReceiptCount}</span>
+          </button>
+          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'verification_pending' ? 'all' : 'verification_pending')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'verification_pending' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Verify Payment <span className="ml-1">{verificationPendingCount}</span>
+          </button>
+        </div>
+      )}
 
       {/* Error state if backend retrieval failed */}
       {error && (
@@ -269,7 +286,7 @@ export function OrdersPage() {
 
       {/* Active View: Kanban vs Table */}
       {viewMode === 'board' ? (
-        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
+        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} attentionFilter={attentionFilter} />
       ) : (
         <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
       )}
