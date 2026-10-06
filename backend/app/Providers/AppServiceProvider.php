@@ -71,6 +71,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Domain\AI\Contracts\AiSpeechToTextClient::class,
+            \App\Domain\AI\Clients\ModeAwareAiSpeechToTextClient::class
+        );
+
+        $this->app->bind(
             KnowledgeIndexer::class,
             NativeKnowledgeIndexer::class
         );

@@ -1,0 +1,7 @@
+torch>=2.0.0
+torchaudio>=2.0.0
+transformers>=4.35.0
+pydub>=0.25.1
+soundfile>=0.12.1
+numpy>=1.24.0
+sagemaker-inference>=1.8.0

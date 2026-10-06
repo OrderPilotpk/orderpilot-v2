@@ -3,6 +3,10 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\Accounting\AiSpendAuthorizationDeniedException;
+use App\Domain\AI\Clients\GeminiSpeechToTextClient;
+use App\Domain\AI\Clients\ModeAwareAiSpeechToTextClient;
+use App\Domain\AI\Clients\SageMakerSpeechToTextClient;
+use App\Domain\AI\Contracts\AiSpeechToTextClient;
 use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Metering\AiMeteringUnavailableException;
 use App\Domain\AI\Metering\AiProviderAttemptFinalizationException;
@@ -16,6 +20,7 @@ use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Enums\BusinessType;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
+use App\Models\Business;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Services\BusinessOperatingHoursService;
@@ -37,7 +42,11 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly SystemPromptComposer $promptComposer = new SystemPromptComposer,
         private readonly ConversationSessionManager $sessionManager = new ConversationSessionManager,
         private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver),
-        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver,
+        private readonly AiSpeechToTextClient $speechClient = new ModeAwareAiSpeechToTextClient(
+            new SageMakerSpeechToTextClient,
+            new GeminiSpeechToTextClient
+        )
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
@@ -86,7 +95,6 @@ class NativeChatbotEngine implements ChatbotEngine
 
         // Derive greeting state deterministically from conversation metadata / lifecycle
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
-        $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
         // 2. Dialogue History (up to 10 previous messages belonging strictly to CURRENT session)
         $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
@@ -110,52 +118,49 @@ class NativeChatbotEngine implements ChatbotEngine
             ->values()
             ->all();
 
-        // Resolve target response language strictly from current incoming customer message
-        $aiLangs = $business->metadata['ai_languages'] ?? null;
-        $targetLanguage = $options['target_language']
-            ?? $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs);
-        $options['target_language'] = $targetLanguage;
+        $runtimeSelection = $this->runtimePolicy->resolve($business);
 
-        // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
-        $systemInstruction = $this->promptComposer->compose(
-            $business,
-            $conversation,
-            $incomingMessage,
-            $profile,
-            $allowedTools,
-            $options
-        );
+        $isAudioMessage = strtolower((string) $incomingMessage->message_type) === 'audio'
+            || ! empty($incomingMessage->metadata['audio_base64'])
+            || ! empty($incomingMessage->metadata['voice_file_path'])
+            || ! empty($incomingMessage->metadata['media_path'])
+            || ! empty($incomingMessage->metadata['file_path']);
 
-        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
-        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
-        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
-            ?? $incomingMessage->metadata['media_path']
-            ?? $incomingMessage->metadata['file_path']
-            ?? null;
+        if ($isAudioMessage && ! $business->hasFeature('voice_ordering')) {
+            Log::info("Voice ordering feature disabled for business {$businessId}.");
 
-        if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
-            try {
-                $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
-            } catch (\Throwable $e) {
-                Log::warn('Failed to read voice file contents for AI runtime: '.$e->getMessage());
-            }
+            $aiLangs = $business->metadata['ai_languages'] ?? null;
+            $targetLanguage = $options['target_language']
+                ?? $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs);
+
+            $fallbackReply = match (strtolower($targetLanguage)) {
+                CustomerLanguageResolver::LANG_URDU => 'معذرت! اس اسٹور کے لیے وائس نوٹ آرڈر پروسیسنگ غیر فعال ہے۔ براہ کرم اپنا آرڈر ٹیکسٹ میسج کے طور پر بھیجیں۔',
+                CustomerLanguageResolver::LANG_SINDHI => 'معذرت! هن اسٽور لاءِ وائيس نوٽ آرڊر پروسيسنگ غير فعال آهي. مهرباني ڪري پنهنجو آرڊر ٽيڪسٽ پيغام طور موڪليو.',
+                CustomerLanguageResolver::LANG_ROMAN_URDU => 'Maazrat! Iss store ke liye voice note order processing disabled hai. Please apna order text message ke tor par bhejein.',
+                default => 'Maazrat! Voice note order processing is disabled for this store. Please send your order as a typed text message.',
+            };
+
+            return [
+                'success' => true,
+                'status_code' => 200,
+                'raw_body' => null,
+                'request_id' => $requestId,
+                'reply' => $fallbackReply,
+                'handoff_required' => false,
+                'intent' => 'general',
+                'confidence' => 0.9,
+                'used_tools' => [],
+                'provider' => 'none',
+                'model' => 'none',
+                'tool_traces' => [],
+                'target_language' => $targetLanguage,
+                'question_echo_removed' => false,
+                'quality_repair_attempted' => false,
+                'quality_repair_succeeded' => false,
+                'quality_failure_reason' => null,
+                'quality_degraded' => false,
+            ];
         }
-
-        $context = [
-            'business_id' => $businessId,
-            'business_name' => (string) $business->name,
-            'vertical' => $vertical,
-            'conversation_id' => (string) $conversation->id,
-            'customer_id' => (string) ($customer?->id ?? ''),
-            'customer_name' => (string) ($customer?->name ?? ''),
-            'incoming_text' => (string) $incomingMessage->content,
-            'incoming_message_id' => (string) $incomingMessage->id,
-            'audio_base64' => $audioBase64,
-            'audio_mime_type' => $audioMimeType,
-            'diagnostic_read_only' => $isDiagnosticReadOnly,
-            'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
-            'target_language' => $targetLanguage,
-        ];
 
         $startTime = microtime(true);
         $aiRun = $this->logAiRun(
@@ -168,11 +173,92 @@ class NativeChatbotEngine implements ChatbotEngine
         );
 
         try {
-            $runtimeSelection = $this->runtimePolicy->resolve($business);
+            $effectiveIncomingText = (string) $incomingMessage->content;
+            $audioBase64 = null;
+            $audioMimeType = 'audio/ogg';
+
+            if ($isAudioMessage) {
+                $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
+                $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
+                $voiceFilePath = $incomingMessage->metadata['voice_file_path']
+                    ?? $incomingMessage->metadata['media_path']
+                    ?? $incomingMessage->metadata['file_path']
+                    ?? null;
+
+                if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath)) {
+                    try {
+                        $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
+                    } catch (\Throwable $e) {
+                        Log::warn('Failed to read voice file contents for AI runtime: '.$e->getMessage());
+                    }
+                }
+
+                if (! empty($audioBase64)) {
+                    $speechMeteringContext = new AiProviderCallContext(
+                        $businessId,
+                        (string) $aiRun->id,
+                        (string) $conversation->id,
+                        $runtimeSelection->providerMode,
+                        null,
+                        null,
+                        $runtimeSelection->requestedModel,
+                        $runtimeSelection->transitionalVoiceModel
+                    );
+
+                    // Perform Speech-to-Text transcription BEFORE language resolution and AgentRuntime
+                    $transcription = $this->speechClient->transcribe($audioBase64, $audioMimeType, $speechMeteringContext);
+                    $effectiveIncomingText = $transcription->text;
+
+                    // Persist non-sensitive voice processing metadata
+                    $meta = $incomingMessage->metadata ?? [];
+                    $meta['voice_transcript'] = $effectiveIncomingText;
+                    $meta['voice_transcription_provider'] = $transcription->provider;
+                    $meta['voice_transcription_model'] = $transcription->model;
+                    if ($transcription->detectedLanguage !== null) {
+                        $meta['voice_transcription_language'] = $transcription->detectedLanguage;
+                    }
+                    $meta['voice_transcription_latency_ms'] = $transcription->latencyMs;
+                    $incomingMessage->metadata = $meta;
+                    $incomingMessage->save();
+                }
+            }
+
+            // Resolve target response language strictly from TRANSCRIPT / effective incoming text
+            $aiLangs = $business->metadata['ai_languages'] ?? null;
+            $targetLanguage = $options['target_language']
+                ?? $this->languageResolver->resolve($effectiveIncomingText, $aiLangs);
+            $options['target_language'] = $targetLanguage;
+
+            // Compose Authoritative System Instruction Prompt via Modular Prompt Composer
+            $systemInstruction = $this->promptComposer->compose(
+                $business,
+                $conversation,
+                $incomingMessage,
+                $profile,
+                $allowedTools,
+                $options
+            );
+
+            $context = [
+                'business_id' => $businessId,
+                'business_name' => (string) $business->name,
+                'vertical' => $vertical,
+                'conversation_id' => (string) $conversation->id,
+                'customer_id' => (string) ($customer?->id ?? ''),
+                'customer_name' => (string) ($customer?->name ?? ''),
+                'incoming_text' => $effectiveIncomingText,
+                'incoming_message_id' => (string) $incomingMessage->id,
+                'audio_base64' => null, // Managed Bedrock receives TEXT transcript and NO audio part
+                'audio_mime_type' => $audioMimeType,
+                'diagnostic_read_only' => $isDiagnosticReadOnly,
+                'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
+                'target_language' => $targetLanguage,
+            ];
+
             $result = $this->runtime->run(
                 $systemInstruction,
                 $recentMessages,
-                (string) $incomingMessage->content,
+                $effectiveIncomingText,
                 $context,
                 $allowedTools,
                 new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel, $runtimeSelection->transitionalVoiceModel)

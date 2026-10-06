@@ -40,17 +40,6 @@ class ModeAwareAiLlmClient implements AiLlmClient
         }
 
         if ($providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
-            $hasAudio = $this->containsAudioPart($messages);
-
-            if ($hasAudio) {
-                // Transitional managed voice route -> platform Gemini
-                // Use the Gemini transitionalVoiceModel instead of the Bedrock model
-                $voiceModel = $meteringContext->transitionalVoiceModel ?: $this->geminiClient->getModel();
-                $voiceContext = $meteringContext->withRequestedModel($voiceModel);
-
-                return $this->geminiClient->generateContent($messages, $tools, $systemInstruction, $voiceContext);
-            }
-
             // Managed text/tool route -> AWS Bedrock
             // Critical requirement: Bedrock failures MUST fail closed and NEVER retry using Gemini.
             return $this->bedrockClient->generateContent($messages, $tools, $systemInstruction, $meteringContext);

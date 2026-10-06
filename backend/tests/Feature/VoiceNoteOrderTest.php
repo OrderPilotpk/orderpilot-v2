@@ -92,7 +92,7 @@ class VoiceNoteOrderTest extends TestCase
         }
     }
 
-    public function test_agent_runtime_includes_multimodal_audio_in_contents(): void
+    public function test_agent_runtime_processes_transcribed_text_from_voice_note(): void
     {
         $mockClient = $this->createMock(\App\Domain\AI\Contracts\AiLlmClient::class);
         $mockClient->expects($this->once())
@@ -100,13 +100,12 @@ class VoiceNoteOrderTest extends TestCase
             ->with(
                 $this->callback(function ($messages) {
                     $userMessage = collect($messages)->first(fn ($m) => $m instanceof \App\Domain\AI\DTOs\AiMessage && $m->role === 'user');
-                    if (!$userMessage) return false;
+                    if (! $userMessage) return false;
 
-                    $audioPart = collect($userMessage->parts)->first(fn ($p) => $p instanceof \App\Domain\AI\DTOs\AiMessagePart && $p->type === 'audio');
-                    if (!$audioPart) return false;
+                    $hasAudioPart = collect($userMessage->parts)->contains(fn ($p) => $p instanceof \App\Domain\AI\DTOs\AiMessagePart && $p->type === 'audio');
+                    $textPart = collect($userMessage->parts)->first(fn ($p) => $p instanceof \App\Domain\AI\DTOs\AiMessagePart && $p->type === 'text');
 
-                    return $audioPart->mimeType === 'audio/ogg'
-                        && $audioPart->base64Data === 'TEST_BASE64_AUDIO';
+                    return ! $hasAudioPart && $textPart && str_contains($textPart->text, '1 Zinger Burger');
                 }),
                 $this->anything(),
                 $this->anything()
@@ -121,14 +120,15 @@ class VoiceNoteOrderTest extends TestCase
 
         $context = [
             'business_id' => $this->business->id,
-            'audio_base64' => 'TEST_BASE64_AUDIO',
+            'audio_base64' => null,
             'audio_mime_type' => 'audio/ogg',
+            'target_language' => 'english',
         ];
 
         $result = $runtime->run(
             'System Prompt Test',
             [],
-            '🎤 Voice message',
+            'Please process 1 Zinger Burger order',
             $context
         );
 

@@ -288,7 +288,13 @@ class BedrockRuntimeTest extends TestCase
         ]);
 
         $mockBedrockClient = $this->createBedrockClientMock();
-        $mockBedrockClient->expects($this->never())->method('converse');
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->willReturn([
+                'output' => ['message' => ['content' => [['text' => 'Bedrock managed response']]]],
+                'stopReason' => 'end_turn',
+                'usage' => ['inputTokens' => 10, 'outputTokens' => 5],
+            ]);
 
         $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
         $geminiClient = new GeminiLlmClient('dummy_platform_key');
@@ -297,7 +303,6 @@ class BedrockRuntimeTest extends TestCase
         // Case 1: BYOK mode -> Gemini
         $byokContext = new AiProviderCallContext($business->id, null, null, 'business_api', 1, null, 'gemini-3.6-flash');
 
-        // Mock credential resolver for BYOK business
         $resolverMock = $this->createMock(BusinessAiCredentialResolver::class);
         $resolverMock->method('resolve')->willReturn('restaurant_byok_key_999');
         $this->app->instance(BusinessAiCredentialResolver::class, $resolverMock);
@@ -306,51 +311,30 @@ class BedrockRuntimeTest extends TestCase
         $this->assertEquals('Gemini response', $response1->text);
         $this->assertEquals('gemini', $response1->provider);
 
-        // Case 2: Managed Mode + Audio -> Gemini
-        $managedAudioContext = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0', 'gemini-3.6-flash');
-        $audioMessage = new AiMessage('user', [
-            AiMessagePart::audio('audio/ogg', base64_encode('fake_audio')),
-            AiMessagePart::text('Listen to audio'),
-        ]);
+        // Case 2: Managed Mode -> AWS Bedrock
+        $managedContext = new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0');
+        $textMessage = AiMessage::user('Hello Managed');
 
-        $response2 = $router->generateContent([$audioMessage], [], null, $managedAudioContext);
-        $this->assertEquals('Gemini response', $response2->text);
-        $this->assertEquals('gemini', $response2->provider);
+        $response2 = $router->generateContent([$textMessage], [], null, $managedContext);
+        $this->assertEquals('Bedrock managed response', $response2->text);
+        $this->assertEquals('bedrock', $response2->provider);
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(1);
     }
 
-    /** Test end-to-end: Managed Audio uses transitionalVoiceModel (Gemini) and NEVER receives Bedrock model ID. */
-    public function test_end_to_end_managed_voice_never_contains_bedrock_model_id(): void
+    /** Test end-to-end: Managed mode routes LLM execution to Bedrock. */
+    public function test_end_to_end_managed_mode_routes_llm_execution_to_bedrock(): void
     {
         $business = Business::create(['name' => 'Voice Biz', 'slug' => 'voice-biz-' . uniqid(), 'phone' => '+923009998877', 'currency' => 'PKR']);
-        $selectedModel = AiModel::create([
-            'provider' => 'gemini',
-            'provider_model_id' => 'gemini-3.6-flash',
-            'display_name' => 'Gemini 3.6 Flash',
-            'status' => 'active',
-            'approval_status' => 'approved',
-            'runtime_compatible' => true,
-            'business_selectable' => true,
-            'enabled_for_businesses' => true,
-        ]);
-        BusinessAiSetting::create([
-            'business_id' => $business->id,
-            'provider' => 'gemini',
-            'provider_mode' => 'managed',
-            'selected_model_id' => $selectedModel->id,
-        ]);
-
-        Http::fake([
-            'generativelanguage.googleapis.com/*' => Http::response([
-                'candidates' => [
-                    ['content' => ['parts' => [['text' => 'Voice transcribed']]]],
-                ],
-            ], 200),
-        ]);
 
         $mockBedrockClient = $this->createBedrockClientMock();
-        $mockBedrockClient->expects($this->never())->method('converse');
+        $mockBedrockClient->expects($this->once())
+            ->method('converse')
+            ->willReturn([
+                'output' => ['message' => ['content' => [['text' => 'Bedrock response']]]],
+                'stopReason' => 'end_turn',
+                'usage' => ['inputTokens' => 12, 'outputTokens' => 6],
+            ]);
 
         $bedrockClient = new BedrockLlmClient(bedrockClient: $mockBedrockClient);
         $geminiClient = new GeminiLlmClient('testing_platform_key');
@@ -359,10 +343,7 @@ class BedrockRuntimeTest extends TestCase
         $policyResolver = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver());
         $selection = $policyResolver->resolve($business);
 
-        $audioMessage = new AiMessage('user', [
-            AiMessagePart::audio('audio/ogg', base64_encode('fake_audio')),
-            AiMessagePart::text('Audio note'),
-        ]);
+        $textMessage = AiMessage::user('Transcribed order text');
 
         $context = new AiProviderCallContext(
             $business->id,
@@ -371,21 +352,13 @@ class BedrockRuntimeTest extends TestCase
             $selection->providerMode,
             1,
             null,
-            $selection->requestedModel,
-            $selection->transitionalVoiceModel
+            $selection->requestedModel
         );
 
-        $response = $router->generateContent([$audioMessage], [], null, $context);
+        $response = $router->generateContent([$textMessage], [], null, $context);
 
-        $this->assertEquals('Voice transcribed', $response->text);
-        $this->assertEquals('gemini', $response->provider);
-
-        // Verify request URL was sent to Gemini with gemini-3.6-flash, NEVER apac.amazon.nova-lite-v1:0
-        Http::assertSent(function ($request) {
-            $url = $request->url();
-            return str_contains($url, '/models/gemini-3.6-flash:generateContent')
-                && !str_contains($url, 'nova-lite');
-        });
+        $this->assertEquals('Bedrock response', $response->text);
+        $this->assertEquals('bedrock', $response->provider);
     }
 
     /** Test F: Managed Bedrock failure does NOT call Gemini (fails closed). */

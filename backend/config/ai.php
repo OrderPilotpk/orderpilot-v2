@@ -57,4 +57,18 @@ return [
     |
     */
     'test_semantic_fallback' => (bool) env('AI_TEST_SEMANTIC_FALLBACK', false),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Managed AWS Speech-to-Text (SageMaker ASR)
+    |--------------------------------------------------------------------------
+    */
+    'speech' => [
+        'sagemaker' => [
+            'provider' => env('AI_MANAGED_SPEECH_PROVIDER', 'sagemaker'),
+            'endpoint' => env('AI_MANAGED_SPEECH_ENDPOINT', 'orderpilot-voice-asr-staging'),
+            'model'    => env('AI_MANAGED_SPEECH_MODEL', 'omniASR_CTC_300M_v2'),
+            'region'   => env('AI_MANAGED_SPEECH_REGION', env('AWS_DEFAULT_REGION', 'ap-south-1')),
+        ],
+    ],
 ];
