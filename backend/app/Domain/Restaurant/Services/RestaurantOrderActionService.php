@@ -11,6 +11,7 @@ use App\Jobs\CommercialOrderBillingJob;
 use App\Jobs\SendWhatsAppMessage;
 use App\Models\Business;
 use App\Models\Conversation;
+use App\Models\KitchenStation;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderStatusEvent;
@@ -102,9 +103,9 @@ class RestaurantOrderActionService
     /**
      * Kitchen or staff starts preparing the order (confirmed -> preparing).
      */
-    public function startPreparing(RestaurantOrder $order, ?User $actor = null): RestaurantOrder
+    public function startPreparing(RestaurantOrder $order, ?User $actor = null, ?KitchenStation $station = null): RestaurantOrder
     {
-        return DB::transaction(function () use ($order, $actor) {
+        return DB::transaction(function () use ($order, $actor, $station) {
             $locked = RestaurantOrder::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
             $this->assertPermission($actor, $locked->business, 'orders.start_preparing');
@@ -130,7 +131,7 @@ class RestaurantOrderActionService
             $oldStatus = $locked->status;
             $locked->update(['status' => 'preparing']);
 
-            $this->recordStatusEvent($locked, $oldStatus, 'preparing', 'start_preparing', $actor);
+            $this->recordStatusEvent($locked, $oldStatus, 'preparing', 'start_preparing', $actor, null, null, $station);
 
             if ($locked->customer_id) {
                 CustomerMetricsService::recalculate($locked->customer_id);
@@ -145,9 +146,9 @@ class RestaurantOrderActionService
     /**
      * Mark order ready for pickup, rider, or table service (preparing -> ready).
      */
-    public function markReady(RestaurantOrder $order, ?User $actor = null): RestaurantOrder
+    public function markReady(RestaurantOrder $order, ?User $actor = null, ?KitchenStation $station = null): RestaurantOrder
     {
-        return DB::transaction(function () use ($order, $actor) {
+        return DB::transaction(function () use ($order, $actor, $station) {
             $locked = RestaurantOrder::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
             $this->assertPermission($actor, $locked->business, 'orders.mark_ready');
@@ -167,7 +168,7 @@ class RestaurantOrderActionService
             $oldStatus = $locked->status;
             $locked->update(['status' => 'ready']);
 
-            $this->recordStatusEvent($locked, $oldStatus, 'ready', 'mark_ready', $actor);
+            $this->recordStatusEvent($locked, $oldStatus, 'ready', 'mark_ready', $actor, null, null, $station);
 
             if ($locked->customer_id) {
                 CustomerMetricsService::recalculate($locked->customer_id);
@@ -426,7 +427,8 @@ class RestaurantOrderActionService
         string $action,
         ?User $actor = null,
         ?string $reason = null,
-        ?array $metadata = null
+        ?array $metadata = null,
+        ?KitchenStation $station = null
     ): RestaurantOrderStatusEvent {
         return RestaurantOrderStatusEvent::create([
             'business_id' => $order->business_id,
@@ -435,9 +437,12 @@ class RestaurantOrderActionService
             'to_status' => $toStatus,
             'action' => $action,
             'actor_id' => $actor?->id,
-            'actor_type' => $actor ? 'user' : 'system',
+            'actor_type' => $station ? 'kitchen_station' : ($actor ? 'user' : 'system'),
             'reason' => $reason,
-            'metadata' => $metadata,
+            'metadata' => $station ? array_merge($metadata ?? [], [
+                'station_id' => $station->id,
+                'station_name' => $station->name,
+            ]) : $metadata,
             'created_at' => now(),
         ]);
     }
