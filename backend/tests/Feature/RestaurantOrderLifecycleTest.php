@@ -58,7 +58,12 @@ class RestaurantOrderLifecycleTest extends TestCase
 
     public function test_state_machine_allows_forward_progress_and_cancellation_but_not_resurrection(): void
     {
-        $this->assertTrue(RestaurantOrderStateMachine::canTransition('new', 'ready'));
+        $this->assertFalse(RestaurantOrderStateMachine::canTransition('new', 'ready'));
+        $this->assertFalse(RestaurantOrderStateMachine::canTransition('new', 'completed'));
+        $this->assertFalse(RestaurantOrderStateMachine::canTransition('confirmed', 'completed'));
+        $this->assertTrue(RestaurantOrderStateMachine::canTransition('confirmed', 'preparing'));
+        $this->assertTrue(RestaurantOrderStateMachine::canTransition('preparing', 'ready'));
+        $this->assertTrue(RestaurantOrderStateMachine::canTransition('ready', 'completed'));
         $this->assertTrue(RestaurantOrderStateMachine::canTransition('preparing', 'cancelled'));
         $this->assertFalse(RestaurantOrderStateMachine::canTransition('ready', 'new'));
         $this->assertFalse(RestaurantOrderStateMachine::canTransition('completed', 'preparing'));

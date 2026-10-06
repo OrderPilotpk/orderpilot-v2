@@ -87,8 +87,37 @@ class OrderStatusUpdateTest extends TestCase
             'conversation_id' => $conversation->id,
             'direction' => 'outbound',
         ]);
+        $this->assertTrue($conversation->messages()->where('content', 'like', '%dispatch ke liye wait%')->exists());
 
         // 3. Verify SendWhatsAppMessage job dispatched
         Queue::assertPushed(SendWhatsAppMessage::class);
+    }
+
+    public function test_ready_notification_is_fulfillment_specific_without_claiming_handoff(): void
+    {
+        Queue::fake();
+        $user = User::factory()->create();
+        $business = Business::create(['name' => 'Ready Semantics Cafe', 'slug' => 'ready-semantics-cafe', 'type' => 'restaurant']);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => 'owner']);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Ready Customer', 'phone' => '+923111960101']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'remote_jid' => '923111960101@s.whatsapp.net', 'channel' => 'whatsapp', 'status' => 'active', 'handling_mode' => 'ai']);
+
+        foreach ([
+            ['fulfillment_type' => 'pickup', 'needle' => 'pickup ke liye tayyar'],
+            ['fulfillment_type' => 'dine_in', 'table_number' => '5', 'needle' => 'service ke liye tayyar'],
+        ] as $index => $attributes) {
+            $order = RestaurantOrder::create(array_merge([
+                'business_id' => $business->id, 'customer_id' => $customer->id, 'conversation_id' => $conversation->id,
+                'order_number' => 'OP-READY-'.$index, 'status' => 'new', 'subtotal' => 300, 'delivery_fee' => 0,
+                'discount' => 0, 'total' => 300, 'payment_method' => 'cod', 'placed_at' => now(),
+            ], $attributes));
+            foreach (['confirmed', 'preparing', 'ready'] as $status) {
+                $this->actingAs($user)->withHeader('X-Business-Id', $business->id)
+                    ->patchJson("/api/v1/restaurant/orders/{$order->id}/status", ['status' => $status])->assertOk();
+            }
+            $this->assertTrue($conversation->messages()->where('content', 'like', '%'.$attributes['needle'].'%')->exists());
+            $this->assertFalse($conversation->messages()->where('content', 'like', '%rider ke hawale%')->exists());
+            $this->assertFalse($conversation->messages()->where('content', 'like', '%serve kiya ja raha%')->exists());
+        }
     }
 }

@@ -56,40 +56,9 @@ export interface ColumnConfig {
   badgeBorder: string;
   laneBg?: string;
   laneBorder?: string;
-  isPaymentVerification?: boolean;
-  isAwaitingReceipt?: boolean;
-  isSpecialPaymentLane?: boolean;
 }
 
 export const KANBAN_COLUMNS: ColumnConfig[] = [
-  {
-    id: 'awaiting_receipt',
-    title: 'Awaiting Receipt',
-    shortTitle: 'Awaiting',
-    description: 'Waiting for customer payment proof',
-    dotColor: 'bg-sky-500',
-    badgeBg: 'bg-sky-50',
-    badgeText: 'text-sky-700',
-    badgeBorder: 'border-sky-200/70',
-    laneBg: 'bg-sky-50/25',
-    laneBorder: 'border-sky-200/70',
-    isAwaitingReceipt: true,
-    isSpecialPaymentLane: true,
-  },
-  {
-    id: 'payment_verification',
-    title: 'Payment Verification',
-    shortTitle: 'Verification',
-    description: 'Receipt ready for review',
-    dotColor: 'bg-amber-500',
-    badgeBg: 'bg-amber-50',
-    badgeText: 'text-amber-700',
-    badgeBorder: 'border-amber-200/70',
-    laneBg: 'bg-amber-50/25',
-    laneBorder: 'border-amber-200/70',
-    isPaymentVerification: true,
-    isSpecialPaymentLane: true,
-  },
   {
     id: 'new',
     title: 'New',
@@ -104,7 +73,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     id: 'confirmed',
     title: 'Confirmed',
     shortTitle: 'Confirmed',
-    description: 'Accepted by restaurant',
+    description: 'Accepted & queued',
     dotColor: 'bg-emerald-500',
     badgeBg: 'bg-emerald-50',
     badgeText: 'text-emerald-700',
@@ -124,7 +93,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     id: 'ready',
     title: 'Ready',
     shortTitle: 'Ready',
-    description: 'Ready for pickup or rider',
+    description: 'Ready for fulfillment',
     dotColor: 'bg-blue-500',
     badgeBg: 'bg-blue-50',
     badgeText: 'text-blue-700',
@@ -140,16 +109,6 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
     badgeText: 'text-teal-700',
     badgeBorder: 'border-teal-200/70',
   },
-  {
-    id: 'cancelled',
-    title: 'Cancelled',
-    shortTitle: 'Cancelled',
-    description: 'Order stopped',
-    dotColor: 'bg-rose-500',
-    badgeBg: 'bg-rose-50',
-    badgeText: 'text-rose-700',
-    badgeBorder: 'border-rose-200/70',
-  },
 ];
 
 const DEFAULT_VISIBLE_COUNT = 3;
@@ -158,10 +117,12 @@ export function OrdersKanban({
   searchQuery = '',
   sourceFilter = 'all',
   fulfillmentFilter = 'all',
+  attentionFilter = 'all',
 }: {
   searchQuery?: string;
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
+  attentionFilter?: 'all' | 'awaiting_receipt' | 'verification_pending';
 }) {
   const {
     orders,
@@ -226,30 +187,13 @@ export function OrdersKanban({
 
   const filteredOrders = orders.filter((o) => {
     if (!isDateInFilter(o.createdAt)) return false;
-    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery);
+    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery)
+      && (attentionFilter === 'all' || o.paymentStatus === attentionFilter);
   });
 
   const getOrdersForColumn = (columnId: string) => {
     return filteredOrders.filter((o) => {
-      // 1. Priority routing: Terminal states take absolute priority
-      if (o.status === 'cancelled') {
-        return columnId === 'cancelled';
-      }
-      if (o.status === 'completed') {
-        return columnId === 'completed';
-      }
-      // 2. Priority routing: Special payment lanes for non-terminal orders
-      if (columnId === 'awaiting_receipt') {
-        return o.paymentStatus === 'awaiting_receipt';
-      }
-      if (columnId === 'payment_verification') {
-        return o.paymentStatus === 'verification_pending';
-      }
-      // Non-terminal orders with payment hold do not appear in regular status lanes
-      if (isSpecialPayment(o)) {
-        return false;
-      }
-      // 3. Regular status lanes
+      if (o.status === 'cancelled' || (isSpecialPayment(o) && attentionFilter === 'all')) return false;
       if (columnId === 'new') {
         return o.status === 'new' || o.status === 'pending';
       }
@@ -280,7 +224,7 @@ export function OrdersKanban({
     const order = orders.find((o) => o.id === active.id);
     if (!order) return;
 
-    const targetStatus = over.id as OrderStatus;
+    const targetStatus = (over.data.current?.columnId || over.id) as OrderStatus;
     if (targetStatus === order.status) return;
 
     if (isTerminalStatus(order.status)) {
@@ -682,7 +626,7 @@ function KanbanLane({
 
   const { setNodeRef, isOver } = useDroppable({
     id: column.id,
-    disabled: column.isSpecialPaymentLane,
+    data: { columnId: column.id },
   });
 
   const visibleOrders = isExpanded ? orders : orders.slice(0, DEFAULT_VISIBLE_COUNT);
@@ -799,6 +743,7 @@ function SortableOrderCard({
     isDragging,
   } = useSortable({
     id: order.id,
+    data: { columnId: order.status === 'pending' ? 'new' : order.status },
     disabled: !isDraggable,
   });
 

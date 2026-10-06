@@ -9,6 +9,8 @@ use App\Http\Controllers\Api\V1\CommercialBillingController;
 use App\Http\Controllers\Api\V1\ConversationController;
 use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\KnowledgeController;
+use App\Http\Controllers\Api\V1\KdsController;
+use App\Http\Controllers\Api\V1\KitchenStationController;
 use App\Http\Controllers\Api\V1\MenuFlyerController;
 use App\Http\Controllers\Api\V1\MetaConnectController;
 use App\Http\Controllers\Api\V1\MetaWebhookController;
@@ -48,6 +50,14 @@ Route::prefix('v1')->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
+    });
+
+    Route::post('kds/pair', [KdsController::class, 'pair'])->middleware('throttle:10,1');
+    Route::middleware('kds.station')->prefix('kds')->group(function () {
+        Route::get('session', [KdsController::class, 'session']);
+        Route::get('orders', [KdsController::class, 'orders']);
+        Route::post('orders/{id}/start-preparing', [KdsController::class, 'startPreparing']);
+        Route::post('orders/{id}/mark-ready', [KdsController::class, 'markReady']);
     });
 
     // Public Customer Storefront
@@ -223,6 +233,13 @@ Route::prefix('v1')->group(function () {
             Route::get('workspace', [WorkspaceController::class, 'show']);
             Route::patch('workspace', [WorkspaceController::class, 'update'])->middleware('business.role:owner,manager');
             Route::post('workspace/logo', [WorkspaceController::class, 'uploadLogo'])->middleware('business.role:owner,manager');
+
+            Route::middleware('business.role:owner,manager')->prefix('kitchen-stations')->group(function () {
+                Route::get('/', [KitchenStationController::class, 'index']);
+                Route::post('/', [KitchenStationController::class, 'store']);
+                Route::post('{station}/pairing-code', [KitchenStationController::class, 'generatePairingCode']);
+                Route::post('{station}/revoke', [KitchenStationController::class, 'revoke']);
+            });
 
             // Table Ordering Settings (Restaurant QR Menu)
             Route::get('table-ordering/settings', [StorefrontController::class, 'tableSettings']);
