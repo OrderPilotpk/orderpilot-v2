@@ -12,8 +12,13 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY handler.py .
+COPY inference.py .
 
 ENV PYTHONUNBUFFERED=TRUE
 ENV AI_MANAGED_SPEECH_MODEL=omniASR_CTC_300M_v2
+ENV SAGEMAKER_PROGRAM=inference.py
+ENV SAGEMAKER_SUBMODULE=inference.py
 
-ENTRYPOINT ["python", "handler.py"]
+EXPOSE 8080
+
+ENTRYPOINT ["python", "inference.py"]

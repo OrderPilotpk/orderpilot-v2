@@ -14,6 +14,14 @@ MODEL_NAME="orderpilot-voice-asr-model-staging"
 CONFIG_NAME="orderpilot-voice-asr-config-staging"
 ENDPOINT_NAME="orderpilot-voice-asr-staging"
 ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/OrderPilotSageMakerExecutionRole"
+MODEL_S3_PATH="s3://orderpilot-artifacts-staging/models/omniASR_CTC_300M_v2.tar.gz"
+
+echo "== 0. Packaging omniASR_CTC_300M_v2 Model Artifact =="
+python prepare_model_artifact.py --output omniASR_CTC_300M_v2.tar.gz
+if [ "${UPLOAD_MODEL_ARTIFACT:-true}" = "true" ]; then
+    echo "Uploading model artifact to ${MODEL_S3_PATH}..."
+    aws s3 cp omniASR_CTC_300M_v2.tar.gz "${MODEL_S3_PATH}"
+fi
 
 echo "== 1. Building and Pushing SageMaker Docker Container =="
 docker build -t "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}:${IMAGE_TAG}" .
@@ -23,7 +31,7 @@ echo "== 2. Creating SageMaker Model Resource =="
 aws sagemaker create-model \
     --region "${AWS_REGION}" \
     --model-name "${MODEL_NAME}" \
-    --primary-container "Image=${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}:${IMAGE_TAG},ModelDataUrl=s3://orderpilot-artifacts-staging/models/omniASR_CTC_300M_v2.tar.gz" \
+    --primary-container "Image=${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}:${IMAGE_TAG},ModelDataUrl=${MODEL_S3_PATH}" \
     --execution-role-arn "${ROLE_ARN}" || true
 
 echo "== 3. Creating SageMaker Endpoint Configuration =="
