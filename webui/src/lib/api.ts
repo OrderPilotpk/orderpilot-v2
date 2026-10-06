@@ -62,8 +62,9 @@ export type StorefrontCatalog = {
 }
 
 export type PlaceOrderPayload = {
-  table_number: string
+  table_number?: string
   table_token?: string
+  fulfillment_type?: "delivery" | "pickup"
   items: Array<{
     menu_item_id?: string | null
     menu_deal_id?: string | null
@@ -75,6 +76,8 @@ export type PlaceOrderPayload = {
   }>
   customer_name?: string
   customer_phone?: string
+  delivery_address?: string
+  area?: string
   notes?: string
   payment_method?: string
   idempotency_key?: string
@@ -98,6 +101,10 @@ export type PlaceOrderResponse = {
     specialInstructions?: string | null
   }>
   subtotal: number
+  deliveryFee?: number
+  discount?: number
+  deliveryAddress?: string | null
+  area?: string | null
   total: number
   paymentMethod?: string
   placedAt: string
@@ -206,6 +213,22 @@ export async function placeStorefrontOrder(
   }
 
   return json.data
+}
+
+export async function placeWebStorefrontOrder(slug: string, payload: PlaceOrderPayload): Promise<PlaceOrderResponse> {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/web-orders`, {
+    method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(payload),
+  })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || json.message || `Order failed (${res.status})`, res.status, json.error?.code || json.code)
+  return json.data
+}
+
+export async function fetchStorefrontDeliveryQuote(slug: string, deliveryAddress: string, area?: string) {
+  const res = await fetch(`${API_BASE}/${encodeURIComponent(slug)}/delivery-quote`, { method: "POST", headers: storefrontHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ delivery_address: deliveryAddress, area }) })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new StorefrontApiError(json.error?.message || "Delivery is unavailable for this address.", res.status, json.error?.code)
+  return json.data as { deliverable: boolean; fee: number; area?: string | null; minimumOrder?: number | null }
 }
 
 export async function resolveTableSession(slug: string, table: string, tableToken: string, sessionToken?: string): Promise<TableSessionResolveResponse> {

@@ -28,6 +28,8 @@ import {
   createTableServiceRequest,
   createTableOrderRequest,
   fetchStorefrontMenu,
+  fetchStorefrontDeliveryQuote,
+  placeWebStorefrontOrder,
   resolveStorefrontHost,
   placeStorefrontOrder,
   resolveTableSession,
@@ -215,7 +217,6 @@ function LiveOrderTrackingRoute({
   currencyLabel,
   restaurantName,
   tableNumber,
-  isDineInMode,
   searchParams,
 }: {
   currencyLabel: string
@@ -315,7 +316,8 @@ function LiveOrderTrackingRoute({
     unitPrice: item.unitPrice,
   }))
 
-  const isDineIn = Boolean(orderData.tableNumber || isDineInMode)
+  const isDineIn = orderData.fulfillmentType === "dine_in"
+  const isPickup = orderData.fulfillmentType === "pickup"
   const displayTable = orderData.tableNumber || tableNumber
 
   return (
@@ -323,10 +325,12 @@ function LiveOrderTrackingRoute({
       activeMobileTab="cart"
       currencyLabel={currencyLabel}
       deliveryAddress={isDineIn ? `Table ${displayTable}` : ""}
-      deliveryFee={0}
-      discountAmount={0}
-      estimatedArrival={isDineIn ? "Coming to your table" : "35 mins"}
+      deliveryFee={orderData.deliveryFee ?? 0}
+      discountAmount={orderData.discount ?? 0}
+      totalAmount={orderData.total}
+      estimatedArrival={isDineIn ? "Coming to your table" : "Status updates are shown here"}
       isDineIn={isDineIn}
+      fulfillmentMode={orderData.fulfillmentType as "delivery" | "pickup" | "dine_in" | undefined}
       isOpeningWhatsApp={false}
       items={trackingItems}
       onMobileTabChange={(tab) => {
@@ -338,13 +342,20 @@ function LiveOrderTrackingRoute({
       paymentMethod={orderData.paymentMethod}
       paymentStatus={orderData.paymentStatus}
       riderEtaValue={isDineIn ? "" : ""}
+      trackingSteps={isPickup ? [
+        { id: "pending_confirmation", label: "Order Received", description: "Order received by restaurant" },
+        { id: "confirmed", label: "Order Confirmed", description: "Restaurant confirmed your order" },
+        { id: "preparing", label: "Preparing", description: "Kitchen is preparing your order" },
+        { id: "ready", label: "Ready for Pickup", description: "Your order is ready at the counter" },
+        { id: "completed", label: "Picked Up / Completed", description: "Order completed" },
+      ] : undefined}
       status={trackingStatus.status}
       successMessage={
         isDineIn
           ? `Your dine-in order for Table ${displayTable} has been received and is being prepared.`
           : "Your order has been placed successfully."
       }
-      successTitle={isDineIn ? `Table ${displayTable} Order Active` : (restaurantName ? `${restaurantName} — Order Confirmed!` : "Order Confirmed!")}
+      successTitle={isDineIn ? `Table ${displayTable} Order Active` : trackingStatus.status === "confirmed" ? (restaurantName ? `${restaurantName} — Order Confirmed` : "Order Confirmed") : "Order Received"}
       tableNumber={displayTable}
     />
   )
@@ -708,17 +719,17 @@ function StoreApp() {
   }
 
   async function handlePlaceOrder(orderData?: {
-    customer?: { fullName: string; phone: string }
+    customer?: { fullName: string; phone: string; deliveryAddress: string }
     paymentMethod?: string
   }) {
-    if (!isDineInMode || !tableNumber || (!isSessionOrdering && !tableToken)) return
+    if (isDineInMode && (!tableNumber || (!isSessionOrdering && !tableToken))) return
     if (cartItems.length === 0 || cartItems.length > MAX_ORDER_LINES) return
     if (cartReviewRequired) return
 
     setIsSubmittingOrder(true)
 
     try {
-      const paymentMethod = isDineInMode ? "cod" : (orderData?.paymentMethod === "bank_transfer" ? "bank_transfer" : "cod")
+      const paymentMethod = "cod"
       const orderItems = cartItems.map((item) => {
         const customItem = item as typeof item & {
           variantId?: string
@@ -746,9 +757,9 @@ function StoreApp() {
           }
       })
 
-      const existingSession = getTableSessionCredential(currentSlug, tableNumber)
+      const existingSession = tableNumber ? getTableSessionCredential(currentSlug, tableNumber) : null
       checkoutAttemptRef.current = ensureCheckoutAttemptKey(checkoutAttemptRef.current, {
-        tableNumber,
+        tableNumber: tableNumber || "web-storefront",
         tableToken: isSessionOrdering ? (existingSession?.sessionId || "active-session") : (tableToken || ""),
         customerName: isSessionOrdering ? "" : (orderData?.customer?.fullName?.trim() || ""),
         customerPhone: isSessionOrdering ? "" : (orderData?.customer?.phone?.trim() || ""),
@@ -756,13 +767,20 @@ function StoreApp() {
         items: orderItems,
       })
 
-      const payload: PlaceOrderPayload = {
-        table_number: tableNumber,
+      const payload: PlaceOrderPayload = isDineInMode ? {
+        table_number: tableNumber || undefined,
         ...(tableToken && !isSessionOrdering ? { table_token: tableToken } : {}),
         customer_name: isSessionOrdering ? undefined : (orderData?.customer?.fullName?.trim() || undefined),
         customer_phone: isSessionOrdering ? undefined : (orderData?.customer?.phone?.trim() || undefined),
         payment_method: paymentMethod,
         items: orderItems,
+        idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
+      } : {
+        fulfillment_type: fulfillmentMode === "pickup" ? "pickup" : "delivery",
+        customer_name: orderData?.customer?.fullName?.trim() || undefined,
+        customer_phone: orderData?.customer?.phone?.trim() || undefined,
+        delivery_address: fulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
+        payment_method: paymentMethod, items: orderItems,
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       }
 
@@ -776,15 +794,18 @@ function StoreApp() {
         throw new Error("This order is too large. Please reduce item notes or cart details.")
       }
 
-      const result = await placeStorefrontOrder(currentSlug, payload, existingSession?.token)
+      const result = isDineInMode
+        ? await placeStorefrontOrder(currentSlug, payload, existingSession?.token)
+        : await placeWebStorefrontOrder(currentSlug, payload)
 
       checkoutAttemptRef.current = { fingerprint: null, idempotencyKey: null }
       setCartReviewRequired(false)
       setCartItems([])
       if (result.tableSession) {
-        saveTableSessionCredential(currentSlug, tableNumber, result.tableSession.id, result.tableSession.token)
-        navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
-        const refreshedHub = await fetchTableSessionHub(currentSlug, tableNumber, result.tableSession.token)
+        const activeTable = tableNumber || ""
+        saveTableSessionCredential(currentSlug, activeTable, result.tableSession.id, result.tableSession.token)
+        navigate(`/?table=${encodeURIComponent(activeTable)}&visit=1`, { replace: true })
+        const refreshedHub = await fetchTableSessionHub(currentSlug, activeTable, result.tableSession.token)
         setTableHubData(refreshedHub)
         setTableVisitState("hub")
         return
@@ -1081,13 +1102,14 @@ function StoreApp() {
               isDineIn={isDineInMode}
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
-              isWebOrderingDisabled={!isDineInMode}
+              fulfillmentMode={isDineInMode ? "dine_in" : fulfillmentMode}
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))
                 if (tab === "account") navigate(withTenantQuery("/login", searchParams))
               }}
-              onPlaceOrder={isDineInMode ? handlePlaceOrder : () => {}}
+              onDeliveryQuote={(address) => fetchStorefrontDeliveryQuote(currentSlug, address)}
+              onPlaceOrder={handlePlaceOrder}
               tableNumber={tableNumber || undefined}
               tax={0}
             />

@@ -1,5 +1,6 @@
 import {
   useId,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -72,6 +73,7 @@ type CustomerCheckoutPageProps = {
   items?: CheckoutOrderItem[]
   bankDetails?: CheckoutBankDetails | null
   deliveryFee?: number
+  onDeliveryQuote?: (address: string) => Promise<{ fee: number; minimumOrder?: number | null }>
   tax?: number
   currencyLabel?: string
   initialPaymentMethod?: CheckoutPaymentMethod
@@ -79,6 +81,7 @@ type CustomerCheckoutPageProps = {
   isSubmitting?: boolean
   isWebOrderingDisabled?: boolean
   isDineIn?: boolean
+  fulfillmentMode?: "delivery" | "pickup" | "dine_in"
   isSupplementalOrder?: boolean
   tableNumber?: string
   termsOfServiceHref?: string
@@ -124,7 +127,6 @@ export function CustomerCheckoutPage({
   initialCustomerDetails,
   items = DEFAULT_ITEMS,
   bankDetails,
-  deliveryFee = 150,
   tax = 0,
   currencyLabel = "Rs.",
   initialPaymentMethod = "cash_on_delivery",
@@ -132,11 +134,13 @@ export function CustomerCheckoutPage({
   isSubmitting = false,
   isWebOrderingDisabled = false,
   isDineIn = false,
+  fulfillmentMode = "delivery",
   isSupplementalOrder = false,
   tableNumber,
   termsOfServiceHref = "/terms-of-service",
   activeMobileTab = "cart",
   onLocateMe,
+  onDeliveryQuote,
   onPlaceOrder,
   onMobileTabChange,
   className,
@@ -156,13 +160,38 @@ export function CustomerCheckoutPage({
     "accountNumber" | "iban" | null
   >(null)
   const [isDraggingReceipt, setIsDraggingReceipt] = useState(false)
+  const [quote, setQuote] = useState<{ address: string; fee: number; minimumOrder?: number | null } | null>(null)
+  const [quoteState, setQuoteState] = useState<"idle" | "loading" | "valid" | "error">("idle")
 
   const subtotal = useMemo(
     () =>
       items.reduce((total, item) => total + item.unitPrice * item.quantity, 0),
     [items],
   )
-  const total = subtotal + deliveryFee + tax
+  const isPickup = fulfillmentMode === "pickup"
+  const quotedFee = quoteState === "valid" && quote?.address === customer.deliveryAddress.trim() ? quote.fee : 0
+  const total = subtotal + (isPickup ? 0 : (isDineIn ? 0 : quotedFee)) + tax
+
+  useEffect(() => {
+    const address = customer.deliveryAddress.trim()
+    if (isDineIn || isPickup || !address || !onDeliveryQuote) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQuote(null)
+      setQuoteState("idle")
+      return
+    }
+    setQuote(null)
+    setQuoteState("loading")
+    let active = true
+    const timer = window.setTimeout(() => {
+      onDeliveryQuote(address).then((next) => {
+        if (!active) return
+        setQuote({ address, fee: next.fee, minimumOrder: next.minimumOrder })
+        setQuoteState("valid")
+      }).catch(() => { if (active) setQuoteState("error") })
+    }, 350)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [customer.deliveryAddress, isDineIn, isPickup, onDeliveryQuote])
 
   function updateCustomerField(
     field: keyof CheckoutCustomerDetails,
@@ -229,10 +258,12 @@ export function CustomerCheckoutPage({
       nextErrors.fullName = isDineIn ? "Enter your name." : "Full name is required."
     if (!isSupplementalOrder && !customer.phone.trim())
       nextErrors.phone = isDineIn ? "Enter a valid WhatsApp number." : "Phone number is required."
-    if (!isDineIn) {
+    if (!isDineIn && !isPickup) {
       if (!customer.deliveryAddress.trim()) {
         nextErrors.deliveryAddress = "Delivery address is required."
       }
+      if (quoteState !== "valid" || quote?.address !== customer.deliveryAddress.trim()) nextErrors.deliveryAddress = quoteState === "error" ? "Delivery is unavailable for this address." : "Waiting for delivery quote."
+      if (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder) nextErrors.deliveryAddress = `Minimum order is ${currencyLabel} ${Math.round(quote.minimumOrder).toLocaleString("en-PK")}.`
       if (paymentMethod === "bank_transfer" && !receipt) {
         nextErrors.paymentReceipt = "Upload your transfer receipt."
       }
@@ -245,13 +276,13 @@ export function CustomerCheckoutPage({
       customer: {
         fullName: customer.fullName.trim(),
         phone: customer.phone.trim(),
-        deliveryAddress: isDineIn ? `Table ${tableNumber || ''}` : customer.deliveryAddress.trim(),
+        deliveryAddress: isDineIn ? `Table ${tableNumber || ''}` : (isPickup ? "" : customer.deliveryAddress.trim()),
       },
       paymentMethod: isDineIn ? "cash_on_delivery" : paymentMethod,
       paymentReceipt: (!isDineIn && paymentMethod === "bank_transfer") ? receipt : null,
       items,
       subtotal,
-      deliveryFee: isDineIn ? 0 : deliveryFee,
+      deliveryFee: isDineIn || isPickup ? 0 : quotedFee,
       tax,
       total: isDineIn ? subtotal : total,
     })
@@ -299,6 +330,11 @@ export function CustomerCheckoutPage({
               <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
                 {isDineIn ? (
                   <UtensilsCrossedIcon className="size-5 text-[#196E19]" />
+                ) : isPickup ? (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-900 flex items-center gap-2">
+                    <CheckCircle2Icon className="size-4 text-[#16A34A] shrink-0" />
+                    <span>Pickup at the restaurant counter. No delivery fee applies.</span>
+                  </div>
                 ) : (
                   <TruckIcon className="size-5 text-[#196E19]" />
                 )}
@@ -419,6 +455,9 @@ export function CustomerCheckoutPage({
                       id={`${formId}-delivery-address-error`}
                       message={errors.deliveryAddress}
                     />
+                    {quoteState === "error" && !errors.deliveryAddress ? (
+                      <p className="text-xs font-medium text-red-600" role="alert">Unable to get a delivery quote. Check the address and try again.</p>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-900 flex items-center gap-2">
@@ -458,14 +497,8 @@ export function CustomerCheckoutPage({
                     : [
                         {
                           id: "cash_on_delivery",
-                          title: "Cash on Delivery",
-                          description: "Pay when your order arrives.",
-                        },
-                        {
-                          id: "bank_transfer",
-                          title: "Manual Bank Transfer",
-                          description:
-                            "Transfer to our account and upload the receipt.",
+                          title: isPickup ? "Pay at Pickup" : "Cash on Delivery",
+                          description: isPickup ? "Pay at the restaurant counter." : "Pay when your order arrives.",
                         },
                       ] as const
                 ).map((method) => {
@@ -728,10 +761,15 @@ export function CustomerCheckoutPage({
                       <span className="text-[#40493c]">Dine-In</span>
                       <span className="font-medium text-[#196E19]">Included</span>
                     </div>
+                  ) : isPickup ? (
+                    <div className="flex justify-between gap-4">
+                      <span className="text-[#40493c]">Pickup</span>
+                      <span className="font-medium text-[#196E19]">Included</span>
+                    </div>
                   ) : (
                     <div className="flex justify-between gap-4">
                       <span className="text-[#40493c]">Delivery Fee</span>
-                      <span>{formatMoney(deliveryFee, currencyLabel)}</span>
+                      <span>{quoteState === "valid" && quote?.address === customer.deliveryAddress.trim() ? formatMoney(quotedFee, currencyLabel) : quoteState === "loading" ? "Calculating…" : "Enter delivery address"}</span>
                     </div>
                   )}
                   {tax > 0 ? (
@@ -750,7 +788,7 @@ export function CustomerCheckoutPage({
 
                 <Button
                   className="h-14 w-full rounded-xl text-lg font-semibold shadow-md"
-                  disabled={!items.length || isSubmitting || (isWebOrderingDisabled && !isDineIn)}
+                  disabled={!items.length || isSubmitting || (isWebOrderingDisabled && !isDineIn) || (!isDineIn && !isPickup && (quoteState !== "valid" || (quote?.minimumOrder !== null && quote?.minimumOrder !== undefined && subtotal < quote.minimumOrder)))}
                   type="submit"
                 >
                   {isSubmitting ? (

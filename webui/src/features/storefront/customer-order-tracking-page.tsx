@@ -48,6 +48,7 @@ type CustomerOrderTrackingPageProps = {
   orderId?: string
   status?: OrderTrackingStatus
   isDineIn?: boolean
+  fulfillmentMode?: "delivery" | "pickup" | "dine_in"
   tableNumber?: string | null
   paymentStatus?: string | null
   paymentMethod?: string | null
@@ -62,6 +63,7 @@ type CustomerOrderTrackingPageProps = {
   items?: TrackedOrderItem[]
   deliveryFee?: number
   discountAmount?: number
+  totalAmount?: number
   tax?: number
   currencyLabel?: string
   isOpeningWhatsApp?: boolean
@@ -156,12 +158,12 @@ export function CustomerOrderTrackingPage({
   orderId = "",
   status = "pending_confirmation",
   isDineIn = false,
+  fulfillmentMode,
   tableNumber,
   paymentStatus,
   paymentMethod,
   successTitle = "Order Received",
   successMessage = "Your order is being processed.",
-  estimatedArrival = "Coming to your table",
   riderEtaLabel = "",
   riderEtaValue = "",
   mapImageUrl,
@@ -170,6 +172,7 @@ export function CustomerOrderTrackingPage({
   items = [],
   deliveryFee = 0,
   discountAmount = 0,
+  totalAmount,
   tax = 0,
   currencyLabel = "Rs.",
   isOpeningWhatsApp = false,
@@ -279,7 +282,7 @@ export function CustomerOrderTrackingPage({
               <CardHeader className="flex flex-row items-start justify-between gap-4 px-5 py-6 sm:px-8">
                 <div>
                   <CardTitle className="text-xl font-semibold">
-                    {isDineIn ? "Live Order Status" : "Live Tracking"}
+                    {isDineIn ? "Live Order Status" : "Order Tracking"}
                   </CardTitle>
                   <p className="mt-1 text-sm text-[#40493c]">
                     {isDineIn ? (
@@ -294,14 +297,7 @@ export function CustomerOrderTrackingPage({
                           ? "Order completed"
                           : "Order received by restaurant"}
                       </span>
-                    ) : (
-                      <>
-                        Estimated arrival:{" "}
-                        <span className="font-semibold text-[#196E19]">
-                          {estimatedArrival}
-                        </span>
-                      </>
-                    )}
+                    ) : <span className="font-semibold text-[#196E19]">Order status updates from the restaurant</span>}
                   </p>
                 </div>
                 <div className="flex size-10 items-center justify-center rounded-full bg-[#196E19]/10 text-[#196E19]">
@@ -479,6 +475,8 @@ export function CustomerOrderTrackingPage({
                       <span className="text-[#40493c]">Dine-In</span>
                       <span className="font-medium text-[#196E19]">Included</span>
                     </div>
+                  ) : fulfillmentMode === "pickup" ? (
+                    <div className="flex justify-between gap-4"><span className="text-[#40493c]">Pickup</span><span className="font-medium text-[#196E19]">Included</span></div>
                   ) : (
                     <div className="flex justify-between gap-4">
                       <span className="text-[#40493c]">Delivery Fee</span>
@@ -493,7 +491,7 @@ export function CustomerOrderTrackingPage({
                   ) : null}
                   <div className="flex justify-between gap-4 pt-2 text-xl font-bold text-[#196E19]">
                     <span>Total</span>
-                    <span>{formatMoney(isDineIn ? subtotal - appliedDiscount + tax : total, currencyLabel)}</span>
+                    <span>{formatMoney(totalAmount ?? (isDineIn ? subtotal - appliedDiscount + tax : total), currencyLabel)}</span>
                   </div>
 
                   {isDineIn && (
