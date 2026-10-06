@@ -611,7 +611,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $fee = $output['area_delivery_fee'] ?? 100.00;
 
-                return "Delivery charges for Latifabad are PKR {$fee}.";
+                return "Latifabad ke liye delivery charges PKR {$fee} hain.";
             }
         );
 

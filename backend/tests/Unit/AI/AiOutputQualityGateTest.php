@@ -965,4 +965,232 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertLessThan(600, strlen($instructionEng), "English language instruction must remain compact.");
         $this->assertLessThan(600, strlen($instructionRU), "Roman Urdu language instruction must remain compact.");
     }
+
+    /** BLOCKER 1: Prove prompt ALLOWED and TARGET language consistency for legacy 3-key and null metadata */
+    public function test_sindhi_prompt_and_target_consistency_for_legacy_and_null_config(): void
+    {
+        $businessLegacy = Business::create([
+            'name' => 'Legacy Biz',
+            'slug' => 'leg-biz-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001112299',
+            'currency' => 'PKR',
+            'is_active' => true,
+            'metadata' => [
+                'ai_languages' => [
+                    'english' => true,
+                    'urdu' => false,
+                    'romanUrdu' => true,
+                ],
+            ],
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $businessLegacy->id,
+            'name' => 'Sindhi Customer',
+            'phone' => '+923001119988',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $businessLegacy->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        $sindhiMsg = Message::create([
+            'business_id' => $businessLegacy->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ڇا توهان وٽ هي سروسز موجود آهن؟',
+        ]);
+
+        $targetLang = $this->languageResolver->resolve($sindhiMsg->content, $businessLegacy->metadata['ai_languages']);
+        $this->assertEquals('sindhi', $targetLang);
+
+        $composer = app(\App\Domain\AI\Services\SystemPromptComposer::class);
+        $profile = app(\App\Domain\AI\Profiles\RestaurantAiProfile::class);
+
+        $prompt = $composer->compose(
+            $businessLegacy,
+            $conversation,
+            $sindhiMsg,
+            $profile,
+            [],
+            ['target_language' => $targetLang]
+        );
+
+        $this->assertStringContainsString('ALLOWED COMMUNICATION LANGUAGES:', $prompt);
+        $this->assertStringContainsString('Sindhi (Sindhi Script)', $prompt, "Prompt ALLOWED list MUST include Sindhi for legacy 3-key business when Sindhi is resolved as target.");
+        $this->assertStringContainsString('STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: SINDHI', $prompt);
+
+        // Test metadata completely absent (null)
+        $businessNull = Business::create([
+            'name' => 'Null Config Biz',
+            'slug' => 'null-biz-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001112288',
+            'currency' => 'PKR',
+            'is_active' => true,
+            'metadata' => null,
+        ]);
+
+        $targetNull = $this->languageResolver->resolve($sindhiMsg->content, null);
+        $this->assertEquals('sindhi', $targetNull);
+
+        $promptNull = $composer->compose(
+            $businessNull,
+            $conversation,
+            $sindhiMsg,
+            $profile,
+            [],
+            ['target_language' => $targetNull]
+        );
+
+        $this->assertStringContainsString('Sindhi (Sindhi Script)', $promptNull);
+        $this->assertStringContainsString('STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: SINDHI', $promptNull);
+    }
+
+    /** BLOCKER 2: Prove ProcessConversationMessage persists quality_degraded = true in outbound Message metadata */
+    public function test_process_conversation_message_persists_quality_degraded_true_in_metadata(): void
+    {
+        $business = Business::create([
+            'name' => 'Degraded Biz',
+            'slug' => 'deg-biz-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001112277',
+            'currency' => 'PKR',
+            'is_active' => true,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $business->id,
+            'name' => 'Test Customer',
+            'phone' => '+923001112277',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $business->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        $message = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Do you deliver to Qasimabad?',
+        ]);
+
+        // Mock ChatbotEngine to return quality_degraded = true
+        $mockEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $mockEngine->method('respond')->willReturn([
+            'success' => true,
+            'status_code' => 200,
+            'request_id' => 'req_degraded_1',
+            'reply' => 'Thank you for your message. A staff member can assist with this request.',
+            'handoff_required' => false,
+            'intent' => 'general_inquiry',
+            'confidence' => 0.5,
+            'used_tools' => [],
+            'provider' => 'bedrock',
+            'model' => 'apac.amazon.nova-lite-v1:0',
+            'target_language' => 'english',
+            'question_echo_removed' => false,
+            'quality_repair_attempted' => true,
+            'quality_repair_succeeded' => false,
+            'quality_failure_reason' => 'Language quality check failed',
+            'quality_degraded' => true,
+        ]);
+
+        $job = new ProcessConversationMessage($conversation->id, $message->id);
+        $job->handle($mockEngine);
+
+        $outbound = Message::where('conversation_id', $conversation->id)
+            ->where('direction', 'outbound')
+            ->where('sender_type', 'ai')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertTrue($outbound->metadata['quality_degraded'], "Outbound Message metadata must persist quality_degraded = true when runtime degrades quality.");
+    }
+
+    /** BLOCKER 3: Expanded pure English sentences fail Roman Urdu target validation */
+    public function test_expanded_pure_english_sentences_fail_roman_urdu_validation(): void
+    {
+        $this->assertFalse($this->qualityGuard->validateLanguage("Our business hours are 9 AM to 5 PM daily.", 'roman_urdu'));
+        $this->assertFalse($this->qualityGuard->validateLanguage("We are open from 9 AM to 5 PM every day.", 'roman_urdu'));
+        $this->assertFalse($this->qualityGuard->validateLanguage("Our team can help you with this request.", 'roman_urdu'));
+        $this->assertFalse($this->qualityGuard->validateLanguage("Your booking is confirmed for tomorrow.", 'roman_urdu'));
+
+        $this->assertTrue($this->qualityGuard->validateLanguage("Hamari timings subah 9 baje se shaam 5 baje tak hain.", 'roman_urdu'));
+        $this->assertTrue($this->qualityGuard->validateLanguage("Ji, aapki booking kal ke liye confirm hai.", 'roman_urdu'));
+        $this->assertTrue($this->qualityGuard->validateLanguage("Hum aapki is request mein madad kar sakte hain.", 'roman_urdu'));
+    }
+
+    /** BLOCKER 4: WorkspaceController canonicalizes roman_urdu alias and rejects conflicting values */
+    public function test_workspace_controller_canonicalizes_roman_urdu_alias_and_rejects_conflicts(): void
+    {
+        $business = Business::create([
+            'name' => 'Alias Biz',
+            'slug' => 'alias-biz-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001112266',
+            'currency' => 'PKR',
+            'is_active' => true,
+        ]);
+
+        $user = \App\Models\User::factory()->create(['is_superadmin' => true]);
+        $this->actingAs($user);
+        \App\Domain\MultiTenancy\CurrentBusinessResolver::set($business);
+
+        $headers = ['X-Business-Id' => (string) $business->id];
+
+        // 1. Send legacy alias roman_urdu -> canonicalized to romanUrdu
+        $resAlias = $this->patchJson('/api/v1/workspace', [
+            'ai_languages' => [
+                'english' => true,
+                'roman_urdu' => true,
+            ],
+        ], $headers);
+
+        $resAlias->assertStatus(200);
+        $updatedBusiness = $business->fresh();
+        $this->assertEquals(['english' => true, 'romanUrdu' => true], $updatedBusiness->metadata['ai_languages']);
+        $this->assertArrayNotHasKey('roman_urdu', $updatedBusiness->metadata['ai_languages']);
+
+        // 2. Send both aliases with matching values -> canonicalized safely
+        $resMatching = $this->patchJson('/api/v1/workspace', [
+            'ai_languages' => [
+                'english' => true,
+                'romanUrdu' => true,
+                'roman_urdu' => true,
+            ],
+        ], $headers);
+
+        $resMatching->assertStatus(200);
+        $this->assertEquals(['english' => true, 'romanUrdu' => true], $business->fresh()->metadata['ai_languages']);
+
+        // 3. Send conflicting values -> HTTP 422
+        $resConflict = $this->patchJson('/api/v1/workspace', [
+            'ai_languages' => [
+                'english' => true,
+                'romanUrdu' => true,
+                'roman_urdu' => false,
+            ],
+        ], $headers);
+
+        $resConflict->assertStatus(422);
+        $resConflict->assertJsonPath('error.code', 'VALIDATION_ERROR');
+        $resConflict->assertJsonPath('error.message', 'Conflicting values for romanUrdu and roman_urdu.');
+    }
 }

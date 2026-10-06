@@ -94,16 +94,34 @@ class WorkspaceController extends Controller
                 return ApiResponse::error('VALIDATION_ERROR', 'ai_languages must be an array.', 422);
             }
 
-            $allowedKeys = ['english', 'urdu', 'romanUrdu', 'roman_urdu', 'sindhi'];
+            // Detect conflicting values for romanUrdu and roman_urdu
+            if (array_key_exists('romanUrdu', $langs) && array_key_exists('roman_urdu', $langs)) {
+                $val1 = filter_var($langs['romanUrdu'], FILTER_VALIDATE_BOOLEAN);
+                $val2 = filter_var($langs['roman_urdu'], FILTER_VALIDATE_BOOLEAN);
+                if ($val1 !== $val2) {
+                    return ApiResponse::error('VALIDATION_ERROR', 'Conflicting values for romanUrdu and roman_urdu.', 422);
+                }
+            }
+
+            // Check raw input for unsupported keys before canonicalization
+            $rawAllowedKeys = ['english', 'urdu', 'romanUrdu', 'roman_urdu', 'sindhi'];
             foreach (array_keys($langs) as $key) {
-                if (! in_array($key, $allowedKeys, true)) {
+                if (! in_array($key, $rawAllowedKeys, true)) {
                     return ApiResponse::error('VALIDATION_ERROR', "Unsupported language key '{$key}'.", 422);
                 }
             }
 
+            // Canonicalize keys to standard 'romanUrdu'
+            $canonicalLangs = [];
+            foreach ($langs as $k => $v) {
+                $keyStr = (string) $k;
+                $normKey = strtolower($keyStr) === 'roman_urdu' ? 'romanUrdu' : $keyStr;
+                $canonicalLangs[$normKey] = filter_var($v, FILTER_VALIDATE_BOOLEAN);
+            }
+
             $hasOneEnabled = false;
-            foreach ($langs as $key => $enabled) {
-                if (in_array($key, $allowedKeys, true) && filter_var($enabled, FILTER_VALIDATE_BOOLEAN)) {
+            foreach ($canonicalLangs as $enabled) {
+                if ($enabled === true) {
                     $hasOneEnabled = true;
                     break;
                 }
@@ -112,6 +130,8 @@ class WorkspaceController extends Controller
             if (! $hasOneEnabled) {
                 return ApiResponse::error('VALIDATION_ERROR', 'At least one communication language must be enabled.', 422);
             }
+
+            $validated['ai_languages'] = $canonicalLangs;
         }
 
         $business = CurrentBusinessResolver::get();

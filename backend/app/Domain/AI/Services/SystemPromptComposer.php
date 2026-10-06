@@ -56,7 +56,8 @@ class SystemPromptComposer
         $formattingInstruction = $this->buildFormattingInstruction();
 
         // 4. Allowed Languages
-        $aiLangs = $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true];
+        $rawAiLangs = $metadata['ai_languages'] ?? null;
+        $aiLangs = CustomerLanguageResolver::normalizeConfig($rawAiLangs);
         $targetLanguage = $options['target_language'] ?? null;
         $languageInstruction = $this->buildLanguageInstruction($aiLangs, $targetLanguage);
 

@@ -30,7 +30,7 @@ class CustomerLanguageResolver
             return $detected;
         }
 
-        $normalizedAllowed = $this->normalizeAllowedLanguages($allowedLanguages);
+        $normalizedAllowed = self::normalizeConfig($allowedLanguages);
 
         if (! empty($normalizedAllowed[$detected])) {
             return $detected;
@@ -46,46 +46,72 @@ class CustomerLanguageResolver
         return $detected;
     }
 
-    public function normalizeAllowedLanguages(array $allowed): array
+    /**
+     * Canonical single-source language configuration normalization policy.
+     */
+    public static function normalizeConfig(?array $allowed): array
     {
+        if (empty($allowed)) {
+            return [
+                self::LANG_ENGLISH => true,
+                self::LANG_URDU => false,
+                self::LANG_ROMAN_URDU => true,
+                self::LANG_SINDHI => true,
+            ];
+        }
+
         $map = [];
         $hasExplicitSindhi = false;
 
         foreach ($allowed as $key => $val) {
             if (is_string($key)) {
-                $normKey = match (strtolower($key)) {
+                $lowerKey = strtolower($key);
+                $normKey = match ($lowerKey) {
                     'romanurdu', 'roman_urdu' => self::LANG_ROMAN_URDU,
                     'english' => self::LANG_ENGLISH,
                     'urdu' => self::LANG_URDU,
                     'sindhi' => self::LANG_SINDHI,
-                    default => strtolower($key),
+                    default => $lowerKey,
                 };
-                if (strtolower($key) === 'sindhi') {
+                if ($lowerKey === 'sindhi') {
                     $hasExplicitSindhi = true;
                 }
-                $map[$normKey] = (bool) $val;
+                $map[$normKey] = filter_var($val, FILTER_VALIDATE_BOOLEAN);
             } elseif (is_string($val)) {
-                $normKey = match (strtolower($val)) {
+                $lowerVal = strtolower($val);
+                $normKey = match ($lowerVal) {
                     'romanurdu', 'roman_urdu' => self::LANG_ROMAN_URDU,
                     'english' => self::LANG_ENGLISH,
                     'urdu' => self::LANG_URDU,
                     'sindhi' => self::LANG_SINDHI,
-                    default => strtolower($val),
+                    default => $lowerVal,
                 };
-                if (strtolower($val) === 'sindhi') {
+                if ($lowerVal === 'sindhi') {
                     $hasExplicitSindhi = true;
                 }
                 $map[$normKey] = true;
             }
         }
 
-        // Backward-compatibility legacy policy: If sindhi key is absent from stored ai_languages metadata,
-        // treat Sindhi as platform-supported (true) so Sindhi customer messages are not forced to fall back.
+        if (! array_key_exists(self::LANG_ENGLISH, $map)) {
+            $map[self::LANG_ENGLISH] = true;
+        }
+        if (! array_key_exists(self::LANG_URDU, $map)) {
+            $map[self::LANG_URDU] = false;
+        }
+        if (! array_key_exists(self::LANG_ROMAN_URDU, $map)) {
+            $map[self::LANG_ROMAN_URDU] = true;
+        }
         if (! $hasExplicitSindhi && ! array_key_exists(self::LANG_SINDHI, $map)) {
             $map[self::LANG_SINDHI] = true;
         }
 
         return $map;
+    }
+
+    public function normalizeAllowedLanguages(array $allowed): array
+    {
+        return self::normalizeConfig($allowed);
     }
 
     public function getLatinScores(string $text): array
@@ -100,7 +126,9 @@ class CustomerLanguageResolver
             'my order', 'is available', 'do u', 'book an appointment', 'can i book', 'what services',
             'can i speak', 'are you open', 'schedule a', 'is this service', 'how much is',
             'appointment tomorrow', 'consultation', 'open today', 'our office', 'your appointment',
-            'has been', 'scheduled', 'contacting our'
+            'has been', 'scheduled', 'contacting our', 'business hours', 'open from', 'can help',
+            'help you', 'booking is', 'is confirmed', 'confirmed for', 'for tomorrow', 'every day',
+            'our team', 'this request', 'with this'
         ];
 
         // Domain-neutral Roman Urdu phrases (high confidence)
@@ -129,7 +157,7 @@ class CustomerLanguageResolver
             }
         }
 
-        // Domain-neutral English lexical words
+        // Domain-neutral English lexical and grammatical words
         $englishWords = [
             'what', 'where', 'when', 'which', 'how', 'who', 'why', 'deliver', 'delivery', 'fee',
             'time', 'open', 'close', 'menu', 'price', 'item', 'items', 'order', 'cash', 'card',
@@ -137,7 +165,11 @@ class CustomerLanguageResolver
             'address', 'location', 'phone', 'contact', 'thanks', 'please', 'hello', 'hi', 'yes', 'cancel',
             'appointment', 'book', 'booking', 'service', 'services', 'consultation', 'schedule', 'doctor',
             'clinic', 'salon', 'agency', 'treatment', 'pricing', 'speak', 'manager', 'opening', 'closing',
-            'office', 'morning', 'visit', 'scheduled', 'contacting', 'team', 'would', 'could', 'should'
+            'office', 'morning', 'visit', 'scheduled', 'contacting', 'team', 'would', 'could', 'should',
+            'our', 'we', 'us', 'you', 'your', 'they', 'them', 'their', 'this', 'that', 'am', 'is', 'are',
+            'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'can',
+            'from', 'to', 'for', 'with', 'every', 'day', 'daily', 'business', 'hours', 'help', 'request',
+            'confirmed', 'confirm', 'today', 'tomorrow', 'welcome'
         ];
 
         // Domain-neutral Roman Urdu lexical words (grammatical/context markers strictly separated from loanwords)

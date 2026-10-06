@@ -247,6 +247,7 @@ class NativeChatbotEngine implements ChatbotEngine
                 'quality_repair_attempted' => (bool) ($result['quality_repair_attempted'] ?? false),
                 'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
                 'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
+                'quality_degraded' => (bool) ($result['quality_degraded'] ?? false),
             ];
 
         } catch (\Throwable $e) {
