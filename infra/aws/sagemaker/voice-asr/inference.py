@@ -3,8 +3,8 @@ OrderPilot Managed AWS Speech-to-Text Inference Service
 Model: omniASR_CTC_300M_v2 (Meta Omnilingual ASR)
 
 SageMaker Real-Time Inference Container Contract:
-- GET /ping -> HTTP 200 OK
-- POST /invocations -> HTTP 200 OK with JSON response
+- GET /ping -> HTTP 200 OK (only when pipeline is loaded) or HTTP 503 (when uninitialized)
+- POST /invocations -> HTTP 200 OK with JSON response or HTTP 400/500 on inference failure
 - Listens on port 8080
 """
 
@@ -28,14 +28,24 @@ def run_server(port=8080):
     from http.server import HTTPServer, BaseHTTPRequestHandler
 
     service_instance = OmniAsrService()
+    try:
+        service_instance.initialize()
+    except Exception as e:
+        print(f"Warning: ASR pipeline initialization failed at startup: {e}", file=sys.stderr)
 
     class SageMakerHttpHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/ping":
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"status": "Healthy"}).encode("utf-8"))
+                if service_instance.pipeline is not None:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"status": "Healthy"}).encode("utf-8"))
+                else:
+                    self.send_response(503)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"status": "Unhealthy", "error": "ASR pipeline uninitialized"}).encode("utf-8"))
             else:
                 self.send_response(404)
                 self.end_headers()

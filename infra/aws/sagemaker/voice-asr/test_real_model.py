@@ -14,7 +14,7 @@ class TestRealModelLoading(unittest.TestCase):
         # 1. Production inference module imports
         try:
             from handler import OmniAsrHandler, MODEL_ID
-            from omnilingual_asr.pipeline import ASRInferencePipeline
+            from omnilingual_asr.models.inference.pipeline import ASRInferencePipeline
         except ImportError as e:
             print(f"\n[REAL MODEL SMOKE TEST NOTICE] Missing dependency: {e}.")
             print("Local environment missing omnilingual_asr or PyTorch dependencies.")

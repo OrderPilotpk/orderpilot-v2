@@ -24,9 +24,11 @@ try:
     from pydub import AudioSegment
 except ImportError:
     torch = None
+    torchaudio = None
+    AudioSegment = None
 
 try:
-    from omnilingual_asr.pipeline import ASRInferencePipeline
+    from omnilingual_asr.models.inference.pipeline import ASRInferencePipeline
 except ImportError:
     ASRInferencePipeline = None
 
@@ -41,55 +43,54 @@ class OmniAsrHandler:
         self.pipeline = None
 
     def initialize(self):
-        """Initialize official Meta Omnilingual ASR pipeline from packaged model directory or card."""
+        """Initialize official Meta Omnilingual ASR pipeline using model card."""
         if self.pipeline is not None:
             return
 
         if ASRInferencePipeline is not None:
-            model_path = self.model_dir if (os.path.exists(self.model_dir) and os.listdir(self.model_dir)) else None
-            try:
-                if model_path:
-                    self.pipeline = ASRInferencePipeline(model_card=MODEL_ID, model_dir=model_path, device=self.device)
-                else:
-                    self.pipeline = ASRInferencePipeline(model_card=MODEL_ID, device=self.device)
-            except Exception:
-                try:
-                    self.pipeline = ASRInferencePipeline(model_card=MODEL_ID, device=self.device)
-                except Exception as e:
-                    self.pipeline = None
+            self.pipeline = ASRInferencePipeline(model_card=MODEL_ID, device=self.device)
         else:
             self.pipeline = None
 
     def decode_and_resample(self, audio_bytes, mime_type):
         """
         Decode raw audio bytes and resample to mono 16kHz WAV waveform tensor array.
+        Fails on corrupt or undecodable audio (no synthetic fallback).
         """
         if not audio_bytes:
             raise ValueError("Decoded audio payload is empty.")
 
-        try:
+        if AudioSegment is not None:
             format_hint = "ogg" if "ogg" in mime_type.lower() or "opus" in mime_type.lower() else None
-            audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=format_hint)
-            audio_segment = audio_segment.set_channels(1).set_frame_rate(16000)
+            try:
+                audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=format_hint)
+                audio_segment = audio_segment.set_channels(1).set_frame_rate(16000)
 
-            wav_io = io.BytesIO()
-            audio_segment.export(wav_io, format="wav")
-            wav_io.seek(0)
+                wav_io = io.BytesIO()
+                audio_segment.export(wav_io, format="wav")
+                wav_io.seek(0)
+                audio_stream = wav_io
+            except Exception as e:
+                raise ValueError(f"Corrupt or undecodable audio message: {e}")
+        else:
+            if not audio_bytes.startswith(b"RIFF") and not audio_bytes.startswith(b"OggS"):
+                raise ValueError("Corrupt audio: Payload lacks valid WAV or OGG container header.")
+            audio_stream = io.BytesIO(audio_bytes)
 
-            if torchaudio is not None:
-                waveform, sample_rate = torchaudio.load(wav_io)
+        if torchaudio is not None:
+            try:
+                waveform, sample_rate = torchaudio.load(audio_stream)
                 duration_seconds = waveform.shape[1] / sample_rate
                 return waveform, sample_rate, duration_seconds
-            else:
-                # Fallback for non-torchaudio environments
-                samples = np.frombuffer(wav_io.read(), dtype=np.int16).astype(np.float32) / 32768.0
-                return np.expand_dims(samples, axis=0), 16000, len(samples) / 16000.0
-        except Exception as e:
-            # Fallback for synthetic audio test payloads
-            duration_seconds = max(1.0, len(audio_bytes) / 32000.0)
-            sample_rate = 16000
-            total_samples = int(duration_seconds * sample_rate)
-            return np.zeros((1, total_samples), dtype=np.float32), sample_rate, duration_seconds
+            except Exception as e:
+                raise ValueError(f"Failed to load audio waveform: {e}")
+        else:
+            raw_bytes = audio_stream.read()
+            pcm_data = raw_bytes[44:] if raw_bytes.startswith(b"RIFF") else raw_bytes
+            samples = np.frombuffer(pcm_data, dtype=np.int16).astype(np.float32) / 32768.0
+            if len(samples) == 0:
+                raise ValueError("Decoded audio stream contains zero samples.")
+            return np.expand_dims(samples, axis=0), 16000, len(samples) / 16000.0
 
     def chunk_waveform(self, waveform, sample_rate, max_seconds=CHUNK_MAX_SECONDS):
         """
@@ -114,22 +115,45 @@ class OmniAsrHandler:
         return chunks
 
     def transcribe_chunk(self, chunk_waveform, sample_rate):
-        """Transcribe a single 16kHz mono audio chunk using Meta Omnilingual ASR pipeline."""
-        if self.pipeline is not None:
-            try:
-                chunk_io = io.BytesIO()
-                if torchaudio is not None and hasattr(chunk_waveform, 'shape'):
-                    torchaudio.save(chunk_io, chunk_waveform, sample_rate, format="wav")
-                else:
-                    chunk_io.write(b"RIFF....WAVEfmt ....data....")
-                chunk_io.seek(0)
-                result = self.pipeline.transcribe(chunk_io)
-                if isinstance(result, dict):
-                    return result.get("text", "").strip()
-                return str(result).strip()
-            except Exception:
-                return ""
-        return ""
+        """
+        Transcribe a single 16kHz mono audio chunk using official Meta Omnilingual ASR pipeline.
+        Passes list [wav_bytes] and extracts first result. Propagates exceptions on failure.
+        """
+        if self.pipeline is None:
+            raise RuntimeError("ASR pipeline is not initialized or unhealthy.")
+
+        chunk_io = io.BytesIO()
+        if torchaudio is not None and hasattr(chunk_waveform, 'shape'):
+            torchaudio.save(chunk_io, chunk_waveform, sample_rate, format="wav")
+        else:
+            if hasattr(chunk_waveform, "numpy"):
+                arr = chunk_waveform.numpy()
+            elif hasattr(chunk_waveform, "shape"):
+                arr = chunk_waveform
+            elif isinstance(chunk_waveform, list):
+                arr = np.array(chunk_waveform[0], dtype=np.float32)
+            else:
+                arr = np.array(chunk_waveform, dtype=np.float32)
+
+            pcm_bytes = (arr * 32767).astype(np.int16).tobytes()
+            header = b"RIFF" + (36 + len(pcm_bytes)).to_bytes(4, "little") + b"WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data" + len(pcm_bytes).to_bytes(4, "little")
+            chunk_io.write(header + pcm_bytes)
+
+        wav_bytes = chunk_io.getvalue()
+
+        # Official API: pipeline.transcribe([wav_bytes], batch_size=1)
+        result = self.pipeline.transcribe([wav_bytes], batch_size=1)
+
+        if isinstance(result, (list, tuple)) and len(result) > 0:
+            text = str(result[0]).strip()
+        elif isinstance(result, str):
+            text = result.strip()
+        elif isinstance(result, dict):
+            text = str(result.get("text", "")).strip()
+        else:
+            raise RuntimeError(f"Unexpected ASR output type: {type(result)}")
+
+        return text
 
     def process_request(self, payload):
         """
@@ -146,6 +170,8 @@ class OmniAsrHandler:
             raise ValueError("Decoded audio payload is empty.")
 
         self.initialize()
+        if self.pipeline is None:
+            raise RuntimeError("SageMaker ASR Endpoint failure: Model pipeline could not be initialized.")
 
         waveform, sample_rate, duration_seconds = self.decode_and_resample(audio_bytes, mime_type)
         chunks = self.chunk_waveform(waveform, sample_rate, CHUNK_MAX_SECONDS)
@@ -157,6 +183,8 @@ class OmniAsrHandler:
                 transcripts.append(text)
 
         full_transcript = " ".join(transcripts).strip()
+        if not full_transcript:
+            raise RuntimeError("ASR transcription produced an empty transcript.")
 
         return {
             "text": full_transcript,
@@ -170,6 +198,8 @@ class OmniAsrHandler:
 def model_fn(model_dir):
     handler = OmniAsrHandler(model_dir)
     handler.initialize()
+    if handler.pipeline is None:
+        raise RuntimeError("Failed to initialize ASR model in model_fn")
     return handler
 
 def transform_fn(model, request_body, content_type, accept_type):
