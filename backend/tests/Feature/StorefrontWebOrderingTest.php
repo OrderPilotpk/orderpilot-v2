@@ -1,0 +1,73 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Business;
+use App\Models\MenuCategory;
+use App\Models\MenuItem;
+use App\Models\RestaurantOrder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class StorefrontWebOrderingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Business $business;
+    private MenuItem $item;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->business = Business::create([
+            'name' => 'Latifabad Kitchen', 'slug' => 'latifabad-kitchen', 'type' => 'restaurant', 'is_active' => true,
+            'metadata' => [
+                'delivery_fee' => 200,
+                'opening_time' => '00:00', 'closing_time' => '00:00',
+                'delivery_zones' => [['id' => 'latifabad', 'name' => 'Latifabad (Units 1-12)', 'fee' => 100, 'keywords' => ['latifabad']]],
+                'payment_settings' => ['cod_enabled' => true, 'default_payment_method' => 'cod'],
+            ],
+        ]);
+        $category = MenuCategory::create(['business_id' => $this->business->id, 'name' => 'Meals', 'sort_order' => 1]);
+        $this->item = MenuItem::create(['business_id' => $this->business->id, 'category_id' => $category->id, 'name' => 'Family Platter', 'price' => 1760, 'is_available' => true]);
+    }
+
+    public function test_latifabad_quote_order_and_tracking_share_the_persisted_financial_snapshot(): void
+    {
+        $address = 'House 456/c unit 5 latifabad hyderabad';
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => $address])
+            ->assertOk()->assertJsonPath('data.fee', 100)->assertJsonPath('data.area', 'Latifabad (Units 1-12)');
+
+        $created = $this->place(['delivery_address' => $address, 'idempotency_key' => 'latifabad-quote']);
+        $created->assertCreated()->assertJsonPath('data.subtotal', 1760)->assertJsonPath('data.deliveryFee', 100)->assertJsonPath('data.discount', 0)->assertJsonPath('data.total', 1860)->assertJsonPath('data.fulfillmentType', 'delivery');
+        $order = RestaurantOrder::findOrFail($created->json('data.id'));
+        $this->assertSame('web', $order->source); $this->assertSame('delivery', $order->fulfillment_type); $this->assertSame('new', $order->status);
+        $this->assertSame(1760.0, (float) $order->subtotal); $this->assertSame(100.0, (float) $order->delivery_fee); $this->assertSame(1860.0, (float) $order->total);
+        $this->assertSame($address, $order->delivery_address); $this->assertSame('Latifabad (Units 1-12)', $order->area);
+
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status', ['X-Order-Tracking-Token' => $created->json('data.trackingToken')])
+            ->assertOk()->assertJsonPath('data.subtotal', 1760)->assertJsonPath('data.deliveryFee', 100)->assertJsonPath('data.discount', 0)->assertJsonPath('data.total', 1860)->assertJsonPath('data.deliveryAddress', $address)->assertJsonPath('data.area', 'Latifabad (Units 1-12)');
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status')->assertNotFound();
+        $this->getJson('/api/v1/storefront/orders/'.$order->id.'/status', ['X-Order-Tracking-Token' => 'wrong'])->assertNotFound();
+    }
+
+    public function test_default_fee_fallback_pickup_and_idempotency_are_safe(): void
+    {
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', ['delivery_address' => 'Unmatched neighbourhood'])
+            ->assertOk()->assertJsonPath('data.fee', 200);
+        $first = $this->place(['delivery_address' => 'Unmatched neighbourhood', 'idempotency_key' => 'default-fee'])->assertCreated()->assertJsonPath('data.deliveryFee', 200)->assertJsonPath('data.total', 1960);
+        $this->place(['delivery_address' => 'Unmatched neighbourhood', 'idempotency_key' => 'default-fee'])->assertOk()->assertJsonPath('data.id', $first->json('data.id'));
+        $this->assertSame(1, RestaurantOrder::where('business_id', $this->business->id)->count());
+
+        $pickup = $this->place(['fulfillment_type' => 'pickup', 'idempotency_key' => 'pickup'])->assertCreated()
+            ->assertJsonPath('data.fulfillmentType', 'pickup')->assertJsonPath('data.deliveryFee', 0)->assertJsonPath('data.total', 1760);
+        $this->getJson('/api/v1/storefront/orders/'.$pickup->json('data.id').'/status', ['X-Order-Tracking-Token' => $pickup->json('data.trackingToken')])
+            ->assertOk()->assertJsonPath('data.fulfillmentType', 'pickup')->assertJsonPath('data.deliveryFee', 0);
+    }
+
+    private function place(array $overrides = []): \Illuminate\Testing\TestResponse
+    {
+        $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);
+        return $this->postJson('/api/v1/storefront/latifabad-kitchen/web-orders', $payload);
+    }
+}

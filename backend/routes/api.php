@@ -61,6 +61,10 @@ Route::prefix('v1')->group(function () {
         Route::post('{slug}/table/session/order-requests', [StorefrontController::class, 'createOrderChangeRequest'])->middleware('throttle:20,1');
         Route::post('{slug}/orders', [StorefrontController::class, 'placeOrder'])
             ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+        Route::post('{slug}/web-orders', [StorefrontController::class, 'placeWebOrder'])
+            ->middleware([RejectOversizedPublicOrderRequest::class, 'throttle:30,1']);
+        Route::post('{slug}/delivery-quote', [StorefrontController::class, 'deliveryQuote'])
+            ->middleware('throttle:30,1');
         Route::get('orders/{orderId}/status', [StorefrontController::class, 'orderStatus'])
             ->middleware(ThrottlePublicOrderTracking::class);
     });

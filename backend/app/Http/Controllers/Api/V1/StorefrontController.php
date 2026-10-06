@@ -23,6 +23,7 @@ use App\Models\RestaurantOrderItem;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
+use App\Services\DeliveryZoneService;
 use App\Services\StorefrontDomainProvisioningService;
 use App\Services\StorefrontTenantResolver;
 use App\Services\StorefrontUrlResolver;
@@ -857,7 +858,7 @@ class StorefrontController extends Controller
     {
         $trackingToken = (string) $request->header('X-Order-Tracking-Token', '');
         $order = RestaurantOrder::where('id', $orderId)
-            ->where('source', 'qr_menu')
+            ->whereIn('source', ['qr_menu', 'web'])
             ->with('items')
             ->first();
 
@@ -866,6 +867,106 @@ class StorefrontController extends Controller
         }
 
         return ApiResponse::success($this->transformPublicTrackingOrder($order));
+    }
+
+    /** Public delivery quote for a resolved storefront tenant. */
+    public function deliveryQuote(Request $request, string $slug): JsonResponse
+    {
+        $validator = Validator::make($request->all(), ['area' => 'nullable|string|max:180', 'delivery_address' => 'nullable|string|max:500']);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        $input = $validator->validated();
+        $quote = app(DeliveryZoneService::class)->quote($business, $input['area'] ?? $input['delivery_address'] ?? null);
+        if ($quote['fee'] === null) {
+            return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
+        }
+        return ApiResponse::success(['deliverable' => true, 'fee' => (float) $quote['fee'], 'area' => $quote['matched_zone_name'], 'minimumOrder' => $quote['min_order']]);
+    }
+
+    /**
+     * Direct web ordering deliberately does not share the QR/table entry point.
+     * It retains the same authoritative catalog, idempotency, tracking and billing contracts.
+     */
+    public function placeWebOrder(Request $request, string $slug): JsonResponse
+    {
+        $maxLines = (int) config('storefront.limits.max_order_lines', 50);
+        $maxQuantity = (int) config('storefront.limits.max_quantity_per_line', 50);
+        $maxAddOns = (int) config('storefront.limits.max_add_ons_per_line', 20);
+        $validator = Validator::make($request->all(), [
+            'fulfillment_type' => 'required|in:delivery,pickup', 'items' => ['required','array','min:1','max:'.$maxLines],
+            'items.*.menu_item_id' => 'nullable|uuid', 'items.*.menu_deal_id' => 'nullable|uuid',
+            'items.*.quantity' => ['required','integer','min:1','max:'.$maxQuantity], 'items.*.variant_id' => 'nullable|uuid',
+            'items.*.add_on_ids' => ['nullable','array','max:'.$maxAddOns], 'items.*.add_on_ids.*' => 'uuid',
+            'items.*.expected_unit_price' => 'nullable|numeric|min:0', 'items.*.special_instructions' => 'nullable|string|max:500',
+            'customer_name' => 'required|string|max:180', 'customer_phone' => 'required|string|max:32',
+            'delivery_address' => 'nullable|string|max:500', 'area' => 'nullable|string|max:180',
+            'payment_method' => 'required|string|max:50', 'notes' => 'nullable|string|max:1000', 'idempotency_key' => 'nullable|string|max:128',
+        ]);
+        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        $data = $validator->validated();
+        foreach ($data['items'] as $item) if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+        if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        if (! app(BusinessOperatingHoursService::class)->resolve($business)['is_open']) return ApiResponse::error('RESTAURANT_CLOSED', 'This restaurant is currently closed.', 422);
+        $phone = PhoneNormalizer::normalize(trim($data['customer_phone']));
+        if (! $phone) return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
+        try { $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']); }
+        catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
+        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
+        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
+        if ($data['fulfillment_type'] === 'delivery') {
+            $quote = app(DeliveryZoneService::class)->quote($business, $data['area'] ?? $data['delivery_address']);
+            if ($quote['fee'] === null) return ApiResponse::error('DELIVERY_UNAVAILABLE', 'Delivery pricing is not configured for this restaurant.', 422);
+        }
+        try {
+            $retry = false; $token = null;
+            $order = DB::transaction(function () use ($business, $data, $phone, $payment, $quote, &$retry, &$token) {
+                $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
+                if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
+                    $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
+                }
+                app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
+                [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
+                if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) throw new \InvalidArgumentException('MINIMUM_ORDER');
+                $customer = Customer::firstOrNew(['business_id' => $business->id, 'phone' => $phone]);
+                $customer->name = $customer->name ?: trim($data['customer_name']);
+                if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name'] ?? ($data['area'] ?? null); }
+                $customer->save();
+                $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? ($quote['matched_zone_name'] ?? ($data['area'] ?? null)) : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
+                CustomerMetricsService::recalculate($customer); return $order;
+            });
+        } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
+        catch (\InvalidArgumentException $e) { return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : 'CART_CHANGED', $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : self::CART_CHANGED_MESSAGE, 409); }
+        $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
+    }
+
+    /** @return array{0: array<int, array<string,mixed>>, 1: float} */
+    private function priceWebOrderItems(Business $business, array $cartItems): array
+    {
+        $items = []; $subtotal = 0.0;
+        foreach ($cartItems as $cart) {
+            if (!empty($cart['menu_deal_id'])) {
+                $deal = MenuDeal::where('id',$cart['menu_deal_id'])->where('business_id',$business->id)->where('is_available',true)->with(['items.menuItem','items.variant'])->first();
+                if (!$deal || $deal->items->isEmpty() || $deal->items->contains(fn($i) => !$i->menuItem || !$i->menuItem->is_available)) throw new \InvalidArgumentException('CART_CHANGED');
+                $price=(float)$deal->price; if (isset($cart['expected_unit_price']) && abs($price-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED');
+                $line=$price*(int)$cart['quantity']; $subtotal+=$line;
+                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
+            }
+            $menu = MenuItem::where('id',$cart['menu_item_id'])->where('business_id',$business->id)->where('is_available',true)->first();
+            if (!$menu) throw new \InvalidArgumentException('CART_CHANGED'); $variants=$menu->variants()->get();
+            if ($variants->isNotEmpty() && empty($cart['variant_id'])) throw new \InvalidArgumentException('CART_CHANGED');
+            $price=(float)$menu->price; $variantName=null; $adjustment=0.0;
+            if (!empty($cart['variant_id'])) { $variant=$variants->firstWhere('id',$cart['variant_id']); if(!$variant) throw new \InvalidArgumentException('CART_CHANGED'); $variantName=$variant->name; $price=$variant->price_override !== null && (float)$variant->price_override>0 ? (float)$variant->price_override : $price; $adjustment=(float)($variant->price_adjustment??0); }
+            $ids=array_values($cart['add_on_ids']??[]); if(count($ids)!==count(array_unique($ids))) throw new \InvalidArgumentException('CART_CHANGED'); $addons=[]; $addonTotal=0.0;
+            if($ids){$rows=$menu->addOns()->whereIn('id',$ids)->get(); if($rows->count()!==count($ids)||$rows->contains(fn($a)=>!$a->is_available)) throw new \InvalidArgumentException('CART_CHANGED'); foreach($rows as $a){$addons[]=['id'=>$a->id,'name'=>$a->name,'price'=>(float)$a->price];$addonTotal+=(float)$a->price;}}
+            $effective=$price+$adjustment+$addonTotal; if(isset($cart['expected_unit_price'])&&abs($effective-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED'); $line=$effective*(int)$cart['quantity'];$subtotal+=$line;
+            $items[]=['menu_item_id'=>$menu->id,'menu_deal_id'=>null,'item_name_snapshot'=>$menu->name,'unit_price'=>$effective,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>$variantName,'variant_price_adjustment'=>$adjustment,'add_ons_snapshot'=>$addons?:null,'deal_snapshot'=>null,'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line];
+        } return [$items,$subtotal];
     }
 
     /**
@@ -1363,6 +1464,7 @@ class StorefrontController extends Controller
             'id' => $order->id,
             'orderNumber' => $order->order_number,
             'status' => $order->status,
+            'fulfillmentType' => $order->fulfillment_type,
             'tableNumber' => $order->table_number,
             'items' => $order->items->map(function ($item) {
                 return [
@@ -1377,8 +1479,13 @@ class StorefrontController extends Controller
                 ];
             })->values()->all(),
             'subtotal' => (float) $order->subtotal,
+            'deliveryFee' => (float) $order->delivery_fee,
+            'discount' => (float) $order->discount,
             'total' => (float) $order->total,
             'paymentMethod' => $order->payment_method,
+            'paymentStatus' => $order->payment_status,
+            'deliveryAddress' => $order->delivery_address,
+            'area' => $order->area,
             'placedAt' => $order->placed_at?->toIso8601String(),
             'createdAt' => $order->created_at?->toIso8601String(),
         ];
@@ -1429,7 +1536,7 @@ class StorefrontController extends Controller
 
     private function transformPublicTrackingOrder(RestaurantOrder $order): array
     {
-        return [
+        $response = [
             'orderNumber' => $order->order_number,
             'status' => $order->status,
             'fulfillmentType' => $order->fulfillment_type,
@@ -1451,5 +1558,15 @@ class StorefrontController extends Controller
             'placedAt' => $order->placed_at?->toIso8601String(),
             'createdAt' => $order->created_at?->toIso8601String(),
         ];
+
+        if ($order->source === 'web') {
+            $response['deliveryFee'] = (float) $order->delivery_fee;
+            $response['discount'] = (float) $order->discount;
+            $response['paymentMethod'] = $order->payment_method;
+            $response['deliveryAddress'] = $order->delivery_address;
+            $response['area'] = $order->area;
+        }
+
+        return $response;
     }
 }
