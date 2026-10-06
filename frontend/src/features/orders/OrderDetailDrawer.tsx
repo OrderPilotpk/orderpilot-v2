@@ -373,6 +373,8 @@ export function OrderDetailDrawer() {
                   <span className="font-semibold uppercase tracking-wider text-slate-900">
                     {order.fulfillmentType === 'dine_in' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
                       ? 'Pay at Table'
+                      : order.fulfillmentType === 'pickup' && (order.paymentMethod === 'cod' || order.paymentMethod === 'cash')
+                      ? 'Pay at Pickup'
                       : order.paymentMethod
                       ? order.paymentMethod.replace('_', ' ')
                       : 'Not set'}

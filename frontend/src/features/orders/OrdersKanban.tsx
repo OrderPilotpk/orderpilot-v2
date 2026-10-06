@@ -18,7 +18,7 @@ import { useUIStore } from '../../store/ui.store';
 import { useDateFilterStore } from '../../store/dateFilter.store';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { formatPKR, timeAgo } from '../../lib/utils';
-import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp, QrCode, AlertTriangle } from 'lucide-react';
+import { Clock, MapPin, CheckCircle2, FileText, ChevronDown, ChevronUp, QrCode, AlertTriangle, Globe } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { isDineInUnpaidCash, isPaymentHold, isTerminalStatus } from './orderActionPolicy';
@@ -41,6 +41,12 @@ const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   completed: [],
   cancelled: [],
 };
+
+export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' {
+  if (source === 'qr_menu') return 'QR Menu';
+  if (source === 'web') return 'Web Storefront';
+  return 'WhatsApp';
+}
 
 export interface ColumnConfig {
   id: string;
@@ -956,12 +962,17 @@ function OrderCardContent({
         {order.source === 'qr_menu' ? (
           <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-700 bg-purple-50 border border-purple-200/80 px-2.5 py-0.5 rounded-lg">
             <QrCode className="w-3.5 h-3.5 text-purple-600" />
-            <span>QR Menu</span>
+            <span>{orderSourceLabel(order.source)}</span>
+          </div>
+        ) : order.source === 'web' ? (
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200/80 px-2.5 py-0.5 rounded-lg">
+            <Globe className="w-3.5 h-3.5 text-sky-600" />
+            <span>{orderSourceLabel(order.source)}</span>
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600">
             <WhatsAppIcon className="w-3.5 h-3.5 text-emerald-600" />
-            <span>WhatsApp</span>
+            <span>{orderSourceLabel(order.source)}</span>
           </div>
         )}
         <span className="font-bold text-xs sm:text-[13px] text-slate-900">
