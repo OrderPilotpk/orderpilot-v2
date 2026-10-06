@@ -8,10 +8,10 @@ use InvalidArgumentException;
 class RestaurantOrderStateMachine
 {
     private const TRANSITIONS = [
-        'pending' => ['new', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
-        'new' => ['confirmed', 'preparing', 'ready', 'completed', 'cancelled'],
-        'confirmed' => ['preparing', 'ready', 'completed', 'cancelled'],
-        'preparing' => ['ready', 'completed', 'cancelled'],
+        'pending' => ['new', 'confirmed', 'cancelled'],
+        'new' => ['confirmed', 'cancelled'],
+        'confirmed' => ['preparing', 'cancelled'],
+        'preparing' => ['ready', 'cancelled'],
         'ready' => ['completed', 'cancelled'],
         'completed' => [],
         'cancelled' => [],
