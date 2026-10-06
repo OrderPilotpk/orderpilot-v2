@@ -4,6 +4,8 @@ export type CheckoutAttemptSnapshot = {
   customerName: string
   customerPhone: string
   paymentMethod: string
+  fulfillmentType?: "delivery" | "pickup" | "dine_in"
+  deliveryAddress?: string
   items: unknown[]
 }
 

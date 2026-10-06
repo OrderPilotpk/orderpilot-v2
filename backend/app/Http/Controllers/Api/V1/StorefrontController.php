@@ -872,12 +872,12 @@ class StorefrontController extends Controller
     /** Public delivery quote for a resolved storefront tenant. */
     public function deliveryQuote(Request $request, string $slug): JsonResponse
     {
-        $validator = Validator::make($request->all(), ['area' => 'nullable|string|max:180', 'delivery_address' => 'nullable|string|max:500']);
+        $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500']);
         if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
         if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
         $input = $validator->validated();
-        $quote = app(DeliveryZoneService::class)->quote($business, $input['area'] ?? $input['delivery_address'] ?? null);
+        $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address']);
         if ($quote['fee'] === null) {
             return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
         }
@@ -916,32 +916,32 @@ class StorefrontController extends Controller
         catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
         // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
         if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
-        $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
-        if ($data['fulfillment_type'] === 'delivery') {
-            $quote = app(DeliveryZoneService::class)->quote($business, $data['area'] ?? $data['delivery_address']);
-            if ($quote['fee'] === null) return ApiResponse::error('DELIVERY_UNAVAILABLE', 'Delivery pricing is not configured for this restaurant.', 422);
-        }
         try {
             $retry = false; $token = null;
-            $order = DB::transaction(function () use ($business, $data, $phone, $payment, $quote, &$retry, &$token) {
+            $order = DB::transaction(function () use ($business, $data, $phone, $payment, &$retry, &$token) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
                 }
                 app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
+                $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
+                if ($data['fulfillment_type'] === 'delivery') {
+                    $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
+                    if ($quote['fee'] === null) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
+                }
                 [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
                 if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) throw new \InvalidArgumentException('MINIMUM_ORDER');
                 $customer = Customer::firstOrNew(['business_id' => $business->id, 'phone' => $phone]);
                 $customer->name = $customer->name ?: trim($data['customer_name']);
-                if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name'] ?? ($data['area'] ?? null); }
+                if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
                 $customer->save();
                 $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? ($quote['matched_zone_name'] ?? ($data['area'] ?? null)) : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
+                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
                 foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
                 CustomerMetricsService::recalculate($customer); return $order;
             });
         } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
-        catch (\InvalidArgumentException $e) { return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : 'CART_CHANGED', $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : self::CART_CHANGED_MESSAGE, 409); }
+        catch (\InvalidArgumentException $e) { return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409); }
         $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
     }
 
@@ -952,10 +952,19 @@ class StorefrontController extends Controller
         foreach ($cartItems as $cart) {
             if (!empty($cart['menu_deal_id'])) {
                 $deal = MenuDeal::where('id',$cart['menu_deal_id'])->where('business_id',$business->id)->where('is_available',true)->with(['items.menuItem','items.variant'])->first();
-                if (!$deal || $deal->items->isEmpty() || $deal->items->contains(fn($i) => !$i->menuItem || !$i->menuItem->is_available)) throw new \InvalidArgumentException('CART_CHANGED');
+                if (!$deal || $deal->items->isEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+                foreach ($deal->items as $dealItem) {
+                    $component = $dealItem->menuItem;
+                    if (!$component || (string) $component->business_id !== (string) $business->id || !$component->is_available || (int) $dealItem->quantity < 1) throw new \InvalidArgumentException('CART_CHANGED');
+                    $variants = $component->variants()->get();
+                    if ($dealItem->variant_id) {
+                        $variant = $dealItem->variant;
+                        if (!$variant || (string) $variant->item_id !== (string) $component->id || (string) $variant->business_id !== (string) $business->id) throw new \InvalidArgumentException('CART_CHANGED');
+                    } elseif ($variants->isNotEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+                }
                 $price=(float)$deal->price; if (isset($cart['expected_unit_price']) && abs($price-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED');
                 $line=$price*(int)$cart['quantity']; $subtotal+=$line;
-                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
+                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price,'items'=>$deal->items->map(fn($di)=>['item_name'=>$di->menuItem?->name,'quantity'=>(int)($di->quantity??1),'variant_name'=>$di->variant?->name,'special_instructions'=>$di->special_instructions])->values()->all()],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
             }
             $menu = MenuItem::where('id',$cart['menu_item_id'])->where('business_id',$business->id)->where('is_available',true)->first();
             if (!$menu) throw new \InvalidArgumentException('CART_CHANGED'); $variants=$menu->variants()->get();

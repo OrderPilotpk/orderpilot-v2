@@ -481,7 +481,7 @@ describe("Dine-In Storefront Specification", () => {
       expect(screen.getByRole("button", { name: /^Delivery$/i })).toBeTruthy()
       expect(screen.getByRole("button", { name: /Pick-?up/i })).toBeTruthy()
       expect(screen.getAllByText("Delivery").length).toBeGreaterThan(1)
-      expect(screen.getByText("Rs. 150")).toBeTruthy()
+      expect(screen.getByText("Calculated at checkout")).toBeTruthy()
     })
   })
 

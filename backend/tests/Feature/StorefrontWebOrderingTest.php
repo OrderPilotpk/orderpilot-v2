@@ -65,6 +65,15 @@ class StorefrontWebOrderingTest extends TestCase
             ->assertOk()->assertJsonPath('data.fulfillmentType', 'pickup')->assertJsonPath('data.deliveryFee', 0);
     }
 
+    public function test_public_area_cannot_spoof_a_cheaper_delivery_zone(): void
+    {
+        $payload = ['delivery_address' => 'Outside service zone, Hyderabad', 'area' => 'latifabad'];
+        $this->postJson('/api/v1/storefront/latifabad-kitchen/delivery-quote', $payload)
+            ->assertOk()->assertJsonPath('data.fee', 200);
+        $this->place($payload + ['idempotency_key' => 'forged-area'])->assertCreated()
+            ->assertJsonPath('data.deliveryFee', 200)->assertJsonPath('data.total', 1960);
+    }
+
     private function place(array $overrides = []): \Illuminate\Testing\TestResponse
     {
         $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);

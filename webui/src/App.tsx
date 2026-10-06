@@ -324,7 +324,7 @@ function LiveOrderTrackingRoute({
     <CustomerOrderTrackingPage
       activeMobileTab="cart"
       currencyLabel={currencyLabel}
-      deliveryAddress={isDineIn ? `Table ${displayTable}` : ""}
+      deliveryAddress={isDineIn ? `Table ${displayTable}` : (orderData.fulfillmentType === "delivery" ? orderData.deliveryAddress || "" : "")}
       deliveryFee={orderData.deliveryFee ?? 0}
       discountAmount={orderData.discount ?? 0}
       totalAmount={orderData.total}
@@ -764,6 +764,8 @@ function StoreApp() {
         customerName: isSessionOrdering ? "" : (orderData?.customer?.fullName?.trim() || ""),
         customerPhone: isSessionOrdering ? "" : (orderData?.customer?.phone?.trim() || ""),
         paymentMethod,
+        fulfillmentType: isDineInMode ? "dine_in" : (fulfillmentMode === "pickup" ? "pickup" : "delivery"),
+        deliveryAddress: isDineInMode || fulfillmentMode === "pickup" ? "" : (orderData?.customer?.deliveryAddress?.trim() || ""),
         items: orderItems,
       })
 
@@ -949,7 +951,7 @@ function StoreApp() {
                 categories={storeCatalog?.categories ?? []}
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deals={storeCatalog?.deals as unknown as MenuDeal[]}
-                deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
+                deliveryFee={0}
                 fulfillmentMode={isDineInMode ? "dine_in" : (fulfillmentMode as "delivery" | "pickup")}
                 isDineIn={isDineInMode}
                 tableNumber={tableNumber || undefined}

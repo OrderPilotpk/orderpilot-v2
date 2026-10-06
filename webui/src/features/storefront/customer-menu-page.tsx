@@ -192,7 +192,6 @@ function ProductCard({
 function CartSummary({
   cartItems,
   currencyLabel,
-  deliveryFee,
   tax,
   fulfillmentMode,
   onFulfillmentModeChange,
@@ -205,7 +204,6 @@ function CartSummary({
   CustomerMenuPageProps,
   | "cartItems"
   | "currencyLabel"
-  | "deliveryFee"
   | "tax"
   | "fulfillmentMode"
   | "onFulfillmentModeChange"
@@ -223,7 +221,7 @@ function CartSummary({
     (total, item) => total + item.price * item.quantity,
     0,
   )
-  const appliedDeliveryFee = isDineInActive ? 0 : (mode === "delivery" ? (deliveryFee ?? 0) : 0)
+  const appliedDeliveryFee = isDineInActive || mode === "delivery" ? 0 : 0
   const total = subtotal + appliedDeliveryFee + (tax ?? 0)
 
   return (
@@ -346,9 +344,9 @@ function CartSummary({
             </p>
           </div>
           <div className="text-center">
-            <p className="text-xs text-[#59635a]">{isDineInActive ? "Dine-In" : "Delivery"}</p>
+            <p className="text-xs text-[#59635a]">{isDineInActive ? "Dine-In" : mode === "pickup" ? "Pickup" : "Delivery"}</p>
             <p className="mt-0.5 font-semibold text-[#141e17]">
-              {isDineInActive ? "Included" : formatMoney(appliedDeliveryFee, currency)}
+              {isDineInActive || mode === "pickup" ? "Included" : "Calculated at checkout"}
             </p>
           </div>
           <div className="text-right">
@@ -360,7 +358,7 @@ function CartSummary({
         </div>
 
         <div className="flex items-center justify-between border-t border-[#bfcab8] pt-4">
-          <span className="text-sm text-[#59635a]">Total</span>
+          <span className="text-sm text-[#59635a]">{mode === "delivery" && !isDineInActive ? "Subtotal before delivery" : "Total"}</span>
           <span className="text-xl font-bold text-[#141e17]">
             {formatMoney(total, currency)}
           </span>
@@ -387,7 +385,6 @@ export function CustomerMenuPage({
   deals,
   cartItems,
   currencyLabel = "Rs.",
-  deliveryFee = 150,
   tax = 0,
   fulfillmentMode = "delivery",
   isDineIn = false,
@@ -739,7 +736,6 @@ export function CustomerMenuPage({
               <CartSummary
                 cartItems={cartItems}
                 currencyLabel={currencyLabel}
-                deliveryFee={deliveryFee}
                 fulfillmentMode={fulfillmentMode}
                 isDineIn={isDineIn}
                 onCartItemQuantityChange={onCartItemQuantityChange}
