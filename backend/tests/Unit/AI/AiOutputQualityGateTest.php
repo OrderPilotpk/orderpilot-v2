@@ -126,7 +126,7 @@ class AiOutputQualityGateTest extends TestCase
     public function test_urdu_valid_response_passes_without_repair(): void
     {
         $input = "کیا آپ قاسم آباد میں ڈیلیوری کرتے ہیں؟";
-        $resolvedLang = $this->languageResolver->resolve($input);
+        $resolvedLang = $this->languageResolver->resolve($input, ['urdu' => true]);
         $this->assertEquals('urdu', $resolvedLang);
 
         $client = $this->createMock(AiLlmClient::class);
@@ -829,7 +829,7 @@ class AiOutputQualityGateTest extends TestCase
 
         // Ecommerce (Urdu)
         $ecomUrdu = "کیا یہ سروسز اور معلومات دستیاب ہیں؟";
-        $this->assertEquals('urdu', $this->languageResolver->resolve($ecomUrdu));
+        $this->assertEquals('urdu', $this->languageResolver->resolve($ecomUrdu, ['urdu' => true]));
 
         // Ecommerce (Sindhi)
         $ecomSindhi = "ڇا توهان وٽ هي سروسز ۽ معلومات موجود آهن؟";
@@ -1192,5 +1192,196 @@ class AiOutputQualityGateTest extends TestCase
         $resConflict->assertStatus(422);
         $resConflict->assertJsonPath('error.code', 'VALIDATION_ERROR');
         $resConflict->assertJsonPath('error.message', 'Conflicting values for romanUrdu and roman_urdu.');
+    }
+
+    /** BLOCKER 1: Null metadata canonical policy alignment (Resolver + SystemPromptComposer) */
+    public function test_null_config_resolver_and_prompt_alignment(): void
+    {
+        $businessNull = Business::create([
+            'name' => 'Null Config Biz Alignment',
+            'slug' => 'null-align-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001113300',
+            'currency' => 'PKR',
+            'is_active' => true,
+            'metadata' => null,
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $businessNull->id,
+            'name' => 'Test Customer',
+            'phone' => '+923001113300',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $businessNull->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        $composer = app(\App\Domain\AI\Services\SystemPromptComposer::class);
+        $profile = app(\App\Domain\AI\Profiles\RestaurantAiProfile::class);
+
+        $inputs = [
+            'english' => 'Do you deliver to Latifabad?',
+            'roman_urdu' => 'Aap ki timing kya hai?',
+            'sindhi' => 'ڇا توهان وٽ هي سروسز موجود آهن؟',
+            'urdu' => 'کیا آپ کی سروس دستیاب ہے؟',
+        ];
+
+        // 1. English input -> resolves to english
+        $targetEng = $this->languageResolver->resolve($inputs['english'], null);
+        $this->assertEquals('english', $targetEng);
+
+        // 2. Roman Urdu input -> resolves to roman_urdu
+        $targetRU = $this->languageResolver->resolve($inputs['roman_urdu'], null);
+        $this->assertEquals('roman_urdu', $targetRU);
+
+        // 3. Sindhi input -> resolves to sindhi
+        $targetSindhi = $this->languageResolver->resolve($inputs['sindhi'], null);
+        $this->assertEquals('sindhi', $targetSindhi);
+
+        // 4. Urdu input -> MUST NOT resolve to urdu when default urdu=false. Resolves to english fallback.
+        $targetUrdu = $this->languageResolver->resolve($inputs['urdu'], null);
+        $this->assertNotEquals('urdu', $targetUrdu, "Urdu input with null metadata MUST NOT resolve to Urdu when canonical default says urdu=false.");
+        $this->assertEquals('english', $targetUrdu);
+
+        // Prove for all 4 cases that TARGET language is present in prompt ALLOWED languages list
+        foreach ($inputs as $langKey => $text) {
+            $msg = Message::create([
+                'business_id' => $businessNull->id,
+                'conversation_id' => $conversation->id,
+                'direction' => 'inbound',
+                'sender_type' => 'customer',
+                'content' => $text,
+            ]);
+
+            $target = $this->languageResolver->resolve($text, null);
+            $prompt = $composer->compose($businessNull, $conversation, $msg, $profile, [], ['target_language' => $target]);
+
+            $this->assertStringContainsString('ALLOWED COMMUNICATION LANGUAGES:', $prompt);
+            $targetDisplay = match ($target) {
+                'roman_urdu' => 'ROMAN URDU',
+                'english' => 'ENGLISH',
+                'sindhi' => 'SINDHI',
+                'urdu' => 'URDU',
+                default => strtoupper($target),
+            };
+            $allowedName = match ($target) {
+                'roman_urdu' => 'Roman Urdu',
+                'english' => 'English',
+                'sindhi' => 'Sindhi',
+                'urdu' => 'Urdu',
+                default => $target,
+            };
+            $this->assertStringContainsString($allowedName, $prompt, "Target language {$target} MUST be present in prompt ALLOWED communication languages list.");
+            $this->assertStringContainsString("TARGET RESPONSE LANGUAGE FOR THIS TURN: {$targetDisplay}", $prompt);
+        }
+    }
+
+    /** BLOCKER 2: Urdu / Sindhi script discrimination (shared letters چ, گ, ھ do not falsely trigger Sindhi) */
+    public function test_urdu_and_sindhi_script_discrimination(): void
+    {
+        // Realistic Urdu sentences containing shared letters چ, گ, ھ MUST resolve to Urdu (when Urdu is enabled)
+        $urduConfig = ['english' => true, 'urdu' => true, 'romanUrdu' => true, 'sindhi' => true];
+
+        $urduSentences = [
+            "کیا آپ ہمارے گھر ڈیلیوری کر سکتے ہیں؟", // contains گھر (گ, ھ)
+            "کچھ دیر میں آپ سے رابطہ کرتے ہیں۔",    // contains کچھ (چ, ھ)
+            "کیا اس جگہ پر ہسپتال ہے؟",            // contains جگہ (گ)
+            "آپ سے گفتگو کر کے خوشی ہوئی۔",           // contains گفتگو (گ)
+            "یہ ایک بہت اچھا مشورہ ہے۔",            // contains اچھا (چ, ھ)
+        ];
+
+        foreach ($urduSentences as $sentence) {
+            $resolved = $this->languageResolver->resolve($sentence, $urduConfig);
+            $this->assertEquals('urdu', $resolved, "Urdu sentence '{$sentence}' containing shared letters must resolve to Urdu.");
+        }
+
+        // Genuine Sindhi sentences MUST resolve to Sindhi
+        $sindhiSentences = [
+            "ڇا توهان وٽ هي سروسز موجود آهن؟",
+            "توهانجي ڪمپني ڪهڙيون سروسز ڏئي ٿي؟",
+            "اسان کي نئين آرڊر جي معلومات گھرجي.",
+        ];
+
+        foreach ($sindhiSentences as $sSentence) {
+            $resolvedS = $this->languageResolver->resolve($sSentence, $urduConfig);
+            $this->assertEquals('sindhi', $resolvedS, "Sindhi sentence '{$sSentence}' must resolve to Sindhi.");
+        }
+    }
+
+    /** BLOCKER 3: Defensive recovery for persisted all-disabled language configuration */
+    public function test_defensive_all_disabled_persisted_config_recovery(): void
+    {
+        $allDisabled = [
+            'english' => false,
+            'urdu' => false,
+            'romanUrdu' => false,
+            'sindhi' => false,
+        ];
+
+        // 1. normalizeConfig recovers to canonical platform default
+        $recovered = CustomerLanguageResolver::normalizeConfig($allDisabled);
+        $this->assertTrue($recovered['english']);
+        $this->assertFalse($recovered['urdu']);
+        $this->assertTrue($recovered['roman_urdu']);
+        $this->assertTrue($recovered['sindhi']);
+
+        // 2. CustomerLanguageResolver uses recovered config without crashing
+        $resolvedEng = $this->languageResolver->resolve("Do you deliver?", $allDisabled);
+        $this->assertEquals('english', $resolvedEng);
+
+        $resolvedRU = $this->languageResolver->resolve("Aap ki timing kya hai?", $allDisabled);
+        $this->assertEquals('roman_urdu', $resolvedRU);
+
+        $resolvedSindhi = $this->languageResolver->resolve("ڇا توهان وٽ هي سروسز موجود آهن؟", $allDisabled);
+        $this->assertEquals('sindhi', $resolvedSindhi);
+
+        // 3. SystemPromptComposer composes valid prompt with recovered config
+        $businessBad = Business::create([
+            'name' => 'Bad Config Biz',
+            'slug' => 'bad-cfg-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001113311',
+            'currency' => 'PKR',
+            'is_active' => true,
+            'metadata' => ['ai_languages' => $allDisabled],
+        ]);
+
+        $customer = Customer::create([
+            'business_id' => $businessBad->id,
+            'name' => 'Test Customer',
+            'phone' => '+923001113311',
+        ]);
+
+        $conversation = Conversation::create([
+            'business_id' => $businessBad->id,
+            'customer_id' => $customer->id,
+            'channel' => 'whatsapp',
+            'status' => 'open',
+            'handling_mode' => 'ai',
+        ]);
+
+        $msg = Message::create([
+            'business_id' => $businessBad->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'Do you deliver to Qasimabad?',
+        ]);
+
+        $composer = app(\App\Domain\AI\Services\SystemPromptComposer::class);
+        $profile = app(\App\Domain\AI\Profiles\RestaurantAiProfile::class);
+
+        $prompt = $composer->compose($businessBad, $conversation, $msg, $profile, [], ['target_language' => 'english']);
+
+        $this->assertStringContainsString('ALLOWED COMMUNICATION LANGUAGES:', $prompt);
+        $this->assertStringContainsString('English', $prompt);
+        $this->assertStringContainsString('STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ENGLISH', $prompt);
     }
 }

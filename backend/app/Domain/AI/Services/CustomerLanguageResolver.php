@@ -26,17 +26,14 @@ class CustomerLanguageResolver
             }
         }
 
-        if (empty($allowedLanguages)) {
-            return $detected;
-        }
-
+        // ALWAYS normalize allowed languages using the canonical single-source policy
         $normalizedAllowed = self::normalizeConfig($allowedLanguages);
 
         if (! empty($normalizedAllowed[$detected])) {
             return $detected;
         }
 
-        // Fallback to the first enabled language according to policy
+        // Fallback to the first enabled language according to canonical policy
         foreach ([self::LANG_ENGLISH, self::LANG_ROMAN_URDU, self::LANG_URDU, self::LANG_SINDHI] as $fallback) {
             if (! empty($normalizedAllowed[$fallback])) {
                 return $fallback;
@@ -103,6 +100,22 @@ class CustomerLanguageResolver
             $map[self::LANG_ROMAN_URDU] = true;
         }
         if (! $hasExplicitSindhi && ! array_key_exists(self::LANG_SINDHI, $map)) {
+            $map[self::LANG_SINDHI] = true;
+        }
+
+        // Defensive recovery: If all supported languages evaluate to false, recover to platform default
+        $hasOneEnabled = false;
+        foreach ([self::LANG_ENGLISH, self::LANG_ROMAN_URDU, self::LANG_URDU, self::LANG_SINDHI] as $langKey) {
+            if (! empty($map[$langKey])) {
+                $hasOneEnabled = true;
+                break;
+            }
+        }
+
+        if (! $hasOneEnabled) {
+            $map[self::LANG_ENGLISH] = true;
+            $map[self::LANG_URDU] = false;
+            $map[self::LANG_ROMAN_URDU] = true;
             $map[self::LANG_SINDHI] = true;
         }
 
@@ -208,8 +221,8 @@ class CustomerLanguageResolver
         $sindhiScore = 0;
         $urduScore = 0;
 
-        // Distinct Sindhi character codes & unique letter forms
-        if (preg_match('/[\x{06AA}\x{0686}\x{0695}\x{06AF}\x{067F}\x{067B}\x{0685}\x{06BE}]/u', $text)) {
+        // Distinct Sindhi character codes & unique letter forms (excluding shared Urdu letters like چ, گ, ھ)
+        if (preg_match('/[\x{06AA}\x{067F}\x{067B}\x{067C}\x{067D}\x{067A}\x{0683}\x{0684}\x{0687}\x{068D}\x{068F}\x{0690}\x{0699}\x{06A6}\x{06B1}\x{06B3}\x{06BB}]/u', $text)) {
             $sindhiScore += 4;
         }
 

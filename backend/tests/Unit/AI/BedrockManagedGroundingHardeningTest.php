@@ -689,7 +689,7 @@ class BedrockManagedGroundingHardeningTest extends TestCase
             systemInstruction: 'Assistant',
             history: [],
             incomingText: 'کیا آپ قاسم آباد میں ڈیلیوری کرتے ہیں؟',
-            context: ['business_id' => $business->id],
+            context: ['business_id' => $business->id, 'target_language' => 'urdu'],
             meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0')
         );
 
