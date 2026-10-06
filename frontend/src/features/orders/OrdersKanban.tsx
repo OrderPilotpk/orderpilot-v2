@@ -111,6 +111,42 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
   },
 ];
 
+export type AttentionFilter = 'awaiting_receipt' | 'verification_pending';
+
+export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
+  awaiting_receipt: {
+    id: 'awaiting_receipt',
+    title: 'Awaiting Receipt',
+    shortTitle: 'Awaiting Receipt',
+    description: 'Waiting for customer payment receipt',
+    dotColor: 'bg-sky-500',
+    badgeBg: 'bg-sky-50',
+    badgeText: 'text-sky-700',
+    badgeBorder: 'border-sky-200/70',
+  },
+  verification_pending: {
+    id: 'verification_pending',
+    title: 'Payment Verification',
+    shortTitle: 'Payment Verification',
+    description: 'Payment proof requires review',
+    dotColor: 'bg-amber-500',
+    badgeBg: 'bg-amber-50',
+    badgeText: 'text-amber-700',
+    badgeBorder: 'border-amber-200/70',
+  },
+};
+
+export type OrdersKanbanProps = {
+  searchQuery?: string;
+  sourceFilter?: OrderSourceFilter;
+  fulfillmentFilter?: FulfillmentFilter;
+  attentionFilter?: 'all' | 'awaiting_receipt' | 'verification_pending';
+};
+
+export function getAttentionOrders(orders: Order[], attentionFilter: AttentionFilter): Order[] {
+  return orders.filter((order) => order.status !== 'cancelled' && order.paymentStatus === attentionFilter);
+}
+
 const DEFAULT_VISIBLE_COUNT = 3;
 
 export function OrdersKanban({
@@ -118,12 +154,7 @@ export function OrdersKanban({
   sourceFilter = 'all',
   fulfillmentFilter = 'all',
   attentionFilter = 'all',
-}: {
-  searchQuery?: string;
-  sourceFilter?: OrderSourceFilter;
-  fulfillmentFilter?: FulfillmentFilter;
-  attentionFilter?: 'all' | 'awaiting_receipt' | 'verification_pending';
-}) {
+}: OrdersKanbanProps) {
   const {
     orders,
     confirmOrderAsync,
@@ -191,6 +222,9 @@ export function OrdersKanban({
       && (attentionFilter === 'all' || o.paymentStatus === attentionFilter);
   });
 
+  const isAttentionMode = attentionFilter !== 'all';
+  const attentionColumn = isAttentionMode ? ATTENTION_COLUMNS[attentionFilter] : null;
+
   const getOrdersForColumn = (columnId: string) => {
     return filteredOrders.filter((o) => {
       if (o.status === 'cancelled' || (isSpecialPayment(o) && attentionFilter === 'all')) return false;
@@ -201,7 +235,10 @@ export function OrdersKanban({
     });
   };
 
+  const getOrdersForAttention = () => getAttentionOrders(filteredOrders, attentionFilter as AttentionFilter);
+
   const handleDragStart = (event: DragStartEvent) => {
+    if (isAttentionMode) return;
     const order = orders.find((o) => o.id === event.active.id);
     if (!order) return;
     if (isTerminalStatus(order.status)) {
@@ -216,6 +253,10 @@ export function OrdersKanban({
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
+    if (isAttentionMode) {
+      setActiveOrder(null);
+      return;
+    }
     const { active, over } = event;
     setActiveOrder(null);
 
@@ -361,7 +402,16 @@ export function OrdersKanban({
           className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-230px)] min-h-[600px]"
         >
           <div className="flex flex-nowrap gap-4 sm:gap-4.5 items-stretch min-w-max h-full pb-1">
-            {KANBAN_COLUMNS.map((column) => {
+            {isAttentionMode && attentionColumn ? (
+              <KanbanLane
+                column={attentionColumn}
+                orders={getOrdersForAttention()}
+                isExpanded={Boolean(expandedColumns[attentionColumn.id])}
+                onToggleExpand={() => toggleColumnExpand(attentionColumn.id)}
+                onCardClick={openOrderDetail}
+                isAttention
+              />
+            ) : KANBAN_COLUMNS.map((column) => {
               const colOrders = getOrdersForColumn(column.id);
               const isExpanded = Boolean(expandedColumns[column.id]);
               return (
@@ -380,7 +430,7 @@ export function OrdersKanban({
 
         {/* Mobile: Single Active Lane + Horizontal Pipeline Selector (< 768px) */}
         <div className="block md:hidden space-y-4">
-          <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+          {!isAttentionMode && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
             {KANBAN_COLUMNS.map((col) => {
               const count = getOrdersForColumn(col.id).length;
               const isActive = selectedMobileColumn === col.id;
@@ -410,9 +460,19 @@ export function OrdersKanban({
                 </button>
               );
             })}
-          </div>
+          </div>}
 
-          {(() => {
+          {isAttentionMode && attentionColumn ? (
+            <KanbanLane
+              column={attentionColumn}
+              orders={getOrdersForAttention()}
+              isExpanded={Boolean(expandedColumns[attentionColumn.id])}
+              onToggleExpand={() => toggleColumnExpand(attentionColumn.id)}
+              onCardClick={openOrderDetail}
+              isAttention
+              mobile
+            />
+          ) : (() => {
             const activeCol =
               KANBAN_COLUMNS.find((c) => c.id === selectedMobileColumn) || KANBAN_COLUMNS[0];
             const colOrders = getOrdersForColumn(activeCol.id);
@@ -615,18 +675,23 @@ function KanbanLane({
   isExpanded,
   onToggleExpand,
   onCardClick,
+  isAttention = false,
+  mobile = false,
 }: {
   column: ColumnConfig;
   orders: Order[];
   isExpanded: boolean;
   onToggleExpand: () => void;
   onCardClick: (orderId: string) => void;
+  isAttention?: boolean;
+  mobile?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const { setNodeRef, isOver } = useDroppable({
     id: column.id,
     data: { columnId: column.id },
+    disabled: isAttention,
   });
 
   const visibleOrders = isExpanded ? orders : orders.slice(0, DEFAULT_VISIBLE_COUNT);
@@ -643,7 +708,8 @@ function KanbanLane({
     <div
       ref={setNodeRef}
       className={cn(
-        'w-[290px] min-w-[290px] shrink-0 flex flex-col rounded-2xl border p-3.5 h-full overflow-hidden transition-colors',
+        mobile ? 'w-full min-w-0' : 'w-[290px] min-w-[290px]',
+        'shrink-0 flex flex-col rounded-2xl border p-3.5 h-full overflow-hidden transition-colors',
         column.laneBg || 'bg-slate-50/70',
         column.laneBorder || 'border-slate-200/80',
         isOver && 'bg-emerald-50/30 border-[#16A34A]/50'
@@ -689,6 +755,7 @@ function KanbanLane({
                 key={order.id}
                 order={order}
                 onClick={() => onCardClick(order.id)}
+                disableDrag={isAttention}
               />
             ))}
 
@@ -725,9 +792,11 @@ function KanbanLane({
 function SortableOrderCard({
   order,
   onClick,
+  disableDrag = false,
 }: {
   order: Order;
   onClick: () => void;
+  disableDrag?: boolean;
 }) {
   const isDraggable =
     !isTerminalStatus(order.status) &&
@@ -744,7 +813,7 @@ function SortableOrderCard({
   } = useSortable({
     id: order.id,
     data: { columnId: order.status === 'pending' ? 'new' : order.status },
-    disabled: !isDraggable,
+    disabled: disableDrag || !isDraggable,
   });
 
   const style = {
