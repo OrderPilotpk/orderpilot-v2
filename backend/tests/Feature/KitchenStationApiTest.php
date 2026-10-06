@@ -104,6 +104,36 @@ class KitchenStationApiTest extends TestCase
         $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $credential)->getJson('/api/v1/kds/session')->assertUnauthorized();
     }
 
+    public function test_revoked_station_reactivates_only_after_fresh_one_time_pairing(): void
+    {
+        $station = $this->createStation();
+        $oldCredential = $this->pairStation($station);
+        $this->actingAs($this->owner)->withHeader('X-Business-Id', $this->business->id)->postJson("/api/v1/kitchen-stations/{$station->id}/revoke")->assertOk();
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $oldCredential)->getJson('/api/v1/kds/session')->assertUnauthorized();
+        $code = $this->pairingCode($station);
+        $this->assertNotNull($station->fresh()->revoked_at);
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $oldCredential)->getJson('/api/v1/kds/session')->assertUnauthorized();
+        $newCredential = $this->kdsCookie($this->postJson('/api/v1/kds/pair', ['pairingCode' => $code])->assertOk());
+        $fresh = $station->fresh();
+        $this->assertNull($fresh->revoked_at); $this->assertNotSame($oldCredential, $newCredential); $this->assertNull($fresh->pairing_code_digest);
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $oldCredential)->getJson('/api/v1/kds/session')->assertUnauthorized();
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $newCredential)->getJson('/api/v1/kds/session')->assertOk();
+        $this->postJson('/api/v1/kds/pair', ['pairingCode' => $code])->assertStatus(422);
+    }
+
+    public function test_invalid_or_expired_repair_code_keeps_station_revoked(): void
+    {
+        $station = $this->createStation(); $oldCredential = $this->pairStation($station);
+        $this->actingAs($this->owner)->withHeader('X-Business-Id', $this->business->id)->postJson("/api/v1/kitchen-stations/{$station->id}/revoke")->assertOk();
+        $this->postJson('/api/v1/kds/pair', ['pairingCode' => 'INVALID88'])->assertStatus(422);
+        $this->assertNotNull($station->fresh()->revoked_at);
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $oldCredential)->getJson('/api/v1/kds/session')->assertUnauthorized();
+        $code = $this->pairingCode($station); $station->update(['pairing_expires_at' => now()->subSecond()]);
+        $this->postJson('/api/v1/kds/pair', ['pairingCode' => $code])->assertStatus(422);
+        $this->assertNotNull($station->fresh()->revoked_at);
+        $this->withCredentials()->withUnencryptedCookie('orderpilot_kds_token', $oldCredential)->getJson('/api/v1/kds/session')->assertUnauthorized();
+    }
+
     public function test_kds_returns_only_safe_visible_tickets_and_can_advance_canonical_transitions(): void
     {
         $confirmed = $this->order(['status' => 'confirmed', 'order_number' => 'KDS-CONF', 'delivery_address' => 'Private Address', 'payment_receipt_path' => 'secret.jpg']);

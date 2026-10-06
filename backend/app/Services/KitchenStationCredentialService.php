@@ -35,7 +35,6 @@ class KitchenStationCredentialService
             ->where('pairing_code_digest', $this->digest($this->normalizePairingCode($pairingCode)))
             ->whereNotNull('pairing_expires_at')
             ->where('pairing_expires_at', '>', now())
-            ->whereNull('revoked_at')
             ->with('business')
             ->first();
 

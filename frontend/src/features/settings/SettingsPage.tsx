@@ -56,6 +56,7 @@ import {
   type TableQrCredential,
 } from '../../lib/tableOrderingState';
 import { MAX_CONFIGURED_TABLES } from '../../lib/tableOrderingLimits';
+import { KitchenDisplaysSection } from './KitchenDisplaysSection';
 import { format12HourTime } from '../../lib/utils';
 import { soundAlertService } from '../../services/soundAlert.service';
 import { BillingUsageSettings } from './components/BillingUsageSettings';
@@ -66,6 +67,7 @@ export function SettingsPage() {
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
   const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
+  const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
   const queryClient = useQueryClient();
   const {
@@ -628,6 +630,7 @@ export function SettingsPage() {
         <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>
+          {canManageKitchenDisplays && <TabsTrigger value="kitchen_displays">Kitchen Displays</TabsTrigger>}
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
           <TabsTrigger value="payments">Payments</TabsTrigger>
           <TabsTrigger value="ai">AI Preferences</TabsTrigger>
@@ -636,6 +639,7 @@ export function SettingsPage() {
         </TabsList>
 
         {/* 1. BUSINESS PROFILE */}
+        {canManageKitchenDisplays && <TabsContent value="kitchen_displays" className="pt-4"><KitchenDisplaysSection /></TabsContent>}
         <TabsContent value="profile" className="pt-4">
           <Card className="p-6 sm:p-8 rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6 bg-white">
             <div className="flex items-center gap-3">
