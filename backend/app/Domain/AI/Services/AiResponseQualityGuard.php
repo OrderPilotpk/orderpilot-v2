@@ -4,6 +4,13 @@ namespace App\Domain\AI\Services;
 
 class AiResponseQualityGuard
 {
+    private readonly CustomerLanguageResolver $languageResolver;
+
+    public function __construct(?CustomerLanguageResolver $languageResolver = null)
+    {
+        $this->languageResolver = $languageResolver ?? new CustomerLanguageResolver();
+    }
+
     /**
      * Remove deterministic leading repetition of the customer's incoming message.
      *
@@ -138,23 +145,12 @@ class AiResponseQualityGuard
                 return false;
             }
 
-            // Conservative Roman Urdu evidence check for multi-word candidate text
+            // Shared evidence check via CustomerLanguageResolver
             $words = preg_split('/\s+/u', mb_strtolower($clean, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
             if (count($words) >= 4) {
-                $englishMarkers = ['the', 'this', 'that', 'with', 'from', 'have', 'what', 'which', 'where', 'when', 'your', 'our', 'would', 'could', 'should', 'about'];
-                $romanUrduMarkers = ['kya', 'aap', 'ap', 'hum', 'ham', 'mein', 'main', 'sy', 'se', 'per', 'par', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin', 'kar', 'kr', 'karo', 'karta', 'karte', 'karti', 'sakta', 'sakte', 'sakti', 'batao', 'dikhao', 'bhej', 'mil', 'hmaray', 'apki', 'aapki', 'shukriya', 'ji'];
-
-                $engScore = 0;
-                $ruScore = 0;
-
-                foreach ($words as $w) {
-                    if (in_array($w, $englishMarkers, true)) {
-                        $engScore++;
-                    }
-                    if (in_array($w, $romanUrduMarkers, true)) {
-                        $ruScore++;
-                    }
-                }
+                $scores = $this->languageResolver->getLatinScores($clean);
+                $engScore = $scores['english'];
+                $ruScore = $scores['roman_urdu'];
 
                 // If candidate is clearly pure English without any Roman Urdu markers, reject it for Roman Urdu target turn
                 if ($engScore >= 2 && $ruScore === 0) {

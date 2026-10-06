@@ -72,6 +72,11 @@ class WorkspaceController extends Controller
             'ai_reply_style' => 'sometimes|string|in:professional,friendly,casual,enthusiastic',
             'ai_response_length' => 'sometimes|string|in:short,balanced',
             'ai_languages' => 'sometimes|array',
+            'ai_languages.english' => 'sometimes|boolean',
+            'ai_languages.urdu' => 'sometimes|boolean',
+            'ai_languages.romanUrdu' => 'sometimes|boolean',
+            'ai_languages.roman_urdu' => 'sometimes|boolean',
+            'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
@@ -82,6 +87,32 @@ class WorkspaceController extends Controller
             'hours.*.close_time' => 'required_with:hours|string',
             'hours.*.is_closed' => 'required_with:hours|boolean',
         ]);
+
+        if ($request->has('ai_languages')) {
+            $langs = $request->input('ai_languages');
+            if (! is_array($langs)) {
+                return ApiResponse::error('VALIDATION_ERROR', 'ai_languages must be an array.', 422);
+            }
+
+            $allowedKeys = ['english', 'urdu', 'romanUrdu', 'roman_urdu', 'sindhi'];
+            foreach (array_keys($langs) as $key) {
+                if (! in_array($key, $allowedKeys, true)) {
+                    return ApiResponse::error('VALIDATION_ERROR', "Unsupported language key '{$key}'.", 422);
+                }
+            }
+
+            $hasOneEnabled = false;
+            foreach ($langs as $key => $enabled) {
+                if (in_array($key, $allowedKeys, true) && filter_var($enabled, FILTER_VALIDATE_BOOLEAN)) {
+                    $hasOneEnabled = true;
+                    break;
+                }
+            }
+
+            if (! $hasOneEnabled) {
+                return ApiResponse::error('VALIDATION_ERROR', 'At least one communication language must be enabled.', 422);
+            }
+        }
 
         $business = CurrentBusinessResolver::get();
 

@@ -454,7 +454,14 @@ export function SettingsPage() {
 
       if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
       if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
-      if (settings.aiLanguages) setAiLanguages(settings.aiLanguages);
+      if (settings.aiLanguages) {
+        setAiLanguages({
+          english: Boolean(settings.aiLanguages.english),
+          urdu: Boolean(settings.aiLanguages.urdu),
+          romanUrdu: Boolean(settings.aiLanguages.romanUrdu),
+          sindhi: settings.aiLanguages.sindhi !== undefined ? Boolean(settings.aiLanguages.sindhi) : true,
+        });
+      }
       if (settings.aiRequestedActive !== undefined) setAiActive(settings.aiRequestedActive);
       else if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
       if (settings.allowHumanTakeover !== undefined && settings.allowHumanTakeover !== null) {
@@ -485,6 +492,7 @@ export function SettingsPage() {
     english: true,
     urdu: false,
     romanUrdu: true,
+    sindhi: true,
   });
   const [aiActive, setAiActive] = useState(
     settings?.aiRequestedActive ?? settings?.aiActive ?? currentWorkspace.aiRequestedActive ?? currentWorkspace.aiActive ?? false
@@ -522,6 +530,12 @@ export function SettingsPage() {
     };
 
     setSaveError(null);
+
+    if (!aiLanguages.english && !aiLanguages.urdu && !aiLanguages.romanUrdu && !aiLanguages.sindhi) {
+      setSaveError('At least one communication language must be enabled.');
+      setIsSaving(false);
+      return;
+    }
 
     const hoursPayload = (openingTime && closingTime)
       ? Array.from({ length: 7 }, (_, day) => ({
@@ -2077,7 +2091,7 @@ export function SettingsPage() {
                 <label className="text-[11px] font-bold uppercase text-slate-500 block">
                   Language Handling
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
                     <input
                       type="checkbox"
@@ -2112,6 +2126,18 @@ export function SettingsPage() {
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Roman Urdu</span>
+                  </label>
+
+                  <label className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-white cursor-pointer hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={aiLanguages.sindhi}
+                      onChange={(e) =>
+                        setAiLanguages({ ...aiLanguages, sindhi: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
+                    />
+                    <span className="text-xs font-semibold text-slate-900">Sindhi (سنڌي)</span>
                   </label>
                 </div>
               </div>

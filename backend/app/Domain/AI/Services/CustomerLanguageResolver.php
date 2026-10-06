@@ -49,6 +49,8 @@ class CustomerLanguageResolver
     public function normalizeAllowedLanguages(array $allowed): array
     {
         $map = [];
+        $hasExplicitSindhi = false;
+
         foreach ($allowed as $key => $val) {
             if (is_string($key)) {
                 $normKey = match (strtolower($key)) {
@@ -58,6 +60,9 @@ class CustomerLanguageResolver
                     'sindhi' => self::LANG_SINDHI,
                     default => strtolower($key),
                 };
+                if (strtolower($key) === 'sindhi') {
+                    $hasExplicitSindhi = true;
+                }
                 $map[$normKey] = (bool) $val;
             } elseif (is_string($val)) {
                 $normKey = match (strtolower($val)) {
@@ -67,11 +72,103 @@ class CustomerLanguageResolver
                     'sindhi' => self::LANG_SINDHI,
                     default => strtolower($val),
                 };
+                if (strtolower($val) === 'sindhi') {
+                    $hasExplicitSindhi = true;
+                }
                 $map[$normKey] = true;
             }
         }
 
+        // Backward-compatibility legacy policy: If sindhi key is absent from stored ai_languages metadata,
+        // treat Sindhi as platform-supported (true) so Sindhi customer messages are not forced to fall back.
+        if (! $hasExplicitSindhi && ! array_key_exists(self::LANG_SINDHI, $map)) {
+            $map[self::LANG_SINDHI] = true;
+        }
+
         return $map;
+    }
+
+    public function getLatinScores(string $text): array
+    {
+        $clean = mb_strtolower(trim($text), 'UTF-8');
+
+        // Domain-neutral English phrases (high confidence across restaurant, salon, clinic, agency, ecommerce)
+        $englishPhrases = [
+            'do you', 'deliver to', 'delivery fee', 'what is', 'how much', 'can i', 'where are',
+            'what time', 'is there', 'are you', 'thank you', 'good morning', 'good evening',
+            'according to', 'your restaurant', 'which items', 'tell me', 'how to', 'place an order',
+            'my order', 'is available', 'do u', 'book an appointment', 'can i book', 'what services',
+            'can i speak', 'are you open', 'schedule a', 'is this service', 'how much is',
+            'appointment tomorrow', 'consultation', 'open today', 'our office', 'your appointment',
+            'has been', 'scheduled', 'contacting our'
+        ];
+
+        // Domain-neutral Roman Urdu phrases (high confidence)
+        $romanUrduPhrases = [
+            'kya aap', 'kya ap', 'delivery karte', 'delivery karti', 'delivery karta', 'kitni hai',
+            'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'bataen', 'batain',
+            'kaise ho', 'kaisa hai', 'miley ga', 'milega', 'milay ga', 'kya u', 'ap log', 'aap log',
+            'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
+            'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio',
+            'appointment mil', 'services dete', 'baat ho', 'open hain', 'schedule ho', 'mil sakti hai',
+            'kya kal', 'aap kon', 'kisi se', 'aaj aap', 'rabta kar', 'fees kitni', 'aa sakte', 'madad kar'
+        ];
+
+        $englishScore = 0;
+        $romanUrduScore = 0;
+
+        foreach ($englishPhrases as $phrase) {
+            if (str_contains($clean, $phrase)) {
+                $englishScore += 4;
+            }
+        }
+
+        foreach ($romanUrduPhrases as $phrase) {
+            if (str_contains($clean, $phrase)) {
+                $romanUrduScore += 4;
+            }
+        }
+
+        // Domain-neutral English lexical words
+        $englishWords = [
+            'what', 'where', 'when', 'which', 'how', 'who', 'why', 'deliver', 'delivery', 'fee',
+            'time', 'open', 'close', 'menu', 'price', 'item', 'items', 'order', 'cash', 'card',
+            'payment', 'accept', 'accepted', 'available', 'discount', 'restaurant', 'information',
+            'address', 'location', 'phone', 'contact', 'thanks', 'please', 'hello', 'hi', 'yes', 'cancel',
+            'appointment', 'book', 'booking', 'service', 'services', 'consultation', 'schedule', 'doctor',
+            'clinic', 'salon', 'agency', 'treatment', 'pricing', 'speak', 'manager', 'opening', 'closing',
+            'office', 'morning', 'visit', 'scheduled', 'contacting', 'team', 'would', 'could', 'should'
+        ];
+
+        // Domain-neutral Roman Urdu lexical words (grammatical/context markers strictly separated from loanwords)
+        $romanUrduWords = [
+            'kya', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
+            'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
+            'kar', 'kr', 'karo', 'karna', 'karten', 'karte', 'karti', 'karta', 'sakta', 'sakte',
+            'sakti', 'hian', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
+            'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'dena',
+            'chahiye', 'chahye', 'ji', 'haa', 'haan', 'dikhao', 'dikhayein', 'dikhain', 'dikhado',
+            'bhejo', 'bhejain', 'bhejdo', 'bhejen', 'dikha', 'krdo', 'kardo', 'bhej',
+            'daktar', 'ilaj', 'rabta', 'baat', 'waqt', 'khula', 'band', 'baje', 'shaam', 'subah', 'madad'
+        ];
+
+        $words = preg_split('/[\s,?.!\-]+/u', $clean);
+        foreach ($words as $w) {
+            if (empty($w)) {
+                continue;
+            }
+            if (in_array($w, $englishWords, true)) {
+                $englishScore += 1;
+            }
+            if (in_array($w, $romanUrduWords, true)) {
+                $romanUrduScore += 1;
+            }
+        }
+
+        return [
+            'english' => $englishScore,
+            'roman_urdu' => $romanUrduScore,
+        ];
     }
 
     private function resolveArabicScriptLanguage(string $text): string
@@ -122,78 +219,9 @@ class CustomerLanguageResolver
 
     private function resolveLatinScriptLanguage(string $text): string
     {
-        $clean = mb_strtolower($text, 'UTF-8');
-
-        // Domain-neutral English phrases (high confidence across restaurant, salon, clinic, agency, ecommerce)
-        $englishPhrases = [
-            'do you', 'deliver to', 'delivery fee', 'what is', 'how much', 'can i', 'where are',
-            'what time', 'is there', 'are you', 'thank you', 'good morning', 'good evening',
-            'according to', 'your restaurant', 'which items', 'tell me', 'how to', 'place an order',
-            'my order', 'is available', 'do u', 'book an appointment', 'can i book', 'what services',
-            'can i speak', 'are you open', 'schedule a', 'is this service', 'how much is',
-            'appointment tomorrow', 'consultation', 'open today'
-        ];
-
-        // Domain-neutral Roman Urdu phrases (high confidence)
-        $romanUrduPhrases = [
-            'kya aap', 'kya ap', 'delivery karte', 'delivery karti', 'delivery karta', 'kitni hai',
-            'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'bataen', 'batain',
-            'kaise ho', 'kaisa hai', 'miley ga', 'milega', 'milay ga', 'kya u', 'ap log', 'aap log',
-            'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
-            'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio',
-            'appointment mil', 'services dete', 'baat ho', 'open hain', 'schedule ho', 'mil sakti hai',
-            'kya kal', 'aap kon', 'kisi se', 'aaj aap', 'rabta kar', 'fees kitni'
-        ];
-
-        $englishScore = 0;
-        $romanUrduScore = 0;
-
-        foreach ($englishPhrases as $phrase) {
-            if (str_contains($clean, $phrase)) {
-                $englishScore += 4;
-            }
-        }
-
-        foreach ($romanUrduPhrases as $phrase) {
-            if (str_contains($clean, $phrase)) {
-                $romanUrduScore += 4;
-            }
-        }
-
-        // Domain-neutral English lexical words
-        $englishWords = [
-            'what', 'where', 'when', 'which', 'how', 'who', 'why', 'deliver', 'delivery', 'fee',
-            'time', 'open', 'close', 'menu', 'price', 'item', 'items', 'order', 'cash', 'card',
-            'payment', 'accept', 'accepted', 'available', 'discount', 'restaurant', 'information',
-            'address', 'location', 'phone', 'contact', 'thanks', 'please', 'hello', 'hi', 'yes', 'cancel',
-            'appointment', 'book', 'booking', 'service', 'services', 'consultation', 'schedule', 'doctor',
-            'clinic', 'salon', 'agency', 'treatment', 'pricing', 'speak', 'manager', 'opening', 'closing'
-        ];
-
-        // Domain-neutral Roman Urdu lexical words
-        $romanUrduWords = [
-            'kya', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
-            'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
-            'kar', 'kr', 'karo', 'karna', 'karten', 'karte', 'karti', 'karta', 'sakta', 'sakte',
-            'sakti', 'hian', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
-            'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'dena',
-            'chahiye', 'chahye', 'ji', 'haa', 'haan', 'dikhao', 'dikhayein', 'dikhain', 'dikhado',
-            'bhejo', 'bhejain', 'bhejdo', 'bhejen', 'dikha', 'krdo', 'kardo', 'bhej',
-            'appointment', 'booking', 'daktar', 'ilaj', 'rabta', 'baat', 'waqt', 'timing', 'khula', 'band'
-        ];
-
-        $words = preg_split('/[\s,?.!\-]+/u', $clean);
-        foreach ($words as $w) {
-            if (empty($w)) {
-                continue;
-            }
-            if (in_array($w, $englishWords, true)) {
-                $englishScore += 1;
-            }
-            if (in_array($w, $romanUrduWords, true)) {
-                $romanUrduScore += 1;
-            }
-        }
+        $scores = $this->getLatinScores($text);
+        $englishScore = $scores['english'];
+        $romanUrduScore = $scores['roman_urdu'];
 
         if ($romanUrduScore > $englishScore) {
             return self::LANG_ROMAN_URDU;

@@ -12,8 +12,8 @@ use App\Domain\AI\Metering\BedrockProviderCallRecorder;
 use App\Domain\AI\Runtime\AgentRuntime;
 use App\Domain\AI\Services\AiResponseQualityGuard;
 use App\Domain\AI\Services\CustomerLanguageResolver;
-use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\AiToolInterface;
+use App\Domain\AI\Tools\AiToolRegistry;
 use App\Jobs\ProcessConversationMessage;
 use App\Models\AiProviderCall;
 use App\Models\Business;
@@ -24,6 +24,7 @@ use App\Models\Customer;
 use App\Models\Message;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -49,6 +50,391 @@ class AiOutputQualityGateTest extends TestCase
             ->getMock();
     }
 
+    /** A. English target rejects Roman Urdu output and successfully repairs to English */
+    public function test_english_target_rejects_roman_urdu_and_repairs_to_english(): void
+    {
+        $input = "Do you deliver to Qasimabad?";
+        $resolvedLang = $this->languageResolver->resolve($input);
+        $this->assertEquals('english', $resolvedLang);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Yes, we deliver to Qasimabad.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertEquals('Yes, we deliver to Qasimabad.', $result['reply']);
+        $this->assertTrue($result['quality_repair_attempted']);
+        $this->assertTrue($result['quality_repair_succeeded']);
+        $this->assertFalse($result['handoff_required']);
+        $this->assertNull($result['quality_failure_reason']);
+    }
+
+    /** B. Roman Urdu valid response passes without repair */
+    public function test_roman_urdu_valid_response_passes_without_repair(): void
+    {
+        $input = "Kya aap Qasimabad mein delivery karte hain?";
+        $resolvedLang = $this->languageResolver->resolve($input);
+        $this->assertEquals('roman_urdu', $resolvedLang);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->once())
+            ->method('generateContent')
+            ->willReturn(new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertEquals('Ji bilkul, hum Qasimabad mein delivery karte hain.', $result['reply']);
+        $this->assertFalse($result['quality_repair_attempted']);
+        $this->assertFalse($result['quality_repair_succeeded']);
+        $this->assertFalse($result['handoff_required']);
+    }
+
+    /** C. Urdu valid response passes without repair */
+    public function test_urdu_valid_response_passes_without_repair(): void
+    {
+        $input = "کیا آپ قاسم آباد میں ڈیلیوری کرتے ہیں؟";
+        $resolvedLang = $this->languageResolver->resolve($input);
+        $this->assertEquals('urdu', $resolvedLang);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->once())
+            ->method('generateContent')
+            ->willReturn(new AiLlmResponse('جی بالکل، ہم قاسم آباد میں ڈیلیوری کرتے ہیں۔', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertEquals('جی بالکل، ہم قاسم آباد میں ڈیلیوری کرتے ہیں۔', $result['reply']);
+        $this->assertFalse($result['quality_repair_attempted']);
+        $this->assertFalse($result['handoff_required']);
+    }
+
+    /** D. Sindhi leading question echo is removed */
+    public function test_sindhi_leading_question_echo_is_removed(): void
+    {
+        $input = "توهان جي ٽائيمنگ ڇا آهي؟";
+        $resolvedLang = $this->languageResolver->resolve($input);
+        $this->assertEquals('sindhi', $resolvedLang);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $echoedResponse = "توهان جي ٽائيمنگ ڇا آهي؟ اسان روزانو صبح 11:00 کان رات 01:00 تائين کليل آهيون.";
+        $client->expects($this->once())
+            ->method('generateContent')
+            ->willReturn(new AiLlmResponse($echoedResponse, [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertTrue($result['question_echo_removed']);
+        $this->assertEquals('اسان روزانو صبح 11:00 کان رات 01:00 تائين کليل آهيون.', $result['reply']);
+        $this->assertFalse($result['quality_repair_attempted']);
+    }
+
+    /** E. False-positive protection preserves legitimate content */
+    public function test_echo_false_positive_protection_preserves_legitimate_content(): void
+    {
+        $input = "Menu";
+        $resolvedLang = $this->languageResolver->resolve($input);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $validResponse = "Menu: We have Burgers, Karahi, and Drinks available.";
+        $client->expects($this->once())
+            ->method('generateContent')
+            ->willReturn(new AiLlmResponse($validResponse, [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertFalse($result['question_echo_removed']);
+        $this->assertEquals($validResponse, $result['reply']);
+    }
+
+    /** F. Full-answer-only echo triggers fail-safe fallback and handoff */
+    public function test_full_answer_only_echo_triggers_fail_safe(): void
+    {
+        $input = "توهان جي ٽائيمنگ ڇا آهي؟";
+        $resolvedLang = $this->languageResolver->resolve($input);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse($input, [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse($input, [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertNotEmpty($result['reply']);
+        $this->assertStringContainsString('مهرباني', $result['reply']);
+        $this->assertTrue($result['handoff_required']);
+        $this->assertTrue($result['quality_repair_attempted']);
+        $this->assertFalse($result['quality_repair_succeeded']);
+        $this->assertEquals('empty_after_echo_removal', $result['quality_failure_reason']);
+    }
+
+    /** G. Reasoning sanitizer <thinking> remains active */
+    public function test_thinking_reasoning_sanitizer_remains_active(): void
+    {
+        $input = "What time do you open?";
+        $resolvedLang = $this->languageResolver->resolve($input);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $rawOutput = "<thinking>Analyzing store hours... We open at 11 AM.</thinking> We open at 11:00 AM daily.";
+
+        $client->expects($this->once())
+            ->method('generateContent')
+            ->willReturn(new AiLlmResponse($rawOutput, [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang],
+            [],
+            null
+        );
+
+        $this->assertStringNotContainsString('<thinking>', $result['reply']);
+        $this->assertStringNotContainsString('Analyzing store hours', $result['reply']);
+        $this->assertEquals('We open at 11:00 AM daily.', $result['reply']);
+    }
+
+    /** H. Bedrock managed repair remains Bedrock-only */
+    public function test_bedrock_repair_remains_bedrock_only(): void
+    {
+        $input = "Do you deliver to Qasimabad?";
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Yes, we deliver to Qasimabad.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => 'english'],
+            [],
+            null
+        );
+
+        $this->assertEquals('bedrock', $result['provider']);
+        $this->assertEquals('apac.amazon.nova-lite-v1:0', $result['model']);
+    }
+
+    /** I. BYOK Gemini repair remains Gemini-only */
+    public function test_gemini_repair_remains_gemini_only(): void
+    {
+        $input = "Do you deliver to Qasimabad?";
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('gemini-2.5-flash');
+
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'gemini', 'gemini-2.5-flash', null, 200),
+                new AiLlmResponse('Yes, we deliver to Qasimabad.', [], null, 'gemini', 'gemini-2.5-flash', null, 200)
+            );
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => 'english'],
+            [],
+            null
+        );
+
+        $this->assertEquals('gemini', $result['provider']);
+        $this->assertEquals('gemini-2.5-flash', $result['model']);
+    }
+
+    /** J. No cross-provider fallback during repair */
+    public function test_no_cross_provider_fallback_during_repair(): void
+    {
+        $input = "Do you deliver to Qasimabad?";
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $callCount = 0;
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnCallback(function ($messages, $tools, $instruction, $context) use (&$callCount) {
+                $callCount++;
+                if ($callCount === 2) {
+                    $this->assertStringContainsString('ENGLISH', $instruction);
+                    return new AiLlmResponse('Yes, we deliver to Qasimabad.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200);
+                }
+                return new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200);
+            });
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => 'english'],
+            [],
+            null
+        );
+
+        $this->assertEquals('bedrock', $result['provider']);
+        $this->assertTrue($result['quality_repair_succeeded']);
+    }
+
+    /** K. Provider metering: original & repair provider calls finalized with HTTP 200 */
+    public function test_provider_metering_finalized_for_original_and_repair_turns(): void
+    {
+        $input = "Do you deliver to Qasimabad?";
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $meteringContext = $this->createMock(AiProviderCallContext::class);
+        $meteringContext->expects($this->exactly(2))
+            ->method('forTurn')
+            ->willReturnOnConsecutiveCalls($meteringContext, $meteringContext);
+
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse('Ji bilkul, hum Qasimabad mein delivery karte hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Yes, we deliver to Qasimabad.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $toolRegistry = $this->createMock(AiToolRegistry::class);
+        $toolRegistry->method('getDefinitions')->willReturn([]);
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => 'english'],
+            [],
+            $meteringContext
+        );
+
+        $this->assertEquals(200, $result['http_status']);
+        $this->assertTrue($result['quality_repair_succeeded']);
+    }
+
     /** BLOCKER 1: Create_Order mutation success retains authoritative response when presentation repair fails */
     public function test_create_order_mutation_success_retains_authoritative_response_when_repair_fails(): void
     {
@@ -71,9 +457,6 @@ class AiOutputQualityGateTest extends TestCase
         $client = $this->createMock(AiLlmClient::class);
         $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
 
-        // Turn 1 returns tool call to Create_Order.
-        // Turn 2 returns candidate text (in wrong language / fails validation).
-        // Turn 3 (repair) returns candidate text that STILL fails language validation.
         $client->expects($this->exactly(3))
             ->method('generateContent')
             ->willReturnOnConsecutiveCalls(
@@ -101,13 +484,12 @@ class AiOutputQualityGateTest extends TestCase
             null
         );
 
-        // Authoritative mutation order number and total MUST be retained!
         $this->assertStringContainsString('Order #1001', $result['reply']);
         $this->assertStringContainsString('1350 PKR', $result['reply']);
-        // Must NOT be overwritten by generic fallback message
         $this->assertStringNotContainsString('Thank you for your message', $result['reply']);
         $this->assertEquals('authoritative_mutation_reply_preserved', $result['quality_failure_reason']);
         $this->assertTrue($result['handoff_required']);
+        $this->assertTrue($result['quality_degraded']);
         $this->assertTrue($result['quality_repair_attempted']);
         $this->assertFalse($result['quality_repair_succeeded']);
     }
@@ -163,9 +545,10 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertStringNotContainsString('Thank you for your message', $result['reply']);
         $this->assertEquals('authoritative_mutation_reply_preserved', $result['quality_failure_reason']);
         $this->assertTrue($result['handoff_required']);
+        $this->assertTrue($result['quality_degraded']);
     }
 
-    /** BLOCKER 2: ProcessConversationMessage persists quality metadata in outbound Message metadata */
+    /** BLOCKER 2 & 7: ProcessConversationMessage persists quality metadata including quality_degraded in outbound Message metadata */
     public function test_process_conversation_message_persists_quality_metadata_in_outbound_message(): void
     {
         $this->bindDeterministicGeminiRuntimeForNonProviderTest();
@@ -182,7 +565,7 @@ class AiOutputQualityGateTest extends TestCase
             'capabilities' => ['inbox', 'ai_bot', 'menu', 'orders', 'customers', 'knowledge', 'analytics', 'whatsapp_gateway'],
             'metadata' => [
                 'ai_active' => true,
-                'ai_languages' => ['english' => true, 'romanUrdu' => true],
+                'ai_languages' => ['english' => true, 'romanUrdu' => true, 'sindhi' => true],
             ],
         ]);
 
@@ -272,27 +655,72 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertArrayHasKey('quality_repair_attempted', $meta);
         $this->assertArrayHasKey('quality_repair_succeeded', $meta);
         $this->assertArrayHasKey('quality_failure_reason', $meta);
+        $this->assertArrayHasKey('quality_degraded', $meta);
         $this->assertEquals('english', $meta['target_language']);
         $this->assertFalse($meta['question_echo_removed']);
         $this->assertFalse($meta['quality_repair_attempted']);
+        $this->assertFalse($meta['quality_degraded']);
     }
 
-    /** BLOCKER 3: CustomerLanguageResolver respects allowedLanguages and falls back deterministically */
-    public function test_customer_language_resolver_respects_allowed_languages_and_falls_back(): void
+    /** BLOCKER 1 & 3: CustomerLanguageResolver legacy and new ai_languages policy */
+    public function test_legacy_and_new_ai_languages_config_policy(): void
     {
-        $input = "Kya aap Qasimabad mein delivery karte hain?"; // Roman Urdu detected
+        $inputSindhi = "ڇا توهان وٽ هي سروسز موجود آهن؟";
 
-        // Case A: Business permits Roman Urdu
-        $resolvedA = $this->languageResolver->resolve($input, ['english' => true, 'romanUrdu' => true]);
-        $this->assertEquals(CustomerLanguageResolver::LANG_ROMAN_URDU, $resolvedA);
+        // Legacy 3-key payload (sindhi absent) -> defaults to Sindhi enabled by platform legacy policy
+        $resolvedLegacy = $this->languageResolver->resolve($inputSindhi, ['english' => true, 'romanUrdu' => true, 'urdu' => false]);
+        $this->assertEquals('sindhi', $resolvedLegacy, "Legacy 3-key schema without sindhi key must treat Sindhi as permitted by default.");
 
-        // Case B: Business permits ONLY English
-        $resolvedB = $this->languageResolver->resolve($input, ['english' => true, 'romanUrdu' => false]);
-        $this->assertEquals(CustomerLanguageResolver::LANG_ENGLISH, $resolvedB);
+        // New 4-key payload with Sindhi explicitly enabled
+        $resolvedSindhiEnabled = $this->languageResolver->resolve($inputSindhi, ['english' => true, 'romanUrdu' => true, 'sindhi' => true]);
+        $this->assertEquals('sindhi', $resolvedSindhiEnabled);
 
-        // Case C: Business permits Urdu and English (Roman Urdu is disabled) -> falls back to English
-        $resolvedC = $this->languageResolver->resolve($input, ['english' => true, 'urdu' => true, 'romanUrdu' => false]);
-        $this->assertEquals(CustomerLanguageResolver::LANG_ENGLISH, $resolvedC);
+        // New 4-key payload with Sindhi explicitly disabled -> falls back to enabled language (English / Roman Urdu)
+        $resolvedSindhiDisabled = $this->languageResolver->resolve($inputSindhi, ['english' => true, 'romanUrdu' => false, 'sindhi' => false]);
+        $this->assertEquals('english', $resolvedSindhiDisabled, "Explicitly disabled Sindhi must fall back to permitted language.");
+    }
+
+    /** BLOCKER 2: WorkspaceController rejects invalid all-disabled language configuration */
+    public function test_workspace_controller_rejects_all_disabled_languages(): void
+    {
+        $business = Business::create([
+            'name' => 'Validation Biz',
+            'slug' => 'val-biz-' . uniqid(),
+            'type' => 'restaurant',
+            'plan' => 'Business',
+            'phone' => '+923001112255',
+            'currency' => 'PKR',
+            'is_active' => true,
+        ]);
+
+        $user = \App\Models\User::factory()->create(['is_superadmin' => true]);
+        $this->actingAs($user);
+        \App\Domain\MultiTenancy\CurrentBusinessResolver::set($business);
+
+        $headers = ['X-Business-Id' => (string) $business->id];
+
+        // Send all false -> must return HTTP 422
+        $response = $this->patchJson('/api/v1/workspace', [
+            'ai_languages' => [
+                'english' => false,
+                'urdu' => false,
+                'romanUrdu' => false,
+                'sindhi' => false,
+            ],
+        ], $headers);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('error.code', 'VALIDATION_ERROR');
+
+        // Send unknown key -> must return HTTP 422
+        $responseUnknown = $this->patchJson('/api/v1/workspace', [
+            'ai_languages' => [
+                'english' => true,
+                'french' => true,
+            ],
+        ], $headers);
+
+        $responseUnknown->assertStatus(422);
     }
 
     /** BLOCKER 4: Language validation word boundary safety ("Shanghai." passes English validation) */
@@ -306,13 +734,70 @@ class AiOutputQualityGateTest extends TestCase
     /** BLOCKER 4: Roman Urdu validation rejects pure English sentences */
     public function test_roman_urdu_validation_rejects_pure_english_sentence(): void
     {
-        $pureEnglishText = "Our business hours are 9 AM to 5 PM daily. We look forward to your visit.";
-        $isValid = $this->qualityGuard->validateLanguage($pureEnglishText, CustomerLanguageResolver::LANG_ROMAN_URDU);
-        $this->assertFalse($isValid, "Roman Urdu target must reject pure English sentences.");
+        $pureEnglishText1 = "Please visit tomorrow at 5 PM.";
+        $this->assertFalse($this->qualityGuard->validateLanguage($pureEnglishText1, CustomerLanguageResolver::LANG_ROMAN_URDU));
 
-        $validRomanUrduText = "Humari timings subah 9 baje se shaam 5 baje tak hain.";
-        $isValidRU = $this->qualityGuard->validateLanguage($validRomanUrduText, CustomerLanguageResolver::LANG_ROMAN_URDU);
-        $this->assertTrue($isValidRU, "Valid Roman Urdu text must pass Roman Urdu validation.");
+        $pureEnglishText2 = "Our office opens tomorrow morning.";
+        $this->assertFalse($this->qualityGuard->validateLanguage($pureEnglishText2, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        $pureEnglishText3 = "Your appointment has been scheduled.";
+        $this->assertFalse($this->qualityGuard->validateLanguage($pureEnglishText3, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        $pureEnglishText4 = "Thank you for contacting our team.";
+        $this->assertFalse($this->qualityGuard->validateLanguage($pureEnglishText4, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        // Valid Roman Urdu sentences MUST pass
+        $validRU1 = "Aap kal 5 baje aa sakte hain.";
+        $this->assertTrue($this->qualityGuard->validateLanguage($validRU1, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        $validRU2 = "Ji, appointment kal available hai.";
+        $this->assertTrue($this->qualityGuard->validateLanguage($validRU2, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        $validRU3 = "Humari team aapki madad kar sakti hai.";
+        $this->assertTrue($this->qualityGuard->validateLanguage($validRU3, CustomerLanguageResolver::LANG_ROMAN_URDU));
+
+        // Proper nouns / numbers MUST NOT falsely fail
+        $this->assertTrue($this->qualityGuard->validateLanguage("Dr Ahmed", CustomerLanguageResolver::LANG_ROMAN_URDU));
+        $this->assertTrue($this->qualityGuard->validateLanguage("Hair Studio", CustomerLanguageResolver::LANG_ROMAN_URDU));
+        $this->assertTrue($this->qualityGuard->validateLanguage("PKR 500", CustomerLanguageResolver::LANG_ROMAN_URDU));
+        $this->assertTrue($this->qualityGuard->validateLanguage("Qasimabad", CustomerLanguageResolver::LANG_ROMAN_URDU));
+    }
+
+    /** BLOCKER 5: Single ambiguous loanwords resolve deterministically without false Roman Urdu bias */
+    public function test_ambiguous_shared_words_resolution(): void
+    {
+        $this->assertEquals('english', $this->languageResolver->resolve('appointment?'));
+        $this->assertEquals('english', $this->languageResolver->resolve('booking?'));
+        $this->assertEquals('english', $this->languageResolver->resolve('timing?'));
+        $this->assertEquals('english', $this->languageResolver->resolve('consultation?'));
+    }
+
+    /** BLOCKER 6: Echo guard hardening scenarios */
+    public function test_echo_guard_hardening_scenarios(): void
+    {
+        // 1. Quoted echo removal
+        $resQuoted = $this->qualityGuard->removeQuestionEcho('"What are your delivery charges?" Yes, we deliver for 150 PKR.', 'What are your delivery charges?');
+        $this->assertTrue($resQuoted['echo_removed']);
+        $this->assertEquals('Yes, we deliver for 150 PKR.', $resQuoted['clean_text']);
+
+        // 2. Echo followed by newline
+        $resNewline = $this->qualityGuard->removeQuestionEcho("What is your menu?\nHere is our menu catalog.", 'What is your menu?');
+        $this->assertTrue($resNewline['echo_removed']);
+        $this->assertEquals('Here is our menu catalog.', $resNewline['clean_text']);
+
+        // 3. Harmless punctuation differences
+        $resPunct = $this->qualityGuard->removeQuestionEcho("What are your hours! We are open 9 to 5.", "What are your hours?");
+        $this->assertTrue($resPunct['echo_removed']);
+        $this->assertEquals('We are open 9 to 5.', $resPunct['clean_text']);
+
+        // 4. Middle-of-answer mention MUST NOT be removed
+        $resMiddle = $this->qualityGuard->removeQuestionEcho("Regarding your query about delivery to Qasimabad, yes we deliver there.", "delivery to Qasimabad");
+        $this->assertFalse($resMiddle['echo_removed']);
+        $this->assertEquals("Regarding your query about delivery to Qasimabad, yes we deliver there.", $resMiddle['clean_text']);
+
+        // 5. Short greeting MUST NOT be stripped
+        $resGreeting = $this->qualityGuard->removeQuestionEcho("Hello! How can I help you?", "Hello");
+        $this->assertFalse($resGreeting['echo_removed']);
     }
 
     /** BLOCKER 5: Domain-neutral cross-category language detection (Salon, Clinic, Agency, Ecommerce) */
@@ -351,7 +836,7 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertEquals('sindhi', $this->languageResolver->resolve($ecomSindhi));
     }
 
-    /** BLOCKER 7: Real provider metering persisted in database for both normal turn 1 and repair turn 2 */
+    /** BLOCKER 8: Real provider metering persisted in database with turn_index 1 and 2 */
     public function test_real_bedrock_provider_metering_persisted_in_database_for_both_turns(): void
     {
         $business = Business::create([
@@ -416,7 +901,7 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertEquals('Yes, we deliver to Qasimabad.', $result['reply']);
         $this->assertTrue($result['quality_repair_succeeded']);
 
-        // Assert AiProviderCall database records persisted for BOTH turn 1 and turn 2!
+        // Assert AiProviderCall database records persisted for BOTH turn index 1 and turn index 2!
         $providerCalls = AiProviderCall::where('business_id', $business->id)->orderBy('turn_index')->get();
 
         $this->assertCount(2, $providerCalls);
@@ -438,13 +923,12 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertEquals('req_turn_2', $turn2Call->response_id);
     }
 
-    /** BLOCKER 8: Fail-safe fallback message wording is neutral and does not promise response times */
+    /** Fail-safe fallback message wording is neutral and does not promise response times */
     public function test_fail_safe_message_wording_is_neutral(): void
     {
         $client = $this->createMock(AiLlmClient::class);
         $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
 
-        // Calls return empty after echo removal or invalid language
         $client->expects($this->exactly(2))
             ->method('generateContent')
             ->willReturnOnConsecutiveCalls(

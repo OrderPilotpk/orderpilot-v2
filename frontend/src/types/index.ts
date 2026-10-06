@@ -88,7 +88,7 @@ export interface Workspace {
   deliveryZones?: DeliveryZone[];
   aiReplyStyle?: 'professional' | 'friendly' | 'casual' | 'enthusiastic' | null;
   aiResponseLength?: 'short' | 'balanced' | null;
-  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean } | null;
+  aiLanguages?: { english: boolean; urdu: boolean; romanUrdu: boolean; sindhi?: boolean } | null;
   aiActive?: boolean;
   plan?: string | null;
   aiRequestedActive?: boolean;
@@ -451,7 +451,7 @@ export interface BusinessSettings {
   minOrderAmount: number;
   aiReplyStyle: 'professional' | 'friendly' | 'casual' | 'enthusiastic';
   aiResponseLength: 'short' | 'balanced';
-  aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean };
+  aiLanguages: { english: boolean; urdu: boolean; romanUrdu: boolean; sindhi: boolean };
   aiActive: boolean;
   fallbackMessage: string;
 }
