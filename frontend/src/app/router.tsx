@@ -66,6 +66,9 @@ const OrdersPage = lazy(() =>
 const KitchenPage = lazy(() =>
   import('../features/kitchen/KitchenPage').then((m) => ({ default: m.KitchenPage }))
 );
+const KdsPage = lazy(() =>
+  import('../features/kds/KdsPage').then((m) => ({ default: m.KdsPage }))
+);
 const MenuPage = lazy(() =>
   import('../features/catalog/MenuPage').then((m) => ({ default: m.MenuPage }))
 );
@@ -360,6 +363,14 @@ export function PublicOnlyGuard({ children }: { children: React.ReactElement }) 
 
 
 export const router = createBrowserRouter([
+  {
+    path: '/kds',
+    element: (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <KdsPage />
+      </Suspense>
+    ),
+  },
   // Auth routes
   {
     path: '/login',
