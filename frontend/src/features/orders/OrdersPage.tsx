@@ -15,14 +15,72 @@ import {
   CheckCircle2,
   AlertTriangle,
   RotateCw,
+  ChevronDown,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { TableRequestsPanel } from './TableRequestsPanel';
+import { type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
+
+function CompactFilter({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const selectedLabel = value === 'all'
+    ? `${label}: All`
+    : options.find((option) => option.value === value)?.label ?? 'All';
+
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((open) => !open)}
+        className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-50 focus:outline-none focus:ring-1 focus:ring-[#16A34A]"
+      >
+        <span>{selectedLabel}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+      </button>
+      {isOpen && (
+        <div role="listbox" className="absolute left-0 z-30 mt-1 min-w-full whitespace-nowrap rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={value === option.value}
+              onClick={() => {
+                onChange(option.value);
+                setIsOpen(false);
+              }}
+              className={cn(
+                'flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-medium transition-colors',
+                value === option.value ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50'
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function OrdersPage() {
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
+  const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
@@ -108,9 +166,9 @@ export function OrdersPage() {
 
       <TableRequestsPanel />
 
-      {/* Search & Operational Quick Stats Ribbon */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-        <div className="lg:col-span-7">
+      {/* Search, filters, and board stats */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="w-full sm:w-[420px] sm:max-w-[450px] lg:w-[390px]">
           <SearchInput
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -118,30 +176,60 @@ export function OrdersPage() {
           />
         </div>
 
-        {/* Status Filter for Table Mode */}
+        <CompactFilter
+          label="Source"
+          value={sourceFilter}
+          onChange={(value) => setSourceFilter(value as OrderSourceFilter)}
+          options={[
+            { value: 'all', label: 'All Sources' },
+            { value: 'web', label: 'Web Store' },
+            { value: 'qr_menu', label: 'QR Menu' },
+            { value: 'whatsapp', label: 'WhatsApp' },
+          ]}
+        />
+        <CompactFilter
+          label="Type"
+          value={fulfillmentFilter}
+          onChange={(value) => setFulfillmentFilter(value as FulfillmentFilter)}
+          options={[
+            { value: 'all', label: 'All Types' },
+            { value: 'delivery', label: 'Delivery' },
+            { value: 'pickup', label: 'Pickup' },
+            { value: 'dine_in', label: 'Dine-In' },
+          ]}
+        />
         {viewMode === 'table' && (
-          <div className="lg:col-span-5 flex items-center gap-1.5 overflow-x-auto pb-1">
-            {['all', 'new', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'].map(
-              (st) => (
-                <button
-                  key={st}
-                  onClick={() => setStatusFilter(st)}
-                  className={cn(
-                    'px-3 py-1.5 rounded-xl text-xs font-semibold capitalize whitespace-nowrap transition-all border',
-                    statusFilter === st
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                      : 'bg-white text-slate-600 border-slate-200/80 hover:bg-slate-50'
-                  )}
-                >
-                  {st}
-                </button>
-              )
-            )}
-          </div>
+          <CompactFilter
+            label="Status"
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'new', label: 'New' },
+              { value: 'confirmed', label: 'Confirmed' },
+              { value: 'preparing', label: 'Preparing' },
+              { value: 'ready', label: 'Ready' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'cancelled', label: 'Cancelled' },
+            ]}
+          />
+        )}
+        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
+          <button
+            type="button"
+            onClick={() => {
+              setSourceFilter('all');
+              setFulfillmentFilter('all');
+              setStatusFilter('all');
+            }}
+            className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          >
+            Clear Filters
+          </button>
         )}
 
         {viewMode === 'board' && (
-          <div className="lg:col-span-5 flex items-center justify-start lg:justify-end gap-2.5 text-xs">
+          <div className="flex items-center gap-2.5 text-xs sm:ml-auto">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50/80 border border-slate-200/80 shadow-2xs">
               <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
               <span className="text-slate-500 font-medium">Active Orders:</span>
@@ -154,6 +242,7 @@ export function OrdersPage() {
             </div>
           </div>
         )}
+
       </div>
 
       {/* Error state if backend retrieval failed */}
@@ -180,9 +269,9 @@ export function OrdersPage() {
 
       {/* Active View: Kanban vs Table */}
       {viewMode === 'board' ? (
-        <OrdersKanban searchQuery={searchQuery} />
+        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
       ) : (
-        <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} />
+        <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
       )}
 
       {/* Manual Quick Order Modal */}

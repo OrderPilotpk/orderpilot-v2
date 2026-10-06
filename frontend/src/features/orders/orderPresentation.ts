@@ -1,0 +1,60 @@
+import { Order } from '../../types';
+
+export type OrderSourceFilter = 'all' | 'web' | 'qr_menu' | 'whatsapp';
+export type FulfillmentFilter = 'all' | 'delivery' | 'pickup' | 'dine_in';
+
+export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' {
+  if (source === 'qr_menu') return 'QR Menu';
+  if (source === 'web') return 'Web Storefront';
+  return 'WhatsApp';
+}
+
+export function fulfillmentLabel(fulfillmentType?: Order['fulfillmentType']): 'Delivery' | 'Pickup' | 'Dine-In' {
+  if (fulfillmentType === 'pickup') return 'Pickup';
+  if (fulfillmentType === 'dine_in') return 'Dine-In';
+  return 'Delivery';
+}
+
+export function orderTypeContext(order: Order): string {
+  if (order.fulfillmentType === 'dine_in') {
+    return order.tableNumber ? `Dine-In • Table ${order.tableNumber}` : 'Dine-In';
+  }
+  if (order.fulfillmentType === 'pickup') return 'Pickup';
+  return 'Delivery';
+}
+
+export function paymentMethodLabel(order: Order): string {
+  if (order.paymentMethod === 'cod' || order.paymentMethod === 'cash') {
+    if (order.fulfillmentType === 'dine_in') return 'Pay at Table';
+    if (order.fulfillmentType === 'pickup') return 'Pay at Pickup';
+    return 'Cash on Delivery';
+  }
+  return order.paymentMethod?.replace(/_/g, ' ') || '';
+}
+
+export function matchesOrderSearch(order: Order, searchQuery: string): boolean {
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) return true;
+  return [
+    order.orderNumber,
+    order.customerName,
+    order.customerPhone,
+    order.area,
+    order.tableNumber,
+    order.tableNumber ? `Table ${order.tableNumber}` : undefined,
+    orderSourceLabel(order.source),
+    fulfillmentLabel(order.fulfillmentType),
+    order.fulfillmentType?.replace('_', ' '),
+  ].some((value) => value?.toLowerCase().includes(query));
+}
+
+export function matchesOrderFilters(
+  order: Order,
+  sourceFilter: OrderSourceFilter,
+  fulfillmentFilter: FulfillmentFilter,
+): boolean {
+  return (
+    (sourceFilter === 'all' || order.source === sourceFilter) &&
+    (fulfillmentFilter === 'all' || order.fulfillmentType === fulfillmentFilter)
+  );
+}

@@ -31,6 +31,7 @@ import {
   DialogFooter,
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
+import { matchesOrderFilters, matchesOrderSearch, orderSourceLabel, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
 
 const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   new: ['confirmed', 'cancelled'],
@@ -42,11 +43,7 @@ const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   cancelled: [],
 };
 
-export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' {
-  if (source === 'qr_menu') return 'QR Menu';
-  if (source === 'web') return 'Web Storefront';
-  return 'WhatsApp';
-}
+export { orderSourceLabel } from './orderPresentation';
 
 export interface ColumnConfig {
   id: string;
@@ -157,7 +154,15 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
 
 const DEFAULT_VISIBLE_COUNT = 3;
 
-export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
+export function OrdersKanban({
+  searchQuery = '',
+  sourceFilter = 'all',
+  fulfillmentFilter = 'all',
+}: {
+  searchQuery?: string;
+  sourceFilter?: OrderSourceFilter;
+  fulfillmentFilter?: FulfillmentFilter;
+}) {
   const {
     orders,
     confirmOrderAsync,
@@ -221,14 +226,7 @@ export function OrdersKanban({ searchQuery = '' }: { searchQuery?: string }) {
 
   const filteredOrders = orders.filter((o) => {
     if (!isDateInFilter(o.createdAt)) return false;
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      o.orderNumber.toLowerCase().includes(query) ||
-      o.customerName.toLowerCase().includes(query) ||
-      o.customerPhone.includes(query) ||
-      o.area.toLowerCase().includes(query)
-    );
+    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery);
   });
 
   const getOrdersForColumn = (columnId: string) => {

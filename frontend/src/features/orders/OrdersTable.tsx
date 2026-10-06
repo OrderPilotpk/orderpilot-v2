@@ -12,15 +12,19 @@ import {
 } from '../../components/ui/table';
 import { StatusBadge } from '../../components/shared/StatusBadge';
 import { formatPKR, timeAgo } from '../../lib/utils';
-import { Eye, Clock } from 'lucide-react';
+import { cn } from '../../lib/utils';
+import { Eye, Clock, Globe, MessageCircle, QrCode } from 'lucide-react';
 import { OrderStatus } from '../../types';
+import { matchesOrderFilters, matchesOrderSearch, orderSourceLabel, orderTypeContext, paymentMethodLabel, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
 
 interface OrdersTableProps {
   searchQuery?: string;
   statusFilter?: string;
+  sourceFilter?: OrderSourceFilter;
+  fulfillmentFilter?: FulfillmentFilter;
 }
 
-export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTableProps) {
+export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilter = 'all', fulfillmentFilter = 'all' }: OrdersTableProps) {
   const { orders, isLoading, error } = useOrders();
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
@@ -32,14 +36,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
     if (statusFilter !== 'all' && o.status !== statusFilter) {
       return false;
     }
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      o.orderNumber.toLowerCase().includes(query) ||
-      o.customerName.toLowerCase().includes(query) ||
-      o.customerPhone.includes(query) ||
-      o.area.toLowerCase().includes(query)
-    );
+    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery);
   });
 
   return (
@@ -50,6 +47,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
             <TableHead className="w-[120px]">Order ID</TableHead>
             <TableHead>Customer</TableHead>
             <TableHead>Area</TableHead>
+            <TableHead className="min-w-[160px]">Order Type</TableHead>
             <TableHead>Items Summary</TableHead>
             <TableHead>Total Amount</TableHead>
             <TableHead>Payment</TableHead>
@@ -60,7 +58,7 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
         <TableBody>
           {isLoading ? (
             <TableRow>
-              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
+              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
                 <div className="flex items-center justify-center gap-2">
                   <div className="w-4 h-4 border-2 border-[#16A34A] border-t-transparent rounded-full animate-spin" />
                   <span>Loading orders...</span>
@@ -69,19 +67,19 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
             </TableRow>
           ) : error ? (
             <TableRow>
-              <TableCell colSpan={8} className="h-32 text-center text-rose-500 text-sm">
+              <TableCell colSpan={9} className="h-32 text-center text-rose-500 text-sm">
                 Failed to load orders from server.
               </TableCell>
             </TableRow>
           ) : orders.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
+              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
                 No orders recorded yet.
               </TableCell>
             </TableRow>
           ) : filteredOrders.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={8} className="h-32 text-center text-slate-400 text-sm">
+              <TableCell colSpan={9} className="h-32 text-center text-slate-400 text-sm">
                 No orders match your filter criteria.
               </TableCell>
             </TableRow>
@@ -111,6 +109,17 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
                   {order.area}
                 </TableCell>
 
+                <TableCell className="min-w-[160px] text-xs">
+                  <p className={cn(
+                    'flex items-center gap-1.5 font-semibold',
+                    order.source === 'qr_menu' ? 'text-purple-700' : order.source === 'web' ? 'text-sky-700' : 'text-emerald-600'
+                  )}>
+                    {order.source === 'qr_menu' ? <QrCode className="h-3.5 w-3.5" /> : order.source === 'web' ? <Globe className="h-3.5 w-3.5" /> : <MessageCircle className="h-3.5 w-3.5" />}
+                    {orderSourceLabel(order.source)}
+                  </p>
+                  <p className="mt-0.5 whitespace-nowrap text-slate-500">{orderTypeContext(order)}</p>
+                </TableCell>
+
                 <TableCell className="max-w-xs truncate text-xs text-slate-500">
                   {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
                 </TableCell>
@@ -120,8 +129,8 @@ export function OrdersTable({ searchQuery = '', statusFilter = 'all' }: OrdersTa
                 </TableCell>
 
                 <TableCell>
-                  <span className="text-xs uppercase font-medium text-slate-500 block">
-                    {order.paymentMethod?.replace('_', ' ')}
+                  <span className="block text-xs font-medium text-slate-500">
+                    {paymentMethodLabel(order)}
                   </span>
                   <div className="flex items-center gap-1 mt-0.5">
                     <StatusBadge status={order.paymentStatus} className="text-[10px]" />
