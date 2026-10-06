@@ -365,9 +365,8 @@ function StoreApp() {
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
   const [tableQrValidation, setTableQrValidation] = useState<TableQrValidation | null>(null)
   const [tableQrRetry, setTableQrRetry] = useState(0)
-  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery" | "temporary_error" | "ended">("idle")
+  const [tableVisitState, setTableVisitState] = useState<"idle" | "resolving" | "hub" | "ordering" | "recovery" | "ended">("idle")
   const [tableHubData, setTableHubData] = useState<TableSessionHubResponse | null>(null)
-  const [tableHubRetry, setTableHubRetry] = useState(0)
   const [tenantRetry, setTenantRetry] = useState(0)
   const checkoutAttemptRef = useRef<CheckoutAttemptState>({
     fingerprint: null,
@@ -465,20 +464,15 @@ function StoreApp() {
         })
         .catch((error) => {
           if (!active) return
-          if (isAuthoritativeSessionFailure(error)) {
-            clearTableSessionCredential(currentSlug, tableNumber)
-            setTableHubData(null)
-            setTableVisitState("ended")
-            return
-          }
-          setTableVisitState("temporary_error")
+          if (isAuthoritativeSessionFailure(error)) clearTableSessionCredential(currentSlug, tableNumber)
+          setTableVisitState("recovery")
         })
     })
 
     return () => {
       active = false
     }
-  }, [currentSlug, tableNumber, isSanitizedTableVisit, tableHubRetry])
+  }, [currentSlug, tableNumber, isSanitizedTableVisit])
 
   useEffect(() => {
     if (!currentSlug || !tableNumber || !tableToken || tableQrState !== "valid" || isSanitizedTableVisit) return
@@ -516,10 +510,10 @@ function StoreApp() {
           setTableVisitState("hub")
           navigate(`/?table=${encodeURIComponent(tableNumber)}&visit=1`, { replace: true })
         })
-        .catch((error) => {
+        .catch(() => {
           if (!active) return
-          if (credential && isAuthoritativeSessionFailure(error)) clearTableSessionCredential(currentSlug, tableNumber)
-          setTableVisitState(isAuthoritativeSessionFailure(error) ? "recovery" : "temporary_error")
+          if (credential) clearTableSessionCredential(currentSlug, tableNumber)
+          setTableVisitState("recovery")
         })
     })
 
@@ -839,8 +833,7 @@ function StoreApp() {
 
   if (isResolvingHost || (isSanitizedTableVisit && tableVisitState === "idle") || tableVisitState === "resolving") return <TableQrValidationLoading />
   if (tableVisitState === "hub" && tableHubData) return <CustomerTableHubPage data={tableHubData} onAddMore={handleAddMoreItems} onCreateRequest={handleCreateTableServiceRequest} onCreateOrderRequest={handleCreateOrderChangeRequest} />
-  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Visit complete</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us. This table visit has ended.</p><p>Scan the table QR again if you need to start a new visit.</p></CardContent></Card></div>
-  if (tableVisitState === "temporary_error") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>We couldn&apos;t load this table right now</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]"><p>Your active visit remains private and has not been cleared.</p><Button onClick={() => isSanitizedTableVisit ? setTableHubRetry((count) => count + 1) : setTableQrRetry((count) => count + 1)}>Try Again</Button></CardContent></Card></div>
+  if (tableVisitState === "ended") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table visit ended</CardTitle></CardHeader><CardContent className="space-y-3 text-[#59635a]"><p>Thanks for dining with us.</p><p>Scan the table QR again to start a new visit.</p></CardContent></Card></div>
   if (tableVisitState === "recovery") return <div className="flex min-h-svh items-center justify-center px-4"><Card className="w-full max-w-md"><CardHeader><CardTitle>Table {tableNumber} visit unavailable</CardTitle></CardHeader><CardContent className="space-y-4 text-[#59635a]">{isSanitizedTableVisit ? <p>This table visit needs to be reopened from the table QR. Scan the QR code on your table again, or ask restaurant staff for help.</p> : <><p>An active table session already exists. To protect the current guest&apos;s order, this QR alone cannot open the visit.</p><Button onClick={() => setTableQrRetry((count) => count + 1)}>Try Again</Button><p className="text-sm">Ask restaurant staff for help.</p></>}</CardContent></Card></div>
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "validating") return <TableQrValidationLoading />
   if (!isSanitizedTableVisit && hasTableQrParams && tableQrState === "invalid") return <InvalidTableQr temporary={false} onRetry={() => undefined} />

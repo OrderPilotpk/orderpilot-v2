@@ -29,9 +29,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { ImageWithFallback } from "@/features/storefront/components/image-with-fallback"
-import { MobileStickyAction } from "@/features/storefront/components/mobile-sticky-action"
-import { StorefrontShell } from "@/features/storefront/components/storefront-shell"
 import { cn } from "@/lib/utils"
 
 type CheckoutPaymentMethod = "cash_on_delivery" | "bank_transfer"
@@ -261,8 +258,13 @@ export function CustomerCheckoutPage({
   }
 
   return (
-    <StorefrontShell className={cn("pb-36 font-sans lg:pb-8", className)} isDineIn={isDineIn} tableNumber={tableNumber}>
-      <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div
+      className={cn(
+        "min-h-svh bg-[#f1fcf1] pb-20 font-sans text-[#141e17] md:pb-0",
+        className,
+      )}
+    >
+      <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         {isDineIn ? (
           <div className="mb-8">
             <h1 className="text-2xl font-bold tracking-tight sm:text-[30px] sm:leading-[38px]">
@@ -271,7 +273,6 @@ export function CustomerCheckoutPage({
             <p className="mt-1 text-base font-semibold text-[#196E19] sm:text-lg">
               Table {tableNumber || ""}
             </p>
-            {isSupplementalOrder ? <p className="mt-2 text-sm text-slate-500">Adding to your active visit. Your customer details are already saved with this table session.</p> : null}
           </div>
         ) : (
           <h1 className="mb-8 text-2xl font-semibold tracking-tight sm:text-[30px] sm:leading-[38px]">
@@ -289,13 +290,12 @@ export function CustomerCheckoutPage({
         )}
 
         <form
-          className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-8"
-          id={`checkout-form-${formId}`}
+          className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12"
           noValidate
           onSubmit={handleSubmit}
         >
-          <div className="space-y-6">
-            {!isSupplementalOrder && <Card className="gap-0 rounded-2xl border-slate-200 bg-white py-0 shadow-sm">
+          <div className="space-y-6 lg:col-span-7">
+            {!isSupplementalOrder && <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
               <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
                 {isDineIn ? (
                   <UtensilsCrossedIcon className="size-5 text-[#196E19]" />
@@ -429,7 +429,7 @@ export function CustomerCheckoutPage({
               </CardContent>
             </Card>}
 
-            <Card className="gap-0 rounded-2xl border-slate-200 bg-white py-0 shadow-sm">
+            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-none">
               <CardHeader className="flex flex-row items-center gap-2 px-5 py-5 sm:px-6">
                 <BanknoteIcon className="size-5 text-[#196E19]" />
                 <CardTitle className="text-xl font-semibold">
@@ -674,8 +674,8 @@ export function CustomerCheckoutPage({
 
           </div>
 
-          <aside className="lg:sticky lg:top-6">
-            <Card className="gap-0 rounded-2xl border-slate-200 bg-white py-0 shadow-md">
+          <aside className="lg:sticky lg:top-6 lg:col-span-5">
+            <Card className="gap-0 rounded-xl border border-[#bfcab8] bg-white py-0 shadow-lg">
               <CardHeader className="px-5 py-5 sm:px-6">
                 <CardTitle className="text-xl font-semibold">
                   Order Summary
@@ -689,10 +689,9 @@ export function CustomerCheckoutPage({
                       key={item.id}
                     >
                       <div className="flex min-w-0 items-center gap-4">
-                        <ImageWithFallback
+                        <img
                           alt={item.name}
                           className="size-16 shrink-0 rounded-lg object-cover"
-                          fallbackLabel={`${item.name} image unavailable`}
                           src={item.imageUrl}
                         />
                         <div className="min-w-0">
@@ -786,24 +785,6 @@ export function CustomerCheckoutPage({
         </form>
       </main>
 
-      <MobileStickyAction className="bottom-[65px] md:hidden">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs text-slate-500">Total amount</p>
-            <p className="truncate text-lg font-bold text-emerald-800">{formatMoney(isDineIn ? subtotal + tax : total, currencyLabel)}</p>
-          </div>
-          <Button
-            className="h-12 rounded-xl px-4 text-sm font-semibold"
-            disabled={!items.length || isSubmitting || (isWebOrderingDisabled && !isDineIn)}
-            form={`checkout-form-${formId}`}
-            type="submit"
-          >
-            {isSubmitting ? <LoaderCircleIcon className="size-4 animate-spin" /> : <ShoppingCartIcon className="size-4" />}
-            {isSubmitting ? "Placing..." : isSupplementalOrder ? "Place Additional Order" : "Place Order"}
-          </Button>
-        </div>
-      </MobileStickyAction>
-
       <nav
         aria-label="Customer checkout navigation"
         className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 rounded-t-2xl border-t border-[#bfcab8] bg-white px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,0.10)] md:hidden"
@@ -838,7 +819,7 @@ export function CustomerCheckoutPage({
           )
         })}
       </nav>
-    </StorefrontShell>
+    </div>
   )
 }
 

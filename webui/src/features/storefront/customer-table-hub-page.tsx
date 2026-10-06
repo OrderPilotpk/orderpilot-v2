@@ -5,9 +5,6 @@ import type {
   TableSessionServiceRequest,
   TableOrderRequest,
 } from "@/lib/api"
-import { TableBillCard } from "@/features/storefront/table-hub/table-bill-card"
-import { TableVisitHeader } from "@/features/storefront/table-hub/table-visit-header"
-import { VisitStatusCard } from "@/features/storefront/table-hub/visit-status-card"
 
 const statusCopy: Record<string, [string, string?]> = {
   new: ["Order received", "Waiting for restaurant confirmation"],
@@ -64,12 +61,6 @@ export function CustomerTableHubPage({
 
   const waiter = activeServiceRequest("call_waiter")
   const bill = activeServiceRequest("request_bill")
-  const itemCount = data.orders.reduce(
-    (total, order) => total + order.items.reduce((count, item) => count + item.quantity, 0),
-    0,
-  )
-  const allOrdersCompleted = data.orders.length > 0 && data.orders.every((order) => order.status === "completed")
-  const fullyPaid = Boolean(data.bill && data.bill.amountDue <= 0)
 
   const handleOpenOrderModal = (order: TableSessionHubResponse["orders"][0]) => {
     setOrderModalOrder(order)
@@ -141,11 +132,10 @@ export function CustomerTableHubPage({
   }
 
   return (
-    <main className="min-h-svh bg-[var(--store-page)] px-4 py-6 text-slate-900 sm:px-6 lg:px-8 lg:py-10">
-      <div className="mx-auto grid max-w-[1440px] gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-8 xl:grid-cols-[minmax(0,1fr)_420px]">
-        <TableVisitHeader bill={bill} fullyPaid={fullyPaid} itemCount={itemCount} onAddMore={onAddMore} onCallWaiter={() => setServiceDialog("waiter")} onRequestBill={() => setServiceDialog("bill")} orderCount={data.orders.length} tableNumber={data.session.tableNumber} waiter={waiter} />
+    <main className="min-h-svh bg-[#f7faf6] px-4 py-6 text-[#141e17]">
+      <div className="mx-auto max-w-xl space-y-4">
         {/* Table Visit Header */}
-        <header hidden className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
+        <header className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
           <p className="text-xs font-bold tracking-widest text-[#16A34A]">
             DINE-IN • TABLE {data.session.tableNumber}
           </p>
@@ -203,7 +193,7 @@ export function CustomerTableHubPage({
         </header>
 
         {data.bill && (
-          <section hidden className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
+          <section className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm">
             <h2 className="font-bold text-slate-900">Current Table Total</h2>
             <div className="mt-2 flex items-end justify-between">
               <span className="text-sm text-[#59635a]">Pay at Table</span>
@@ -214,11 +204,6 @@ export function CustomerTableHubPage({
         )}
 
         {/* Orders List */}
-        <aside className="space-y-4 lg:sticky lg:top-6 lg:col-start-2 lg:row-start-1">
-          {data.bill ? <TableBillCard bill={data.bill} /> : null}
-          <VisitStatusCard allOrdersCompleted={allOrdersCompleted} fullyPaid={fullyPaid} itemCount={itemCount} orderCount={data.orders.length} sessionStatus={data.session.status} />
-        </aside>
-        <div className="flex items-center justify-between lg:col-start-1"><h2 className="text-xl font-bold sm:text-2xl">Orders in this Visit</h2><span className="text-sm text-slate-500">Latest first</span></div>
         {data.orders.map((order) => {
           const [label, detail] = statusCopy[order.status] ?? [order.status]
           const payment =
@@ -230,7 +215,7 @@ export function CustomerTableHubPage({
             ["new", "confirmed", "preparing", "ready"].includes(order.status)
 
           return (
-            <article key={order.id} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-start-1">
+            <article key={order.id} className="rounded-2xl border border-[#d9e4d6] bg-white p-5 shadow-sm space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="font-bold text-base">Order {order.orderNumber}</p>
