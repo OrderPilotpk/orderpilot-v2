@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Business;
 use App\Models\MenuCategory;
+use App\Models\MenuDeal;
+use App\Models\MenuDealItem;
 use App\Models\MenuItem;
+use App\Models\MenuItemVariant;
 use App\Models\RestaurantOrder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -74,9 +77,33 @@ class StorefrontWebOrderingTest extends TestCase
             ->assertJsonPath('data.deliveryFee', 200)->assertJsonPath('data.total', 1960);
     }
 
+    public function test_web_deal_snapshots_canonical_components(): void
+    {
+        $variant = MenuItemVariant::create(['business_id' => $this->business->id, 'item_id' => $this->item->id, 'name' => 'Large', 'price_override' => 1760]);
+        $deal = MenuDeal::create(['business_id' => $this->business->id, 'name' => 'Family Deal', 'price' => 1500, 'is_available' => true]);
+        MenuDealItem::create(['menu_deal_id' => $deal->id, 'menu_item_id' => $this->item->id, 'variant_id' => $variant->id, 'quantity' => 2, 'special_instructions' => 'Share plates']);
+
+        $response = $this->place(['items' => [['menu_deal_id' => $deal->id, 'quantity' => 1, 'expected_unit_price' => 1500]], 'idempotency_key' => 'web-deal']);
+        $response->assertCreated()->assertJsonPath('data.status', 'new')->assertJsonPath('data.items.0.dealComponents.0.item_name', 'Family Platter')->assertJsonPath('data.items.0.dealComponents.0.variant_name', 'Large');
+        $item = RestaurantOrder::findOrFail($response->json('data.id'))->items()->firstOrFail();
+        $this->assertSame((string) $deal->id, (string) $item->menu_deal_id);
+        $this->assertSame('Family Deal', $item->deal_snapshot['name']);
+        $this->assertSame('Share plates', $item->deal_snapshot['items'][0]['special_instructions']);
+    }
+
+    public function test_stale_web_deal_component_is_rejected_without_creating_an_order(): void
+    {
+        $deal = MenuDeal::create(['business_id' => $this->business->id, 'name' => 'Stale Deal', 'price' => 1500, 'is_available' => true]);
+        MenuDealItem::create(['menu_deal_id' => $deal->id, 'menu_item_id' => $this->item->id, 'quantity' => 1]);
+        $this->item->update(['is_available' => false]);
+        $this->place(['items' => [['menu_deal_id' => $deal->id, 'quantity' => 1, 'expected_unit_price' => 1500]], 'idempotency_key' => 'stale-deal'])
+            ->assertStatus(409)->assertJsonPath('error.code', 'CART_CHANGED');
+        $this->assertSame(0, RestaurantOrder::where('business_id', $this->business->id)->count());
+    }
+
     private function place(array $overrides = []): \Illuminate\Testing\TestResponse
     {
-        $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);
+        $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'delivery_address' => 'Unmatched neighbourhood', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);
         return $this->postJson('/api/v1/storefront/latifabad-kitchen/web-orders', $payload);
     }
 }

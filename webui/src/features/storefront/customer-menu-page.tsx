@@ -221,8 +221,7 @@ function CartSummary({
     (total, item) => total + item.price * item.quantity,
     0,
   )
-  const appliedDeliveryFee = isDineInActive || mode === "delivery" ? 0 : 0
-  const total = subtotal + appliedDeliveryFee + (tax ?? 0)
+  const total = subtotal + (tax ?? 0)
 
   return (
     <Card className="gap-0 overflow-hidden rounded-xl border border-[#d9e4d6] bg-white py-0 shadow-md">
