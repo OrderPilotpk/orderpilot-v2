@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Building2, Lock } from 'lucide-react';
 
 interface AddBusinessModalProps {
@@ -16,12 +16,18 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
   const [password, setPassword] = useState('Password123!');
   const [plan, setPlan] = useState('business');
   const [activateImmediately, setActivateImmediately] = useState(true);
+  const [billingModel, setBillingModel] = useState<'pay_per_order' | ''>('');
+
+  useEffect(() => {
+    if (isOpen) setBillingModel('');
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !ownerName || !email || !password) return;
+    if (activateImmediately && billingModel !== 'pay_per_order') return;
 
     onAdd({
       name: ownerName.trim(),
@@ -33,6 +39,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
       currency: 'PKR',
       plan_id: plan,
       activate_immediately: activateImmediately,
+      ...(activateImmediately ? { billing_model: billingModel } : {}),
     });
     onClose();
   };
@@ -50,6 +57,7 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
               <p className="text-xs text-brand-muted">Onboard a new business tenant directly from admin panel</p>
             </div>
           </div>
+
           <button onClick={onClose} className="p-1 rounded-lg text-brand-muted hover:text-brand-navy hover:bg-brand-bg">
             <X className="w-5 h-5" />
           </button>
@@ -161,6 +169,33 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
             </div>
           </div>
 
+          {activateImmediately && (
+            <fieldset className="space-y-2 rounded-xl border border-brand-border p-3.5">
+              <legend className="px-1 text-xs font-semibold text-brand-navy">Billing Model *</legend>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="create-billing-model"
+                  value="pay_per_order"
+                  checked={billingModel === 'pay_per_order'}
+                  onChange={() => setBillingModel('pay_per_order')}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-brand-navy">Pay Per Order</span>
+                  <span className="block text-[11px] text-brand-muted">Provision the canonical contract at activation.</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2.5 opacity-60 cursor-not-allowed">
+                <input type="radio" name="create-billing-model" value="monthly_subscription" disabled className="mt-0.5" />
+                <span>
+                  <span className="block text-xs font-semibold text-brand-navy">Monthly Subscription</span>
+                  <span className="block text-[11px] text-brand-muted">Coming soon -- activation is not yet enabled.</span>
+                </span>
+              </label>
+            </fieldset>
+          )}
+
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-brand-border/60">
             <button
               type="button"
@@ -171,9 +206,10 @@ export function AddBusinessModal({ isOpen, onClose, onAdd }: AddBusinessModalPro
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs"
+              disabled={activateImmediately && billingModel !== 'pay_per_order'}
+              className="px-4 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-xl shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Onboard & Activate Business
+              {activateImmediately ? 'Onboard & Activate Business' : 'Create Pending Business'}
             </button>
           </div>
         </form>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Billing\BillingContractService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
@@ -12,6 +13,7 @@ use App\Models\AiProviderCall;
 use App\Models\AiRun;
 use App\Models\AiToolCall;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
 use App\Models\Conversation;
@@ -41,9 +43,15 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use LogicException;
 
 class SuperAdminController extends Controller
 {
+    public function __construct(
+        private readonly BillingContractService $billingContracts,
+    ) {}
+
     /**
      * Platform KPIs & Overview metrics
      */
@@ -718,55 +726,117 @@ class SuperAdminController extends Controller
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {
-        $business = Business::findOrFail($id);
+        $data = $request->validate([
+            'billing_model' => ['required', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
+            'plan_id' => ['nullable', 'string'],
+            'trial_days' => ['nullable', 'integer', 'min:0', 'max:365'],
+        ]);
 
-        $planSlug = strtolower($request->input('plan_id', $business->requested_plan ?: 'business'));
-        if ($planSlug === 'trial') {
-            $planSlug = 'business';
+        if ($data['billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            return ApiResponse::error(
+                'MONTHLY_BILLING_NOT_READY',
+                'Monthly Subscription provisioning is not enabled yet. The business remains pending and inactive.',
+                422,
+            );
         }
 
-        $plan = Plan::where('id', $planSlug)
-            ->orWhere('slug', $planSlug)
-            ->orWhere('id', 'plan-'.$planSlug)
-            ->first() ?: Plan::where('slug', 'business')->first();
+        try {
+            $result = DB::transaction(function () use ($id, $data, $request): array {
+                $business = Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+                $approvalAt = now();
 
-        $trialDays = (int) $request->input('trial_days', app(PlatformSettingsService::class)->getTrialDays());
+                if ($business->approval_status === 'approved' && (bool) $business->is_active) {
+                    $contract = $this->provisionInitialBillingContract(
+                        $business,
+                        $data['billing_model'],
+                        $approvalAt,
+                        (string) $request->user()->id,
+                        'Initial billing model provisioned during SuperAdmin approval',
+                        false,
+                    );
 
-        $business->approval_status = 'approved';
-        $business->is_active = true;
-        $business->trial_ends_at = now()->addDays($trialDays);
-        $business->save();
+                    return ['business' => $business, 'contract' => $contract, 'already_approved' => true];
+                }
 
-        // Mark associated owner users email as verified upon SuperAdmin approval
-        foreach ($business->users as $user) {
-            if (! $user->email_verified_at) {
-                $user->email_verified_at = now();
-                $user->save();
+                if ($business->approval_status !== 'pending' || (bool) $business->is_active) {
+                    throw new LogicException('BUSINESS_APPROVAL_STATE_CONFLICT');
+                }
+
+                $contract = $this->provisionInitialBillingContract(
+                    $business,
+                    $data['billing_model'],
+                    $approvalAt,
+                    (string) $request->user()->id,
+                    'Initial billing model provisioned during SuperAdmin approval',
+                );
+
+                $planSlug = strtolower((string) ($data['plan_id'] ?? ($business->requested_plan ?: 'business')));
+                if ($planSlug === 'trial') {
+                    $planSlug = 'business';
+                }
+
+                $plan = Plan::where('id', $planSlug)
+                    ->orWhere('slug', $planSlug)
+                    ->orWhere('id', 'plan-'.$planSlug)
+                    ->first() ?: Plan::where('slug', 'business')->first();
+                $trialDays = (int) ($data['trial_days'] ?? app(PlatformSettingsService::class)->getTrialDays());
+                $trialEndsAt = $approvalAt->copy()->addDays($trialDays);
+
+                // Preserve the existing approval, owner-verification, trial, and entitlement compatibility behavior.
+                foreach ($business->users as $user) {
+                    if (! $user->email_verified_at) {
+                        $user->email_verified_at = $approvalAt;
+                        $user->save();
+                    }
+                }
+
+                Subscription::updateOrCreate(
+                    ['business_id' => $business->id],
+                    [
+                        'plan_id' => $plan ? $plan->id : 'plan-business',
+                        'status' => $trialDays > 0 ? 'trialing' : 'active',
+                        'billing_cycle' => 'monthly',
+                        'amount' => $trialDays > 0 ? 0.00 : ($plan ? $plan->price_monthly : 0.00),
+                        'currency' => $business->currency ?? 'PKR',
+                        'starts_at' => $approvalAt,
+                        'trial_ends_at' => $trialEndsAt,
+                        'current_period_ends_at' => $trialEndsAt,
+                    ]
+                );
+
+                $business->forceFill([
+                    'approval_status' => 'approved',
+                    'is_active' => true,
+                    'trial_ends_at' => $trialEndsAt,
+                ])->save();
+
+                return ['business' => $business, 'contract' => $contract, 'already_approved' => false];
+            });
+        } catch (LogicException $exception) {
+            if (in_array($exception->getMessage(), ['BILLING_CONTRACT_CONFLICT', 'BUSINESS_APPROVAL_STATE_CONFLICT'], true)) {
+                return ApiResponse::error(
+                    $exception->getMessage(),
+                    'Business approval conflicts with its current lifecycle or billing-contract state.',
+                    409,
+                );
             }
+
+            throw $exception;
         }
 
-        // Create or update active subscription for the 3-day trial or plan
-        Subscription::updateOrCreate(
-            ['business_id' => $business->id],
-            [
-                'plan_id' => $plan ? $plan->id : 'plan-business',
-                'status' => $trialDays > 0 ? 'trialing' : 'active',
-                'billing_cycle' => 'monthly',
-                'amount' => $trialDays > 0 ? 0.00 : ($plan ? $plan->price_monthly : 0.00),
-                'currency' => $business->currency ?? 'PKR',
-                'starts_at' => now(),
-                'trial_ends_at' => now()->addDays($trialDays),
-                'current_period_ends_at' => now()->addDays($trialDays),
-            ]
-        );
+        /** @var Business $business */
+        $business = $result['business'];
 
         return ApiResponse::success([
             'id' => $business->id,
             'name' => $business->name,
-            'approval_status' => 'approved',
-            'is_active' => true,
-            'trial_ends_at' => $business->trial_ends_at->toIso8601String(),
-            'message' => "Registration approved! {$trialDays}-day free trial on Business Plan activated for {$business->name}.",
+            'approval_status' => $business->approval_status,
+            'is_active' => (bool) $business->is_active,
+            'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
+            'billing_model' => $result['contract']->billing_model,
+            'message' => $result['already_approved']
+                ? "Business {$business->name} was already approved with the requested billing model."
+                : "Registration approved and Pay Per Order billing provisioned for {$business->name}.",
         ]);
     }
 
@@ -1056,10 +1126,26 @@ class SuperAdminController extends Controller
             'currency' => 'nullable|string|max:10',
             'plan_id' => 'nullable|string',
             'activate_immediately' => 'nullable|boolean',
+            'billing_model' => [
+                Rule::requiredIf($request->boolean('activate_immediately', true)),
+                'nullable',
+                'string',
+                Rule::in(BusinessBillingContract::BILLING_MODELS),
+            ],
         ]);
 
         $configuredTrialDays = app(PlatformSettingsService::class)->getTrialDays();
-        $result = DB::transaction(function () use ($validated, $configuredTrialDays) {
+        $activateImmediately = $validated['activate_immediately'] ?? true;
+        if ($activateImmediately && $validated['billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            return ApiResponse::error(
+                'MONTHLY_BILLING_NOT_READY',
+                'Monthly Subscription provisioning is not enabled yet. Create the business as pending instead.',
+                422,
+            );
+        }
+
+        $result = DB::transaction(function () use ($validated, $configuredTrialDays, $activateImmediately, $request) {
+            $activationAt = now();
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -1070,7 +1156,6 @@ class SuperAdminController extends Controller
 
             $businessName = $validated['business_name'];
             $businessType = $validated['business_type'];
-            $activateImmediately = $validated['activate_immediately'] ?? true;
             $requestedPlan = strtolower($validated['plan_id'] ?? 'business');
 
             $business = Business::create([
@@ -1080,11 +1165,21 @@ class SuperAdminController extends Controller
                 'phone' => $validated['phone'] ?? null,
                 'currency' => $validated['currency'] ?? 'PKR',
                 'timezone' => 'Asia/Karachi',
-                'is_active' => $activateImmediately,
-                'approval_status' => $activateImmediately ? 'approved' : 'pending',
+                'is_active' => false,
+                'approval_status' => 'pending',
                 'requested_plan' => $requestedPlan,
-                'trial_ends_at' => $activateImmediately ? now()->addDays($configuredTrialDays) : null,
+                'trial_ends_at' => null,
             ]);
+
+            if ($activateImmediately) {
+                $this->provisionInitialBillingContract(
+                    $business,
+                    $validated['billing_model'],
+                    $activationAt,
+                    (string) $request->user()->id,
+                    'Initial billing model provisioned during SuperAdmin direct activation',
+                );
+            }
 
             BusinessMember::create([
                 'business_id' => $business->id,
@@ -1117,10 +1212,16 @@ class SuperAdminController extends Controller
                     'billing_cycle' => 'monthly',
                     'amount' => 0.00,
                     'currency' => $business->currency ?? 'PKR',
-                    'starts_at' => now(),
-                    'trial_ends_at' => now()->addDays($configuredTrialDays),
-                    'current_period_ends_at' => now()->addDays($configuredTrialDays),
+                    'starts_at' => $activationAt,
+                    'trial_ends_at' => $activationAt->copy()->addDays($configuredTrialDays),
+                    'current_period_ends_at' => $activationAt->copy()->addDays($configuredTrialDays),
                 ]);
+
+                $business->forceFill([
+                    'is_active' => true,
+                    'approval_status' => 'approved',
+                    'trial_ends_at' => $activationAt->copy()->addDays($configuredTrialDays),
+                ])->save();
             }
 
             return [
@@ -2032,5 +2133,47 @@ class SuperAdminController extends Controller
     private function phaseOneDisabled(string $message): JsonResponse
     {
         return ApiResponse::error('FEATURE_DISABLED', $message, 410);
+    }
+
+    private function provisionInitialBillingContract(
+        Business $business,
+        string $billingModel,
+        \Carbon\CarbonInterface $effectiveFrom,
+        string $createdBy,
+        string $reason,
+        bool $allowCreate = true,
+    ): BusinessBillingContract {
+        $contracts = BusinessBillingContract::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->orderBy('effective_from')
+            ->lockForUpdate()
+            ->get();
+
+        if ($contracts->isEmpty()) {
+            if (! $allowCreate) {
+                throw new LogicException('BILLING_CONTRACT_CONFLICT');
+            }
+
+            return $this->billingContracts->create(
+                $business->id,
+                $billingModel,
+                $effectiveFrom,
+                $reason,
+                null,
+                $createdBy,
+            );
+        }
+
+        $matching = $contracts->filter(fn (BusinessBillingContract $contract): bool =>
+            $contract->billing_model === $billingModel
+            && $contract->effective_from->lessThanOrEqualTo($effectiveFrom)
+            && ($contract->effective_until === null || $contract->effective_until->greaterThan($effectiveFrom))
+        );
+
+        if ($contracts->count() === 1 && $matching->count() === 1) {
+            return $matching->first();
+        }
+
+        throw new LogicException('BILLING_CONTRACT_CONFLICT');
     }
 }

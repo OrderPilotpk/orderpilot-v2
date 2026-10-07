@@ -262,7 +262,7 @@ export const superAdminApi = {
     return res.data;
   },
 
-  approveBusiness: async (id: string, params?: { plan_id?: string; trial_days?: number }) => {
+  approveBusiness: async (id: string, params: { billing_model: 'pay_per_order' | 'monthly_subscription'; plan_id?: string; trial_days?: number }) => {
     const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/approve`,
       {
@@ -291,6 +291,7 @@ export const superAdminApi = {
     currency?: string;
     plan_id?: string;
     activate_immediately?: boolean;
+    billing_model?: 'pay_per_order' | 'monthly_subscription';
   }) => {
     const res = await apiClient<ApiResponse<any>>('/superadmin/businesses', {
       method: 'POST',

@@ -22,6 +22,7 @@ import { BusinessDetailHeader } from '../components/BusinessDetailHeader';
 import { StatusBadge } from '../components/StatusBadge';
 import { FeatureAccessRow } from '../components/FeatureAccessRow';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
+import { ApproveBusinessModal } from '../modals/ApproveBusinessModal';
 import { UserDetailModal } from '../modals/UserDetailModal';
 import { WhatsAppErrorDetailsModal } from '../modals/WhatsAppErrorDetailsModal';
 import { DeleteBusinessModal } from '../modals/DeleteBusinessModal';
@@ -171,6 +172,7 @@ export function Business360DetailPage() {
 
   // Modals state
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
+  const [isApprovalModalOpen, setIsApprovalModalOpen] = useState(false);
   const [selectedUserDetail, setSelectedUserDetail] = useState<Business360User | null>(null);
   const [selectedWaError, setSelectedWaError] = useState<WhatsAppErrorItem | null>(null);
   const [deleteModalTarget, setDeleteModalTarget] = useState<'archive' | 'purge' | null>(null);
@@ -507,16 +509,7 @@ export function Business360DetailPage() {
       <BusinessDetailHeader
         business={business}
         onSuspendClick={() => setIsSuspendModalOpen(true)}
-        onApproveClick={async () => {
-          if (business?.id) {
-            try {
-              await approveBusiness({ id: business.id, trial_days: 3 });
-              alert(`Business '${business.name}' approved! 3-day free trial activated.`);
-            } catch (err: any) {
-              alert(err?.message || 'Failed to approve business');
-            }
-          }
-        }}
+        onApproveClick={() => setIsApprovalModalOpen(true)}
         onArchiveClick={() => setDeleteModalTarget('archive')}
         onPurgeClick={() => setDeleteModalTarget('purge')}
       />
@@ -1448,6 +1441,22 @@ export function Business360DetailPage() {
       )}
 
       {/* Modals */}
+      <ApproveBusinessModal
+        isOpen={isApprovalModalOpen}
+        businessName={business.name}
+        onClose={() => setIsApprovalModalOpen(false)}
+        onApprove={async (billingModel) => {
+          if (!business?.id) return;
+          try {
+            await approveBusiness({ id: business.id, trial_days: 3, billing_model: billingModel });
+            setIsApprovalModalOpen(false);
+            alert(`Business '${business.name}' approved! 3-day free trial activated.`);
+          } catch (err: any) {
+            alert(err?.message || 'Failed to approve business');
+          }
+        }}
+      />
+
       <SuspendBusinessModal
         business={business as any}
         isOpen={isSuspendModalOpen}

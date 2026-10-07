@@ -23,6 +23,7 @@ import { AdminDataTable } from '../components/AdminDataTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { BusinessTypeBadge } from '../components/BusinessTypeBadge';
 import { AddBusinessModal } from '../modals/AddBusinessModal';
+import { ApproveBusinessModal } from '../modals/ApproveBusinessModal';
 import { SuspendBusinessModal } from '../modals/SuspendBusinessModal';
 import { ChangePlanModal } from '../modals/ChangePlanModal';
 import { ResetWhatsAppModal } from '../modals/ResetWhatsAppModal';
@@ -131,6 +132,7 @@ export function BusinessesListPage() {
 
   // Modal States
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [approvalModalTarget, setApprovalModalTarget] = useState<{ id: string; name: string; planId: string } | null>(null);
   const [suspendModalTarget, setSuspendModalTarget] = useState<Business | null>(null);
   const [planModalTarget, setPlanModalTarget] = useState<Business | null>(null);
   const [resetWaModalTarget, setResetWaModalTarget] = useState<Business | null>(null);
@@ -242,10 +244,18 @@ export function BusinessesListPage() {
     }
   };
 
-  const handleApproveBusiness = async (id: string, planId: string = 'business') => {
+  const handleApproveBusiness = async (billingModel: 'pay_per_order') => {
+    if (!approvalModalTarget) return;
+
     try {
-      await approveBusiness({ id, plan_id: planId, trial_days: 3 });
+      await approveBusiness({
+        id: approvalModalTarget.id,
+        plan_id: approvalModalTarget.planId,
+        trial_days: 3,
+        billing_model: billingModel,
+      });
       setActiveMenuId(null);
+      setApprovalModalTarget(null);
     } catch (e) {
       console.error('Failed to approve business registration', e);
     }
@@ -547,7 +557,14 @@ export function BusinessesListPage() {
                         {b.approvalStatus === 'pending' ? (
                           <>
                             <button
-                              onClick={() => handleApproveBusiness(b.id, b.requestedPlan || 'business')}
+                              onClick={() => {
+                                setActiveMenuId(null);
+                                setApprovalModalTarget({
+                                  id: b.id,
+                                  name: b.name,
+                                  planId: b.requestedPlan || 'business',
+                                });
+                              }}
                               className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
                             >
                               <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -651,6 +668,13 @@ export function BusinessesListPage() {
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         onAdd={handleAddBusiness}
+      />
+
+      <ApproveBusinessModal
+        isOpen={!!approvalModalTarget}
+        businessName={approvalModalTarget?.name || ''}
+        onClose={() => setApprovalModalTarget(null)}
+        onApprove={handleApproveBusiness}
       />
 
       {/* Suspend Confirmation Modal */}
