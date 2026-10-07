@@ -69,6 +69,40 @@ class CommercialWeeklyStatementTest extends TestCase
         $this->assertSame(1, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
     }
 
+    public function test_weekly_command_skips_new_statement_issuance_for_paused_businesses(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        $business = $this->business('Asia/Karachi');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+        $entry = $this->chargedOrder($business, Carbon::parse('2026-10-01 12:00:00 UTC'), 'paused');
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+    }
+
+    public function test_pausing_business_does_not_invalidate_existing_finalized_statement_or_outstanding_balance(): void
+    {
+        $business = $this->business('UTC');
+        $this->pricing($business, now()->subWeek());
+        $this->chargedOrder($business, now(), 'before-pause');
+        $statement = app(CommercialStatementService::class)->finalize(
+            app(CommercialStatementService::class)->generateDraft($business->id, now()->subHour(), now()->addHour()),
+            'admin-1',
+            'Finalize before pause',
+        );
+        $outstandingBeforePause = $statement->outstanding_minor;
+
+        $business->update(['commercial_billing_status' => 'paused']);
+
+        $freshStatement = $statement->fresh();
+        $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, $freshStatement->statement_status);
+        $this->assertSame($outstandingBeforePause, $freshStatement->outstanding_minor);
+        $this->assertNotNull($freshStatement->finalized_at);
+    }
+
     public function test_overlapping_finalization_fails_clearly_and_finalized_membership_remains_immutable(): void
     {
         $business = $this->business('UTC');

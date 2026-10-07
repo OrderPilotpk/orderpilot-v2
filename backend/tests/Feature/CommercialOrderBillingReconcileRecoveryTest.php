@@ -34,6 +34,23 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
         $this->assertSame(1000, $entry->fee_amount_minor);
     }
 
+    public function test_paused_business_completed_order_is_recovered_by_reconciliation(): void
+    {
+        $business = $this->business('paused-recovery');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $pricing = $this->pricing($business);
+        $order = $this->completedOrder($business, now()->subHours(2));
+
+        Artisan::call('commercial:reconcile-order-billing', ['--business' => $business->id]);
+
+        $entry = OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->sole();
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame($pricing->id, $entry->pricing_version_id);
+        $this->assertSame($business->id, $entry->business_id);
+        $this->assertSame($order->id, $entry->restaurant_order_id);
+        $this->assertSame(1000, $entry->fee_amount_minor);
+    }
+
     public function test_historical_order_outside_lookback_is_not_automatically_recovered(): void
     {
         $business = $this->business('historical');

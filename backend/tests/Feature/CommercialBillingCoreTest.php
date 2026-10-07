@@ -95,6 +95,26 @@ class CommercialBillingCoreTest extends TestCase
         $this->assertSame(1, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
     }
 
+    public function test_paused_business_still_accrues_the_same_commercial_order_fee_as_an_active_business(): void
+    {
+        $activeBusiness = $this->business('active-accrual');
+        $pausedBusiness = $this->business('paused-accrual');
+        $pausedBusiness->update(['commercial_billing_status' => 'paused']);
+        $this->pricing($activeBusiness);
+        $pausedPricing = $this->pricing($pausedBusiness);
+
+        $activeEntry = app(CommercialOrderBillingService::class)->process($this->order($activeBusiness, 'web', 'completed', false)->id);
+        $pausedOrder = $this->order($pausedBusiness, 'web', 'completed', false);
+        $pausedEntry = app(CommercialOrderBillingService::class)->process($pausedOrder->id);
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $pausedEntry->billing_status);
+        $this->assertSame($pausedPricing->id, $pausedEntry->pricing_version_id);
+        $this->assertSame($pausedBusiness->id, $pausedEntry->business_id);
+        $this->assertSame($pausedOrder->id, $pausedEntry->restaurant_order_id);
+        $this->assertSame($activeEntry->eligible_value_minor, $pausedEntry->eligible_value_minor);
+        $this->assertSame($activeEntry->fee_amount_minor, $pausedEntry->fee_amount_minor);
+    }
+
     public function test_billable_sources_are_normalized_and_non_billable_sources_are_excluded(): void
     {
         $business = $this->business('sources');
