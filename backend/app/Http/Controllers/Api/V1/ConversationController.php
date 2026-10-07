@@ -212,15 +212,23 @@ class ConversationController extends Controller
         ], [], 201);
     }
 
-    public function showMedia(string $id, string $messageId): BinaryFileResponse|JsonResponse
+    public function showMedia(Request $request, string $id, string $messageId): BinaryFileResponse|JsonResponse
     {
+        if (! auth('sanctum')->check() && ($request->has('token') || $request->has('api_token'))) {
+            $tokenStr = $request->query('token') ?? $request->query('api_token');
+            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($tokenStr);
+            if ($token && $token->tokenable) {
+                auth()->setUser($token->tokenable);
+            }
+        }
+
         $business = CurrentBusinessResolver::get();
         $conversation = Conversation::where('business_id', $business->id)->findOrFail($id);
         $message = Message::where('conversation_id', $conversation->id)
             ->where('business_id', $business->id)
             ->findOrFail($messageId);
 
-        $mediaPath = $message->metadata['media_path'] ?? $message->metadata['voice_file_path'] ?? null;
+        $mediaPath = $message->media_path ?? $message->metadata['media_path'] ?? $message->metadata['voice_file_path'] ?? null;
         if (! $mediaPath) {
             return ApiResponse::error('MEDIA_NOT_FOUND', 'Media not found for this message.', 404);
         }
@@ -245,12 +253,23 @@ class ConversationController extends Controller
         }
 
         $mimeType = mime_content_type($filePath) ?: 'application/octet-stream';
-        if ($message->message_type === 'audio') {
-            $mimeType = 'audio/ogg';
+        $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+
+        if ($message->message_type === 'audio' || $mimeType === 'application/octet-stream') {
+            $mimeType = match ($ext) {
+                'mp3' => 'audio/mpeg',
+                'm4a', 'mp4' => 'audio/mp4',
+                'wav' => 'audio/wav',
+                'aac' => 'audio/aac',
+                'opus' => 'audio/opus',
+                'oga', 'ogg' => 'audio/ogg',
+                default => ($mimeType !== 'application/octet-stream' ? $mimeType : 'audio/ogg'),
+            };
         }
 
         return response()->file($filePath, [
             'Content-Type' => $mimeType,
+            'Accept-Ranges' => 'bytes',
             'X-Content-Type-Options' => 'nosniff',
         ]);
     }

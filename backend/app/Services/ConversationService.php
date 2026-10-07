@@ -703,7 +703,7 @@ class ConversationService
 
         $isSystemEvent = $m->message_type === 'system_event' || ! empty($m->metadata['is_system_event']);
 
-        $mediaPath = $m->metadata['media_path'] ?? $m->metadata['voice_file_path'] ?? null;
+        $mediaPath = $m->media_path ?? $m->metadata['media_path'] ?? $m->metadata['voice_file_path'] ?? null;
         $mediaUrl = null;
 
         if (! empty($mediaPath)) {
