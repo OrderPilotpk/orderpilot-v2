@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ATTENTION_COLUMNS, getAttentionOrders, KANBAN_COLUMNS, orderSourceLabel } from '../features/orders/OrdersKanban';
+import { ATTENTION_COLUMNS, CANCELLED_COLUMN, KANBAN_COLUMNS, orderSourceLabel } from '../features/orders/OrdersKanban';
+import { getQuickViewOrders } from '../features/orders/orderPresentation';
 import type { Order } from '../types';
 
 describe('OrdersKanban source labels', () => {
@@ -53,14 +54,29 @@ describe('OrdersKanban attention lanes', () => {
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Payment Verification');
   });
 
-  it('selects only the active payment attention condition and excludes cancelled orders', () => {
+  it('keeps payment quick-view counts and rendered membership aligned with cancelled orders excluded', () => {
     const orders = [
       order('receipt', 'awaiting_receipt'),
       order('verify', 'verification_pending'),
       order('paid', 'paid'),
       order('cancelled-receipt', 'awaiting_receipt', 'cancelled'),
     ];
-    expect(getAttentionOrders(orders, 'awaiting_receipt').map((item) => item.id)).toEqual(['receipt']);
-    expect(getAttentionOrders(orders, 'verification_pending').map((item) => item.id)).toEqual(['verify']);
+    expect(getQuickViewOrders(orders, 'awaiting_receipt').map((item) => item.id)).toEqual(['receipt']);
+    expect(getQuickViewOrders(orders, 'verification_pending').map((item) => item.id)).toEqual(['verify']);
+    expect(getQuickViewOrders(orders, 'cancelled').map((item) => item.id)).toEqual(['cancelled-receipt']);
+  });
+
+  it('excludes cancelled rejected and failed payments from their payment quick views', () => {
+    const orders = [
+      order('active-rejected', 'rejected'),
+      order('cancelled-rejected', 'rejected', 'cancelled'),
+      order('active-failed', 'failed'),
+      order('cancelled-failed', 'failed', 'cancelled'),
+    ];
+
+    expect(getQuickViewOrders(orders, 'rejected').map((item) => item.id)).toEqual(['active-rejected']);
+    expect(getQuickViewOrders(orders, 'failed').map((item) => item.id)).toEqual(['active-failed']);
+    expect(getQuickViewOrders(orders, 'cancelled').map((item) => item.id)).toEqual(['cancelled-rejected', 'cancelled-failed']);
+    expect(CANCELLED_COLUMN.description).toBe('Cancelled orders');
   });
 });

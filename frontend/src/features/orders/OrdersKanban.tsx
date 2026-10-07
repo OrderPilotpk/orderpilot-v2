@@ -31,7 +31,7 @@ import {
   DialogFooter,
 } from '../../components/ui/dialog';
 import { Button } from '../../components/ui/button';
-import { matchesOrderFilters, matchesOrderSearch, orderSourceLabel, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
+import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, orderSourceLabel, type FulfillmentFilter, type PaymentQuickView, type OrderSourceFilter, type QuickView } from './orderPresentation';
 
 const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   new: ['confirmed', 'cancelled'],
@@ -111,7 +111,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
   },
 ];
 
-export type AttentionFilter = 'awaiting_receipt' | 'verification_pending' | 'rejected' | 'failed';
+export type AttentionFilter = PaymentQuickView;
 
 export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
   awaiting_receipt: {
@@ -138,16 +138,25 @@ export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
   failed: { id: 'failed', title: 'Payment Failed', shortTitle: 'Payment Failed', description: 'Payment needs recovery', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
 };
 
+export const CANCELLED_COLUMN: ColumnConfig = {
+  id: 'cancelled',
+  title: 'Cancelled',
+  shortTitle: 'Cancelled',
+  description: 'Cancelled orders',
+  dotColor: 'bg-slate-500',
+  badgeBg: 'bg-slate-100',
+  badgeText: 'text-slate-700',
+  badgeBorder: 'border-slate-200',
+};
+
 export type OrdersKanbanProps = {
   searchQuery?: string;
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
-  attentionFilter?: 'all' | AttentionFilter;
+  quickView?: QuickView;
 };
 
-export function getAttentionOrders(orders: Order[], attentionFilter: AttentionFilter): Order[] {
-  return orders.filter((order) => order.status !== 'cancelled' && order.paymentStatus === attentionFilter);
-}
+export { getQuickViewOrders } from './orderPresentation';
 
 const DEFAULT_VISIBLE_COUNT = 3;
 
@@ -155,7 +164,7 @@ export function OrdersKanban({
   searchQuery = '',
   sourceFilter = 'all',
   fulfillmentFilter = 'all',
-  attentionFilter = 'all',
+  quickView = 'all',
 }: OrdersKanbanProps) {
   const {
     orders,
@@ -221,16 +230,16 @@ export function OrdersKanban({
 
   const filteredOrders = orders.filter((o) => {
     if (!isDateInFilter(o.createdAt)) return false;
-    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery)
-      && (attentionFilter === 'all' || o.paymentStatus === attentionFilter);
+    return matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery);
   });
 
-  const isAttentionMode = attentionFilter !== 'all';
-  const attentionColumn = isAttentionMode ? ATTENTION_COLUMNS[attentionFilter] : null;
+  const isFocusedView = quickView !== 'all';
+  const focusedColumn = quickView === 'cancelled' ? CANCELLED_COLUMN : isFocusedView ? ATTENTION_COLUMNS[quickView] : null;
+  const focusedOrders = isFocusedView ? getQuickViewOrders(filteredOrders, quickView) : [];
 
   const getOrdersForColumn = (columnId: string) => {
     return filteredOrders.filter((o) => {
-      if (o.status === 'cancelled' || (isSpecialPayment(o) && attentionFilter === 'all')) return false;
+      if (o.status === 'cancelled' || isSpecialPayment(o)) return false;
       if (columnId === 'new') {
         return o.status === 'new' || o.status === 'pending';
       }
@@ -238,10 +247,8 @@ export function OrdersKanban({
     });
   };
 
-  const getOrdersForAttention = () => getAttentionOrders(filteredOrders, attentionFilter as AttentionFilter);
-
   const handleDragStart = (event: DragStartEvent) => {
-    if (isAttentionMode) return;
+    if (isFocusedView) return;
     const order = orders.find((o) => o.id === event.active.id);
     if (!order) return;
     if (isTerminalStatus(order.status)) {
@@ -256,7 +263,7 @@ export function OrdersKanban({
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
-    if (isAttentionMode) {
+    if (isFocusedView) {
       setActiveOrder(null);
       return;
     }
@@ -420,12 +427,12 @@ export function OrdersKanban({
           className="hidden md:block w-full overflow-x-auto overflow-y-hidden pb-4 pt-1 overscroll-x-contain h-[calc(100vh-230px)] min-h-[600px]"
         >
           <div className="flex flex-nowrap gap-4 sm:gap-4.5 items-stretch min-w-max h-full pb-1">
-            {isAttentionMode && attentionColumn ? (
+            {isFocusedView && focusedColumn ? (
               <KanbanLane
-                column={attentionColumn}
-                orders={getOrdersForAttention()}
-                isExpanded={Boolean(expandedColumns[attentionColumn.id])}
-                onToggleExpand={() => toggleColumnExpand(attentionColumn.id)}
+                column={focusedColumn}
+                orders={focusedOrders}
+                isExpanded={Boolean(expandedColumns[focusedColumn.id])}
+                onToggleExpand={() => toggleColumnExpand(focusedColumn.id)}
                 onCardClick={openOrderDetail}
                 isAttention
               />
@@ -448,7 +455,7 @@ export function OrdersKanban({
 
         {/* Mobile: Single Active Lane + Horizontal Pipeline Selector (< 768px) */}
         <div className="block md:hidden space-y-4">
-          {!isAttentionMode && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+          {!isFocusedView && <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
             {KANBAN_COLUMNS.map((col) => {
               const count = getOrdersForColumn(col.id).length;
               const isActive = selectedMobileColumn === col.id;
@@ -480,12 +487,12 @@ export function OrdersKanban({
             })}
           </div>}
 
-          {isAttentionMode && attentionColumn ? (
+          {isFocusedView && focusedColumn ? (
             <KanbanLane
-              column={attentionColumn}
-              orders={getOrdersForAttention()}
-              isExpanded={Boolean(expandedColumns[attentionColumn.id])}
-              onToggleExpand={() => toggleColumnExpand(attentionColumn.id)}
+              column={focusedColumn}
+              orders={focusedOrders}
+              isExpanded={Boolean(expandedColumns[focusedColumn.id])}
+              onToggleExpand={() => toggleColumnExpand(focusedColumn.id)}
               onCardClick={openOrderDetail}
               isAttention
               mobile

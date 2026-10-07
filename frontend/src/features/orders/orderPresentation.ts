@@ -2,6 +2,8 @@ import { Order } from '../../types';
 
 export type OrderSourceFilter = 'all' | 'web' | 'qr_menu' | 'whatsapp' | 'manual';
 export type FulfillmentFilter = 'all' | 'delivery' | 'pickup' | 'dine_in';
+export type PaymentQuickView = 'awaiting_receipt' | 'verification_pending' | 'rejected' | 'failed';
+export type QuickView = 'all' | PaymentQuickView | 'cancelled';
 
 export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' | 'Manual' {
   if (source === 'qr_menu') return 'QR Menu';
@@ -58,4 +60,13 @@ export function matchesOrderFilters(
     (sourceFilter === 'all' || order.source === sourceFilter) &&
     (fulfillmentFilter === 'all' || order.fulfillmentType === fulfillmentFilter)
   );
+}
+
+/** Returns the exact focused-view membership from an already context-filtered order set. */
+export function getQuickViewOrders(orders: Order[], quickView: Exclude<QuickView, 'all'>): Order[] {
+  if (quickView === 'cancelled') {
+    return orders.filter((order) => order.status === 'cancelled');
+  }
+
+  return orders.filter((order) => order.status !== 'cancelled' && order.paymentStatus === quickView);
 }

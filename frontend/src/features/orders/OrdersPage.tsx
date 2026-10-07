@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { TableRequestsPanel } from './TableRequestsPanel';
-import { matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
+import { getQuickViewOrders, matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter, type QuickView } from './orderPresentation';
 
 function CompactFilter({
   label,
@@ -81,7 +81,8 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
-  const [attentionFilter, setAttentionFilter] = useState<'all' | 'awaiting_receipt' | 'verification_pending' | 'rejected' | 'failed'>('all');
+  const [quickView, setQuickView] = useState<QuickView>('all');
+  const [showExtraQuickViews, setShowExtraQuickViews] = useState(false);
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
@@ -102,10 +103,10 @@ export function OrdersPage() {
     (o) => o.status === 'completed'
   ).length;
 
-  const awaitingReceiptCount = filteredByContext.filter((o) => o.paymentStatus === 'awaiting_receipt').length;
-  const verificationPendingCount = filteredByContext.filter((o) => o.paymentStatus === 'verification_pending').length;
-  const rejectedCount = filteredByContext.filter((o) => o.paymentStatus === 'rejected').length;
-  const failedCount = filteredByContext.filter((o) => o.paymentStatus === 'failed').length;
+  const quickViewCount = (view: Exclude<QuickView, 'all'>) => getQuickViewOrders(filteredByContext, view).length;
+  const isHiddenQuickViewSelected = ['rejected', 'failed', 'cancelled'].includes(quickView);
+  const extraQuickViewsVisible = showExtraQuickViews || isHiddenQuickViewSelected;
+  const toggleQuickView = (view: Exclude<QuickView, 'all'>) => setQuickView((current) => current === view ? 'all' : view);
 
   return (
     <div className="space-y-6">
@@ -224,14 +225,15 @@ export function OrdersPage() {
             ]}
           />
         )}
-        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || attentionFilter !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
+        {(sourceFilter !== 'all' || fulfillmentFilter !== 'all' || quickView !== 'all' || (viewMode === 'table' && statusFilter !== 'all')) && (
           <button
             type="button"
             onClick={() => {
               setSourceFilter('all');
               setFulfillmentFilter('all');
               setStatusFilter('all');
-              setAttentionFilter('all');
+              setQuickView('all');
+              setShowExtraQuickViews(false);
             }}
             className="h-11 shrink-0 rounded-xl px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
           >
@@ -258,18 +260,24 @@ export function OrdersPage() {
 
       {viewMode === 'board' && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
-          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Needs Attention</span>
-          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'awaiting_receipt' ? 'all' : 'awaiting_receipt')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'awaiting_receipt' ? 'border-sky-300 bg-sky-50 text-sky-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Awaiting Receipt <span className="ml-1">{awaitingReceiptCount}</span>
+          <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Quick Views</span>
+          <button type="button" onClick={() => toggleQuickView('awaiting_receipt')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'awaiting_receipt' ? 'border-sky-300 bg-sky-50 text-sky-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Awaiting Receipt <span className="ml-1">{quickViewCount('awaiting_receipt')}</span>
           </button>
-          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'verification_pending' ? 'all' : 'verification_pending')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'verification_pending' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Verify Payment <span className="ml-1">{verificationPendingCount}</span>
+          <button type="button" onClick={() => toggleQuickView('verification_pending')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'verification_pending' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Verify Payment <span className="ml-1">{quickViewCount('verification_pending')}</span>
           </button>
-          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'rejected' ? 'all' : 'rejected')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'rejected' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Payment Rejected <span className="ml-1">{rejectedCount}</span>
-          </button>
-          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'failed' ? 'all' : 'failed')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'failed' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
-            Payment Failed <span className="ml-1">{failedCount}</span>
+          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('rejected')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'rejected' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Payment Rejected <span className="ml-1">{quickViewCount('rejected')}</span>
+          </button>}
+          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('failed')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'failed' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Payment Failed <span className="ml-1">{quickViewCount('failed')}</span>
+          </button>}
+          {extraQuickViewsVisible && <button type="button" onClick={() => toggleQuickView('cancelled')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', quickView === 'cancelled' ? 'border-slate-400 bg-slate-100 text-slate-800' : 'border-slate-200 bg-white text-slate-600')}>
+            Cancelled <span className="ml-1">{quickViewCount('cancelled')}</span>
+          </button>}
+          <button type="button" aria-label={extraQuickViewsVisible ? 'Hide extra quick views' : 'Show more quick views'} onClick={() => setShowExtraQuickViews((visible) => !visible)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600">
+            {extraQuickViewsVisible ? '−' : '+'}
           </button>
         </div>
       )}
@@ -298,7 +306,7 @@ export function OrdersPage() {
 
       {/* Active View: Kanban vs Table */}
       {viewMode === 'board' ? (
-        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} attentionFilter={attentionFilter} />
+        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} quickView={quickView} />
       ) : (
         <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
       )}
