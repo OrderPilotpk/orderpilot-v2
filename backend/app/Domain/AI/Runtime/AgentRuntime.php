@@ -43,7 +43,9 @@ class AgentRuntime
         ?array $allowedTools = null,
         ?AiProviderCallContext $meteringContext = null,
     ): array {
-        $targetLanguage = $context['target_language'] ?? $this->languageResolver->resolve($incomingText);
+        $isVoice = (isset($meteringContext->inputModality) && $meteringContext->inputModality === 'voice') || ! empty($context['audio_base64']);
+
+        $targetLanguage = $context['target_language'] ?? ($isVoice ? null : $this->languageResolver->resolve($incomingText));
         // 1. Build initial contents
         $messages = [];
 
@@ -267,7 +269,7 @@ class AgentRuntime
         $qualityFailureReason = null;
         $handoffRequired = false;
 
-        $isValidLanguage = ! $echoRes['is_empty'] && $this->qualityGuard->validateLanguage($candidateReply, $targetLanguage);
+        $isValidLanguage = $isVoice || (! $echoRes['is_empty'] && $this->qualityGuard->validateLanguage($candidateReply, $targetLanguage));
 
         if ($isValidLanguage) {
             $finalReply = $candidateReply;
@@ -277,7 +279,7 @@ class AgentRuntime
             $repairReason = $echoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
 
             try {
-                $targetLangName = strtoupper($targetLanguage);
+                $targetLangName = strtoupper((string) $targetLanguage);
                 $repairInstruction = "Rewrite the candidate response in {$targetLangName} only.\nPreserve all factual claims and numbers exactly.\nDo not introduce any new information.\nDo not remove operational qualifications.\nDo not repeat or quote the customer's question.\nReturn only the rewritten customer-facing answer.";
 
                 $repairInput = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
@@ -314,7 +316,7 @@ class AgentRuntime
                 } else {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = $repairedEchoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
-                    $finalReply = $this->getFailSafeMessage($targetLanguage);
+                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
                     $handoffRequired = true;
                 }
             } catch (\Throwable $e) {
@@ -325,7 +327,7 @@ class AgentRuntime
                     $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
                 } else {
                     $qualityFailureReason = $repairReason;
-                    $finalReply = $this->getFailSafeMessage($targetLanguage);
+                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
                 }
                 $handoffRequired = true;
             }

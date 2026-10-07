@@ -12,6 +12,11 @@ return [
     |--------------------------------------------------------------------------
     | Google Gemini Settings
     |--------------------------------------------------------------------------
+    |
+    | 'api_key' is the OrderPilot platform-owned Gemini API key retained for
+    | managed voice interactions. Business API / BYOK mode resolves the
+    | tenant's encrypted key directly from BusinessAiCredentialResolver.
+    |
     */
     'gemini' => [
         'api_key'     => env('GEMINI_API_KEY', env('GEMINI_KEY')),

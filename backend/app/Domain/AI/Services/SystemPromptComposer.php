@@ -130,7 +130,7 @@ PROMPT;
         // 11. Feature Restrictions (e.g. Voice Ordering, Order Placement, Catalog Sync)
         $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
         $voiceFilePath = $incomingMessage->metadata['voice_file_path'] ?? null;
-        if (!empty($audioBase64) || !empty($voiceFilePath)) {
+        if (!empty($audioBase64) || !empty($voiceFilePath) || $incomingMessage->message_type === 'audio') {
             if (!$business->hasFeature('voice_ordering')) {
                 $prompt .= "\n\nCRITICAL FEATURE RESTRICTION (STRICT): Voice Order Processing feature is DISABLED for this business. If the customer sent a voice note / audio message, respond: 'Maazrat! Voice note order processing is disabled for this store. Please send your order as a typed text message.' and DO NOT process audio.";
             }
@@ -210,7 +210,7 @@ FORMAT;
 
         $header = "ALLOWED COMMUNICATION LANGUAGES: {$langList}.";
         if (empty($targetLanguage)) {
-            return "{$header}\nMatch the language used by the customer for this turn.";
+            return "{$header}\n\nVOICE LANGUAGE DIRECTIVE:\nDetect the customer's spoken language from the supplied audio and reply naturally in that language when it is enabled for this business. If it is not enabled, use an enabled fallback language.";
         }
 
         $targetUpper = strtoupper($targetLanguage);

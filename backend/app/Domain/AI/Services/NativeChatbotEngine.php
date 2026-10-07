@@ -86,7 +86,6 @@ class NativeChatbotEngine implements ChatbotEngine
 
         // Derive greeting state deterministically from conversation metadata / lifecycle
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
-        $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
         // 2. Dialogue History (up to 10 previous messages belonging strictly to CURRENT session)
         $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
@@ -110,11 +109,28 @@ class NativeChatbotEngine implements ChatbotEngine
             ->values()
             ->all();
 
-        // Resolve target response language strictly from current incoming customer message
+        // Determine input modality from canonical message state (never from natural language text)
+        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
+        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
+        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
+            ?? $incomingMessage->metadata['media_path']
+            ?? $incomingMessage->metadata['file_path']
+            ?? null;
+
+        $isVoice = $incomingMessage->message_type === 'audio'
+            || ! empty($audioBase64)
+            || (! empty($voiceFilePath) && file_exists($voiceFilePath));
+
+        $inputModality = $isVoice ? 'voice' : 'text';
+
+        // Resolve target response language strictly from current incoming customer text message.
+        // DO NOT run language resolver on voice placeholder text (e.g. 🎤 [Voice Note / Audio Message]).
         $aiLangs = $business->metadata['ai_languages'] ?? null;
         $targetLanguage = $options['target_language']
-            ?? $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs);
-        $options['target_language'] = $targetLanguage;
+            ?? ($isVoice ? null : $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs));
+        if ($targetLanguage !== null) {
+            $options['target_language'] = $targetLanguage;
+        }
 
         // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
         $systemInstruction = $this->promptComposer->compose(
@@ -126,18 +142,11 @@ class NativeChatbotEngine implements ChatbotEngine
             $options
         );
 
-        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
-        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
-        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
-            ?? $incomingMessage->metadata['media_path']
-            ?? $incomingMessage->metadata['file_path']
-            ?? null;
-
         if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
                 $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
             } catch (\Throwable $e) {
-                Log::warn('Failed to read voice file contents for AI runtime: '.$e->getMessage());
+                Log::warning('Failed to read voice file contents for AI runtime: '.$e->getMessage());
             }
         }
 
@@ -169,13 +178,25 @@ class NativeChatbotEngine implements ChatbotEngine
 
         try {
             $runtimeSelection = $this->runtimePolicy->resolve($business);
+            $meteringContext = new AiProviderCallContext(
+                $businessId,
+                (string) $aiRun->id,
+                (string) $conversation->id,
+                $runtimeSelection->providerMode,
+                null,
+                null,
+                $runtimeSelection->requestedModel,
+                $runtimeSelection->transitionalVoiceModel,
+                $inputModality
+            );
+
             $result = $this->runtime->run(
                 $systemInstruction,
                 $recentMessages,
                 (string) $incomingMessage->content,
                 $context,
                 $allowedTools,
-                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel, $runtimeSelection->transitionalVoiceModel)
+                $meteringContext
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);

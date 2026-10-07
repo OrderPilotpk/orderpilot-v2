@@ -40,9 +40,9 @@ class ModeAwareAiLlmClient implements AiLlmClient
         }
 
         if ($providerMode === BusinessAiSetting::PROVIDER_MODE_MANAGED) {
-            $hasAudio = $this->containsAudioPart($messages);
+            $isVoice = ($meteringContext !== null && isset($meteringContext->inputModality) && $meteringContext->inputModality === 'voice') || $this->containsAudioPart($messages);
 
-            if ($hasAudio) {
+            if ($isVoice) {
                 // Transitional managed voice route -> platform Gemini
                 // Use the Gemini transitionalVoiceModel instead of the Bedrock model
                 $voiceModel = $meteringContext->transitionalVoiceModel ?: $this->geminiClient->getModel();
