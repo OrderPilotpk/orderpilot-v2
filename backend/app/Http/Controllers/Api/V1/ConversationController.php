@@ -197,7 +197,7 @@ class ConversationController extends Controller
             $validated['image_base64'] ?? null
         );
 
-        $hasMedia = ! empty($message->media_path) || ! empty($message->metadata['media_path']);
+        $hasMedia = ! empty($message->media_path) || ! empty($message->metadata['media_path']) || ! empty($message->metadata['voice_file_path']);
 
         return ApiResponse::success([
             'id' => $message->id,
@@ -220,7 +220,7 @@ class ConversationController extends Controller
             ->where('business_id', $business->id)
             ->findOrFail($messageId);
 
-        $mediaPath = $message->metadata['media_path'] ?? null;
+        $mediaPath = $message->metadata['media_path'] ?? $message->metadata['voice_file_path'] ?? null;
         if (! $mediaPath) {
             return ApiResponse::error('MEDIA_NOT_FOUND', 'Media not found for this message.', 404);
         }

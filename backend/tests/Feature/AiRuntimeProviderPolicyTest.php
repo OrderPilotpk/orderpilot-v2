@@ -328,6 +328,48 @@ class AiRuntimeProviderPolicyTest extends TestCase
         Queue::assertNotPushed(SendWhatsAppMessage::class);
     }
 
+    public function test_add_to_cart_handles_non_uuid_item_string_without_throwing_exception(): void
+    {
+        $business = $this->business();
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Non UUID Customer', 'phone' => '+923009998877']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'handling_mode' => 'ai']);
+
+        $tool = app(\App\Domain\AI\Tools\AddToCartTool::class);
+        $result = $tool->execute([
+            'item_id' => 'Chicken...',
+            'quantity' => 1,
+        ], [
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'incoming_text' => 'I want Chicken...',
+        ]);
+
+        $this->assertFalse($result['success'] ?? true);
+        $this->assertNotEmpty($result['error'] ?? null);
+    }
+
+    public function test_voice_note_message_media_url_and_path_resolution(): void
+    {
+        $business = $this->business();
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Audio Customer', 'phone' => '+923005554433']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'handling_mode' => 'ai']);
+        $message = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'message_type' => 'audio',
+            'content' => '🎤 [Voice Note / Audio Message]',
+            'metadata' => [
+                'voice_file_path' => 'whatsapp_voices/test_voice.ogg',
+            ],
+        ]);
+
+        $formatted = app(\App\Services\ConversationService::class)->formatMessage($message);
+        $this->assertNotNull($formatted['mediaUrl']);
+        $this->assertStringContainsString("/api/v1/conversations/{$conversation->id}/messages/{$message->id}/media", $formatted['mediaUrl']);
+    }
+
     private function business(): Business
     {
         return Business::create([

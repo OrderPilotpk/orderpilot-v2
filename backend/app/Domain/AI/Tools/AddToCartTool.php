@@ -175,7 +175,10 @@ class AddToCartTool implements AiToolInterface
                 return ['error' => 'item_id is required to add an item to cart.'];
             }
 
-            $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
+            $menuItem = null;
+            if (\Illuminate\Support\Str::isUuid($rawItemId)) {
+                $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
+            }
             if (! $menuItem) {
                 $menuItem = MenuItem::where('business_id', $businessId)
                     ->with(['variants', 'addOns'])
@@ -189,8 +192,10 @@ class AddToCartTool implements AiToolInterface
             if (! $menuItem) {
                 $dealExists = MenuDeal::where('business_id', $businessId)
                     ->where(function ($q) use ($rawItemId) {
-                        $q->where('id', $rawItemId)
-                            ->orWhere('name', 'like', "%{$rawItemId}%");
+                        if (\Illuminate\Support\Str::isUuid($rawItemId)) {
+                            $q->where('id', $rawItemId);
+                        }
+                        $q->orWhere('name', 'like', "%{$rawItemId}%");
                     })
                     ->first();
 
