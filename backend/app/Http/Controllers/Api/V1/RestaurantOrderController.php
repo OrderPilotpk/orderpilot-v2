@@ -24,6 +24,7 @@ use App\Support\PhoneNormalizer;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -49,6 +50,10 @@ class RestaurantOrderController extends Controller
         $status = $request->query('status');
         $search = $request->query('search');
         $limit = $request->query('limit');
+        $filters = $request->validate([
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ]);
 
         $query = RestaurantOrder::where('business_id', $business->id)
             ->with(['customer', 'items', 'statusEvents']);
@@ -70,6 +75,14 @@ class RestaurantOrderController extends Controller
                             ->orWhere('phone', 'like', "%{$search}%");
                     });
             });
+        }
+
+        $timezone = $business->timezone ?: 'Asia/Karachi';
+        if (! empty($filters['start_date'])) {
+            $query->where('created_at', '>=', Carbon::createFromFormat('!Y-m-d', $filters['start_date'], $timezone)->startOfDay()->utc());
+        }
+        if (! empty($filters['end_date'])) {
+            $query->where('created_at', '<=', Carbon::createFromFormat('!Y-m-d', $filters['end_date'], $timezone)->endOfDay()->utc());
         }
 
         $page = $request->query('page');

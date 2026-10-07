@@ -11,6 +11,8 @@ export function useOrders(options: {
   status?: string;
   search?: string;
   page?: number;
+  startDate?: string;
+  endDate?: string;
 } = {}) {
   const queryClient = useQueryClient();
   const { currentWorkspace } = useWorkspaceStore();
@@ -21,13 +23,15 @@ export function useOrders(options: {
   );
 
   const ordersQuery = useQuery({
-    queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page],
+    queryKey: ['orders', businessId, options.limit, options.status, options.search, options.page, options.startDate, options.endDate],
     queryFn: () =>
       ordersApi.getOrders({
         limit: options.limit,
         status: options.status,
         search: options.search,
         page: options.page,
+        startDate: options.startDate,
+        endDate: options.endDate,
       }),
     enabled: (options.enabled ?? true) && !!businessId,
     refetchInterval:

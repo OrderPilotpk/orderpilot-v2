@@ -20,6 +20,7 @@ use App\Support\PhoneNormalizer;
 use App\Support\TableToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -695,6 +696,63 @@ class RestaurantOrdersHardeningTest extends TestCase
         $this->assertEquals(1, $response->json('meta.current_page'));
         $this->assertEquals(3, $response->json('meta.last_page'));
         $this->assertEquals(15, $response->json('meta.total'));
+    }
+
+    public function test_orders_index_filters_created_at_by_inclusive_business_timezone_date_range(): void
+    {
+        $this->business->update(['timezone' => 'Asia/Karachi']);
+        $this->createDatedOrder('ORD-DATE-BEFORE', '2026-10-04 23:59:59');
+        $this->createDatedOrder('ORD-DATE-START', '2026-10-05 00:00:00');
+        $this->createDatedOrder('ORD-DATE-END', '2026-10-05 23:59:59');
+        $this->createDatedOrder('ORD-DATE-AFTER', '2026-10-06 00:00:00');
+
+        $response = $this->actingAs($this->owner)
+            ->getJson('/api/v1/restaurant/orders?start_date=2026-10-05&end_date=2026-10-05');
+
+        $response->assertOk();
+        $this->assertSame(['ORD-DATE-END', 'ORD-DATE-START'], collect($response->json('data'))->pluck('orderNumber')->all());
+    }
+
+    public function test_orders_index_date_range_preserves_tenant_status_and_search_filters(): void
+    {
+        $matching = $this->createDatedOrder('ORD-FILTER-MATCH', '2026-10-05 10:00:00', 'confirmed');
+        $this->createDatedOrder('ORD-FILTER-STATUS', '2026-10-05 10:00:00', 'new');
+        $this->createDatedOrder('ORD-FILTER-OUTSIDE', '2026-10-06 10:00:00', 'confirmed');
+        $otherBusiness = Business::create(['name' => 'Other', 'slug' => 'other-date-filter', 'type' => 'restaurant', 'is_active' => true, 'plan' => 'Business']);
+        $otherCustomer = Customer::create(['business_id' => $otherBusiness->id, 'name' => 'Other Customer', 'phone' => '+923001234568']);
+        RestaurantOrder::create(['business_id' => $otherBusiness->id, 'customer_id' => $otherCustomer->id, 'order_number' => 'ORD-FILTER-OTHER', 'status' => 'confirmed', 'subtotal' => 1, 'total' => 1, 'placed_at' => now(), 'created_at' => Carbon::parse('2026-10-05 10:00:00', 'Asia/Karachi')->utc(), 'updated_at' => now()]);
+
+        $response = $this->actingAs($this->owner)
+            ->getJson('/api/v1/restaurant/orders?start_date=2026-10-05&end_date=2026-10-05&status=confirmed&search=FILTER');
+
+        $response->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $matching->id);
+    }
+
+    public function test_orders_index_rejects_invalid_or_reversed_date_ranges(): void
+    {
+        $this->actingAs($this->owner)->getJson('/api/v1/restaurant/orders?start_date=not-a-date')->assertStatus(422);
+        $this->actingAs($this->owner)->getJson('/api/v1/restaurant/orders?start_date=2026-10-06&end_date=2026-10-05')->assertStatus(422);
+    }
+
+    private function createDatedOrder(string $number, string $date, string $status = 'new'): RestaurantOrder
+    {
+        $timestamp = Carbon::parse($date, 'Asia/Karachi')->utc();
+
+        $order = RestaurantOrder::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'order_number' => $number,
+            'status' => $status,
+            'subtotal' => 100,
+            'total' => 100,
+            'placed_at' => $timestamp,
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ]);
+
+        RestaurantOrder::whereKey($order->id)->update(['created_at' => $timestamp, 'updated_at' => $timestamp]);
+
+        return $order->fresh();
     }
 
     /**

@@ -238,6 +238,19 @@ describe('Dashboard Hardening Frontend Tests', () => {
     expect(capturedUrl).toContain('/restaurant/orders?limit=5');
   });
 
+  it('8a. Orders API passes selected date bounds to the backend', async () => {
+    let capturedUrl = '';
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      capturedUrl = url;
+      return { ok: true, json: async () => ({ data: [] }) } as any;
+    });
+
+    await ordersApi.getOrders({ startDate: '2026-10-01', endDate: '2026-10-07' });
+
+    expect(capturedUrl).toContain('start_date=2026-10-01');
+    expect(capturedUrl).toContain('end_date=2026-10-07');
+  });
+
   it('9. Date filter is scoped and custom range normalizes start <= end', () => {
     const { setCustomRange, getFilter } = useDateFilterStore.getState();
 

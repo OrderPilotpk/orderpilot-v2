@@ -7,13 +7,15 @@ interface ApiResponse<T> {
 }
 
 export const ordersApi = {
-  getOrders: async (params?: { limit?: number; status?: string; search?: string; page?: number; per_page?: number }): Promise<Order[]> => {
+  getOrders: async (params?: { limit?: number; status?: string; search?: string; page?: number; per_page?: number; startDate?: string; endDate?: string }): Promise<Order[]> => {
     const query = new URLSearchParams();
     if (params?.limit) query.set('limit', String(params.limit));
     if (params?.per_page) query.set('per_page', String(params.per_page));
     if (params?.status) query.set('status', params.status);
     if (params?.search) query.set('search', params.search);
     if (params?.page) query.set('page', String(params.page));
+    if (params?.startDate) query.set('start_date', params.startDate);
+    if (params?.endDate) query.set('end_date', params.endDate);
     const queryString = query.toString() ? `?${query.toString()}` : '';
     const res = await apiClient<ApiResponse<Order[]>>(`/restaurant/orders${queryString}`);
     return Array.isArray(res.data) ? res.data : [];

@@ -154,6 +154,7 @@ export type OrdersKanbanProps = {
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
   quickView?: QuickView;
+  ordersOverride?: Order[];
 };
 
 export { getQuickViewOrders } from './orderPresentation';
@@ -165,16 +166,18 @@ export function OrdersKanban({
   sourceFilter = 'all',
   fulfillmentFilter = 'all',
   quickView = 'all',
+  ordersOverride,
 }: OrdersKanbanProps) {
+  const ordersData = useOrders({ enabled: ordersOverride === undefined });
   const {
-    orders,
     confirmOrderAsync,
     unconfirmOrderAsync,
     startPreparingAsync,
     markReadyAsync,
     completeOrderAsync,
     cancelOrderAsync,
-  } = useOrders();
+  } = ordersData;
+  const orders = ordersOverride ?? ordersData.orders;
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
   const currentUser = useWorkspaceStore((state) => state.currentUser);

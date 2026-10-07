@@ -22,10 +22,13 @@ interface OrdersTableProps {
   statusFilter?: string;
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
+  ordersOverride?: import('../../types').Order[];
 }
 
-export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilter = 'all', fulfillmentFilter = 'all' }: OrdersTableProps) {
-  const { orders, isLoading, error } = useOrders();
+export function OrdersTable({ searchQuery = '', statusFilter = 'all', sourceFilter = 'all', fulfillmentFilter = 'all', ordersOverride }: OrdersTableProps) {
+  const ordersData = useOrders({ enabled: ordersOverride === undefined });
+  const orders = ordersOverride ?? ordersData.orders;
+  const { isLoading, error } = ordersData;
   const { openOrderDetail } = useUIStore();
   const { isDateInFilter } = useDateFilterStore();
 

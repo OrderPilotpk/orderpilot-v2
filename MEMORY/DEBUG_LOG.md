@@ -3084,3 +3084,9 @@
 - **Symptom**: Orders payment-view badges counted cancelled orders while focused lanes excluded them, letting a badge total disagree with its rendered cards.
 - **Resolution [SUCCESS]**: Added `getQuickViewOrders(orders, quickView)` as the shared membership rule for OrdersPage counts and OrdersKanban focused lanes. Payment views exclude cancelled orders; the new Cancelled view includes only them. Quick Views now defaults to the two payment chips with inline expansion for rejected, failed, and cancelled.
 - **Validation [PASS]**: Focused Quick Views tests: 6 tests. TypeScript no-emit, production build, and `git diff --check` passed.
+
+### [2026-10-07] Entry ID: ORDERS-DATE-RANGE-TIMEZONE-FIXTURE | Component: @w-backend / @w-orders
+- **Symptom**: The new inclusive business-timezone date-range regression initially returned no orders, then returned `ORD-DATE-AFTER` and `ORD-DATE-END` instead of `ORD-DATE-END` and `ORD-DATE-START`.
+- **Attempt [FAILED]**: The first fixture supplied `created_at` through mass assignment (which the model intentionally guards) and created a cross-tenant order without its required customer. Raw outcomes: an empty date-range result and SQLite `NOT NULL constraint failed: restaurant_orders.customer_id`.
+- **Attempt [FAILED]**: The second fixture used a direct timestamp update and a valid cross-tenant customer, but labeled UTC boundary instants as `Asia/Karachi` local values. Raw assertion: expected `['ORD-DATE-END', 'ORD-DATE-START']`; actual `['ORD-DATE-AFTER', 'ORD-DATE-END']`.
+- **Root cause**: `Carbon::parse($value, 'Asia/Karachi')->utc()` correctly converts local input. The fixture values therefore shifted five hours earlier than their labels, while the controller correctly computes `2026-10-05` as `[2026-10-04 19:00:00 UTC, 2026-10-05 18:59:59 UTC]`. Correct only the fixture's local wall-clock values; no production query semantics change is required.

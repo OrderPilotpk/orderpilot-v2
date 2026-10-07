@@ -68,14 +68,15 @@ describe('Orders Auto-Refresh Policy', () => {
     vi.restoreAllMocks();
   });
 
-  it('polls with 3-second interval by default when document is visible', async () => {
+  it('uses date bounds as distinct query identities', async () => {
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       value: 'visible',
     });
 
-    const { result } = renderHook(() => useOrders(), {
+    const { result, rerender } = renderHook(({ startDate }) => useOrders({ startDate, endDate: '2026-10-07' }), {
       wrapper: createWrapper(),
+      initialProps: { startDate: '2026-10-01' },
     });
 
     await waitFor(() => {
@@ -83,6 +84,11 @@ describe('Orders Auto-Refresh Policy', () => {
     });
 
     expect(mockOrdersApi.getOrders).toHaveBeenCalledTimes(1);
+    expect(mockOrdersApi.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ startDate: '2026-10-01', endDate: '2026-10-07' }));
+
+    rerender({ startDate: '2026-10-02' });
+    await waitFor(() => expect(mockOrdersApi.getOrders).toHaveBeenCalledTimes(2));
+    expect(mockOrdersApi.getOrders).toHaveBeenLastCalledWith(expect.objectContaining({ startDate: '2026-10-02', endDate: '2026-10-07' }));
   });
 
   it('registers visibilitychange event and cleans up on unmount', () => {

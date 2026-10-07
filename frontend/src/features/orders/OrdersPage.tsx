@@ -85,8 +85,13 @@ export function OrdersPage() {
   const [showExtraQuickViews, setShowExtraQuickViews] = useState(false);
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
-  const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
-  const { isDateInFilter } = useDateFilterStore();
+  const { isDateInFilter, getFilter } = useDateFilterStore();
+  const ordersDateFilter = getFilter('orders');
+  const { orders, isLoading, error, refetch } = useOrders({
+    pollingInterval: ordersDateFilter.startDate || ordersDateFilter.endDate ? 3000 : false,
+    startDate: ordersDateFilter.startDate ?? undefined,
+    endDate: ordersDateFilter.endDate ?? undefined,
+  });
 
   const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);
 
@@ -306,9 +311,9 @@ export function OrdersPage() {
 
       {/* Active View: Kanban vs Table */}
       {viewMode === 'board' ? (
-        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} quickView={quickView} />
+        <OrdersKanban searchQuery={searchQuery} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} quickView={quickView} ordersOverride={orders} />
       ) : (
-        <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} />
+        <OrdersTable searchQuery={searchQuery} statusFilter={statusFilter} sourceFilter={sourceFilter} fulfillmentFilter={fulfillmentFilter} ordersOverride={orders} />
       )}
 
       {/* Manual Quick Order Modal */}
