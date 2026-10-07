@@ -1,11 +1,12 @@
 import { Order } from '../../types';
 
-export type OrderSourceFilter = 'all' | 'web' | 'qr_menu' | 'whatsapp';
+export type OrderSourceFilter = 'all' | 'web' | 'qr_menu' | 'whatsapp' | 'manual';
 export type FulfillmentFilter = 'all' | 'delivery' | 'pickup' | 'dine_in';
 
-export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' {
+export function orderSourceLabel(source?: string): 'QR Menu' | 'Web Storefront' | 'WhatsApp' | 'Manual' {
   if (source === 'qr_menu') return 'QR Menu';
   if (source === 'web') return 'Web Storefront';
+  if (source === 'manual') return 'Manual';
   return 'WhatsApp';
 }
 

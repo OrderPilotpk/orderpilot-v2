@@ -136,6 +136,9 @@ export function KitchenTicketDrawer({
                       .join(', ')}
                   </div>
                 )}
+                {item.dealComponents && item.dealComponents.length > 0 && (
+                  <div className="pl-8 text-xs text-slate-600"><span className="font-semibold text-slate-700">Deal includes: </span>{item.dealComponents.map((component) => `${component.quantity || 1}× ${component.name || 'Item'}`).join(', ')}</div>
+                )}
 
                 {/* Item-level special instruction */}
                 {item.specialInstructions && (

@@ -7,6 +7,7 @@ describe('OrdersKanban source labels', () => {
     expect(orderSourceLabel('web')).toBe('Web Storefront');
     expect(orderSourceLabel('qr_menu')).toBe('QR Menu');
     expect(orderSourceLabel('whatsapp')).toBe('WhatsApp');
+    expect(orderSourceLabel('manual')).toBe('Manual');
   });
 });
 
@@ -45,7 +46,7 @@ describe('OrdersKanban attention lanes', () => {
   } as Order);
 
   it('uses separate, standard-width attention lane configs', () => {
-    expect(Object.keys(ATTENTION_COLUMNS)).toEqual(['awaiting_receipt', 'verification_pending']);
+    expect(Object.keys(ATTENTION_COLUMNS)).toEqual(['awaiting_receipt', 'verification_pending', 'rejected', 'failed']);
     expect(ATTENTION_COLUMNS.awaiting_receipt.title).toBe('Awaiting Receipt');
     expect(ATTENTION_COLUMNS.verification_pending.title).toBe('Payment Verification');
     expect(KANBAN_COLUMNS.map((column) => column.title)).not.toContain('Awaiting Receipt');

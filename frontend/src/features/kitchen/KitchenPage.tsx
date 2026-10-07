@@ -65,6 +65,10 @@ export function KitchenPage() {
   const refetch = kitchenQuery.refetch;
 
   useEffect(() => {
+    setSelectedTicket((ticket) => ticket ? orders.find((order) => order.id === ticket.id) ?? null : null);
+  }, [orders]);
+
+  useEffect(() => {
     const handleVisibilityChange = () => {
       const visible = document.visibilityState === 'visible';
       setIsVisible(visible);

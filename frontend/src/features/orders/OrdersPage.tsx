@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { TableRequestsPanel } from './TableRequestsPanel';
-import { type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
+import { matchesOrderFilters, matchesOrderSearch, type FulfillmentFilter, type OrderSourceFilter } from './orderPresentation';
 
 function CompactFilter({
   label,
@@ -81,7 +81,7 @@ export function OrdersPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>('all');
   const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('all');
-  const [attentionFilter, setAttentionFilter] = useState<'all' | 'awaiting_receipt' | 'verification_pending'>('all');
+  const [attentionFilter, setAttentionFilter] = useState<'all' | 'awaiting_receipt' | 'verification_pending' | 'rejected' | 'failed'>('all');
   const { setQuickOrderModalOpen } = useUIStore();
   const { currentWorkspace } = useWorkspaceStore();
   const { orders, isLoading, error, refetch } = useOrders({ pollingInterval: 3000 });
@@ -90,6 +90,9 @@ export function OrdersPage() {
   const isWhatsAppConnected = Boolean(currentWorkspace.whatsappConnected);
 
   const filteredByDate = orders.filter((o) => isDateInFilter(o.createdAt));
+  const filteredByContext = filteredByDate.filter((o) =>
+    matchesOrderFilters(o, sourceFilter, fulfillmentFilter) && matchesOrderSearch(o, searchQuery)
+  );
 
   const activeOrdersCount = filteredByDate.filter(
     (o) => o.status !== 'completed' && o.status !== 'cancelled'
@@ -99,8 +102,10 @@ export function OrdersPage() {
     (o) => o.status === 'completed'
   ).length;
 
-  const awaitingReceiptCount = filteredByDate.filter((o) => o.paymentStatus === 'awaiting_receipt').length;
-  const verificationPendingCount = filteredByDate.filter((o) => o.paymentStatus === 'verification_pending').length;
+  const awaitingReceiptCount = filteredByContext.filter((o) => o.paymentStatus === 'awaiting_receipt').length;
+  const verificationPendingCount = filteredByContext.filter((o) => o.paymentStatus === 'verification_pending').length;
+  const rejectedCount = filteredByContext.filter((o) => o.paymentStatus === 'rejected').length;
+  const failedCount = filteredByContext.filter((o) => o.paymentStatus === 'failed').length;
 
   return (
     <div className="space-y-6">
@@ -189,6 +194,7 @@ export function OrdersPage() {
             { value: 'web', label: 'Web Store' },
             { value: 'qr_menu', label: 'QR Menu' },
             { value: 'whatsapp', label: 'WhatsApp' },
+            { value: 'manual', label: 'Manual' },
           ]}
         />
         <CompactFilter
@@ -258,6 +264,12 @@ export function OrdersPage() {
           </button>
           <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'verification_pending' ? 'all' : 'verification_pending')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'verification_pending' ? 'border-amber-300 bg-amber-50 text-amber-700' : 'border-slate-200 bg-white text-slate-600')}>
             Verify Payment <span className="ml-1">{verificationPendingCount}</span>
+          </button>
+          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'rejected' ? 'all' : 'rejected')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'rejected' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Payment Rejected <span className="ml-1">{rejectedCount}</span>
+          </button>
+          <button type="button" onClick={() => setAttentionFilter(attentionFilter === 'failed' ? 'all' : 'failed')} className={cn('rounded-lg border px-3 py-1.5 text-xs font-semibold', attentionFilter === 'failed' ? 'border-rose-300 bg-rose-50 text-rose-700' : 'border-slate-200 bg-white text-slate-600')}>
+            Payment Failed <span className="ml-1">{failedCount}</span>
           </button>
         </div>
       )}

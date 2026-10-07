@@ -164,6 +164,26 @@ class RestaurantOrdersStatusPolicyTest extends TestCase
         $this->assertEquals('new', $order->fresh()->status);
     }
 
+    public function test_failed_manual_online_payment_blocks_every_status_advancement(): void
+    {
+        $new = $this->createOrder(['status' => 'new', 'payment_method' => 'easypaisa', 'payment_status' => 'failed']);
+        $confirmed = $this->createOrder(['status' => 'confirmed', 'payment_method' => 'easypaisa', 'payment_status' => 'failed']);
+        $preparing = $this->createOrder(['status' => 'preparing', 'payment_method' => 'easypaisa', 'payment_status' => 'failed']);
+        $ready = $this->createOrder(['status' => 'ready', 'payment_method' => 'easypaisa', 'payment_status' => 'failed']);
+
+        foreach ([
+            ["/api/v1/restaurant/orders/{$new->id}/confirm", 'new'],
+            ["/api/v1/restaurant/orders/{$confirmed->id}/start-preparing", 'confirmed'],
+            ["/api/v1/restaurant/orders/{$preparing->id}/mark-ready", 'preparing'],
+            ["/api/v1/restaurant/orders/{$ready->id}/complete", 'ready'],
+        ] as [$url, $status]) {
+            $this->actingAs($this->operatorUser)->postJson($url)
+                ->assertStatus(422)
+                ->assertJsonPath('error.code', 'PAYMENT_UNVERIFIED_STATUS_ADVANCE_BLOCKED');
+            $this->assertSame($status, RestaurantOrder::findOrFail(explode('/', $url)[5])->status);
+        }
+    }
+
     public function test_confirmed_to_new_undo_works_under_valid_conditions(): void
     {
         $order = $this->createOrder(['status' => 'confirmed']);

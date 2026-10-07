@@ -40,7 +40,7 @@ export function isPaymentHold(order: Partial<Order>): boolean {
   if (isDineInCashOrder(order)) {
     return order.paymentStatus === 'rejected';
   }
-  const heldStatuses = ['awaiting_receipt', 'verification_pending', 'rejected'];
+  const heldStatuses = ['awaiting_receipt', 'verification_pending', 'rejected', 'failed'];
   return heldStatuses.includes(order.paymentStatus || '');
 }
 
@@ -56,6 +56,9 @@ export function getEffectiveLane(order: Partial<Order>): string {
   }
   if (order.paymentStatus === 'verification_pending') {
     return 'payment_verification';
+  }
+  if (order.paymentStatus === 'rejected' || order.paymentStatus === 'failed') {
+    return 'payment_blocked';
   }
   if (order.status === 'new' || order.status === 'pending') {
     return 'new';
@@ -79,6 +82,9 @@ export function canConfirmOrder(order: Partial<Order>, role?: string): { allowed
     }
     if (order.paymentStatus === 'rejected') {
       return { allowed: false, reason: 'Cannot confirm order with rejected payment' };
+    }
+    if (order.paymentStatus === 'failed') {
+      return { allowed: false, reason: 'Cannot confirm order with failed payment' };
     }
     return { allowed: false, reason: 'Payment hold must be resolved before confirmation' };
   }
@@ -298,10 +304,11 @@ export function getOrderActions(
           const comp = canCompleteOrder(order, role);
           primaryAction = {
             key: 'complete',
-            label: 'Complete Order',
+            label: order.fulfillmentType === 'dine_in' ? 'Mark Served' : order.fulfillmentType === 'pickup' ? 'Mark Collected' : 'Mark Delivered',
             variant: 'default',
             disabled: !comp.allowed,
             disabledReason: comp.reason,
+            requiresConfirmationModal: true,
           };
         }
         break;

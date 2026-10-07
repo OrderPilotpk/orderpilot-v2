@@ -111,7 +111,7 @@ export const KANBAN_COLUMNS: ColumnConfig[] = [
   },
 ];
 
-export type AttentionFilter = 'awaiting_receipt' | 'verification_pending';
+export type AttentionFilter = 'awaiting_receipt' | 'verification_pending' | 'rejected' | 'failed';
 
 export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
   awaiting_receipt: {
@@ -134,13 +134,15 @@ export const ATTENTION_COLUMNS: Record<AttentionFilter, ColumnConfig> = {
     badgeText: 'text-amber-700',
     badgeBorder: 'border-amber-200/70',
   },
+  rejected: { id: 'rejected', title: 'Payment Rejected', shortTitle: 'Payment Rejected', description: 'Payment needs correction', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
+  failed: { id: 'failed', title: 'Payment Failed', shortTitle: 'Payment Failed', description: 'Payment needs recovery', dotColor: 'bg-rose-500', badgeBg: 'bg-rose-50', badgeText: 'text-rose-700', badgeBorder: 'border-rose-200/70' },
 };
 
 export type OrdersKanbanProps = {
   searchQuery?: string;
   sourceFilter?: OrderSourceFilter;
   fulfillmentFilter?: FulfillmentFilter;
-  attentionFilter?: 'all' | 'awaiting_receipt' | 'verification_pending';
+  attentionFilter?: 'all' | AttentionFilter;
 };
 
 export function getAttentionOrders(orders: Order[], attentionFilter: AttentionFilter): Order[] {
@@ -176,6 +178,7 @@ export function OrdersKanban({
 
   // Drag modals
   const [orderToConfirm, setOrderToConfirm] = useState<Order | null>(null);
+  const [orderToComplete, setOrderToComplete] = useState<Order | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<Order | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [isModalPending, setIsModalPending] = useState(false);
@@ -214,7 +217,7 @@ export function OrdersKanban({
   );
 
   const isSpecialPayment = (o: Order) =>
-    o.paymentStatus === 'awaiting_receipt' || o.paymentStatus === 'verification_pending';
+    ['awaiting_receipt', 'verification_pending', 'rejected', 'failed'].includes(o.paymentStatus);
 
   const filteredOrders = orders.filter((o) => {
     if (!isDateInFilter(o.createdAt)) return false;
@@ -299,18 +302,13 @@ export function OrdersKanban({
       return;
     }
 
-    // 3. Ready -> Completed: Check Dine-In cash settlement gate
+    // 3. Ready -> Completed: explicit fulfillment confirmation is required.
     if (targetStatus === 'completed') {
       if (isDineInUnpaidCash(order)) {
         toast.error('Dine-In cash order must be marked as paid / cash collected before completing.');
         return;
       }
-      try {
-        await completeOrderAsync(order.id);
-        toast.success(`Order ${order.orderNumber} completed`);
-      } catch (err: any) {
-        toast.error(err.message || 'Failed to complete order');
-      }
+      setOrderToComplete(order);
       return;
     }
 
@@ -384,6 +382,26 @@ export function OrdersKanban({
       setOrderToCancel(null);
     } catch (err: any) {
       toast.error(err.message || 'Failed to cancel order');
+    } finally {
+      setIsModalPending(false);
+    }
+  };
+
+  const completionCopy = (order: Order | null) => order?.fulfillmentType === 'dine_in'
+    ? ['Confirm this order has been served?', 'Mark Served']
+    : order?.fulfillmentType === 'pickup'
+      ? ['Confirm this order has been collected?', 'Mark Collected']
+      : ['Confirm this order has been delivered?', 'Mark Delivered'];
+
+  const handleModalCompleteOrder = async () => {
+    if (!orderToComplete) return;
+    try {
+      setIsModalPending(true);
+      await completeOrderAsync(orderToComplete.id);
+      toast.success(`Order ${orderToComplete.orderNumber} completed`);
+      setOrderToComplete(null);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to complete order');
     } finally {
       setIsModalPending(false);
     }
@@ -600,6 +618,19 @@ export function OrdersKanban({
             >
               {isModalPending ? 'Confirming...' : 'Yes, Confirm Order'}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(orderToComplete)} onOpenChange={(open) => !open && setOrderToComplete(null)}>
+        <DialogContent className="max-w-md p-6 rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900">{completionCopy(orderToComplete)[0]}</DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 mt-1">This records fulfillment for order {orderToComplete?.orderNumber}.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0 pt-4 border-t border-slate-100">
+            <Button variant="outline" size="sm" onClick={() => setOrderToComplete(null)}>Cancel</Button>
+            <Button size="sm" disabled={isModalPending} onClick={handleModalCompleteOrder}>{isModalPending ? 'Updating...' : completionCopy(orderToComplete)[1]}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

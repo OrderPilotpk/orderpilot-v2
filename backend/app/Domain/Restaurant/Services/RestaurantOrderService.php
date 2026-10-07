@@ -247,6 +247,7 @@ class RestaurantOrderService
                     'variant_name_snapshot' => $cartItem->variant_name_snapshot,
                     'variant_price_adjustment' => $cartItem->variant_price_adjustment,
                     'add_ons_snapshot' => $cartItem->add_ons_snapshot,
+                    'deal_snapshot' => $cartItem->deal_snapshot,
                     'special_instructions' => $cartItem->special_instructions,
                     'line_total' => $cartItem->line_total,
                 ]);

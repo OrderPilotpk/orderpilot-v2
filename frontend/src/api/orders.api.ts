@@ -1,5 +1,5 @@
 import { Order, OrderStatus } from '../types';
-import { apiClient } from './http';
+import { apiBlob, apiClient } from './http';
 
 interface ApiResponse<T> {
   data: T;
@@ -20,19 +20,8 @@ export const ordersApi = {
   },
 
   getReceiptBlob: async (orderId: string): Promise<{ blob: Blob; contentType: string }> => {
-    const token = localStorage.getItem('orderpilot_token');
-    const businessId = localStorage.getItem('orderpilot_business_id');
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-    if (businessId) headers['X-Business-Id'] = businessId;
-
-    const res = await fetch(`/api/v1/restaurant/orders/${orderId}/receipt`, { headers });
-    if (!res.ok) {
-      throw new Error(`Failed to load receipt (${res.status})`);
-    }
-    const contentType = res.headers.get('content-type') || 'application/octet-stream';
-    const blob = await res.blob();
-    return { blob, contentType };
+    const blob = await apiBlob(`/restaurant/orders/${orderId}/receipt`);
+    return { blob, contentType: blob.type || 'application/octet-stream' };
   },
 
   getOrderById: async (id: string): Promise<Order | undefined> => {

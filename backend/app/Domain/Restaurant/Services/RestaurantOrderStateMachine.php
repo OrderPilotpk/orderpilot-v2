@@ -61,7 +61,7 @@ class RestaurantOrderStateMachine
         }
 
         $isManualOnline = in_array(strtolower((string) $order->payment_method), ['jazzcash', 'easypaisa', 'bank_transfer', 'online', 'bank', 'manual_online'], true);
-        $isUnverified = in_array($order->payment_status, ['awaiting_receipt', 'verification_pending', 'rejected'], true);
+        $isUnverified = in_array($order->payment_status, ['awaiting_receipt', 'verification_pending', 'rejected', 'failed'], true);
 
         if ($isManualOnline && $isUnverified) {
             throw new InvalidArgumentException(

@@ -9,6 +9,7 @@ use App\Models\RestaurantOrder;
 use App\Models\RestaurantTableServiceRequest;
 use App\Models\RestaurantTableSession;
 use App\Models\User;
+use App\Domain\Restaurant\Services\RestaurantOrderActionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -42,7 +43,7 @@ class RestaurantTableSettlementTest extends TestCase
             ->assertOk()->assertJsonPath('data.tableTotal', 2000)->assertJsonPath('data.amountPaid', 500)->assertJsonPath('data.amountDue', 1500)->assertJsonCount(2, 'data.orders');
     }
 
-    public function test_new_and_unserved_ready_orders_block_settlement(): void
+    public function test_new_orders_block_settlement_but_ready_orders_do_not_require_a_kitchen_handoff(): void
     {
         $this->order('new', 'pending', 500, false);
         $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertStatus(422);
@@ -50,7 +51,7 @@ class RestaurantTableSettlementTest extends TestCase
 
         $this->session->orders()->delete();
         $this->order('ready', 'pending', 500, false);
-        $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertStatus(422);
+        $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertOk();
     }
 
     public function test_ready_served_orders_are_paid_completed_and_close_the_visit_idempotently(): void
@@ -62,6 +63,28 @@ class RestaurantTableSettlementTest extends TestCase
         $this->assertSame('completed', $order->fresh()->status);
         $this->assertNull($this->session->fresh()->active_slot);
         $this->assertSame('resolved', RestaurantTableServiceRequest::firstOrFail()->status);
+        $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertOk()->assertJsonPath('data.status', 'closed');
+    }
+
+    public function test_qr_dine_in_order_can_follow_the_canonical_kitchen_lifecycle_then_settle_without_handoff(): void
+    {
+        $order = $this->order('new', 'pending', 500, false);
+        $actions = app(RestaurantOrderActionService::class);
+        $actions->confirm($order, $this->operator);
+        $actions->startPreparing($order->fresh(), $this->operator);
+        $actions->markReady($order->fresh(), $this->operator);
+
+        RestaurantTableServiceRequest::create(['business_id' => $this->business->id, 'table_session_id' => $this->session->id, 'type' => 'request_bill', 'status' => 'requested', 'active_slot' => 1, 'requested_at' => now()]);
+
+        $this->assertNull($order->fresh()->kitchen_handed_off_at);
+        $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertOk()->assertJsonPath('data.status', 'closed');
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('completed', $order->fresh()->status);
+        $this->assertSame('closed', $this->session->fresh()->status);
+        $this->assertNotNull($this->session->fresh()->settled_at);
+        $this->assertNotNull($this->session->fresh()->closed_at);
+
         $this->staff()->postJson('/api/v1/restaurant/table-sessions/'.$this->session->id.'/settle-and-close')->assertOk()->assertJsonPath('data.status', 'closed');
     }
 

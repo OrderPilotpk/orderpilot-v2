@@ -160,10 +160,6 @@ class RestaurantTableSettlementService
             return ['code' => 'ORDER_STILL_'.strtoupper($order->status)] + $base;
         }
 
-        if ($order->status === 'ready' && ! $order->kitchen_handed_off_at) {
-            return ['code' => 'READY_ORDER_NOT_HANDED_OFF'] + $base;
-        }
-
         return $order->status === 'ready' ? null : ['code' => 'UNSUPPORTED_ORDER_STATUS'] + $base;
     }
 }

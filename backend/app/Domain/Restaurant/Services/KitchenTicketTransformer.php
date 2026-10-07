@@ -16,7 +16,7 @@ class KitchenTicketTransformer
                 'quantity' => (int) $item->quantity,
                 'variant' => $item->variant_name_snapshot,
                 'addOns' => $item->add_ons_snapshot ?? [],
-                'dealComponents' => $item->deal_snapshot['items'] ?? [],
+                'dealComponents' => $this->dealComponents($item->deal_snapshot ?? []),
                 'specialInstructions' => $item->special_instructions,
             ];
         })->values()->all();
@@ -41,5 +41,24 @@ class KitchenTicketTransformer
             'orderNote' => $order->notes,
             'items' => $items,
         ];
+    }
+
+    /** Normalize current and legacy deal snapshots into the kitchen DTO. */
+    private function dealComponents(array $snapshot): array
+    {
+        if (isset($snapshot['items']) && is_array($snapshot['items'])) {
+            return array_values($snapshot['items']);
+        }
+
+        $components = [];
+        foreach (array_filter(array_map('trim', explode(',', (string) ($snapshot['included_items'] ?? '')))) as $component) {
+            if (preg_match('/^(\d+)x\s+(.+)$/i', $component, $matches)) {
+                $components[] = ['quantity' => (int) $matches[1], 'name' => $matches[2]];
+            } else {
+                $components[] = ['quantity' => 1, 'name' => $component];
+            }
+        }
+
+        return $components;
     }
 }
