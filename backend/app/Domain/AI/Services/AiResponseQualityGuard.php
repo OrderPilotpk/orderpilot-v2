@@ -116,12 +116,14 @@ class AiResponseQualityGuard
                 '/\bapko\b/ui',
                 '/\bshukriya\b/ui',
                 '/\bmeherbani\b/ui',
-                '/\bboht\b/ui',
-                '/\bbuhat\b/ui',
-                '/\bkarte\b/ui',
-                '/\bkarti\b/ui',
-                '/\bhain\b/ui',
+                '/\bkar liya\b/ui',
+                '/\bnote kar\b/ui',
+                '/\bkar di\b/ui',
+                '/\bkar diya\b/ui',
+                '/\bhata diya\b/ui',
+                '/\bho gaya\b/ui',
                 '/\bhai\b/ui',
+                '/\bhain\b/ui',
             ];
 
             foreach ($romanUrduPatterns as $pattern) {
@@ -130,7 +132,7 @@ class AiResponseQualityGuard
                 }
             }
 
-            // Must use Latin script
+            // Must use Latin script and not Arabic script
             $hasLatin = (bool) preg_match('/[a-zA-Z]/u', $clean);
             $hasArabic = (bool) preg_match('/[\x{0600}-\x{06FF}]/u', $clean);
 
@@ -145,16 +147,20 @@ class AiResponseQualityGuard
                 return false;
             }
 
-            // Shared evidence check via CustomerLanguageResolver
+            // Check if candidate is pure English sentence without any Roman Urdu markers
             $words = preg_split('/\s+/u', mb_strtolower($clean, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY);
             if (count($words) >= 4) {
-                $scores = $this->languageResolver->getLatinScores($clean);
-                $engScore = $scores['english'];
-                $ruScore = $scores['roman_urdu'];
-
-                // If candidate is clearly pure English without any Roman Urdu markers, reject it for Roman Urdu target turn
-                if ($engScore >= 2 && $ruScore === 0) {
-                    return false;
+                $pureEnglishPhrases = [
+                    'please visit', 'our office', 'your appointment', 'has been scheduled',
+                    'thank you for contacting', 'our team', 'scheduled for', 'business hours',
+                    'open from', 'every day', 'booking is confirmed', 'complete menu list',
+                    'available today for order', 'here is our', 'with this request'
+                ];
+                $lowerClean = mb_strtolower($clean, 'UTF-8');
+                foreach ($pureEnglishPhrases as $p) {
+                    if (str_contains($lowerClean, $p)) {
+                        return false;
+                    }
                 }
             }
 

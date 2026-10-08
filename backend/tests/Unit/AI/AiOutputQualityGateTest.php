@@ -469,7 +469,7 @@ class AiOutputQualityGateTest extends TestCase
                     null,
                     200
                 ),
-                new AiLlmResponse('Ji bilkul, hum order receive kar chukay hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Ji bilkul, hum order receive kar chukay hain. Order #1001 Total 1350 PKR. Shukriya!', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
                 new AiLlmResponse('Ji bilkul, order receive ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
             );
 
@@ -488,7 +488,7 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertStringContainsString('1350 PKR', $result['reply']);
         $this->assertStringNotContainsString('Thank you for your message', $result['reply']);
         $this->assertEquals('authoritative_mutation_reply_preserved', $result['quality_failure_reason']);
-        $this->assertTrue($result['handoff_required']);
+        $this->assertFalse($result['handoff_required']);
         $this->assertTrue($result['quality_degraded']);
         $this->assertTrue($result['quality_repair_attempted']);
         $this->assertFalse($result['quality_repair_succeeded']);
@@ -525,7 +525,7 @@ class AiOutputQualityGateTest extends TestCase
                     null,
                     200
                 ),
-                new AiLlmResponse('Item cart mein add ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Item Zinger Burger note kar liya hai. Total 650 PKR.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
                 new AiLlmResponse('Item cart mein add ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
             );
 
@@ -544,7 +544,7 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertStringContainsString('650 PKR', $result['reply']);
         $this->assertStringNotContainsString('Thank you for your message', $result['reply']);
         $this->assertEquals('authoritative_mutation_reply_preserved', $result['quality_failure_reason']);
-        $this->assertTrue($result['handoff_required']);
+        $this->assertFalse($result['handoff_required']);
         $this->assertTrue($result['quality_degraded']);
     }
 
@@ -1401,9 +1401,111 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertSame('english', $this->languageResolver->resolve('What is on the menu?', $all));
         $this->assertSame('english', $this->languageResolver->resolve('Do you deliver?', $all));
 
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Menu da', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Apna menu dedou', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Menu bhejo', $all));
+        $this->assertSame('english', $this->languageResolver->resolve('Where is the menu?', $all));
+        $this->assertSame('english', $this->languageResolver->resolve('Show me your menu', $all));
+
         // Disabled explicit language requests must not bypass business configuration.
         $onlyEnglish = ['english' => true, 'urdu' => false, 'romanUrdu' => false, 'sindhi' => false];
         $this->assertSame('english', $this->languageResolver->resolve('Reply me in Urdu', $onlyEnglish));
     }
 
+    /** Phase 8: High-confidence menu request triggers Browse_Catalog and delivers menu without false handoff */
+    public function test_high_confidence_menu_request_delivers_menu_without_false_handoff(): void
+    {
+        $input = "Apna menu dedou";
+        $resolvedLang = $this->languageResolver->resolve($input);
+        $this->assertEquals('roman_urdu', $resolvedLang);
+
+        $catalogTool = $this->createMock(AiToolInterface::class);
+        $catalogTool->method('getName')->willReturn('Browse_Catalog');
+        $catalogTool->method('execute')->willReturn([
+            'catalog_status' => 'available',
+            'has_flyer_images' => false,
+            'flyer_count' => 0,
+            'flyer_images' => [],
+            'text_menu' => "📜 *Menu Catalog*\n• Zinger Burger - PKR 650",
+            'total_items' => 1,
+            'total_deals' => 0,
+        ]);
+
+        $toolRegistry = new AiToolRegistry();
+        $toolRegistry->register($catalogTool);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        // Model emits tool call Browse_Catalog in turn 1, then synthesizes menu response in turn 2
+        $client->expects($this->exactly(2))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse(null, [new AiToolCallDTO('Browse_Catalog', [], 'c1')], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse("📜 *Menu Catalog*\n• Zinger Burger - PKR 650", [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard, $this->languageResolver);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => $resolvedLang, 'business_id' => 'b123'],
+            ['Browse_Catalog'],
+            null
+        );
+
+        $this->assertStringContainsString('Zinger Burger', $result['reply']);
+        $this->assertFalse($result['handoff_required']);
+        $this->assertContains('Browse_Catalog', $result['used_tools']);
+    }
+
+    /** Phase 8: Language repair failure on catalog query preserves catalog reply without false handoff */
+    public function test_catalog_browse_preserves_menu_when_language_repair_fails(): void
+    {
+        $input = "Where is the menu?";
+
+        $catalogTool = $this->createMock(AiToolInterface::class);
+        $catalogTool->method('getName')->willReturn('Browse_Catalog');
+        $catalogTool->method('execute')->willReturn([
+            'catalog_status' => 'available',
+            'has_flyer_images' => false,
+            'flyer_count' => 0,
+            'text_menu' => "Here is our complete menu list of items available today for order",
+            'total_items' => 1,
+            'total_deals' => 0,
+        ]);
+
+        $toolRegistry = new AiToolRegistry();
+        $toolRegistry->register($catalogTool);
+
+        $client = $this->createMock(AiLlmClient::class);
+        $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
+
+        $client->expects($this->exactly(3))
+            ->method('generateContent')
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse(null, [new AiToolCallDTO('Browse_Catalog', [], 'c1')], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Here is our complete menu list of items available today for order', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Here is our complete menu list of items available today for order', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
+
+        $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard, $this->languageResolver);
+
+        $result = $runtime->run(
+            'System Instruction',
+            [],
+            $input,
+            ['target_language' => 'roman_urdu', 'business_id' => 'b123'],
+            ['Browse_Catalog'],
+            null
+        );
+
+        $this->assertStringContainsString('Here is our complete menu list', $result['reply']);
+        $this->assertFalse($result['handoff_required']);
+        $this->assertContains('Browse_Catalog', $result['used_tools']);
+        $this->assertEquals('authoritative_catalog_reply_preserved', $result['quality_failure_reason']);
+    }
 }
+

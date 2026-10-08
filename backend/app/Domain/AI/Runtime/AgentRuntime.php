@@ -185,38 +185,6 @@ class AgentRuntime
                     $toolResultParts[] = AiMessagePart::toolResult($toolName, empty($result) ? [] : $result, $call->id);
                 }
 
-                if ($lastBrowseCatalogResult !== null) {
-                    $isEmpty = ($lastBrowseCatalogResult['catalog_status'] ?? '') === 'empty'
-                        || (empty($lastBrowseCatalogResult['has_flyer_images'])
-                            && ($lastBrowseCatalogResult['total_items'] ?? 0) === 0
-                            && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
-
-                    if ($isEmpty) {
-                        $finalReply = match ($targetLanguage) {
-                            CustomerLanguageResolver::LANG_ENGLISH => 'Maazrat! Our menu is currently unavailable.',
-                            CustomerLanguageResolver::LANG_URDU => 'معذرت! ہمارا مینو فی الحال دستیاب نہیں ہے۔',
-                            CustomerLanguageResolver::LANG_SINDHI => 'معذرت! اسان جو مينو في الحال دستياب ناهي.',
-                            default => 'Maazrat! Hamara menu filhal available nahi hai.',
-                        };
-                    } elseif (! empty($lastBrowseCatalogResult['has_flyer_images'])) {
-                        $finalReply = match ($targetLanguage) {
-                            CustomerLanguageResolver::LANG_ENGLISH => 'Here is our menu! 📜',
-                            CustomerLanguageResolver::LANG_URDU => 'یہ رہا ہمارا مینو! 📜',
-                            CustomerLanguageResolver::LANG_SINDHI => 'هي رهيو اسان جو مينو! 📜',
-                            default => 'Yeh raha hamara menu! 📜',
-                        };
-                    } else {
-                        $defaultFallback = match ($targetLanguage) {
-                            CustomerLanguageResolver::LANG_ENGLISH => 'Sorry! Menu info is unavailable.',
-                            CustomerLanguageResolver::LANG_URDU => 'معذرت! مینو کی معلومات دستیاب نہیں ہیں۔',
-                            CustomerLanguageResolver::LANG_SINDHI => 'معذرت! مينو جي معلومات دستياب ناهي.',
-                            default => 'Maazrat! Menu info available nahi hai.',
-                        };
-                        $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? $defaultFallback);
-                    }
-                    break;
-                }
-
                 $messages[] = AiMessage::tool($toolResultParts);
 
                 // Continue loop to let model synthesize final answer from tool output
@@ -228,26 +196,55 @@ class AgentRuntime
             break;
         }
 
-        if ($lastSuccessfulMutation !== null) {
-            $mTool = $lastSuccessfulMutation['tool'];
-            $mRes = $lastSuccessfulMutation['result'];
-            $itemName = $mRes['added_item']['name'] ?? ($mRes['deal_name'] ?? 'Item');
-            $total = $mRes['total'] ?? '';
-            $finalReply = match ($mTool) {
-                'Create_Order' => ! empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
-                    ? 'Order #'.($mRes['order_number'] ?? '').' receive ho gaya hai. Subtotal '.($mRes['subtotal'] ?? '').' PKR + Delivery '.($mRes['delivery_fee'] ?? '')." PKR = Total: {$total} PKR. Shukriya!"
-                    : 'Order #'.($mRes['order_number'] ?? '')." receive ho gaya hai. Total: {$total} PKR. Shukriya!",
-                'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
-                'Add_Deal_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
-                'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
-                'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
-                'Remove_From_Cart' => 'Item order se hata diya gaya hai.',
-                default => 'Aap ki request process kar di gayi hai.',
-            };
-        }
+        if (empty(trim($finalReply))) {
+            if ($lastSuccessfulMutation !== null) {
+                $mTool = $lastSuccessfulMutation['tool'];
+                $mRes = $lastSuccessfulMutation['result'];
+                $itemName = $mRes['added_item']['name'] ?? ($mRes['deal_name'] ?? 'Item');
+                $total = $mRes['total'] ?? '';
+                $finalReply = match ($mTool) {
+                    'Create_Order' => ! empty($mRes['delivery_fee']) && (float) $mRes['delivery_fee'] > 0
+                        ? 'Order #'.($mRes['order_number'] ?? '').' receive ho gaya hai. Subtotal '.($mRes['subtotal'] ?? '').' PKR + Delivery '.($mRes['delivery_fee'] ?? '')." PKR = Total: {$total} PKR. Shukriya!"
+                        : 'Order #'.($mRes['order_number'] ?? '')." receive ho gaya hai. Total: {$total} PKR. Shukriya!",
+                    'Add_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
+                    'Add_Deal_To_Cart' => "{$itemName} note kar liya hai! Abhi tak ka total: {$total} PKR.",
+                    'Update_Quantity' => "Item ki quantity update kar di hai. Abhi tak ka total: {$total} PKR.",
+                    'Update_Cart_Addons' => "Add-ons note kar liye hain. Abhi tak ka total: {$total} PKR.",
+                    'Remove_From_Cart' => 'Item order se hata diya gaya hai.',
+                    default => 'Aap ki request process kar di gayi hai.',
+                };
+            } elseif ($lastBrowseCatalogResult !== null) {
+                $isEmpty = ($lastBrowseCatalogResult['catalog_status'] ?? '') === 'empty'
+                    || (empty($lastBrowseCatalogResult['has_flyer_images'])
+                        && ($lastBrowseCatalogResult['total_items'] ?? 0) === 0
+                        && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
 
-        if (empty($finalReply) && empty($usedTools)) {
-            $finalReply = 'Ji batayein, main aapki kya madad kar sakta hoon?';
+                if ($isEmpty) {
+                    $finalReply = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Maazrat! Our menu is currently unavailable.',
+                        CustomerLanguageResolver::LANG_URDU => 'معذرت! ہمارا مینو فی الحال دستیاب نہیں ہے۔',
+                        CustomerLanguageResolver::LANG_SINDHI => 'معذرت! اسان جو مينو في الحال دستياب ناهي.',
+                        default => 'Maazrat! Hamara menu filhal available nahi hai.',
+                    };
+                } elseif (! empty($lastBrowseCatalogResult['has_flyer_images'])) {
+                    $finalReply = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Here is our menu! 📜',
+                        CustomerLanguageResolver::LANG_URDU => 'یہ رہا ہمارا مینو! 📜',
+                        CustomerLanguageResolver::LANG_SINDHI => 'هي رهيو اسان جو مينو! 📜',
+                        default => 'Yeh raha hamara menu! 📜',
+                    };
+                } else {
+                    $defaultFallback = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Sorry! Menu info is unavailable.',
+                        CustomerLanguageResolver::LANG_URDU => 'معذرت! مینو کی معلومات دستیاب نہیں ہیں۔',
+                        CustomerLanguageResolver::LANG_SINDHI => 'معذرت! مينو جي معلومات دستياب ناهي.',
+                        default => 'Maazrat! Menu info available nahi hai.',
+                    };
+                    $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? $defaultFallback);
+                }
+            } elseif (empty($usedTools)) {
+                $finalReply = 'Ji batayein, main aapki kya madad kar sakta hoon?';
+            }
         }
 
         // Determine intent based on tools and text
@@ -308,16 +305,27 @@ class AgentRuntime
                     $finalReply = $repairedClean;
                     $qualityRepairSucceeded = true;
                     $qualityFailureReason = null;
+                    $handoffRequired = false;
                 } elseif ($lastSuccessfulMutation !== null) {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = 'authoritative_mutation_reply_preserved';
                     $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
-                    $handoffRequired = true;
+                    $handoffRequired = false;
+                } elseif ($lastBrowseCatalogResult !== null) {
+                    $qualityRepairSucceeded = false;
+                    $qualityFailureReason = 'authoritative_catalog_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
                 } else {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = $repairedEchoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
-                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
-                    $handoffRequired = true;
+                    if ($candidateReply !== '') {
+                        $finalReply = $candidateReply;
+                        $handoffRequired = false;
+                    } else {
+                        $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                        $handoffRequired = true;
+                    }
                 }
             } catch (\Throwable $e) {
                 Log::error('Language quality repair failed: '.SensitiveDataRedactor::redact($e->getMessage()));
@@ -325,11 +333,21 @@ class AgentRuntime
                 if ($lastSuccessfulMutation !== null) {
                     $qualityFailureReason = 'authoritative_mutation_reply_preserved';
                     $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
+                } elseif ($lastBrowseCatalogResult !== null) {
+                    $qualityFailureReason = 'authoritative_catalog_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
                 } else {
                     $qualityFailureReason = $repairReason;
-                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                    if ($candidateReply !== '') {
+                        $finalReply = $candidateReply;
+                        $handoffRequired = false;
+                    } else {
+                        $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                        $handoffRequired = true;
+                    }
                 }
-                $handoffRequired = true;
             }
         }
 
