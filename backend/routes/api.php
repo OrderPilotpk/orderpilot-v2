@@ -41,6 +41,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
 
+    // Public, server-authoritative Monthly subscription catalog.
+    Route::get('subscription-billing/plans', [SubscriptionBillingController::class, 'plans'])->middleware('throttle:60,1');
+
     // Public Meta WhatsApp Cloud API Webhooks
     Route::get('whatsapp/meta-webhook', [MetaWebhookController::class, 'verify']);
     Route::post('whatsapp/meta-webhook', [MetaWebhookController::class, 'handle']);
@@ -160,6 +163,11 @@ Route::prefix('v1')->group(function () {
             });
 
             Route::prefix('subscription-billing')->group(function () {
+                Route::get('overview', [SubscriptionBillingAdminController::class, 'overview']);
+                Route::get('businesses', [SubscriptionBillingAdminController::class, 'businesses']);
+                Route::get('businesses/{business}', [SubscriptionBillingAdminController::class, 'business']);
+                Route::get('payments', [SubscriptionBillingAdminController::class, 'payments']);
+                Route::get('plans', [SubscriptionBillingAdminController::class, 'plans']);
                 Route::get('payments/{payment}', [SubscriptionBillingAdminController::class, 'payment'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [SubscriptionBillingAdminController::class, 'proof'])->whereUuid('payment');
                 Route::post('payments/{payment}/verify', [SubscriptionBillingAdminController::class, 'verify'])->whereUuid('payment');
@@ -217,6 +225,10 @@ Route::prefix('v1')->group(function () {
             });
 
             Route::middleware('business.role:owner,manager')->prefix('subscription-billing')->group(function () {
+                Route::get('overview', [SubscriptionBillingController::class, 'overview']);
+                Route::get('invoices', [SubscriptionBillingController::class, 'invoices']);
+                Route::get('invoices/{invoice}', [SubscriptionBillingController::class, 'invoice'])->whereUuid('invoice');
+                Route::get('receiving-accounts', [SubscriptionBillingController::class, 'receivingAccounts']);
                 Route::get('payments', [SubscriptionBillingController::class, 'payments']);
                 Route::post('payments', [SubscriptionBillingController::class, 'submit']);
                 Route::get('payments/{payment}', [SubscriptionBillingController::class, 'payment'])->whereUuid('payment');
