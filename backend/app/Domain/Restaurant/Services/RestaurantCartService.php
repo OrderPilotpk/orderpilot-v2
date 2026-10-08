@@ -789,11 +789,19 @@ class RestaurantCartService
         $feeForTotal = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
         $total = max(0.00, round($subtotal + $feeForTotal - (float) $cart->discount, 2));
 
+        $newSubtotal = $subtotal;
+        $newDeliveryFee = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
+        $newTotal = $total;
+
+        $hasChanged = (float) $cart->subtotal !== (float) $newSubtotal
+            || (float) $cart->delivery_fee !== (float) $newDeliveryFee
+            || (float) $cart->total !== (float) $newTotal;
+
         $cart->update([
-            'subtotal' => $subtotal,
-            'delivery_fee' => $resolvedFee !== null ? $resolvedFee : 0.00,
-            'total' => $total,
-            'version' => $cart->version + 1,
+            'subtotal' => $newSubtotal,
+            'delivery_fee' => $newDeliveryFee,
+            'total' => $newTotal,
+            'version' => $hasChanged ? ((int) $cart->version + 1) : (int) $cart->version,
         ]);
 
         return $cart->fresh(['items.menuItem', 'items.variant', 'business']);

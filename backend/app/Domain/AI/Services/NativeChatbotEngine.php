@@ -161,6 +161,7 @@ class NativeChatbotEngine implements ChatbotEngine
             'incoming_message_id' => (string) $incomingMessage->id,
             'audio_base64' => $audioBase64,
             'audio_mime_type' => $audioMimeType,
+            'input_modality' => $inputModality,
             'diagnostic_read_only' => $isDiagnosticReadOnly,
             'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
             'target_language' => $targetLanguage,

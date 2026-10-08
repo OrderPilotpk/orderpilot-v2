@@ -692,6 +692,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => (string) $this->business->id,
             'customer_id' => (string) $customer->id,
             'conversation_id' => (string) $conversation->id,
+            'incoming_text' => 'House 42, Street 7, Gulberg III, Lahore',
         ]);
 
         $customerFresh = $customer->fresh();
@@ -879,29 +880,53 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'incoming_message_id' => 'msg-conf-999',
         ];
 
-        // First attempt
+        // Step 1: Initial checkout attempt prepares final order confirmation snapshot
         $res1 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Model Town, Lahore',
             'payment_method' => 'cod',
-        ], $context);
+        ], array_merge($context, [
+            'incoming_text' => 'Model Town, Lahore, pay COD',
+            'incoming_message_id' => 'msg-conf-prep-999',
+        ]));
 
-        $this->assertTrue($res1['success'] ?? false, 'First order creation attempt must succeed: '.($res1['error'] ?? ''));
-        $orderId1 = $res1['order_id'];
+        $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $res1['error'] ?? null);
+        $this->assertTrue($res1['confirmation_required'] ?? false);
+        $this->assertEquals(0, RestaurantOrder::where('business_id', $this->business->id)->count());
 
-        // Second attempt with exact same conversation + message context (retry)
+        // Step 2: Customer provides explicit final confirmation
+        $msgId = 'msg-conf-commit-999';
         $res2 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Model Town, Lahore',
             'payment_method' => 'cod',
-        ], $context);
+        ], array_merge($context, [
+            'incoming_text' => 'ha confirm kar do',
+            'incoming_message_id' => $msgId,
+        ]));
 
-        $this->assertTrue($res2['success'] ?? false);
-        $orderId2 = $res2['order_id'];
+        $this->assertTrue($res2['success'] ?? false, 'Confirmed order creation attempt must succeed: '.($res2['error'] ?? ''));
+        $orderId1 = $res2['order_id'];
+        $this->assertEquals(1, RestaurantOrder::where('business_id', $this->business->id)->count());
+
+        // Step 3: Retried attempt with exact same confirmation message context (retry)
+        $res3 = $tool->execute([
+            'cart_id' => (string) $cart->id,
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Model Town, Lahore',
+            'payment_method' => 'cod',
+        ], array_merge($context, [
+            'incoming_text' => 'ha confirm kar do',
+            'incoming_message_id' => $msgId,
+        ]));
+
+        $this->assertTrue($res3['success'] ?? false);
+        $orderId2 = $res3['order_id'];
 
         $this->assertEquals($orderId1, $orderId2, 'Retry of same inbound confirmation must return identical order without creating a duplicate');
+        $this->assertTrue($res3['is_replay'] ?? false);
         $this->assertEquals(1, RestaurantOrder::where('business_id', $this->business->id)->count(), 'Exactly one order record must exist in DB');
 
         Carbon::setTestNow();
@@ -913,6 +938,8 @@ class AdversarialArchitectureHardeningTest extends TestCase
     public function test_ai_cannot_bypass_closed_hours_using_override_operating_hours_parameter(): void
     {
         $meta = $this->business->metadata ?? [];
+        $meta['opening_time'] = '10:00';
+        $meta['closing_time'] = '22:00';
         $meta['payment_settings'] = [
             'cod_enabled' => true,
             'default_payment_method' => 'cod',
@@ -952,6 +979,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => (string) $this->business->id,
             'customer_id' => (string) $customer->id,
             'conversation_id' => (string) $conversation->id,
+            'incoming_text' => 'Gulberg, Lahore, pay COD',
         ]);
 
         $this->assertArrayHasKey('error', $res);

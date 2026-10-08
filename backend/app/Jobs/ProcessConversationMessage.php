@@ -9,11 +9,14 @@ use App\Domain\AI\Runtime\BusinessApiCredentialRequiredException;
 use App\Domain\AI\Runtime\BusinessApiRuntimeNotEnabledException;
 use App\Domain\AI\Services\ConversationSessionManager;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
+use App\Domain\AI\Services\DeliveryAddressGrounder;
+use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\GetCartTool;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
+use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
@@ -48,7 +51,7 @@ class ProcessConversationMessage implements ShouldQueue
     {
         $lockKey = "lock:conversation:{$this->conversationId}";
 
-        // Use atomic lock to serialize messages per conversation (extended TTL prevents lock expiration during AI execution)
+        // Use atomic lock to serialize messages per conversation
         Cache::lock($lockKey, 120)->block(30, function () use ($engine) {
             $conversation = Conversation::with(['business', 'customer'])->find($this->conversationId);
             $message = Message::find($this->messageId);
@@ -111,58 +114,128 @@ class ProcessConversationMessage implements ShouldQueue
                     'last_message_at' => now(),
                 ]);
 
-                $clientMessageId = (string) Str::uuid();
-                $aiMessage = Message::create([
-                    'business_id' => $conversation->business_id,
-                    'conversation_id' => $conversation->id,
-                    'client_message_id' => $clientMessageId,
-                    'direction' => 'outbound',
-                    'sender_type' => 'ai',
-                    'content' => $replyText,
-                    'status' => 'queued',
-                    'metadata' => [
-                        'intent' => 'reset_cart',
-                        'is_deterministic' => true,
-                    ],
+                $this->sendDeterministicReply($conversation, $replyText, [
+                    'intent' => 'reset_cart',
+                    'is_deterministic' => true,
                 ]);
-
-                event(new MessageCreated($aiMessage));
-                event(new ConversationUpdated($conversation));
-
-                if (! $conversation->isTest()) {
-                    $target = $conversation->canonical_reply_jid
-                        ?: $conversation->remote_jid
-                        ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                        ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                    if ($target) {
-                        SendWhatsAppMessage::dispatch(
-                            $conversation->business_id,
-                            (string) $target,
-                            $replyText,
-                            [
-                                'client_message_id' => $clientMessageId,
-                                'to_jid' => (string) $target,
-                            ]
-                        );
-                    }
-                }
 
                 return;
             }
 
-            // 5. Deterministic Payment Method Checkout Interceptor
             $trimmedContent = trim((string) $message->content);
-            $pendingClarification = $conversation->metadata['pending_clarification'] ?? null;
-            $isAwaitingPaymentMethod = is_array($pendingClarification)
-                && ($pendingClarification['type'] ?? null) === 'payment_selection';
-
             $cart = Cart::where('business_id', $conversation->business_id)
                 ->where('conversation_id', $conversation->id)
                 ->where('status', 'active')
                 ->with(['items', 'customer'])
                 ->first();
 
+            $grounder = app(CustomerChoiceGrounder::class);
+            $addressGrounder = app(DeliveryAddressGrounder::class);
+            $confirmationGuard = app(OrderConfirmationGuard::class);
+
+            // 4.1 Deterministic Final-Confirmation Interceptor
+            $pendingConfirmation = $confirmationGuard->getPending($conversation);
+            if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING) {
+                if ($confirmationGuard->isExplicitRejection($trimmedContent)) {
+                    $confirmationGuard->clear($conversation);
+                    $replyText = 'Aap ka order confirm nahi kiya gaya. Aap ki cart mehfooz hai, aap items edit ya naya order place kar sakte hain.';
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'order_confirmation_rejected',
+                        'is_deterministic' => true,
+                    ]);
+
+                    return;
+                }
+
+                if ($confirmationGuard->isExplicitConfirmation($trimmedContent)) {
+                    if ($cart && $cart->items->isNotEmpty()) {
+                        $authorized = $confirmationGuard->authorize(
+                            $conversation,
+                            $message->id,
+                            $cart,
+                            [
+                                'fulfillment_type' => $pendingConfirmation['fulfillment_type'],
+                                'payment_method' => $pendingConfirmation['payment_method'],
+                            ]
+                        );
+
+                        if ($authorized) {
+                            $orderService = app(RestaurantOrderService::class);
+                            $idempotencyKey = 'order_'.hash('sha256', "{$conversation->business_id}_{$conversation->id}_{$message->id}_confirm");
+
+                            try {
+                                $orderResult = $orderService->createFromCart(
+                                    $conversation->business_id,
+                                    $conversation->id,
+                                    [
+                                        'fulfillment_type' => $pendingConfirmation['fulfillment_type'],
+                                        'delivery_address' => $pendingConfirmation['delivery_address'],
+                                        'delivery_address_source' => $pendingConfirmation['delivery_address_source'],
+                                        'payment_method' => $pendingConfirmation['payment_method'],
+                                        'notes' => $pendingConfirmation['notes'],
+                                    ],
+                                    $idempotencyKey
+                                );
+                            } catch (CommercialOrderRestrictedException $e) {
+                                $this->sendDeterministicReply(
+                                    $conversation,
+                                    'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.',
+                                    [
+                                        'intent' => 'ordering_temporarily_unavailable',
+                                        'is_deterministic' => true,
+                                    ]
+                                );
+
+                                return;
+                            }
+
+                            $canonicalMethod = $pendingConfirmation['payment_method'];
+                            $orderNumber = $orderResult['order_number'] ?? '';
+                            $totalAmount = number_format($orderResult['total'] ?? $cart->total, 0);
+
+                            if (in_array($canonicalMethod, ['easypaisa', 'jazzcash', 'bank_transfer'], true)) {
+                                $paymentService = app(BusinessPaymentMethodService::class);
+                                $paymentResolution = $paymentService->resolve($conversation->business);
+                                $methodConfig = collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
+                                $accTitle = $methodConfig['account_title'] ?? '';
+                                $accNumber = $methodConfig['account_number'] ?? '';
+                                $bankName = $methodConfig['bank_name'] ?? '';
+                                $iban = $methodConfig['iban'] ?? '';
+
+                                $methodDetails = match ($canonicalMethod) {
+                                    'easypaisa' => "EasyPaisa Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
+                                    'jazzcash' => "JazzCash Account Details:\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}",
+                                    'bank_transfer' => "Bank Transfer Details:\nBank: {$bankName}\nAccount Title: {$accTitle}\nAccount Number: {$accNumber}".($iban ? "\nIBAN: {$iban}" : ''),
+                                };
+
+                                $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
+                                    ."{$methodDetails}\n\n"
+                                    ."Payment ke baad receipt/screenshot bhej dein.\n"
+                                    .'Payment verify hone ke baad order confirm hoga.';
+                            } else {
+                                $replyText = "Order {$orderNumber} receive ho gaya hai! ✅\n"
+                                    ."Total Bill: {$totalAmount} PKR (Cash on Delivery).\n"
+                                    .'Hamari team jald tayyari shuru karegi. Shukriya!';
+                            }
+
+                            $this->sendDeterministicReply($conversation, $replyText, [
+                                'intent' => 'order_created',
+                                'payment_method' => $canonicalMethod,
+                                'order_id' => $orderResult['order_id'] ?? null,
+                                'order_number' => $orderNumber,
+                                'total' => (float) ($orderResult['total'] ?? $cart->total),
+                                'is_deterministic' => true,
+                            ]);
+
+                            $grounder->clearPendingClarification($conversation);
+
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 4.2 Cart read query interceptor
             if (preg_match('/(?:^|\b)(?:cart|basket)\s*(?:dikha|bata|show|check|dekhna|dikhayein)|(?:total|bill)\s*(?:dikha|bata|show|check)/iu', $trimmedContent)) {
                 $cartTool = app(GetCartTool::class);
                 $cartResult = $cartTool->execute([], [
@@ -192,7 +265,7 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            $grounder = app(CustomerChoiceGrounder::class);
+            // 4.3 Variant Selection Interceptor
             $pendingVariant = $grounder->getPendingClarification($conversation);
             if (($pendingVariant['type'] ?? null) === 'variant_selection' && ! empty($pendingVariant['menu_item_id'])) {
                 $pendingItem = MenuItem::where('business_id', $conversation->business_id)
@@ -261,195 +334,112 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
+            // 5. Deterministic Payment Selection Interceptor (Prepares Final Confirmation, DOES NOT PLACE ORDER)
+            $pendingClarification = $conversation->metadata['pending_clarification'] ?? null;
+            $isAwaitingPaymentMethod = is_array($pendingClarification)
+                && ($pendingClarification['type'] ?? null) === 'payment_selection';
+
             if ($isAwaitingPaymentMethod && $cart && $cart->items->isNotEmpty()) {
-                $deliveryAddress = $conversation->metadata['delivery_address']
-                    ?? $cart->customer?->delivery_address
-                    ?? null;
+                $canonicalMethod = PaymentMethodResolver::resolve($trimmedContent);
+                $paymentService = app(BusinessPaymentMethodService::class);
+                $paymentResolution = $paymentService->resolve($conversation->business);
+                $methodConfig = $canonicalMethod === null
+                    ? null
+                    : collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
 
-                if (! empty($deliveryAddress)) {
-                    $canonicalMethod = PaymentMethodResolver::resolve($trimmedContent);
-                    $paymentService = app(BusinessPaymentMethodService::class);
-                    $paymentResolution = $paymentService->resolve($conversation->business);
-                    $methodConfig = $canonicalMethod === null
-                        ? null
-                        : collect($paymentResolution['methods'])->firstWhere('code', $canonicalMethod);
+                if ($methodConfig === null) {
+                    $availableMethods = collect($paymentResolution['methods'])
+                        ->pluck('name')
+                        ->filter()
+                        ->values()
+                        ->implode(', ');
+                    $replyText = $availableMethods !== ''
+                        ? "Barah-e-karam available payment method select karein: {$availableMethods}."
+                        : 'Is waqt koi payment method configured nahi hai. Barah-e-karam restaurant staff se rabta karein.';
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'payment_method_selection_required',
+                        'is_deterministic' => true,
+                    ]);
 
-                    if ($methodConfig === null) {
-                        $availableMethods = collect($paymentResolution['methods'])
-                            ->pluck('name')
-                            ->filter()
-                            ->values()
-                            ->implode(', ');
-                        $replyText = $availableMethods !== ''
-                            ? "Barah-e-karam available payment method select karein: {$availableMethods}."
-                            : 'Is waqt koi payment method configured nahi hai. Barah-e-karam restaurant staff se rabta karein.';
-                        $clientMessageId = (string) Str::uuid();
-                        $aiMessage = Message::create([
-                            'business_id' => $conversation->business_id,
-                            'conversation_id' => $conversation->id,
-                            'client_message_id' => $clientMessageId,
-                            'direction' => 'outbound',
-                            'sender_type' => 'ai',
-                            'content' => $replyText,
-                            'status' => $conversation->isTest() ? 'sent' : 'queued',
-                            'metadata' => [
-                                'intent' => 'payment_method_selection_required',
+                    return;
+                }
+
+                if ($canonicalMethod !== null) {
+                    // Resolve canonical fulfillment mode: preserve selected mode, DO NOT force delivery
+                    $groundedFulfillment = $grounder->resolveGroundedFulfillment($trimmedContent, $conversation, $conversation->business, null);
+                    $fulfillmentType = $groundedFulfillment['fulfillment_type'] ?? ($conversation->metadata['fulfillment_type'] ?? 'delivery');
+
+                    $deliveryAddress = null;
+                    $deliveryAddressSource = null;
+
+                    if ($fulfillmentType === 'delivery') {
+                        $grounding = $addressGrounder->ground($conversation, $cart->customer, null, $trimmedContent, false);
+                        if (! $grounding['grounded']) {
+                            $replyText = 'Barah-e-karam apna delivery address bata dein taake order tayyar kiya ja sake.';
+                            $this->sendDeterministicReply($conversation, $replyText, [
+                                'intent' => 'delivery_address_required',
                                 'is_deterministic' => true,
-                            ],
-                        ]);
-
-                        $conversation->update([
-                            'last_message_preview' => Str::limit($replyText, 120),
-                            'last_message_at' => now(),
-                        ]);
-
-                        event(new MessageCreated($aiMessage));
-                        event(new ConversationUpdated($conversation));
-
-                        if (! $conversation->isTest()) {
-                            $target = $conversation->canonical_reply_jid
-                                ?: $conversation->remote_jid
-                                ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                            if ($target) {
-                                SendWhatsAppMessage::dispatch(
-                                    $conversation->business_id,
-                                    (string) $target,
-                                    $replyText,
-                                    [
-                                        'client_message_id' => $clientMessageId,
-                                        'to_jid' => (string) $target,
-                                    ]
-                                );
-                            }
-                        }
-
-                        return;
-                    }
-
-                    if ($canonicalMethod !== null) {
-                        $orderService = app(RestaurantOrderService::class);
-                        $idempotencyKey = 'checkout_'.$cart->id.'_'.$canonicalMethod;
-
-                        try {
-                            $orderResult = $orderService->createFromCart(
-                                $conversation->business_id,
-                                $conversation->id,
-                                [
-                                    'fulfillment_type' => 'delivery',
-                                    'delivery_address' => $deliveryAddress,
-                                    'payment_method' => $canonicalMethod,
-                                ],
-                                $idempotencyKey
-                            );
-                        } catch (CommercialOrderRestrictedException $e) {
-                            $this->sendDeterministicReply(
-                                $conversation,
-                                'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.',
-                                [
-                                    'intent' => 'ordering_temporarily_unavailable',
-                                    'is_deterministic' => true,
-                                ]
-                            );
+                            ]);
 
                             return;
                         }
-
-                        $orderNumber = $orderResult['order_number'] ?? '';
-                        $totalAmount = number_format($orderResult['total'] ?? $cart->total, 0);
-                        $business = $conversation->business;
-                        if ($canonicalMethod === 'easypaisa') {
-                            $accTitle = $methodConfig['account_title'] ?? '';
-                            $accNumber = $methodConfig['account_number'] ?? '';
-                            $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
-                                ."EasyPaisa Account Details:\n"
-                                ."Account Title: {$accTitle}\n"
-                                ."Account Number: {$accNumber}\n\n"
-                                ."Payment ke baad receipt/screenshot bhej dein.\n"
-                                .'Payment verify hone ke baad order confirm hoga.';
-                        } elseif ($canonicalMethod === 'jazzcash') {
-                            $accTitle = $methodConfig['account_title'] ?? '';
-                            $accNumber = $methodConfig['account_number'] ?? '';
-                            $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
-                                ."JazzCash Account Details:\n"
-                                ."Account Title: {$accTitle}\n"
-                                ."Account Number: {$accNumber}\n\n"
-                                ."Payment ke baad receipt/screenshot bhej dein.\n"
-                                .'Payment verify hone ke baad order confirm hoga.';
-                        } elseif ($canonicalMethod === 'bank_transfer') {
-                            $bankName = $methodConfig['bank_name'] ?? '';
-                            $accTitle = $methodConfig['account_title'] ?? '';
-                            $accNumber = $methodConfig['account_number'] ?? '';
-                            $iban = $methodConfig['iban'] ?? '';
-                            $replyText = "Order {$orderNumber} note ho gaya hai! Total: {$totalAmount} PKR.\n\n"
-                                ."Bank Transfer Details:\n"
-                                ."Bank: {$bankName}\n"
-                                ."Account Title: {$accTitle}\n"
-                                ."Account Number: {$accNumber}"
-                                .($iban ? "\nIBAN: {$iban}" : '')."\n\n"
-                                ."Payment ke baad receipt/screenshot bhej dein.\n"
-                                .'Payment verify hone ke baad order confirm hoga.';
-                        } else { // COD
-                            $replyText = "Order {$orderNumber} receive ho gaya hai! ✅\n"
-                                ."Total Bill: {$totalAmount} PKR (Cash on Delivery).\n"
-                                .'Hamari team jald tayyari shuru karegi. Shukriya!';
-                        }
-
-                        $clientMessageId = (string) Str::uuid();
-                        $aiMessage = Message::create([
-                            'business_id' => $conversation->business_id,
-                            'conversation_id' => $conversation->id,
-                            'client_message_id' => $clientMessageId,
-                            'direction' => 'outbound',
-                            'sender_type' => 'ai',
-                            'content' => $replyText,
-                            'status' => $conversation->isTest() ? 'sent' : 'queued',
-                            'metadata' => [
-                                'intent' => 'order_created',
-                                'payment_method' => $canonicalMethod,
-                                'order_id' => $orderResult['order_id'] ?? null,
-                                'order_number' => $orderNumber,
-                                'total' => (float) ($orderResult['total'] ?? $cart->total),
-                                'is_deterministic' => true,
-                            ],
-                        ]);
-
-                        $conversation->update([
-                            'last_message_preview' => Str::limit($replyText, 120),
-                            'last_message_at' => now(),
-                        ]);
-                        app(CustomerChoiceGrounder::class)
-                            ->clearPendingClarification($conversation);
-
-                        event(new MessageCreated($aiMessage));
-                        event(new ConversationUpdated($conversation));
-
-                        if (! $conversation->isTest()) {
-                            $target = $conversation->canonical_reply_jid
-                                ?: $conversation->remote_jid
-                                ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                            if ($target) {
-                                SendWhatsAppMessage::dispatch(
-                                    $conversation->business_id,
-                                    (string) $target,
-                                    $replyText,
-                                    [
-                                        'client_message_id' => $clientMessageId,
-                                        'to_jid' => (string) $target,
-                                    ]
-                                );
-                            }
-                        }
-
-                        return;
+                        $deliveryAddress = $grounding['address'];
+                        $deliveryAddressSource = $grounding['source'];
+                    } else {
+                        $fulfillmentType = 'pickup';
+                        $deliveryAddress = 'Pickup / Counter';
                     }
+
+                    // Calculate authoritative checkout summary
+                    $cartService = app(RestaurantCartService::class);
+                    if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress)) {
+                        $cart = $cartService->recalculateTotals($cart, $deliveryAddress);
+                    }
+
+                    $subtotal = (float) $cart->subtotal;
+                    $deliveryFee = $fulfillmentType === 'pickup' ? 0.00 : (float) $cart->delivery_fee;
+                    $discount = (float) $cart->discount;
+                    $total = $fulfillmentType === 'pickup'
+                        ? max(0.00, round($subtotal - $discount, 2))
+                        : (float) $cart->total;
+
+                    // Prepare final confirmation guard state (Does NOT place order yet)
+                    $snapshot = $confirmationGuard->prepare($conversation, $cart, [
+                        'subtotal' => $subtotal,
+                        'delivery_fee' => $deliveryFee,
+                        'discount' => $discount,
+                        'total' => $total,
+                        'fulfillment_type' => $fulfillmentType,
+                        'delivery_address' => $deliveryAddress,
+                        'delivery_address_source' => $deliveryAddressSource,
+                        'payment_method' => $canonicalMethod,
+                    ], $message->id);
+
+                    $methodName = $methodConfig['name'] ?? strtoupper($canonicalMethod);
+                    $locationLine = $fulfillmentType === 'delivery'
+                        ? "Delivery Address: {$deliveryAddress}\nDelivery Fee: PKR {$deliveryFee}"
+                        : 'Fulfillment: Self-Pickup / Counter';
+
+                    $replyText = "Order Summary:\n"
+                        ."Subtotal: PKR {$subtotal}\n"
+                        ."{$locationLine}\n"
+                        ."Payment Method: {$methodName}\n"
+                        ."Total Bill: PKR {$total}\n\n"
+                        .'Kya main aap ka order confirm kar doon?';
+
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'final_confirmation_required',
+                        'is_deterministic' => true,
+                        'pending_confirmation' => $snapshot,
+                    ]);
+
+                    $grounder->clearPendingClarification($conversation);
+
+                    return;
                 }
             }
 
-            // 6. Payment Receipt Interceptor for manual payments (P0-40) - Only intercept images & documents
+            // 6. Payment Receipt Interceptor for manual payments (Only intercept images & documents)
             $isAudioOrVoice = (
                 $message->message_type === 'audio' ||
                 $message->message_type === 'voice' ||
@@ -481,7 +471,7 @@ class ProcessConversationMessage implements ShouldQueue
                     ->latest()
                     ->first();
 
-                // 2. Fallback to customer's unique eligible order within bounded 48h window
+                // 2. Fallback to customer's unique eligible order
                 if (! $pendingOrder && ! $conversation->isTest() && $conversation->customer_id) {
                     $eligibleOrders = RestaurantOrder::where('business_id', $conversation->business_id)
                         ->where('customer_id', $conversation->customer_id)
@@ -497,43 +487,11 @@ class ProcessConversationMessage implements ShouldQueue
                     } elseif ($eligibleOrders->count() > 1) {
                         $orderNumbers = $eligibleOrders->pluck('order_number')->implode(', ');
                         $replyText = "Aapke paas multiple pending orders hain ({$orderNumbers}). Barah-e-karam batayein yeh receipt kis order number ke liye hai?";
-                        $clientMessageId = (string) Str::uuid();
-                        $aiMessage = Message::create([
-                            'business_id' => $conversation->business_id,
-                            'conversation_id' => $conversation->id,
-                            'client_message_id' => $clientMessageId,
-                            'direction' => 'outbound',
-                            'sender_type' => 'ai',
-                            'content' => $replyText,
-                            'status' => $conversation->isTest() ? 'sent' : 'queued',
-                            'metadata' => [
-                                'action' => 'receipt_order_disambiguation',
-                                'eligible_order_numbers' => $eligibleOrders->pluck('order_number')->all(),
-                                'is_deterministic' => true,
-                            ],
+                        $this->sendDeterministicReply($conversation, $replyText, [
+                            'action' => 'receipt_order_disambiguation',
+                            'eligible_order_numbers' => $eligibleOrders->pluck('order_number')->all(),
+                            'is_deterministic' => true,
                         ]);
-
-                        event(new MessageCreated($aiMessage));
-                        event(new ConversationUpdated($conversation));
-
-                        if (! $conversation->isTest()) {
-                            $target = $conversation->canonical_reply_jid
-                                ?: $conversation->remote_jid
-                                ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                            if ($target) {
-                                SendWhatsAppMessage::dispatch(
-                                    $conversation->business_id,
-                                    (string) $target,
-                                    $replyText,
-                                    [
-                                        'client_message_id' => $clientMessageId,
-                                        'to_jid' => (string) $target,
-                                    ]
-                                );
-                            }
-                        }
 
                         return;
                     }
@@ -560,100 +518,30 @@ class ProcessConversationMessage implements ShouldQueue
                     ]);
 
                     $replyText = 'Receipt receive ho gayi hai. Payment verification pending hai.';
-                    $clientMessageId = (string) Str::uuid();
-                    $aiMessage = Message::create([
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'client_message_id' => $clientMessageId,
-                        'direction' => 'outbound',
-                        'sender_type' => 'ai',
-                        'content' => $replyText,
-                        'status' => $conversation->isTest() ? 'sent' : 'queued',
-                        'metadata' => [
-                            'intent' => 'payment_verification_required',
-                            'notification_title' => 'Payment Verification Required',
-                            'order_id' => $pendingOrder->id,
-                            'order_number' => $pendingOrder->order_number,
-                            'customer' => $conversation->customer?->name ?? 'Customer',
-                            'total' => (float) $pendingOrder->total,
-                            'receipt_available' => true,
-                            'is_deterministic' => true,
-                        ],
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'payment_verification_required',
+                        'notification_title' => 'Payment Verification Required',
+                        'order_id' => $pendingOrder->id,
+                        'order_number' => $pendingOrder->order_number,
+                        'customer' => $conversation->customer?->name ?? 'Customer',
+                        'total' => (float) $pendingOrder->total,
+                        'receipt_available' => true,
+                        'is_deterministic' => true,
                     ]);
-
-                    event(new MessageCreated($aiMessage));
-                    event(new ConversationUpdated($conversation));
-
-                    if (! $conversation->isTest()) {
-                        $target = $conversation->canonical_reply_jid
-                            ?: $conversation->remote_jid
-                            ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                        if ($target) {
-                            SendWhatsAppMessage::dispatch(
-                                $conversation->business_id,
-                                (string) $target,
-                                $replyText,
-                                [
-                                    'client_message_id' => $clientMessageId,
-                                    'to_jid' => (string) $target,
-                                ]
-                            );
-                        }
-                    }
 
                     return;
                 } else {
-                    // Safe response when no eligible pending order exists (Requirement 6: No false claim)
                     $replyText = 'Image receive ho gayi hai, lekin is waqt aap ka koi pending order record nahi hai. Naya order place karne ke liye items batayein.';
-                    $clientMessageId = (string) Str::uuid();
-                    $aiMessage = Message::create([
-                        'business_id' => $conversation->business_id,
-                        'conversation_id' => $conversation->id,
-                        'client_message_id' => $clientMessageId,
-                        'direction' => 'outbound',
-                        'sender_type' => 'ai',
-                        'content' => $replyText,
-                        'status' => $conversation->isTest() ? 'sent' : 'queued',
-                        'metadata' => [
-                            'intent' => 'no_pending_order_for_receipt',
-                            'is_deterministic' => true,
-                        ],
+                    $this->sendDeterministicReply($conversation, $replyText, [
+                        'intent' => 'no_pending_order_for_receipt',
+                        'is_deterministic' => true,
                     ]);
-
-                    $conversation->update([
-                        'last_message_preview' => Str::limit($replyText, 120),
-                        'last_message_at' => now(),
-                    ]);
-
-                    event(new MessageCreated($aiMessage));
-                    event(new ConversationUpdated($conversation));
-
-                    if (! $conversation->isTest()) {
-                        $target = $conversation->canonical_reply_jid
-                            ?: $conversation->remote_jid
-                            ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                            ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                        if ($target) {
-                            SendWhatsAppMessage::dispatch(
-                                $conversation->business_id,
-                                (string) $target,
-                                $replyText,
-                                [
-                                    'client_message_id' => $clientMessageId,
-                                    'to_jid' => (string) $target,
-                                ]
-                            );
-                        }
-                    }
 
                     return;
                 }
             }
 
-            // 6. Call Chatbot Engine (Native Gemini)
+            // 7. Call Chatbot Engine
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
@@ -685,7 +573,6 @@ class ProcessConversationMessage implements ShouldQueue
 
                 $conversation->update(['ai_status' => 'needs_attention']);
 
-                // Create System Alert Message in Inbox for Business Owner
                 $alertText = '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!';
                 $systemAlertMsg = Message::create([
                     'business_id' => $conversation->business_id,
@@ -705,56 +592,19 @@ class ProcessConversationMessage implements ShouldQueue
                 event(new MessageCreated($systemAlertMsg));
                 event(new ConversationUpdated($conversation));
 
-                // Dispatch honest, neutral fallback notification to WhatsApp (No false staff takeover claims)
                 $fallbackReply = $isQuotaError
                     ? '⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏'
                     : 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏';
 
-                $fallbackClientMsgId = (string) Str::uuid();
-                $fallbackMessage = Message::create([
-                    'business_id' => $conversation->business_id,
-                    'conversation_id' => $conversation->id,
-                    'client_message_id' => $fallbackClientMsgId,
-                    'direction' => 'outbound',
-                    'sender_type' => 'ai',
-                    'content' => $fallbackReply,
-                    'status' => 'queued',
-                    'metadata' => [
-                        'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
-                        'raw_error' => $errorMsg,
-                    ],
+                $this->sendDeterministicReply($conversation, $fallbackReply, [
+                    'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
+                    'raw_error' => $errorMsg,
                 ]);
-
-                $conversation->update([
-                    'last_message_preview' => Str::limit($fallbackReply, 120),
-                    'last_message_at' => now(),
-                ]);
-
-                event(new MessageCreated($fallbackMessage));
-
-                if (! $conversation->isTest()) {
-                    $target = $conversation->canonical_reply_jid
-                        ?: $conversation->remote_jid
-                        ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                        ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
-
-                    if ($target) {
-                        SendWhatsAppMessage::dispatch(
-                            $conversation->business_id,
-                            (string) $target,
-                            $fallbackReply,
-                            [
-                                'client_message_id' => $fallbackClientMsgId,
-                                'to_jid' => (string) $target,
-                            ]
-                        );
-                    }
-                }
 
                 return;
             }
 
-            // 5. Handle Human Takeover / Attention
+            // 8. Handle Human Takeover / Attention
             if (! empty($result['handoff_required'])) {
                 $conversation->update(['ai_status' => 'needs_attention']);
                 $systemAlertMsg = Message::create([
@@ -774,7 +624,7 @@ class ProcessConversationMessage implements ShouldQueue
                 event(new ConversationUpdated($conversation));
             }
 
-            // 6. Inspect tool traces for menu flyer media
+            // 9. Inspect tool traces for menu flyer media
             $flyerImages = [];
             if (! empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
@@ -787,8 +637,6 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // Suppress duplicate flyer images if flyer was already sent in this conversation
-            // and customer is not explicitly requesting the menu flyer (e.g. "menu share krdo", "menu dikhao")
             if (! empty($flyerImages)) {
                 $isAudioMessage = $message->message_type === 'audio' || str_starts_with((string) $message->content, '🎤');
                 $isExplicitMenuRequest = $isAudioMessage || (bool) preg_match('/(menu|flyer|card|catalog|catalogue|rate list|price list|bhejo|share)/i', (string) $message->content);
@@ -803,7 +651,6 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // Clean reply text and apply defense-in-depth sanitization for private media URLs
             $replyText = (string) ($result['reply'] ?? '');
             $replyText = preg_replace('/https?:\/\/[^\s]*orderpilot-media-[^\s]*/i', '', $replyText);
             $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Signature=[^\s]*/i', '', $replyText);
@@ -819,7 +666,6 @@ class ProcessConversationMessage implements ShouldQueue
                 $replyText = ! empty($flyerImages) ? 'Yeh raha hamara menu! 📜' : 'Ji bilkul! Aap ki khidmat mein hazir hain.';
             }
 
-            // Re-check handling_mode and blocked state before persisting and dispatching AI reply (AI Race Safety)
             $freshConversation = Conversation::find($conversation->id);
             if (! $freshConversation || $freshConversation->isBlocked() || $freshConversation->handling_mode !== 'ai') {
                 Log::info("ProcessConversationMessage: Outgoing AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' or was blocked during processing.");
@@ -827,7 +673,6 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            // Stale-turn protection: If a newer inbound customer message exists and this response is non-mutating, suppress obsolete reply
             if (! $this->isMutationResponse($result) && $this->isStaleTurn($conversation, $message)) {
                 Log::info("ProcessConversationMessage: Suppressing stale non-mutating AI reply for obsolete turn on conversation {$conversation->id}.");
                 $conversation->update(['ai_status' => 'idle']);
@@ -859,17 +704,15 @@ class ProcessConversationMessage implements ShouldQueue
                 ],
             ]);
 
-            // 7. Update Conversation Preview
             $conversation->update([
                 'last_message_preview' => Str::limit($replyText, 120),
                 'last_message_at' => now(),
             ]);
 
-            // 8. Realtime Broadcasts for text message
             event(new MessageCreated($aiMessage));
             event(new ConversationUpdated($conversation));
 
-            // 9. Create flyer image/document messages in Inbox for BOTH test and WhatsApp conversations
+            // Flyer image/document dispatch
             $flyerService = app(MenuFlyerService::class);
             foreach ($flyerImages as $flyer) {
                 $logicalMediaType = $flyer['media_type'] ?? $flyerService->normalizeMediaType($flyer['extension'] ?? null, $flyer['mime_type'] ?? null);
@@ -897,7 +740,6 @@ class ProcessConversationMessage implements ShouldQueue
 
                 event(new MessageCreated($mediaMsg));
 
-                // External SendWhatsAppMessage dispatch ONLY if NOT a test conversation
                 if (! $conversation->isTest()) {
                     $target = $conversation->canonical_reply_jid
                         ?: $conversation->remote_jid
@@ -905,7 +747,6 @@ class ProcessConversationMessage implements ShouldQueue
                         ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
                     if ($target) {
-                        // Generate fresh temporary presigned URL AT SEND TIME for transport
                         $freshMediaUrl = ! empty($flyer['storage_disk']) && ! empty($flyer['file_path'])
                             ? $flyerService->generateUrl($flyer['storage_disk'], $flyer['file_path'])
                             : ($flyer['url'] ?? null);
@@ -927,7 +768,7 @@ class ProcessConversationMessage implements ShouldQueue
                 }
             }
 
-            // 10. Dispatch WhatsApp Outbound Text Delivery (Only if NOT a test conversation)
+            // WhatsApp Outbound Text Delivery
             if (! $conversation->isTest()) {
                 $target = $conversation->canonical_reply_jid
                     ?: $conversation->remote_jid

@@ -2,12 +2,16 @@
 
 namespace App\Domain\AI\Tools;
 
+use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Models\Business;
 
 class SetDeliveryAddressTool implements AiToolInterface
 {
-    public function __construct(private readonly RestaurantCartService $cartService) {}
+    public function __construct(
+        private readonly RestaurantCartService $cartService,
+        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder
+    ) {}
 
     public function getName(): string
     {
@@ -34,9 +38,9 @@ class SetDeliveryAddressTool implements AiToolInterface
     {
         $businessId = $context['business_id'] ?? null;
         $conversationId = $context['conversation_id'] ?? null;
-        $address = trim((string) ($args['delivery_address'] ?? ''));
+        $proposedAddress = trim((string) ($args['delivery_address'] ?? ''));
 
-        if (! $businessId || ! $conversationId || $address === '') {
+        if (! $businessId || ! $conversationId || $proposedAddress === '') {
             return ['success' => false, 'error' => 'DELIVERY_ADDRESS_REQUIRED'];
         }
         if (! empty($context['diagnostic_read_only'])) {
@@ -53,18 +57,48 @@ class SetDeliveryAddressTool implements AiToolInterface
             $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
             $cart->loadMissing('customer', 'conversation');
 
-            if ($cart->customer) {
-                $cart->customer->update(['delivery_address' => $address]);
+            $customerText = $context['incoming_text'] ?? null;
+            $isTrustedContext = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
+
+            $grounding = $this->addressGrounder->ground(
+                $cart->conversation,
+                $cart->customer,
+                $proposedAddress,
+                $customerText,
+                $isTrustedContext
+            );
+
+            if (! $grounding['grounded']) {
+                return [
+                    'success' => false,
+                    'error' => 'DELIVERY_ADDRESS_NOT_GROUNDED',
+                    'message' => 'Delivery address could not be grounded against customer text or saved address selection.',
+                ];
             }
+
+            $groundedAddress = $grounding['address'];
+            $source = $grounding['source'];
+
+            if ($cart->customer && in_array($source, [DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT, DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED], true)) {
+                $cart->customer->update(['delivery_address' => $groundedAddress]);
+            }
+
             if ($cart->conversation) {
-                $metadata = $cart->conversation->metadata ?? [];
-                $metadata['delivery_address'] = $address;
-                $cart->conversation->update(['metadata' => $metadata]);
+                $this->addressGrounder->persistWorkflowAddress(
+                    $cart->conversation,
+                    $groundedAddress,
+                    $source,
+                    $context['incoming_message_id'] ?? null
+                );
             }
 
-            $cart = $this->cartService->recalculateTotals($cart, $address);
+            $cart = $this->cartService->recalculateTotals($cart, $groundedAddress);
 
-            return array_merge(['success' => true, 'action' => 'set_delivery_address'], $this->cartService->formatForAi($cart));
+            return array_merge([
+                'success' => true,
+                'action' => 'set_delivery_address',
+                'delivery_address_source' => $source,
+            ], $this->cartService->formatForAi($cart));
         } catch (\Throwable $e) {
             return ['success' => false, 'error' => $e->getMessage()];
         }

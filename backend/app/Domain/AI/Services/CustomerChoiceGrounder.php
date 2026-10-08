@@ -1472,7 +1472,7 @@ class CustomerChoiceGrounder
             'cod' => preg_match('/\b(cod|cash|cash on delivery|delivery pe|paise de dunga|cash dunga)\b/iu', $text) === 1,
             'jazzcash' => preg_match('/\b(jazzcash|jazz cash|jazz)\b/iu', $text) === 1,
             'easypaisa' => preg_match('/\b(easypaisa|easy paisa)\b/iu', $text) === 1,
-            'bank_transfer' => preg_match('/\b(bank|transfer|online|account|iban|meezan|hbl|ubl|mcb|alfalah|standard chartered)\b/iu', $text) === 1,
+            'bank_transfer' => preg_match('/\b(bank|transfer|bank_transfer|online|account|iban|meezan|hbl|ubl|mcb|alfalah|standard chartered)\b/iu', $text) === 1,
             default => str_contains($text, $canonical),
         };
     }
@@ -1590,6 +1590,18 @@ class CustomerChoiceGrounder
                     'source' => 'conversation_state',
                 ];
             }
+        }
+
+        // 5. Fall back to attempted fulfillment if valid and provided
+        if (! empty($attemptedFulfillment) && in_array($attemptedFulfillment, $enabledTypes, true)) {
+            if ($conversation) {
+                $this->storeFulfillmentChoice($conversation, $attemptedFulfillment);
+            }
+
+            return [
+                'fulfillment_type' => $attemptedFulfillment,
+                'source' => 'attempted_fulfillment',
+            ];
         }
 
         return null;
