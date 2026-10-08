@@ -11,6 +11,8 @@ use App\Mail\ResetPasswordMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
+use App\Models\BusinessBillingContract;
+use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +22,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
+use InvalidArgumentException;
 
 class AuthService
 {
@@ -36,7 +39,33 @@ class AuthService
             // Create default business for user with pending approval
             $businessName = $data['business_name'] ?? ($data['name']."'s Business");
             $businessType = $data['business_type'] ?? 'restaurant';
-            $requestedPlan = strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial');
+            $requestedBillingModel = $data['requested_billing_model'] ?? BusinessBillingContract::MODEL_PAY_PER_ORDER;
+            $requestedPlanVersionId = $data['requested_plan_version_id'] ?? null;
+            if ($requestedBillingModel === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+                if ($requestedPlanVersionId === null) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_REQUIRED');
+                }
+                $version = SubscriptionPlanVersion::query()
+                    ->with('plan')
+                    ->whereKey($requestedPlanVersionId)
+                    ->where('effective_from', '<=', now())
+                    ->where(fn ($query) => $query->whereNull('effective_until')->orWhere('effective_until', '>', now()))
+                    ->whereHas('plan', fn ($query) => $query->where('is_active', true)->where('is_public', true))
+                    ->first();
+                if ($version === null) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_INVALID');
+                }
+                if (strtoupper($version->currency) !== strtoupper((string) ($data['currency'] ?? 'PKR'))) {
+                    throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_CURRENCY_MISMATCH');
+                }
+            } elseif ($requestedPlanVersionId !== null) {
+                throw new InvalidArgumentException('MONTHLY_PLAN_SELECTION_UNEXPECTED');
+            }
+            $requestedPlan = $requestedBillingModel === BusinessBillingContract::MODEL_PAY_PER_ORDER
+                ? strtolower($data['requested_plan'] ?? $data['plan'] ?? 'trial')
+                // This legacy non-nullable column has no Monthly meaning. The structured
+                // metadata below is the sole source of the selected Monthly plan version.
+                : '';
 
             $defaultPlan = app(PlatformSettingsService::class)->getDefaultPlan();
 
@@ -60,6 +89,9 @@ class AuthService
                     'delivery_enabled' => $data['delivery'] ?? true,
                     'takeaway_enabled' => $data['takeaway'] ?? true,
                     'dine_in_enabled' => $data['dine_in'] ?? true,
+                    'subscription_billing_request' => $requestedBillingModel === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                        ? ['billing_model' => $requestedBillingModel, 'plan_version_id' => $requestedPlanVersionId]
+                        : null,
                 ],
             ]);
 

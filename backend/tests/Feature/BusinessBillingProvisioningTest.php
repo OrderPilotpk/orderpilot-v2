@@ -83,7 +83,7 @@ class BusinessBillingProvisioningTest extends TestCase
         ]);
     }
 
-    public function test_monthly_approval_fails_closed_without_financial_side_effects(): void
+    public function test_monthly_approval_requires_a_stored_monthly_plan_selection_without_financial_side_effects(): void
     {
         $business = $this->pendingBusiness('monthly-rejected');
 
@@ -92,7 +92,7 @@ class BusinessBillingProvisioningTest extends TestCase
                 'billing_model' => BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
             ])
             ->assertUnprocessable()
-            ->assertJsonPath('error.code', 'MONTHLY_BILLING_NOT_READY');
+            ->assertJsonPath('error.code', 'MONTHLY_PLAN_SELECTION_REQUIRED');
 
         $this->assertPendingWithoutContract($business);
         $this->assertSame(0, Subscription::where('business_id', $business->id)->count());

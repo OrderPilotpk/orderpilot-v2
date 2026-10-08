@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
 import { authApi } from '../../api/auth.api';
+import { PublicSubscriptionPlanVersion, subscriptionBillingApi } from '../../api/subscription-billing.api';
 import { useWorkspaceStore } from '../../store/workspace.store';
 
 // ─── Password Strength Helpers ────────────────────────────────────────────────
@@ -108,7 +109,11 @@ export function SignupPage() {
   const [step, setStep] = useState<1 | 2>(1);
   const [apiError, setApiError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<'trial' | 'starter' | 'pro' | 'business'>('trial');
+  const [billingModel, setBillingModel] = useState<'pay_per_order' | 'monthly_subscription'>('pay_per_order');
+  const [monthlyPlans, setMonthlyPlans] = useState<PublicSubscriptionPlanVersion[]>([]);
+  const [selectedPlanVersionId, setSelectedPlanVersionId] = useState<string | null>(null);
+  const [plansLoading, setPlansLoading] = useState(true);
+  const [plansError, setPlansError] = useState<string | null>(null);
 
   // Step 1: Business Information Fields (Matching exact design)
   const [businessNameInput, setBusinessNameInput] = useState('');
@@ -162,6 +167,22 @@ export function SignupPage() {
     }
   }, [currentUser, setValue]);
 
+  useEffect(() => {
+    let active = true;
+    subscriptionBillingApi.publicPlans()
+      .then((plans) => {
+        if (!active) return;
+        setMonthlyPlans(plans);
+      })
+      .catch(() => {
+        if (active) setPlansError('Monthly plans are temporarily unavailable. You can still choose Pay Per Order.');
+      })
+      .finally(() => {
+        if (active) setPlansLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
   const passwordValue = watch('password', '');
   const { score, passed } = usePasswordStrength(passwordValue);
   const strengthMeta = STRENGTH_META[score];
@@ -186,6 +207,10 @@ export function SignupPage() {
 
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
+    if (billingModel === 'monthly_subscription' && !selectedPlanVersionId) {
+      setApiError('Select a current Monthly plan before submitting your registration.');
+      return;
+    }
     try {
       let cleanPhone: string | undefined = undefined;
       if (data.phone) {
@@ -212,7 +237,9 @@ export function SignupPage() {
         phone: cleanPhone,
         business_name: finalBizName,
         business_type: businessTypeInput,
-        requested_plan: selectedPlan,
+        requested_billing_model: billingModel,
+        requested_plan: billingModel === 'pay_per_order' ? 'trial' : undefined,
+        requested_plan_version_id: billingModel === 'monthly_subscription' ? selectedPlanVersionId ?? undefined : undefined,
         address: address.trim() || undefined,
         timezone,
         currency,
@@ -273,7 +300,7 @@ export function SignupPage() {
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
                 <li>SuperAdmin will review your restaurant account request.</li>
-                <li>Upon approval, your <strong>3-Day Free Trial</strong> on the <strong>Business Plan</strong> will start automatically.</li>
+                <li>Upon approval, your selected billing model will be activated. Monthly subscriptions receive a <strong>3-Day Free Trial</strong>.</li>
                 <li>No online payment is required for setup.</li>
               </ul>
             </div>
@@ -742,79 +769,61 @@ export function SignupPage() {
                   </div>
                 </div>
 
-                {/* Plan Selection Cards */}
+                {/* Billing model and public Monthly plan selection */}
                 <div className="space-y-1.5 text-left pt-1">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-brand-slate">
-                    Select Platform Plan *
+                    Billing Model *
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {/* 3-Day Free Trial (Default) */}
-                    <div
-                      onClick={() => setSelectedPlan('trial')}
+                    <button
+                      type="button"
+                      onClick={() => setBillingModel('pay_per_order')}
                       className={`p-3 rounded-xl border-2 cursor-pointer transition-all relative ${
-                        selectedPlan === 'trial'
+                        billingModel === 'pay_per_order'
                           ? 'border-emerald-600 bg-emerald-50/50 shadow-xs'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">3-Day Free Trial</span>
+                        <span className="text-xs font-bold text-slate-900">Pay Per Order</span>
                         <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
                           Recommended
                         </span>
                       </div>
-                      <p className="text-xs font-bold text-emerald-700">Rs. 0 <span className="text-[10px] font-normal text-slate-500">for 3 days</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Full access to Business Plan features upon approval.</p>
-                    </div>
-
-                    {/* Starter Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('starter')}
+                      <p className="text-xs font-bold text-emerald-700">Order-based billing</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Commercial billing applies to eligible managed orders after approval.</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBillingModel('monthly_subscription')}
                       className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'starter'
+                        billingModel === 'monthly_subscription'
                           ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Starter Plan</span>
+                        <span className="text-xs font-bold text-slate-900">Monthly Subscription</span>
                       </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 9,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Essential ordering & WhatsApp gateway.</p>
-                    </div>
-
-                    {/* Pro Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('pro')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'pro'
-                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Pro Plan</span>
-                      </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 12,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Smart AI bot & analytics engine.</p>
-                    </div>
-
-                    {/* Business Plan */}
-                    <div
-                      onClick={() => setSelectedPlan('business')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                        selectedPlan === 'business'
-                          ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900">Business Plan</span>
-                      </div>
-                      <p className="text-xs font-bold text-brand-navy">Rs. 24,999 <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
-                      <p className="text-[11px] text-slate-500 mt-1">Enterprise features & voice ordering.</p>
-                    </div>
+                      <p className="text-xs font-bold text-brand-navy">Choose a published monthly plan</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Your three-day trial begins only after SuperAdmin approval.</p>
+                    </button>
                   </div>
+
+                  {billingModel === 'monthly_subscription' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                      {plansLoading && <p className="text-xs text-brand-muted">Loading current Monthly plans…</p>}
+                      {plansError && <p className="text-xs text-status-danger sm:col-span-2">{plansError}</p>}
+                      {!plansLoading && !plansError && monthlyPlans.length === 0 && <p className="text-xs text-brand-muted sm:col-span-2">No Monthly plans are currently available.</p>}
+                      {monthlyPlans.map((plan) => (
+                        <button key={plan.version_id} type="button" onClick={() => setSelectedPlanVersionId(plan.version_id)} className={`p-3 rounded-xl border-2 text-left transition-all ${selectedPlanVersionId === plan.version_id ? 'border-brand-primary bg-brand-primary/5' : 'border-slate-200 bg-white hover:border-slate-300'}`}>
+                          <p className="text-xs font-bold text-slate-900">{plan.name ?? 'Monthly plan'}</p>
+                          <p className="text-xs font-bold text-brand-navy mt-1">{new Intl.NumberFormat('en-PK', { style: 'currency', currency: plan.currency }).format(plan.price_minor / 100)} <span className="text-[10px] font-normal text-slate-500">/ mo</span></p>
+                          {plan.description && <p className="text-[11px] text-slate-500 mt-1">{plan.description}</p>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-3 flex items-center justify-between gap-3">

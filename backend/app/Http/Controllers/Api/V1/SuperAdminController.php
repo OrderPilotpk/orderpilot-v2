@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Billing\BillingContractService;
+use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Runtime\BusinessAiRuntimePolicyResolver;
 use App\Domain\AI\Runtime\GlobalAiModelService;
@@ -25,6 +26,9 @@ use App\Models\Message;
 use App\Models\Plan;
 use App\Models\RestaurantOrder;
 use App\Models\Subscription;
+use App\Models\BusinessSubscription;
+use App\Models\SubscriptionInvoice;
+use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use App\Models\WhatsAppConnection;
 use App\Services\AuthService;
@@ -50,6 +54,7 @@ class SuperAdminController extends Controller
 {
     public function __construct(
         private readonly BillingContractService $billingContracts,
+        private readonly BusinessSubscriptionService $monthlySubscriptions,
     ) {}
 
     /**
@@ -729,15 +734,12 @@ class SuperAdminController extends Controller
         $data = $request->validate([
             'billing_model' => ['required', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
             'plan_id' => ['nullable', 'string'],
+            'plan_version_id' => ['nullable', 'uuid'],
             'trial_days' => ['nullable', 'integer', 'min:0', 'max:365'],
         ]);
 
         if ($data['billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
-            return ApiResponse::error(
-                'MONTHLY_BILLING_NOT_READY',
-                'Monthly Subscription provisioning is not enabled yet. The business remains pending and inactive.',
-                422,
-            );
+            return $this->approveMonthlyBusiness($id, $data, (string) $request->user()->id);
         }
 
         try {
@@ -837,6 +839,106 @@ class SuperAdminController extends Controller
             'message' => $result['already_approved']
                 ? "Business {$business->name} was already approved with the requested billing model."
                 : "Registration approved and Pay Per Order billing provisioned for {$business->name}.",
+        ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function approveMonthlyBusiness(string $id, array $data, string $actorId): JsonResponse
+    {
+        try {
+            $result = DB::transaction(function () use ($id, $data, $actorId): array {
+                $business = Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+                $approvalAt = now();
+                $requestMetadata = $business->metadata['subscription_billing_request'] ?? null;
+                $storedVersionId = is_array($requestMetadata) ? ($requestMetadata['plan_version_id'] ?? null) : null;
+                if (! is_array($requestMetadata)
+                    || ($requestMetadata['billing_model'] ?? null) !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                    || ! is_string($storedVersionId)
+                    || $storedVersionId === '') {
+                    throw new LogicException('MONTHLY_PLAN_SELECTION_REQUIRED');
+                }
+                if (! empty($data['plan_version_id']) && $data['plan_version_id'] !== $storedVersionId) {
+                    throw new LogicException('MONTHLY_PLAN_SELECTION_MISMATCH');
+                }
+
+                $version = SubscriptionPlanVersion::query()->with('plan')->lockForUpdate()->find($storedVersionId);
+                if ($version === null
+                    || ! $version->plan?->is_active
+                    || ! $version->plan?->is_public
+                    || $version->effective_from->greaterThan($approvalAt)
+                    || ($version->effective_until !== null && $version->effective_until->lessThanOrEqualTo($approvalAt))) {
+                    throw new LogicException('MONTHLY_PLAN_SELECTION_STALE');
+                }
+                if (strtoupper($version->currency) !== strtoupper((string) $business->currency)) {
+                    throw new LogicException('MONTHLY_PLAN_SELECTION_CURRENCY_MISMATCH');
+                }
+
+                $contract = $this->provisionInitialBillingContract(
+                    $business,
+                    BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+                    $approvalAt,
+                    $actorId,
+                    'Initial Monthly billing model provisioned during SuperAdmin approval',
+                    $business->approval_status !== 'pending' || (bool) $business->is_active ? false : true,
+                );
+
+                if ($business->approval_status === 'approved' && (bool) $business->is_active) {
+                    $subscription = BusinessSubscription::query()
+                        ->where('business_id', $business->id)
+                        ->whereNotNull('current_guard')
+                        ->lockForUpdate()
+                        ->first();
+                    if ($subscription === null || $subscription->plan_version_id !== $version->id
+                        || ! SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->exists()) {
+                        throw new LogicException('MONTHLY_APPROVAL_STATE_CONFLICT');
+                    }
+
+                    return ['business' => $business, 'contract' => $contract, 'subscription' => $subscription, 'already_approved' => true];
+                }
+
+                if ($business->approval_status !== 'pending' || (bool) $business->is_active) {
+                    throw new LogicException('BUSINESS_APPROVAL_STATE_CONFLICT');
+                }
+
+                $subscription = $this->monthlySubscriptions->startTrial($business->id, $version->id, $approvalAt, $actorId);
+                foreach ($business->users as $user) {
+                    if (! $user->email_verified_at) {
+                        $user->email_verified_at = $approvalAt;
+                        $user->save();
+                    }
+                }
+                $business->forceFill([
+                    'approval_status' => 'approved',
+                    'is_active' => true,
+                    'trial_ends_at' => $subscription->trial_ends_at,
+                ])->save();
+
+                return ['business' => $business->fresh(), 'contract' => $contract, 'subscription' => $subscription->fresh(), 'already_approved' => false];
+            });
+        } catch (LogicException $exception) {
+            $code = $exception->getMessage();
+            $status = in_array($code, ['BILLING_CONTRACT_CONFLICT', 'BUSINESS_APPROVAL_STATE_CONFLICT', 'MONTHLY_APPROVAL_STATE_CONFLICT'], true) ? 409 : 422;
+
+            return ApiResponse::error($code, 'Monthly subscription approval could not be completed with the selected plan.', $status);
+        }
+
+        /** @var Business $business */
+        $business = $result['business'];
+        /** @var BusinessSubscription $subscription */
+        $subscription = $result['subscription'];
+
+        return ApiResponse::success([
+            'id' => $business->id,
+            'name' => $business->name,
+            'approval_status' => $business->approval_status,
+            'is_active' => (bool) $business->is_active,
+            'billing_model' => $result['contract']->billing_model,
+            'subscription_id' => $subscription->id,
+            'trial_started_at' => $subscription->trial_started_at?->toIso8601String(),
+            'trial_ends_at' => $subscription->trial_ends_at?->toIso8601String(),
+            'message' => $result['already_approved']
+                ? "Business {$business->name} was already approved with its selected Monthly plan."
+                : "Registration approved and Monthly subscription trial provisioned for {$business->name}.",
         ]);
     }
 

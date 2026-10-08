@@ -6,12 +6,15 @@ use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use InvalidArgumentException;
+use LogicException;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -32,6 +35,8 @@ class AuthController extends Controller
             'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
             'requested_plan' => 'nullable|string|max:50',
             'plan' => 'nullable|string|max:50',
+            'requested_billing_model' => ['nullable', 'string', Rule::in(BusinessBillingContract::BILLING_MODELS)],
+            'requested_plan_version_id' => ['nullable', 'uuid'],
             'currency' => 'nullable|string|size:3',
             'timezone' => 'nullable|string|max:50',
             'city' => 'nullable|string|max:100',
@@ -52,7 +57,11 @@ class AuthController extends Controller
             'phone.unique' => 'This WhatsApp phone number is already registered. Please log in or use another number.',
         ]);
 
-        $result = $this->authService->signup($validated);
+        try {
+            $result = $this->authService->signup($validated);
+        } catch (InvalidArgumentException|LogicException $exception) {
+            return ApiResponse::error($exception->getMessage(), 'The selected subscription billing plan is not currently available.', 422);
+        }
 
         if (! empty($result['approval_pending'])) {
             return ApiResponse::success([
