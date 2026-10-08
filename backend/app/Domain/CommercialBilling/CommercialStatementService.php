@@ -5,6 +5,7 @@ namespace App\Domain\CommercialBilling;
 use App\Jobs\GenerateCommercialStatementPdf;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
 use App\Models\BusinessBillingStatementItem;
 use App\Models\CommercialBillingCollection;
@@ -254,12 +255,23 @@ final class CommercialStatementService
     {
         $query = OrderBillingEntry::withoutGlobalScopes()
             ->with('order')
-            ->where('business_id', $statement->business_id)
-            ->where('billing_status', OrderBillingEntry::STATUS_CHARGED)
-            ->whereHas('order', function ($query) use ($statement) {
-                $query->where('business_id', $statement->business_id)
-                    ->where('completed_at', '>=', $statement->period_start)
-                    ->where('completed_at', '<', $statement->period_end);
+            ->select('order_billing_entries.*')
+            ->join('restaurant_orders', 'restaurant_orders.id', '=', 'order_billing_entries.restaurant_order_id')
+            ->where('order_billing_entries.business_id', $statement->business_id)
+            ->where('order_billing_entries.billing_status', OrderBillingEntry::STATUS_CHARGED)
+            ->where('restaurant_orders.business_id', $statement->business_id)
+            ->where('restaurant_orders.completed_at', '>=', $statement->period_start)
+            ->where('restaurant_orders.completed_at', '<', $statement->period_end)
+            ->whereExists(function ($contractQuery): void {
+                $contractQuery->selectRaw('1')
+                    ->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'order_billing_entries.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                    ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                    ->where(function ($periodQuery): void {
+                        $periodQuery->whereNull('business_billing_contracts.effective_until')
+                            ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
+                    });
             });
         if ($excludeClaimed) {
             $query->whereDoesntHave('statementItem');

@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Domain\Billing\BillingContractResolver;
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Models\BusinessBillingContract;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use Carbon\Carbon;
@@ -15,7 +17,7 @@ class CommercialOrderBillingReconcileCommand extends Command
 
     protected $description = 'Retry recoverable pending commercial order billing entries and recover completed orders without billing entry within a bounded lookback window.';
 
-    public function handle(CommercialOrderBillingService $billing): int
+    public function handle(CommercialOrderBillingService $billing, BillingContractResolver $contracts): int
     {
         $limit = max(1, (int) $this->option('limit'));
 
@@ -48,9 +50,22 @@ class CommercialOrderBillingReconcileCommand extends Command
         $orderIds = array_values(array_unique([...$pendingOrderIds, ...$missingOrderIds]));
         $orderIds = array_slice($orderIds, 0, $limit);
 
+        $orders = RestaurantOrder::withoutGlobalScopes()
+            ->whereIn('id', $orderIds)
+            ->get(['id', 'business_id', 'completed_at'])
+            ->keyBy('id');
+
         $processed = 0;
+        $skipped = 0;
         foreach ($orderIds as $orderId) {
             try {
+                $order = $orders->get($orderId);
+                if ($order === null || $order->completed_at === null
+                    || $contracts->resolveForBusinessAt($order->business_id, $order->completed_at)?->billing_model !== BusinessBillingContract::MODEL_PAY_PER_ORDER) {
+                    $skipped++;
+
+                    continue;
+                }
                 $billing->process((string) $orderId);
                 $processed++;
             } catch (\Throwable $exception) {
@@ -61,7 +76,7 @@ class CommercialOrderBillingReconcileCommand extends Command
             }
         }
 
-        $this->info("Processed {$processed} pending commercial billing entries.");
+        $this->info("Processed {$processed} pending commercial billing entries; skipped {$skipped} outside historical PPO contracts.");
 
         return self::SUCCESS;
     }

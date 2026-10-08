@@ -216,7 +216,7 @@ class CommercialBillingCoreTest extends TestCase
 
     private function business(string $suffix): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Commercial '.$suffix.' '.uniqid(),
             'slug' => 'commercial-'.$suffix.'-'.uniqid(),
             'type' => 'restaurant',
@@ -225,6 +225,9 @@ class CommercialBillingCoreTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function order(Business $business, string $source, string $status, bool $isTest, array $amounts = []): RestaurantOrder

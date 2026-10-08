@@ -4,6 +4,7 @@ namespace App\Domain\CommercialBilling;
 
 use App\Models\BillingAdjustment;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingPricingVersion;
 use App\Models\BusinessBillingStatement;
 use App\Models\CommercialAuditRecord;
@@ -48,7 +49,10 @@ final class CommercialAdminReadService
 
         return [
             'period' => ['start' => $start->toIso8601String(), 'end' => $end->toIso8601String(), 'semantics' => '[start,end)'],
-            'active_billed_businesses' => Business::query()->where('commercial_billing_status', 'active')->whereHas('commercialPricingVersions')->count(),
+            'active_billed_businesses' => $this->currentPpoBusinesses(Business::query())
+                ->where('commercial_billing_status', 'active')
+                ->whereHas('commercialPricingVersions')
+                ->count(),
 
             // ORDER-LEDGER ACCRUAL
             'billable_orders' => (int) (clone $chargedEntries)->count(),
@@ -96,7 +100,7 @@ final class CommercialAdminReadService
                 $query->where('period_end', '<=', $endUtc);
             }
         };
-        $query = Business::query()
+        $query = $this->currentPpoBusinesses(Business::query())
             ->with(['commercialPricingVersions' => fn ($q) => $q->where('effective_from', '<=', now())->where(fn ($p) => $p->whereNull('effective_until')->orWhere('effective_until', '>', now()))])
             ->withCount(['commercialBillingEntries as billable_orders_count' => fn ($q) => $entryPeriod($q->where('billing_status', OrderBillingEntry::STATUS_CHARGED))])
             ->withSum(['commercialBillingEntries as eligible_value_sum' => fn ($q) => $entryPeriod($q->where('billing_status', OrderBillingEntry::STATUS_CHARGED))], 'eligible_value_minor')
@@ -362,6 +366,23 @@ final class CommercialAdminReadService
                 'overdue_statement_count' => (int) ($business->receivables_overdue_count ?? 0),
             ],
         ];
+    }
+
+    private function currentPpoBusinesses($query)
+    {
+        $at = now();
+
+        return $query->whereExists(function ($contractQuery) use ($at): void {
+            $contractQuery->selectRaw('1')
+                ->from('business_billing_contracts')
+                ->whereColumn('business_billing_contracts.business_id', 'businesses.id')
+                ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                ->where('business_billing_contracts.effective_from', '<=', $at)
+                ->where(function ($periodQuery) use ($at): void {
+                    $periodQuery->whereNull('business_billing_contracts.effective_until')
+                        ->orWhere('business_billing_contracts.effective_until', '>', $at);
+                });
+        });
     }
 
     private function currentRate(Business $business): ?array

@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
+use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
 use App\Models\OrderBillingEntry;
 use Carbon\Carbon;
@@ -104,6 +105,17 @@ final class CommercialGenerateStatementsCommand extends Command
             ->where('order_billing_entries.billing_status', OrderBillingEntry::STATUS_CHARGED)
             ->whereNull('business_billing_statement_items.id')
             ->whereNotNull('restaurant_orders.completed_at')
+            ->whereExists(function ($contractQuery): void {
+                $contractQuery->selectRaw('1')
+                    ->from('business_billing_contracts')
+                    ->whereColumn('business_billing_contracts.business_id', 'order_billing_entries.business_id')
+                    ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                    ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                    ->where(function ($periodQuery): void {
+                        $periodQuery->whereNull('business_billing_contracts.effective_until')
+                            ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
+                    });
+            })
             ->orderBy('restaurant_orders.completed_at')
             ->orderBy('order_billing_entries.id')
             ->cursor();

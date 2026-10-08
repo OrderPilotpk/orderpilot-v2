@@ -2,6 +2,8 @@
 
 namespace App\Domain\CommercialBilling;
 
+use App\Domain\Billing\BillingContractResolver;
+use App\Models\BusinessBillingContract;
 use App\Models\OrderBillingEntry;
 use App\Models\RestaurantOrder;
 use Illuminate\Database\QueryException;
@@ -10,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 final class CommercialOrderBillingService
 {
     public function __construct(
+        private readonly BillingContractResolver $contracts,
         private readonly CommercialOrderEligibilityService $eligibility,
         private readonly EligibleOrderValueCalculator $values,
         private readonly OrderFinancialReconciliationService $reconciliation,
@@ -30,6 +33,15 @@ final class CommercialOrderBillingService
 
             if ($existing && in_array($existing->billing_status, [OrderBillingEntry::STATUS_CHARGED, OrderBillingEntry::STATUS_EXCLUDED], true)) {
                 return $existing;
+            }
+
+            // Existing historical entries are preserved. New or recoverable processing is only
+            // permitted when the contract covering the financial event is PPO.
+            if ($order->completed_at !== null) {
+                $contract = $this->contracts->resolveForBusinessAt($order->business_id, $order->completed_at);
+                if ($contract?->billing_model !== BusinessBillingContract::MODEL_PAY_PER_ORDER) {
+                    return $existing;
+                }
             }
 
             $result = $this->eligibility->evaluate($order);

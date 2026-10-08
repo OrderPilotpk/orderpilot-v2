@@ -136,7 +136,7 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
 
     private function business(string $suffix): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Reconcile '.$suffix.' '.uniqid(),
             'slug' => 'reconcile-'.$suffix.'-'.uniqid(),
             'type' => 'restaurant',
@@ -145,6 +145,9 @@ class CommercialOrderBillingReconcileRecoveryTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business): BusinessBillingPricingVersion

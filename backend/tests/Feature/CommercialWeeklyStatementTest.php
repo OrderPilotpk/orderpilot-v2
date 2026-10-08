@@ -317,11 +317,14 @@ class CommercialWeeklyStatementTest extends TestCase
 
     private function business(string $timezone): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Weekly Billing '.uniqid(), 'slug' => 'weekly-billing-'.uniqid(),
             'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR',
             'timezone' => $timezone, 'is_active' => true, 'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business, Carbon $effectiveFrom): void
