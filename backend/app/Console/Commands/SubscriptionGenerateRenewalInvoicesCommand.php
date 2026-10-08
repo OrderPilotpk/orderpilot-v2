@@ -21,7 +21,7 @@ final class SubscriptionGenerateRenewalInvoicesCommand extends Command
         $processed = 0;
         $issued = 0;
         $now = CarbonImmutable::now();
-        BusinessSubscription::query()->whereIn('status', ['trialing', 'active', 'grace_period'])->orderBy('id')->chunkById(100, function ($subscriptions) use ($invoices, $anchor, $limit, $now, &$processed, &$issued): bool {
+        BusinessSubscription::query()->whereIn('status', ['trialing', 'active', 'grace_period', 'suspended'])->orderBy('id')->chunkById(100, function ($subscriptions) use ($invoices, $anchor, $limit, $now, &$processed, &$issued): bool {
             foreach ($subscriptions as $subscription) {
                 if ($processed >= $limit) {
                     return false;

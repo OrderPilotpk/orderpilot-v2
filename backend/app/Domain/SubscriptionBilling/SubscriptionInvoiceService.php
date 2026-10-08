@@ -41,7 +41,7 @@ final class SubscriptionInvoiceService
         if ($issuedAt->lessThan($dueAt->subDays(5))) {
             throw new LogicException('SUBSCRIPTION_INVOICE_TOO_EARLY: Renewal invoices may be issued only in the five-day advance window.');
         }
-        if (! in_array($fresh->status, ['trialing', 'active', 'grace_period'], true)) {
+        if (! in_array($fresh->status, ['trialing', 'active', 'grace_period', 'suspended'], true)) {
             throw new LogicException('SUBSCRIPTION_INVOICE_STATE_INVALID: Renewal requires a billable current subscription state.');
         }
         if ($fresh->cancel_at_period_end) {

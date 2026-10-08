@@ -124,6 +124,64 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_reactivated']);
     }
 
+    public function test_suspended_subscription_recovers_missing_renewal_only_after_scheduler_issue_and_verified_payment(): void
+    {
+        $business = $this->monthlyBusiness('suspended-renewal-recovery');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $grace = $this->lifecycle()->evaluate($sub->id, $sub->trial_ends_at);
+        $suspended = $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at);
+        $this->assertSame('suspended', $suspended->status);
+
+        $late = $sub->current_period_end->copy()->addDay();
+        CarbonImmutable::setTestNow($late);
+        try {
+            $this->verify($business, $initial, $initial->outstanding_minor);
+            $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+            $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $renewal = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('period_start', $sub->current_period_end)->sole();
+        $this->assertSame(2, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        $this->assertSame('suspended', $sub->fresh()->status);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($late))['allowed']);
+
+        $this->verify($business, $renewal, $renewal->outstanding_minor);
+        $reactivated = $this->lifecycle()->evaluate($sub->id, $late);
+        $this->assertSame('active', $reactivated->status);
+        $this->assertSame($renewal->period_end->toIso8601String(), $reactivated->current_period_end->toIso8601String());
+    }
+
+    public function test_renewal_scheduler_does_not_issue_for_cancelling_cancelled_or_ppo_businesses(): void
+    {
+        $business = $this->monthlyBusiness('suspended-cancelling');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $sub->update(['status' => 'suspended', 'cancel_at_period_end' => true]);
+        $ppo = $this->business('renewal-ppo');
+        app(BillingContractService::class)->create($ppo->id, BusinessBillingContract::MODEL_PAY_PER_ORDER, CarbonImmutable::parse('2026-01-01 UTC'), 'PPO fixture');
+
+        CarbonImmutable::setTestNow($sub->current_period_end->copy()->addDay());
+        try {
+            $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        $this->assertSame('suspended', $sub->fresh()->status);
+        $this->assertSame(0, SubscriptionInvoice::query()->where('business_id', $ppo->id)->count());
+
+        $sub->update(['status' => 'cancelled']);
+        $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+    }
+
     public function test_renewal_command_uses_five_day_window_and_is_idempotent(): void
     {
         $business = $this->monthlyBusiness('renewal');
