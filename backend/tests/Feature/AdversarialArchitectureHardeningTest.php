@@ -881,6 +881,15 @@ class AdversarialArchitectureHardeningTest extends TestCase
         ];
 
         // Step 1: Initial checkout attempt prepares final order confirmation snapshot
+        $prepMsg = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'content' => 'Model Town, Lahore, pay COD',
+            'created_at' => now()->subSeconds(2),
+        ]);
         $res1 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',
@@ -888,12 +897,13 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'payment_method' => 'cod',
         ], array_merge($context, [
             'incoming_text' => 'Model Town, Lahore, pay COD',
-            'incoming_message_id' => 'msg-conf-prep-999',
+            'incoming_message_id' => (string) $prepMsg->id,
         ]));
 
         $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $res1['error'] ?? null);
         $this->assertTrue($res1['confirmation_required'] ?? false);
         $this->assertEquals(0, RestaurantOrder::where('business_id', $this->business->id)->count());
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued($conversation);
 
         // Step 2: Customer provides explicit final confirmation
         $confirmMsg = \App\Models\Message::create([

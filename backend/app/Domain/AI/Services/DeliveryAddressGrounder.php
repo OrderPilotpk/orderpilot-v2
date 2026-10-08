@@ -80,18 +80,32 @@ class DeliveryAddressGrounder
         }
 
         // 4. Ground against previously established workflow delivery address state in current conversation
+        // Require active cart and exact non-empty business_id, conversation_id, and cart_id
+        if ($cart === null) {
+            return [
+                'grounded' => false,
+                'address' => null,
+                'source' => null,
+                'error' => 'DELIVERY_ADDRESS_NOT_GROUNDED',
+            ];
+        }
+
         $workflowAddressState = $conversation->metadata['delivery_address_state'] ?? null;
         if (empty($workflowAddressState) && ! empty($conversation->metadata['pending_order_confirmation']['delivery_address'])) {
             $pending = $conversation->metadata['pending_order_confirmation'];
-            if ((string) ($pending['business_id'] ?? '') === (string) $conversation->business_id &&
-                (string) ($pending['conversation_id'] ?? '') === (string) $conversation->id &&
-                ($cart === null || (string) ($pending['cart_id'] ?? '') === (string) $cart->id)) {
+            if (! empty($pending['business_id']) &&
+                ! empty($pending['conversation_id']) &&
+                ! empty($pending['cart_id']) &&
+                (string) $pending['business_id'] === (string) $conversation->business_id &&
+                (string) $pending['conversation_id'] === (string) $conversation->id &&
+                (string) $pending['cart_id'] === (string) $cart->id) {
                 $workflowAddressState = [
                     'business_id' => (string) $conversation->business_id,
                     'conversation_id' => (string) $conversation->id,
-                    'cart_id' => $pending['cart_id'] ?? null,
+                    'cart_id' => (string) $cart->id,
                     'address' => $pending['delivery_address'],
                     'source' => $pending['delivery_address_source'] ?? self::SOURCE_WORKFLOW_PRESERVED,
+                    'original_source' => $pending['delivery_address_source'] ?? null,
                 ];
             }
         }
@@ -101,20 +115,24 @@ class DeliveryAddressGrounder
             $workflowConvId = (string) ($workflowAddressState['conversation_id'] ?? '');
             $workflowCartId = (string) ($workflowAddressState['cart_id'] ?? '');
 
-            $isSameScope = ($workflowBusinessId === '' || $workflowBusinessId === (string) $conversation->business_id)
-                && ($workflowConvId === '' || $workflowConvId === (string) $conversation->id);
-
-            // Stale cart address check: if active cart exists and cart_id was recorded, they must match
-            $isCartMatch = true;
-            if ($cart && ! empty($workflowCartId) && $workflowCartId !== (string) $cart->id) {
-                $isCartMatch = false;
+            // Legacy workflow states without exact scope fields must not be silently trusted
+            if ($workflowBusinessId === '' || $workflowConvId === '' || $workflowCartId === '') {
+                return [
+                    'grounded' => false,
+                    'address' => null,
+                    'source' => null,
+                    'error' => 'DELIVERY_ADDRESS_NOT_GROUNDED',
+                ];
             }
 
-            if ($isSameScope && $isCartMatch) {
-                $workflowAddress = (string) $workflowAddressState['address'];
-                $workflowSource = (string) $workflowAddressState['source'];
+            $isExactScope = ($workflowBusinessId === (string) $conversation->business_id)
+                && ($workflowConvId === (string) $conversation->id)
+                && ($workflowCartId === (string) $cart->id);
 
-                if ($proposedAddress === '' || $this::normalize($proposedAddress) === $this::normalize($workflowAddress)) {
+            if ($isExactScope) {
+                $workflowAddress = (string) $workflowAddressState['address'];
+
+                if ($proposedAddress === '' || self::normalize($proposedAddress) === self::normalize($workflowAddress)) {
                     return [
                         'grounded' => true,
                         'address' => $workflowAddress,
@@ -142,7 +160,7 @@ class DeliveryAddressGrounder
             return false;
         }
 
-        $normalized = $this->normalize($customerText);
+        $normalized = self::normalize($customerText);
         foreach (self::SAVED_ADDRESS_CHOICE_PHRASES as $phrase) {
             if (str_contains($normalized, $phrase)) {
                 return true;
@@ -153,26 +171,176 @@ class DeliveryAddressGrounder
     }
 
     /**
+     * Authoritatively verify stored evidence for delivery provenance.
+     * Rejects caller-supplied strings lacking matching stored evidence.
+     */
+    public function verifyProvenanceEvidence(
+        Conversation $conversation,
+        ?Cart $cart,
+        ?Customer $customer,
+        string $address,
+        string $source,
+        ?string $sourceMessageId = null,
+        bool $isTrustedInvocation = false
+    ): bool {
+        $cleanAddress = trim($address);
+        if ($cleanAddress === '') {
+            return false;
+        }
+
+        switch ($source) {
+            case self::SOURCE_CUSTOMER_TEXT:
+                $msg = null;
+                if (! empty($sourceMessageId)) {
+                    $msg = \App\Models\Message::find($sourceMessageId);
+                }
+                if (! $msg) {
+                    $state = $conversation->metadata['delivery_address_state'] ?? null;
+                    $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
+                    if ($storedMsgId) {
+                        $msg = \App\Models\Message::find($storedMsgId);
+                    }
+                }
+                if (! $msg) {
+                    // Check for existing scoped customer-originated source message supporting exact address
+                    $msg = \App\Models\Message::where('business_id', $conversation->business_id)
+                        ->where('conversation_id', $conversation->id)
+                        ->where('direction', 'inbound')
+                        ->whereIn('sender_type', ['customer', 'client'])
+                        ->latest('created_at')
+                        ->get()
+                        ->first(fn ($m) => $this->isAddressPresentInText($cleanAddress, (string) $m->content));
+                }
+                if (! $msg) {
+                    return false;
+                }
+                if ((string) $msg->business_id !== (string) $conversation->business_id ||
+                    (string) $msg->conversation_id !== (string) $conversation->id) {
+                    return false;
+                }
+                if ($msg->direction !== 'inbound' || ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+                    return false;
+                }
+
+                return $this->isAddressPresentInText($cleanAddress, (string) $msg->content);
+
+            case self::SOURCE_SAVED_CONFIRMED:
+                $savedAddress = trim((string) ($customer?->delivery_address ?? $customer?->address ?? ''));
+                if ($savedAddress === '' || self::normalize($cleanAddress) !== self::normalize($savedAddress)) {
+                    return false;
+                }
+                $msg = null;
+                if (! empty($sourceMessageId)) {
+                    $msg = \App\Models\Message::find($sourceMessageId);
+                }
+                if (! $msg) {
+                    $state = $conversation->metadata['delivery_address_state'] ?? null;
+                    $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
+                    if ($storedMsgId) {
+                        $msg = \App\Models\Message::find($storedMsgId);
+                    }
+                }
+                if (! $msg) {
+                    $msg = \App\Models\Message::where('business_id', $conversation->business_id)
+                        ->where('conversation_id', $conversation->id)
+                        ->where('direction', 'inbound')
+                        ->whereIn('sender_type', ['customer', 'client'])
+                        ->latest('created_at')
+                        ->get()
+                        ->first(fn ($m) => $this->isSavedAddressExplicitlyChosen((string) $m->content));
+                }
+                if (! $msg) {
+                    return false;
+                }
+                if ((string) $msg->business_id !== (string) $conversation->business_id ||
+                    (string) $msg->conversation_id !== (string) $conversation->id) {
+                    return false;
+                }
+                if ($msg->direction !== 'inbound' || ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+                    return false;
+                }
+
+                return $this->isSavedAddressExplicitlyChosen((string) $msg->content);
+
+            case self::SOURCE_WORKFLOW_PRESERVED:
+                if ($cart === null) {
+                    return false;
+                }
+                $state = $conversation->metadata['delivery_address_state'] ?? null;
+                if (! is_array($state)) {
+                    return false;
+                }
+                if ((string) ($state['business_id'] ?? '') !== (string) $conversation->business_id ||
+                    (string) ($state['conversation_id'] ?? '') !== (string) $conversation->id ||
+                    (string) ($state['cart_id'] ?? '') !== (string) $cart->id) {
+                    return false;
+                }
+                if (self::normalize((string) ($state['address'] ?? '')) !== self::normalize($cleanAddress)) {
+                    return false;
+                }
+                $origSource = (string) ($state['original_source'] ?? $state['source'] ?? '');
+                if (empty($origSource) || $origSource === self::SOURCE_WORKFLOW_PRESERVED) {
+                    return false;
+                }
+
+                // Recursively verify original provenance evidence chain
+                return $this->verifyProvenanceEvidence(
+                    $conversation,
+                    $cart,
+                    $customer,
+                    $cleanAddress,
+                    $origSource,
+                    $state['source_message_id'] ?? null,
+                    $isTrustedInvocation
+                );
+
+            case self::SOURCE_TRUSTED_PROGRAMMATIC:
+                return $isTrustedInvocation === true;
+
+            default:
+                return false;
+        }
+    }
+
+    /**
      * Persist canonical grounded workflow address + provenance to conversation metadata.
-     * Binds strictly to current business, conversation, and cart.
+     * Binds strictly to current business, conversation, and cart, preserving original provenance chain.
      */
     public function persistWorkflowAddress(
         Conversation $conversation,
         string $address,
         string $source,
-        ?string $cartId = null,
-        ?string $sourceMessageId = null
+        string $cartId,
+        ?string $sourceMessageId = null,
+        ?string $originalSource = null
     ): void {
         $conv = $conversation->fresh() ?? $conversation;
         $metadata = $conv->metadata ?? [];
+        $existingState = $metadata['delivery_address_state'] ?? [];
+
+        $origSource = $originalSource;
+        $finalSourceMessageId = $sourceMessageId;
+
+        if ($source === self::SOURCE_WORKFLOW_PRESERVED) {
+            if (empty($origSource)) {
+                $origSource = $existingState['original_source'] ?? $existingState['source'] ?? null;
+            }
+            if (! empty($existingState['source_message_id'])) {
+                $finalSourceMessageId = (string) $existingState['source_message_id'];
+            }
+        } else {
+            $origSource = $origSource ?: $source;
+        }
+
         $metadata['delivery_address'] = $address;
         $metadata['delivery_address_state'] = [
             'business_id' => (string) $conv->business_id,
             'conversation_id' => (string) $conv->id,
-            'cart_id' => $cartId ? (string) $cartId : null,
+            'cart_id' => (string) $cartId,
             'address' => $address,
             'source' => $source,
-            'source_message_id' => $sourceMessageId,
+            'original_source' => $origSource,
+            'source_message_id' => $finalSourceMessageId,
             'confirmed_at' => now()->toIso8601String(),
         ];
 
@@ -182,14 +350,11 @@ class DeliveryAddressGrounder
 
     /**
      * Conservative normalization of address string for presence check.
-     * The normalized proposed address MUST be present in the normalized customer text,
-     * or the customer text itself must equal the proposed address.
-     * Token intersection and reverse partial matching are strictly prohibited.
      */
-    private function isAddressPresentInText(string $proposed, string $text): bool
+    public function isAddressPresentInText(string $proposed, string $text): bool
     {
-        $normProposed = $this->normalize($proposed);
-        $normText = $this->normalize($text);
+        $normProposed = self::normalize($proposed);
+        $normText = self::normalize($text);
 
         if (empty($normProposed) || empty($normText)) {
             return false;
@@ -198,7 +363,7 @@ class DeliveryAddressGrounder
         return str_contains($normText, $normProposed) || $normText === $normProposed;
     }
 
-    private static function normalize(string $string): string
+    public static function normalize(string $string): string
     {
         $string = mb_strtolower(trim($string));
         $string = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $string);

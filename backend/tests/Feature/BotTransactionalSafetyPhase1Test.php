@@ -587,7 +587,16 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->createActiveCartWithItem();
         $tool = app(CreateOrderTool::class);
 
-        // Step 1: Prepare confirmation
+        // Step 1: Persist address message and prepare confirmation
+        $addrMsg = $this->createCustomerMessage(
+            'House 42, Block B, Qasimabad, pay COD',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
         $prep = $tool->execute([
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
@@ -596,8 +605,10 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
             'incoming_text' => 'House 42, Block B, Qasimabad, pay COD',
+            'incoming_message_id' => (string) $addrMsg->id,
         ]);
         $this->assertTrue($prep['confirmation_required']);
+        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
 
         // Persist real inbound confirmation message
         $confirmMsg = $this->createCustomerMessage(
@@ -621,7 +632,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'incoming_message_id' => (string) $confirmMsg->id,
         ]);
 
-        $this->assertTrue($res1['success']);
+        $this->assertTrue($res1['success'] ?? false);
         $this->assertNotNull($res1['order_id']);
         $this->assertEquals(1, RestaurantOrder::count());
 
@@ -650,6 +661,15 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->createActiveCartWithItem();
         $tool = app(CreateOrderTool::class);
 
+        $addrMsg = $this->createCustomerMessage(
+            'House 42, Block B, Qasimabad, pay COD',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
         $step1 = $tool->execute([
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
@@ -658,9 +678,11 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
             'incoming_text' => 'House 42, Block B, Qasimabad, pay COD',
+            'incoming_message_id' => (string) $addrMsg->id,
         ]);
         $this->assertTrue($step1['confirmation_required']);
         $this->assertEquals(0, RestaurantOrder::count());
+        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
 
         $msg = $this->createCustomerMessage(
             'ha confirm kar do',
@@ -697,12 +719,30 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $cart = $this->createActiveCartWithItem();
         $guard = app(OrderConfirmationGuard::class);
 
+        $addrMsg = $this->createCustomerMessage(
+            'House 42, Block B, Qasimabad',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+        app(DeliveryAddressGrounder::class)->persistWorkflowAddress(
+            $this->conversation,
+            'House 42, Block B, Qasimabad',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $cart->id,
+            (string) $addrMsg->id
+        );
+
         $guard->prepare($this->conversation, $cart, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
             'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
             'payment_method' => 'cod',
+            'notes' => null,
         ]);
+        $guard->markPromptIssued($this->conversation);
 
         $this->assertTrue($guard->isExplicitConfirmation('ok'));
 
@@ -715,7 +755,13 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             now()->addSecond()
         );
 
-        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart);
+        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]);
         $this->assertTrue($authorized);
 
         $orderData = app(RestaurantOrderService::class)->createFromCart(
@@ -726,6 +772,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
                 'delivery_address' => 'House 42, Block B, Qasimabad',
                 'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
                 'payment_method' => 'cod',
+                'notes' => null,
             ]
         );
 
@@ -768,6 +815,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertTrue($res1['confirmation_required']);
         $this->assertEquals('pickup', $res1['fulfillment_type']);
         $this->assertEquals(0, $res1['delivery_fee']);
+        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
 
         $msg = $this->createCustomerMessage(
             'ha confirm',
@@ -897,5 +945,410 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertFalse($res['success'] ?? true);
         $this->assertTrue($res['confirmation_required']);
         $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * FIX 7.1 — Earlier affirmative message within the old two-second tolerance cannot confirm an order.
+     */
+    public function test_earlier_affirmative_message_within_two_second_tolerance_cannot_confirm_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $prepMsg = $this->createCustomerMessage('Order my cart please', null, null, 'inbound', 'customer', now()->subSeconds(5));
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+
+        $guard->markPromptIssued($this->conversation, null, now()->subSeconds(2));
+
+        // Message arrived 1 second BEFORE snapshot was prepared (within old 2s tolerance)
+        $earlyConfirm = $this->createCustomerMessage(
+            'yes confirm',
+            null,
+            null,
+            'inbound',
+            'customer',
+            Carbon::parse($snapshot['created_at'])->subSecond()
+        );
+
+        $canonicalParams = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ];
+
+        // authorize() MUST fail closed (return false)
+        $authorized = $guard->authorize($this->conversation, (string) $earlyConfirm->id, $cart, $canonicalParams);
+        $this->assertFalse($authorized);
+
+        // assertAuthorizedForOrder MUST fail closed with STALE_FINAL_CONFIRMATION
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout snapshot was prepared.');
+
+        $metadata = $this->conversation->metadata;
+        $metadata['pending_order_confirmation']['authorized'] = true;
+        $metadata['pending_order_confirmation']['state'] = OrderConfirmationGuard::STATE_AUTHORIZED;
+        $metadata['pending_order_confirmation']['confirmed_by_message_id'] = (string) $earlyConfirm->id;
+        $this->conversation->update(['metadata' => $metadata]);
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, $canonicalParams);
+    }
+
+    /**
+     * FIX 7.2 — Confirmation cannot succeed before the customer-facing summary is issued.
+     */
+    public function test_confirmation_cannot_succeed_before_summary_issued(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]);
+
+        $confirmMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'customer', now()->addSecond());
+
+        $canonicalParams = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ];
+
+        // authorize() returns false
+        $this->assertFalse($guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, $canonicalParams));
+
+        // assertAuthorizedForOrder throws exception
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED: Customer-facing confirmation summary has not been issued yet.');
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, $canonicalParams);
+    }
+
+    /**
+     * FIX 7.3 — Legacy workflow address without cart_id is rejected.
+     */
+    public function test_legacy_workflow_address_without_cart_id_is_rejected(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // Seed legacy metadata lacking cart_id
+        $this->conversation->update([
+            'metadata' => [
+                'delivery_address' => 'House 42, Block B, Qasimabad',
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    // cart_id omitted
+                    'address' => 'House 42, Block B, Qasimabad',
+                    'source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                ],
+            ],
+        ]);
+
+        $res = $grounder->ground(
+            $this->conversation,
+            $this->customer,
+            'House 42, Block B, Qasimabad',
+            'Please deliver it',
+            false,
+            $cart
+        );
+
+        $this->assertFalse($res['grounded']);
+        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $res['error']);
+    }
+
+    /**
+     * FIX 7.4 — Workflow address from a previous cart is rejected.
+     */
+    public function test_workflow_address_from_previous_cart_is_rejected(): void
+    {
+        $oldCart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // Persist address tied to $oldCart (distinct from customer's saved address)
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            'Office 101, Main Boulevard, Gulberg',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $oldCart->id
+        );
+
+        // New cart created
+        $newCart = Cart::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'conversation_id' => $this->conversation->id,
+            'status' => 'active',
+            'version' => 1,
+            'subtotal' => 500,
+            'total' => 600,
+        ]);
+
+        $res = $grounder->ground(
+            $this->conversation,
+            $this->customer,
+            'Office 101, Main Boulevard, Gulberg',
+            'deliver there please',
+            false,
+            $newCart
+        );
+
+        $this->assertFalse($res['grounded']);
+        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $res['error']);
+    }
+
+    /**
+     * FIX 7.5 — Delivery provenance source with no matching evidence is rejected.
+     */
+    public function test_delivery_provenance_with_no_matching_evidence_is_rejected(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // 1. Direct grounder evidence check fails without matching inbound customer message
+        $isProven = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            'Sector F-7/2, Islamabad',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            null
+        );
+        $this->assertFalse($isProven);
+
+        // 2. Domain order service createFromCart fails closed with DELIVERY_ADDRESS_PROVENANCE_REQUIRED
+        $prepMsg = $this->createCustomerMessage('Order', null, null, 'inbound', 'customer', now()->subSeconds(4));
+        $guard = app(OrderConfirmationGuard::class);
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Sector F-7/2, Islamabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+        $guard->markPromptIssued($this->conversation, null, now()->subSeconds(2));
+
+        $confirmMsg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now()->addSecond());
+        $guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Sector F-7/2, Islamabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('DELIVERY_ADDRESS_PROVENANCE_REQUIRED');
+
+        app(RestaurantOrderService::class)->createFromCart(
+            $this->business->id,
+            $this->conversation->id,
+            [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Sector F-7/2, Islamabad',
+                'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                'payment_method' => 'cod',
+                'notes' => null,
+            ]
+        );
+    }
+
+    /**
+     * FIX 7.6 — Changing only the provenance label cannot bypass verification.
+     */
+    public function test_changing_only_provenance_label_cannot_bypass_verification(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // Customer's saved address is House 42, Block B, Qasimabad
+        // Caller claims saved_address_confirmed for unverified address
+        $fakeAddress = 'Random Apartment 101, Karachi';
+
+        $isProven = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $fakeAddress,
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            null
+        );
+        $this->assertFalse($isProven);
+
+        // Caller claims trusted_programmatic without trusted invocation
+        $isProvenTrusted = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $fakeAddress,
+            DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC,
+            null,
+            false
+        );
+        $this->assertFalse($isProvenTrusted);
+    }
+
+    /**
+     * FIX 7.7 — Empty/partial authorization params are rejected.
+     */
+    public function test_empty_or_partial_authorization_params_are_rejected(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $prepMsg = $this->createCustomerMessage('Place order', null, null, 'inbound', 'customer', now()->subSeconds(3));
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+        $guard->markPromptIssued($this->conversation, null, now()->subSecond());
+
+        $confirmMsg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now());
+
+        // Empty array
+        $this->assertFalse($guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, []));
+
+        // Partial array missing payment_method and notes
+        $this->assertFalse($guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+        ]));
+
+        // Partial array missing delivery_address
+        $this->assertFalse($guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]));
+    }
+
+    /**
+     * FIX 7.8 — Valid customer/client sender classifications behave consistently across both guards.
+     */
+    public function test_customer_and_client_senders_behave_consistently_and_others_are_rejected(): void
+    {
+        $guard = app(OrderConfirmationGuard::class);
+
+        // 1. customer sender is valid
+        $custMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'customer');
+        $this->assertTrue($guard->isValidCustomerMessage($custMsg, $this->conversation));
+
+        // 2. client sender is valid
+        $clientMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'client');
+        $this->assertTrue($guard->isValidCustomerMessage($clientMsg, $this->conversation));
+
+        // 3. staff/operator sender is rejected
+        $staffMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'operator');
+        $this->assertFalse($guard->isValidCustomerMessage($staffMsg, $this->conversation));
+
+        // 4. ai/bot sender is rejected
+        $aiMsg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'ai');
+        $this->assertFalse($guard->isValidCustomerMessage($aiMsg, $this->conversation));
+
+        // 5. outbound message is rejected even if customer
+        $outboundMsg = $this->createCustomerMessage('yes confirm', null, null, 'outbound', 'customer');
+        $this->assertFalse($guard->isValidCustomerMessage($outboundMsg, $this->conversation));
+    }
+
+    /**
+     * FIX 7.9 — Delivery-zone/fee change invalidates the previous summary.
+     */
+    public function test_delivery_fee_change_invalidates_previous_summary(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $prepMsg = $this->createCustomerMessage('Order', null, null, 'inbound', 'customer', now()->subSeconds(5));
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'delivery_fee' => 100.00,
+            'total' => 600.00,
+            'notes' => null,
+        ], (string) $prepMsg->id);
+        $guard->markPromptIssued($this->conversation);
+
+        $confirmMsg = $this->createCustomerMessage('confirm order', null, null, 'inbound', 'customer', now()->addSecond());
+
+        $canonicalParams = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ];
+
+        $authorized = $guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, $canonicalParams);
+        $this->assertTrue($authorized);
+
+        // Zone/fee changes after confirmation was prepared
+        $cart->update([
+            'delivery_fee' => 150.00,
+            'total' => 650.00,
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('STALE_FINAL_CONFIRMATION: Authoritative delivery fee does not match confirmed summary.');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, $canonicalParams);
+    }
+
+    /**
+     * FIX 7.10 — Failed confirmation-prompt issuance never authorizes a subsequent order.
+     */
+    public function test_failed_confirmation_prompt_issuance_never_authorizes_subsequent_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $prepMsg = $this->createCustomerMessage('Order', null, null, 'inbound', 'customer', now()->subSeconds(3));
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+
+        // Mark prompt issuance as failed (e.g. gateway socket error)
+        $guard->markPromptIssuanceFailed($this->conversation, 'WhatsApp Gateway connection refused');
+
+        $confirmMsg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now());
+
+        $canonicalParams = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => 'current_customer_text',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ];
+
+        // authorize() returns false
+        $this->assertFalse($guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, $canonicalParams));
+
+        // assertAuthorizedForOrder fails closed
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED: Customer-facing confirmation summary has not been issued yet.');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, $canonicalParams);
     }
 }

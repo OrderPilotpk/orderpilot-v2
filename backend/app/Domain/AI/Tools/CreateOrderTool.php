@@ -294,6 +294,7 @@ class CreateOrderTool implements AiToolInterface
             'delivery_address_source' => $deliveryAddressSource,
             'payment_method' => $canonicalPaymentMethod,
             'notes' => $args['notes'] ?? null,
+            'trusted_programmatic_context' => $isTrustedContext,
         ];
 
         try {

@@ -727,6 +727,14 @@ class ProcessConversationMessage implements ShouldQueue
             event(new MessageCreated($aiMessage));
             event(new ConversationUpdated($conversation));
 
+            // Mark confirmation prompt issued if pending confirmation awaits prompt issuance
+            $pendingAwaiting = app(OrderConfirmationGuard::class)->getPending($conversation);
+            if ($pendingAwaiting && ($pendingAwaiting['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && empty($pendingAwaiting['prompt_issued'])) {
+                if (in_array($aiMessage->status, ['sent', 'queued', 'delivered'], true)) {
+                    app(OrderConfirmationGuard::class)->markPromptIssued($conversation, (string) $aiMessage->id, \Illuminate\Support\Carbon::parse($aiMessage->created_at));
+                }
+            }
+
             // Flyer image/document dispatch
             $flyerService = app(MenuFlyerService::class);
             foreach ($flyerImages as $flyer) {
@@ -826,6 +834,13 @@ class ProcessConversationMessage implements ShouldQueue
 
         event(new MessageCreated($aiMessage));
         event(new ConversationUpdated($conversation));
+
+        $pendingAwaiting = app(OrderConfirmationGuard::class)->getPending($conversation);
+        if ($pendingAwaiting && ($pendingAwaiting['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && empty($pendingAwaiting['prompt_issued'])) {
+            if (in_array($aiMessage->status, ['sent', 'queued', 'delivered'], true)) {
+                app(OrderConfirmationGuard::class)->markPromptIssued($conversation, (string) $aiMessage->id, \Illuminate\Support\Carbon::parse($aiMessage->created_at));
+            }
+        }
 
         if (! $conversation->isTest()) {
             $target = $conversation->canonical_reply_jid

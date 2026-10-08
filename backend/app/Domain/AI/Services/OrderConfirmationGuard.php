@@ -139,6 +139,10 @@ class OrderConfirmationGuard
             'notes' => $notes,
             'prepared_from_message_id' => $preparedFromMessageId,
             'created_at' => now()->toIso8601String(),
+            'prompt_issued' => false,
+            'prompt_issued_at' => null,
+            'prompt_message_id' => null,
+            'prompt_issuance_failed' => false,
             'authorized' => false,
             'confirmed_by_message_id' => null,
             'confirmed_at' => null,
@@ -154,14 +158,101 @@ class OrderConfirmationGuard
     }
 
     /**
+     * Mark confirmation summary prompt as successfully queued/sent to the customer.
+     */
+    public function markPromptIssued(Conversation $conversation, ?string $outboundMessageId = null, ?Carbon $issuedAt = null): array
+    {
+        $pending = $this->getPending($conversation);
+        if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
+            throw new InvalidArgumentException('No awaiting confirmation snapshot found to mark prompt issued.');
+        }
+
+        if ($outboundMessageId) {
+            $msg = Message::find($outboundMessageId);
+            if (! $msg) {
+                throw new InvalidArgumentException('Referenced prompt message not found.');
+            }
+            if ((string) $msg->business_id !== (string) $conversation->business_id ||
+                (string) $msg->conversation_id !== (string) $conversation->id) {
+                throw new InvalidArgumentException('Prompt message belongs to another conversation.');
+            }
+            if ($msg->direction !== 'outbound') {
+                throw new InvalidArgumentException('Prompt message must be an outbound message.');
+            }
+            if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
+                throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
+            }
+        }
+
+        $issuedTime = ($issuedAt ?? now())->toIso8601String();
+        $pending['prompt_issued'] = true;
+        $pending['prompt_issued_at'] = $issuedTime;
+        $pending['prompt_message_id'] = $outboundMessageId;
+        $pending['prompt_issuance_failed'] = false;
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $pending;
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return $pending;
+    }
+
+    /**
+     * Mark confirmation summary prompt issuance as failed (fail-closed guard).
+     */
+    public function markPromptIssuanceFailed(Conversation $conversation, ?string $outboundMessageId = null): array
+    {
+        $pending = $this->getPending($conversation);
+        if (! $pending) {
+            return [];
+        }
+
+        $pending['prompt_issued'] = false;
+        $pending['prompt_issued_at'] = null;
+        $pending['prompt_message_id'] = $outboundMessageId;
+        $pending['prompt_issuance_failed'] = true;
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $pending;
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return $pending;
+    }
+
+    /**
+     * Validate whether a message is a legitimate inbound customer message.
+     * Excludes staff, AI, system, or outbound messages consistently.
+     */
+    public function isValidCustomerMessage(Message $message, Conversation $conversation): bool
+    {
+        if ((string) $message->business_id !== (string) $conversation->business_id ||
+            (string) $message->conversation_id !== (string) $conversation->id) {
+            return false;
+        }
+
+        if ($message->direction !== 'inbound') {
+            return false;
+        }
+
+        return in_array($message->sender_type, ['customer', 'client'], true);
+    }
+
+    /**
      * Get active pending order confirmation snapshot from conversation metadata.
      */
     public function getPending(Conversation $conversation): ?array
     {
-        $pending = $conversation->metadata['pending_order_confirmation'] ?? null;
+        $conv = $conversation->fresh() ?? $conversation;
+        $pending = $conv->metadata['pending_order_confirmation'] ?? null;
         if (! is_array($pending) || empty($pending['state'])) {
             return null;
         }
+
+        $conversation->metadata = $conv->metadata;
 
         return $pending;
     }
@@ -215,7 +306,7 @@ class OrderConfirmationGuard
     }
 
     /**
-     * Authorize a pending confirmation if valid and proven by an actual inbound customer message.
+     * Authorize a pending confirmation if valid, issued, and proven by an actual inbound customer message.
      */
     public function authorize(
         Conversation $conversation,
@@ -225,6 +316,11 @@ class OrderConfirmationGuard
     ): bool {
         $pending = $this->getPending($conversation);
         if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
+            return false;
+        }
+
+        // Fail closed: confirmation cannot succeed before customer-facing summary is issued
+        if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
             return false;
         }
 
@@ -238,27 +334,52 @@ class OrderConfirmationGuard
             return false;
         }
 
-        // 2. Verify tenant & conversation scope
-        if ((string) $message->business_id !== (string) $conversation->business_id ||
-            (string) $message->conversation_id !== (string) $conversation->id) {
+        // 2. Validate legitimate inbound customer message
+        if (! $this->isValidCustomerMessage($message, $conversation)) {
             return false;
         }
 
-        // 3. Verify direction is inbound and sender is customer
-        if ($message->direction !== 'inbound' || ! in_array($message->sender_type, ['customer', 'client'], true)) {
-            return false;
-        }
-
-        // 4. Verify message was received after confirmation preparation
-        $preparedAt = Carbon::parse($pending['created_at']);
-        $messageCreatedAt = Carbon::parse($message->created_at);
-        if ($messageCreatedAt->lt($preparedAt->subSeconds(2))) {
-            return false;
-        }
-
-        // Cannot be the same message from which confirmation was prepared
+        // 3. Cannot be the preparation message
         if (! empty($pending['prepared_from_message_id']) && (string) $message->id === (string) $pending['prepared_from_message_id']) {
             return false;
+        }
+
+        // 4. Strict message ordering (accounting for DB timestamp precision without backward tolerances)
+        $messageCreatedAt = Carbon::parse($message->created_at);
+
+        if (! empty($pending['prepared_from_message_id'])) {
+            $prepMessage = Message::find($pending['prepared_from_message_id']);
+            if ($prepMessage) {
+                $prepCreatedAt = Carbon::parse($prepMessage->created_at);
+                if ($messageCreatedAt->lte($prepCreatedAt)) {
+                    return false;
+                }
+            }
+        }
+
+        $preparedAt = Carbon::parse($pending['created_at']);
+        if ($messageCreatedAt->lte($preparedAt)) {
+            return false;
+        }
+
+        $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
+        if ($messageCreatedAt->lte($promptIssuedAt)) {
+            return false;
+        }
+
+        if (! empty($pending['prompt_message_id'])) {
+            $promptMsg = Message::find($pending['prompt_message_id']);
+            if ($promptMsg) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                    return false;
+                }
+                if ((string) $message->id === (string) $promptMsg->id) {
+                    return false;
+                }
+                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                    return false;
+                }
+            }
         }
 
         // 5. Verify affirmative content
@@ -266,7 +387,73 @@ class OrderConfirmationGuard
             return false;
         }
 
-        // 6. Complete checkout state validation
+        // 6. Complete checkout parameter comparison (MANDATORY: reject empty / partial params)
+        if (empty($currentParams)) {
+            return false;
+        }
+
+        $requiredKeys = ['fulfillment_type', 'payment_method', 'notes'];
+        foreach ($requiredKeys as $rk) {
+            if (! array_key_exists($rk, $currentParams)) {
+                return false;
+            }
+        }
+
+        $fulfillment = (string) $currentParams['fulfillment_type'];
+        if ($fulfillment !== (string) ($pending['fulfillment_type'] ?? '')) {
+            return false;
+        }
+
+        if ((string) $currentParams['payment_method'] !== (string) ($pending['payment_method'] ?? '')) {
+            return false;
+        }
+
+        // Notes comparison with null/empty normalization
+        $normCurrentNotes = trim((string) ($currentParams['notes'] ?? ''));
+        $normPendingNotes = trim((string) ($pending['notes'] ?? ''));
+        if ($normCurrentNotes !== $normPendingNotes) {
+            return false;
+        }
+
+        // Fulfillment-specific comparison
+        if ($fulfillment === 'delivery') {
+            if (! array_key_exists('delivery_address', $currentParams) || ! array_key_exists('delivery_address_source', $currentParams)) {
+                return false;
+            }
+
+            $currentAddr = trim((string) $currentParams['delivery_address']);
+            $pendingAddr = trim((string) ($pending['delivery_address'] ?? ''));
+            if ($currentAddr === '' || $this->normalizeText($currentAddr) !== $this->normalizeText($pendingAddr)) {
+                return false;
+            }
+
+            $currentSource = $currentParams['delivery_address_source'];
+            $pendingSource = $pending['delivery_address_source'] ?? null;
+            if (empty($currentSource) || empty($pendingSource)) {
+                return false;
+            }
+
+            if ($currentSource === $pendingSource) {
+                // Exact source match
+            } elseif ($currentSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
+                // Verified workflow address matching original evidence
+                $storedState = $conversation->metadata['delivery_address_state'] ?? null;
+                $origSource = is_array($storedState) ? ($storedState['original_source'] ?? $storedState['source'] ?? null) : null;
+                if (empty($origSource) || $origSource !== $pendingSource) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else {
+            // Pickup: consistently represent absence of delivery provenance
+            $currentSource = $currentParams['delivery_address_source'] ?? null;
+            if ($currentSource !== null && $currentSource !== 'pickup') {
+                return false;
+            }
+        }
+
+        // 7. Identity & Version checks
         if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
             (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
             return false;
@@ -284,43 +471,21 @@ class OrderConfirmationGuard
             return false;
         }
 
-        if (! empty($currentParams)) {
-            if (array_key_exists('fulfillment_type', $currentParams) && $currentParams['fulfillment_type'] !== $pending['fulfillment_type']) {
-                return false;
-            }
-            if (array_key_exists('payment_method', $currentParams) && $currentParams['payment_method'] !== $pending['payment_method']) {
-                return false;
-            }
-            if (array_key_exists('delivery_address', $currentParams) && $currentParams['delivery_address'] !== $pending['delivery_address']) {
-                return false;
-            }
-            if (array_key_exists('delivery_address_source', $currentParams)) {
-                $sourceMatches = ($currentParams['delivery_address_source'] === $pending['delivery_address_source'])
-                    || ($currentParams['delivery_address_source'] === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && ! empty($pending['delivery_address_source']));
-                if (! $sourceMatches) {
-                    return false;
-                }
-            }
-            if (array_key_exists('notes', $currentParams) && $currentParams['notes'] !== $pending['notes']) {
-                return false;
-            }
-        }
-
-        // Authoritative monetary totals check
-        if ((float) $cart->subtotal !== (float) $pending['subtotal'] ||
-            (float) $cart->discount !== (float) $pending['discount']) {
+        // 8. Authoritative monetary totals check
+        if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
+            round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
             return false;
         }
 
-        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : (float) $cart->delivery_fee;
-        if ((float) ($pending['delivery_fee'] ?? 0.00) !== $expectedDeliveryFee) {
+        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : round((float) $cart->delivery_fee, 2);
+        if (round((float) ($pending['delivery_fee'] ?? 0.00), 2) !== $expectedDeliveryFee) {
             return false;
         }
 
         $expectedTotal = ($pending['fulfillment_type'] === 'pickup')
             ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
-            : (float) $cart->total;
-        if ((float) ($pending['total'] ?? 0.00) !== $expectedTotal) {
+            : round((float) $cart->total, 2);
+        if (round((float) ($pending['total'] ?? 0.00), 2) !== $expectedTotal) {
             return false;
         }
 
@@ -329,9 +494,11 @@ class OrderConfirmationGuard
         $pending['confirmed_by_message_id'] = (string) $message->id;
         $pending['confirmed_at'] = now()->toIso8601String();
 
-        $metadata = $conversation->metadata ?? [];
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
         $metadata['pending_order_confirmation'] = $pending;
-        $conversation->update(['metadata' => $metadata]);
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
 
         return true;
     }
@@ -364,50 +531,81 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cart line items, variants, add-ons, or instructions changed since final confirmation was prepared.');
         }
 
-        if (! array_key_exists('fulfillment_type', $params) || $params['fulfillment_type'] !== $pending['fulfillment_type']) {
-            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Fulfillment type changed or missing.');
+        if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
+            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer-facing confirmation summary has not been issued yet.');
         }
 
-        if (! array_key_exists('payment_method', $params) || $params['payment_method'] !== $pending['payment_method']) {
-            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Payment method changed or missing.');
+        if (($pending['state'] ?? '') !== self::STATE_AUTHORIZED || empty($pending['authorized'])) {
+            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer final confirmation has not been authorized yet.');
         }
 
-        if ($pending['fulfillment_type'] === 'delivery') {
-            if (! array_key_exists('delivery_address', $params) || $params['delivery_address'] !== $pending['delivery_address']) {
-                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address changed or missing.');
-            }
-
-            $sourceMatches = array_key_exists('delivery_address_source', $params)
-                && (($params['delivery_address_source'] === $pending['delivery_address_source'])
-                    || ($params['delivery_address_source'] === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && ! empty($pending['delivery_address_source'])));
-            if (! $sourceMatches) {
-                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source changed or missing.');
+        // Mandatory parameters comparison
+        $requiredKeys = ['fulfillment_type', 'payment_method', 'notes'];
+        foreach ($requiredKeys as $rk) {
+            if (! array_key_exists($rk, $params)) {
+                throw new InvalidArgumentException("STALE_FINAL_CONFIRMATION: Required checkout parameter '{$rk}' missing.");
             }
         }
 
-        if (array_key_exists('notes', $params) && $params['notes'] !== $pending['notes']) {
+        if ($params['fulfillment_type'] !== $pending['fulfillment_type']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Fulfillment type changed.');
+        }
+
+        if ($params['payment_method'] !== $pending['payment_method']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Payment method changed.');
+        }
+
+        // Notes comparison with null/empty normalization
+        $normParamsNotes = trim((string) ($params['notes'] ?? ''));
+        $normPendingNotes = trim((string) ($pending['notes'] ?? ''));
+        if ($normParamsNotes !== $normPendingNotes) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Customer notes changed since final confirmation was prepared.');
         }
 
-        if ((float) $cart->subtotal !== (float) $pending['subtotal'] ||
-            (float) $cart->discount !== (float) $pending['discount']) {
+        if ($pending['fulfillment_type'] === 'delivery') {
+            if (! array_key_exists('delivery_address', $params) || $this->normalizeText((string) $params['delivery_address']) !== $this->normalizeText((string) $pending['delivery_address'])) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address changed or missing.');
+            }
+
+            if (! array_key_exists('delivery_address_source', $params)) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source missing.');
+            }
+
+            $currentSource = $params['delivery_address_source'];
+            $pendingSource = $pending['delivery_address_source'] ?? null;
+            $sourceMatches = ($currentSource === $pendingSource);
+            if (! $sourceMatches && $currentSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
+                $storedState = $conversation->metadata['delivery_address_state'] ?? null;
+                $origSource = is_array($storedState) ? ($storedState['original_source'] ?? $storedState['source'] ?? null) : null;
+                $sourceMatches = (! empty($origSource) && $origSource === $pendingSource);
+            }
+
+            if (! $sourceMatches) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source changed or missing.');
+            }
+        } else {
+            // Pickup: consistently represent absence of delivery provenance
+            $currentSource = $params['delivery_address_source'] ?? null;
+            if ($currentSource !== null && $currentSource !== 'pickup') {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source must be absent for pickup orders.');
+            }
+        }
+
+        if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
+            round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative cart totals do not match confirmed summary.');
         }
 
-        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : (float) $cart->delivery_fee;
-        if ((float) ($pending['delivery_fee'] ?? 0.00) !== $expectedDeliveryFee) {
+        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : round((float) $cart->delivery_fee, 2);
+        if (round((float) ($pending['delivery_fee'] ?? 0.00), 2) !== $expectedDeliveryFee) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative delivery fee does not match confirmed summary.');
         }
 
         $expectedTotal = ($pending['fulfillment_type'] === 'pickup')
             ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
-            : (float) $cart->total;
-        if ((float) ($pending['total'] ?? 0.00) !== $expectedTotal) {
+            : round((float) $cart->total, 2);
+        if (round((float) ($pending['total'] ?? 0.00), 2) !== $expectedTotal) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative total does not match confirmed summary.');
-        }
-
-        if (($pending['state'] ?? '') !== self::STATE_AUTHORIZED || empty($pending['authorized'])) {
-            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer final confirmation has not been authorized yet.');
         }
 
         // Verify confirmed message record
@@ -421,17 +619,44 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Referenced confirmation message not found.');
         }
 
-        if ((string) $message->business_id !== (string) $conversation->business_id ||
-            (string) $message->conversation_id !== (string) $conversation->id) {
-            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message belongs to another conversation.');
+        if (! $this->isValidCustomerMessage($message, $conversation)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message is not a legitimate inbound customer message.');
         }
 
-        if ($message->direction !== 'inbound' || $message->sender_type !== 'customer') {
-            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message is not an inbound customer message.');
+        if (! empty($pending['prepared_from_message_id']) && (string) $message->id === (string) $pending['prepared_from_message_id']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the preparation message.');
         }
 
-        if (Carbon::parse($message->created_at)->lt(Carbon::parse($pending['created_at'])->subSeconds(2))) {
+        $messageCreatedAt = Carbon::parse($message->created_at);
+
+        if (! empty($pending['prepared_from_message_id'])) {
+            $prepMessage = Message::find($pending['prepared_from_message_id']);
+            if ($prepMessage && $messageCreatedAt->lte(Carbon::parse($prepMessage->created_at))) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
+            }
+        }
+
+        if ($messageCreatedAt->lte(Carbon::parse($pending['created_at']))) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout snapshot was prepared.');
+        }
+
+        if ($messageCreatedAt->lte(Carbon::parse($pending['prompt_issued_at']))) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before summary prompt was issued.');
+        }
+
+        if (! empty($pending['prompt_message_id'])) {
+            $promptMsg = Message::find($pending['prompt_message_id']);
+            if ($promptMsg) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation prompt message was not successfully queued or sent.');
+                }
+                if ((string) $message->id === (string) $promptMsg->id) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the prompt message.');
+                }
+                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before prompt message.');
+                }
+            }
         }
 
         if (! $this->isExplicitConfirmation((string) $message->content)) {

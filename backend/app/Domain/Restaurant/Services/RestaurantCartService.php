@@ -793,7 +793,11 @@ class RestaurantCartService
         $newDeliveryFee = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
         $newTotal = $total;
 
-        $newVersion = $incrementVersion ? ((int) $cart->version + 1) : (int) $cart->version;
+        $hasMaterialChange = (round((float) $cart->subtotal, 2) !== round($newSubtotal, 2))
+            || (round((float) $cart->delivery_fee, 2) !== round($newDeliveryFee, 2))
+            || (round((float) $cart->total, 2) !== round($newTotal, 2));
+
+        $newVersion = ($incrementVersion || $hasMaterialChange) ? ((int) $cart->version + 1) : (int) $cart->version;
 
         $cart->update([
             'subtotal' => $newSubtotal,

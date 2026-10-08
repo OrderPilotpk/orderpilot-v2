@@ -31,7 +31,8 @@ class RestaurantOrderService
         private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService,
         private readonly BusinessProfileService $profileService = new BusinessProfileService,
         private readonly CommercialOrderIntakeGuard $intakeGuard = new CommercialOrderIntakeGuard,
-        private readonly OrderConfirmationGuard $confirmationGuard = new OrderConfirmationGuard
+        private readonly OrderConfirmationGuard $confirmationGuard = new OrderConfirmationGuard,
+        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder
     ) {}
 
     /**
@@ -94,12 +95,6 @@ class RestaurantOrderService
 
             $cart->loadMissing(['customer', 'business', 'conversation']);
 
-            // Server-enforced Order Confirmation Guard Check
-            if ($cart->conversation) {
-                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
-                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
-            }
-
             // 3. Resolve Fulfillment & Grounded Delivery Address
             $fulfillmentType = $params['fulfillment_type'] ?? 'delivery';
             if (! in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
@@ -127,17 +122,44 @@ class RestaurantOrderService
                 if (empty($addressSource) || ! in_array($addressSource, $allowedSources, true)) {
                     throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: A valid non-null delivery address source is required for WhatsApp AI delivery orders.');
                 }
+            }
+
+            // Server-enforced Order Confirmation Guard Check
+            if ($cart->conversation) {
+                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
+                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
+            }
+
+            if ($fulfillmentType === 'delivery') {
 
                 if ($cart->conversation) {
                     $workflowAddressState = $cart->conversation->metadata['delivery_address_state'] ?? null;
                     $storedSource = is_array($workflowAddressState) ? ($workflowAddressState['source'] ?? null) : null;
                     $storedAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
+                    $sourceMessageId = is_array($workflowAddressState) ? ($workflowAddressState['source_message_id'] ?? null) : null;
 
-                    if ($storedSource !== null && $storedSource !== $addressSource) {
+                    if ($storedSource !== null && $storedSource !== $addressSource && $addressSource !== DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
                         throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address source does not match stored grounded evidence.');
                     }
                     if ($addressSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && (empty($storedSource) || $storedAddress !== $deliveryAddress)) {
                         throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address does not match stored grounded evidence.');
+                    }
+
+                    $isTrusted = ! empty($params['trusted_programmatic_context']) && $params['trusted_programmatic_context'] === true;
+
+                    // Require authoritative stored evidence for all delivery provenance types
+                    $isProven = $this->addressGrounder->verifyProvenanceEvidence(
+                        $cart->conversation,
+                        $cart,
+                        $cart->customer,
+                        $deliveryAddress,
+                        $addressSource,
+                        $sourceMessageId,
+                        $isTrusted
+                    );
+
+                    if (! $isProven) {
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: Delivery address provenance lacks authoritative stored evidence.');
                     }
                 }
 
@@ -166,7 +188,7 @@ class RestaurantOrderService
                 throw new InvalidArgumentException('Cannot create an order with an empty cart.');
             }
 
-            // 4. Validate Minimum Order Amount & Delivery Pricing
+            // 4. Validate Minimum Order Amount & Delivery Pricing under lock
             $deliveryQuote = (new DeliveryZoneService)->quote($business, $deliveryAddress ?: $deliveryArea);
             if ($fulfillmentType === 'delivery') {
                 if ($deliveryQuote['fee'] === null) {
@@ -189,6 +211,12 @@ class RestaurantOrderService
                 }
             } else {
                 $deliveryArea = 'Pickup / Counter';
+            }
+
+            // Server-enforced Order Confirmation Guard Check under lock (after canonical monetary recalculation)
+            if ($cart->conversation) {
+                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
+                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
             }
 
             $profile = $this->profileService->resolve($business);
