@@ -50,6 +50,9 @@ final class CommercialStatementService
             }
 
             if (! $statement) {
+                if (! $this->hasPpoContractDuringPeriod($businessId, $periodStart, $periodEnd)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: New commercial statements require historical PPO eligibility in the requested period.');
+                }
                 try {
                     $statement = BusinessBillingStatement::withoutGlobalScopes()->create([
                         'business_id' => $businessId,
@@ -281,6 +284,19 @@ final class CommercialStatementService
         }
 
         return $query->get();
+    }
+
+    private function hasPpoContractDuringPeriod(string $businessId, CarbonInterface $periodStart, CarbonInterface $periodEnd): bool
+    {
+        return BusinessBillingContract::withoutGlobalScopes()
+            ->where('business_id', $businessId)
+            ->where('billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+            ->where('effective_from', '<', $periodEnd)
+            ->where(function ($query) use ($periodStart): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>', $periodStart);
+            })
+            ->exists();
     }
 
     private function nextStatementNumber(string $businessId, CarbonInterface $periodStart): string

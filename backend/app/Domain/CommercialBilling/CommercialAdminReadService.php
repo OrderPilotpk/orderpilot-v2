@@ -27,7 +27,10 @@ final class CommercialAdminReadService
         $timezone = config('app.timezone', 'UTC');
         $start = ! empty($filters['period_start']) ? Carbon::parse($filters['period_start'])->utc() : Carbon::now($timezone)->startOfMonth()->utc();
         $end = ! empty($filters['period_end']) ? Carbon::parse($filters['period_end'])->utc() : $start->copy()->addMonth();
-        $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', fn ($query) => $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end));
+        $entries = OrderBillingEntry::withoutGlobalScopes()->whereHas('order', function ($query) use ($start, $end): void {
+            $query->where('completed_at', '>=', $start)->where('completed_at', '<', $end);
+            $this->applyHistoricalPpoOrderContract($query);
+        });
         $statements = BusinessBillingStatement::withoutGlobalScopes()->where('period_start', '>=', $start)->where('period_end', '<=', $end);
 
         $chargedEntries = (clone $entries)->where('billing_status', OrderBillingEntry::STATUS_CHARGED);
@@ -91,6 +94,9 @@ final class CommercialAdminReadService
             if ($endUtc !== null) {
                 $query->whereHas('order', fn ($order) => $order->where('completed_at', '<', $endUtc));
             }
+            $query->whereHas('order', function ($order): void {
+                $this->applyHistoricalPpoOrderContract($order);
+            });
         };
         $statementPeriod = function ($query) use ($startUtc, $endUtc): void {
             if ($startUtc !== null) {
@@ -381,6 +387,21 @@ final class CommercialAdminReadService
                 ->where(function ($periodQuery) use ($at): void {
                     $periodQuery->whereNull('business_billing_contracts.effective_until')
                         ->orWhere('business_billing_contracts.effective_until', '>', $at);
+                });
+        });
+    }
+
+    private function applyHistoricalPpoOrderContract($query): void
+    {
+        $query->whereExists(function ($contractQuery): void {
+            $contractQuery->selectRaw('1')
+                ->from('business_billing_contracts')
+                ->whereColumn('business_billing_contracts.business_id', 'restaurant_orders.business_id')
+                ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+                ->whereColumn('business_billing_contracts.effective_from', '<=', 'restaurant_orders.completed_at')
+                ->where(function ($periodQuery): void {
+                    $periodQuery->whereNull('business_billing_contracts.effective_until')
+                        ->orWhereColumn('business_billing_contracts.effective_until', '>', 'restaurant_orders.completed_at');
                 });
         });
     }

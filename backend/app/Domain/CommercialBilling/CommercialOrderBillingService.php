@@ -37,6 +37,10 @@ final class CommercialOrderBillingService
 
             // Existing historical entries are preserved. New or recoverable processing is only
             // permitted when the contract covering the financial event is PPO.
+            if ($order->status === 'completed' && $order->completed_at === null) {
+                return $existing;
+            }
+
             if ($order->completed_at !== null) {
                 $contract = $this->contracts->resolveForBusinessAt($order->business_id, $order->completed_at);
                 if ($contract?->billing_model !== BusinessBillingContract::MODEL_PAY_PER_ORDER) {

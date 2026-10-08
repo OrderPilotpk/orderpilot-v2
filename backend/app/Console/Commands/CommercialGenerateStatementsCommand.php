@@ -63,7 +63,16 @@ final class CommercialGenerateStatementsCommand extends Command
                             continue;
                         }
 
-                        $statement = $statements->generateDraft($business->id, $localStart->copy()->utc(), $localEnd->copy()->utc());
+                        try {
+                            $statement = $statements->generateDraft($business->id, $localStart->copy()->utc(), $localEnd->copy()->utc());
+                        } catch (Throwable $exception) {
+                            if (! str_starts_with($exception->getMessage(), 'COMMERCIAL_STATEMENT_PERIOD_NOT_PPO:')) {
+                                throw $exception;
+                            }
+                            $counts['skipped']++;
+
+                            continue;
+                        }
                         if ($statement->statement_status === BusinessBillingStatement::STATUS_FINALIZED) {
                             $counts['reused']++;
 

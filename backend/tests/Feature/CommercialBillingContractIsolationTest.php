@@ -4,8 +4,11 @@ namespace Tests\Feature;
 
 use App\Domain\Billing\BillingContractService;
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\CommercialAccountingException;
+use App\Domain\CommercialBilling\CommercialAdminReadService;
 use App\Domain\CommercialBilling\CommercialPaymentService;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
+use App\Domain\CommercialBilling\CommercialStatementService;
 use App\Models\Business;
 use App\Models\BusinessBillingContract;
 use App\Models\BusinessBillingStatement;
@@ -49,6 +52,22 @@ class CommercialBillingContractIsolationTest extends TestCase
 
         $this->assertNull(app(CommercialOrderBillingService::class)->process($order->id));
         $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+    }
+
+    public function test_missing_completion_timestamp_creates_nothing_and_preserves_pending_entry(): void
+    {
+        $business = $this->business('missing-completed-at');
+        $this->contract($business, BusinessBillingContract::MODEL_PAY_PER_ORDER, now()->subDay());
+        $this->pricing($business, now()->subWeek());
+        $order = $this->order($business, now());
+        $order->update(['completed_at' => null]);
+
+        $this->assertNull(app(CommercialOrderBillingService::class)->process($order->id));
+        $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+
+        $pending = $this->pendingEntry($order);
+        $this->assertSame($pending->id, app(CommercialOrderBillingService::class)->process($order->id)->id);
+        $this->assertSame(OrderBillingEntry::STATUS_PENDING, $pending->fresh()->billing_status);
     }
 
     public function test_ppo_completed_order_preserves_fee_calculation(): void
@@ -135,6 +154,47 @@ class CommercialBillingContractIsolationTest extends TestCase
         Artisan::call('commercial:generate-statements', ['--business' => $business->id]);
 
         $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+    }
+
+    public function test_closed_monday_period_and_direct_monthly_only_draft_create_no_statement(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-13 12:00:00 UTC'));
+        $business = $this->business('monthly-explicit-period');
+        $start = Carbon::parse('2026-10-05 00:00:00 UTC');
+        $end = $start->copy()->addWeek();
+        $this->contract($business, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, Carbon::parse('2026-10-01 00:00:00 UTC'));
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id, '--period' => '2026-10-05']), Artisan::output());
+        $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+
+        try {
+            app(CommercialStatementService::class)->generateDraft($business->id, $start, $end);
+            $this->fail('Monthly-only periods must not create commercial drafts.');
+        } catch (CommercialAccountingException $exception) {
+            $this->assertStringContainsString('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO', $exception->getMessage());
+        }
+        $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+    }
+
+    public function test_overview_excludes_monthly_anomaly_but_preserves_historical_ppo_accrual_and_receivable(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-21 12:00:00 UTC'));
+        $business = $this->business('overview-isolation');
+        $cutover = Carbon::parse('2026-10-13 00:00:00 UTC');
+        $this->contract($business, BusinessBillingContract::MODEL_PAY_PER_ORDER, Carbon::parse('2026-10-01 00:00:00 UTC'), $cutover);
+        $this->contract($business, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, $cutover);
+        $this->pricing($business, Carbon::parse('2026-10-01 00:00:00 UTC'));
+        $this->chargedEntry($this->order($business, Carbon::parse('2026-10-06 12:00:00 UTC')));
+        $this->chargedEntry($this->order($business, Carbon::parse('2026-10-14 12:00:00 UTC')));
+        BusinessBillingStatement::create(['business_id' => $business->id, 'statement_number' => 'RECV-'.uniqid(), 'period_start' => Carbon::parse('2026-10-05 UTC'), 'period_end' => Carbon::parse('2026-10-12 UTC'), 'currency' => 'PKR', 'statement_status' => BusinessBillingStatement::STATUS_FINALIZED, 'collection_status' => BusinessBillingStatement::COLLECTION_UNPAID, 'final_payable_minor' => 1000, 'outstanding_minor' => 1000, 'settled_minor' => 0]);
+
+        $overview = app(CommercialAdminReadService::class)->overview(['period_start' => '2026-10-01', 'period_end' => '2026-11-01']);
+
+        $this->assertSame(1, $overview['billable_orders']);
+        $this->assertSame(1000, $overview['accrued_gross_fee']['minor']);
+        $this->assertSame(1000, $overview['receivables']['amount_due']['minor']);
+        $this->assertSame(1, app(CommercialAdminReadService::class)->allStatements(['business_id' => $business->id])->total());
     }
 
     public function test_historical_ppo_entry_remains_statementable_after_monthly_switch(): void

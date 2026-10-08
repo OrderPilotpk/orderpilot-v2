@@ -967,7 +967,7 @@ class CommercialAccountRestrictionTest extends TestCase
 
     private function createBusiness(string $currency = 'PKR'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Restriction Test '.uniqid(),
             'slug' => 'restriction-test-'.uniqid(),
             'type' => 'restaurant',
@@ -999,6 +999,9 @@ class CommercialAccountRestrictionTest extends TestCase
                 ],
             ],
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function setupStorefrontTableOrdering(Business $business): void
