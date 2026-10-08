@@ -469,7 +469,7 @@ class AiOutputQualityGateTest extends TestCase
                     null,
                     200
                 ),
-                new AiLlmResponse('Ji bilkul, hum order receive kar chukay hain.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Ji bilkul, hum order receive kar chukay hain. Order #1001 Total 1350 PKR. Shukriya!', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
                 new AiLlmResponse('Ji bilkul, order receive ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
             );
 
@@ -525,7 +525,7 @@ class AiOutputQualityGateTest extends TestCase
                     null,
                     200
                 ),
-                new AiLlmResponse('Item cart mein add ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Item Zinger Burger note kar liya hai. Total 650 PKR.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
                 new AiLlmResponse('Item cart mein add ho gaya hai.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
             );
 
@@ -1437,10 +1437,13 @@ class AiOutputQualityGateTest extends TestCase
         $client = $this->createMock(AiLlmClient::class);
         $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
 
-        // Model returns text response without calling tool directly
-        $client->expects($this->once())
+        // Model emits tool call Browse_Catalog in turn 1, then synthesizes menu response in turn 2
+        $client->expects($this->exactly(2))
             ->method('generateContent')
-            ->willReturn(new AiLlmResponse('Aapke paigham ka shukriya.', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200));
+            ->willReturnOnConsecutiveCalls(
+                new AiLlmResponse(null, [new AiToolCallDTO('Browse_Catalog', [], 'c1')], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse("📜 *Menu Catalog*\n• Zinger Burger - PKR 650", [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
+            );
 
         $runtime = new AgentRuntime($client, $toolRegistry, $this->qualityGuard, $this->languageResolver);
 
@@ -1480,10 +1483,11 @@ class AiOutputQualityGateTest extends TestCase
         $client = $this->createMock(AiLlmClient::class);
         $client->method('getModel')->willReturn('apac.amazon.nova-lite-v1:0');
 
-        $client->expects($this->exactly(2))
+        $client->expects($this->exactly(3))
             ->method('generateContent')
             ->willReturnOnConsecutiveCalls(
                 new AiLlmResponse(null, [new AiToolCallDTO('Browse_Catalog', [], 'c1')], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
+                new AiLlmResponse('Here is our complete menu list of items available today for order', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200),
                 new AiLlmResponse('Here is our complete menu list of items available today for order', [], null, 'bedrock', 'apac.amazon.nova-lite-v1:0', null, 200)
             );
 
