@@ -1,0 +1,107 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Domain\Billing\BillingContractService;
+use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
+use App\Domain\SubscriptionBilling\CalendarBillingAnchor;
+use App\Domain\SubscriptionBilling\SubscriptionInvoiceService;
+use App\Domain\SubscriptionBilling\SubscriptionPlanVersionService;
+use App\Models\Business;
+use App\Models\BusinessBillingContract;
+use App\Models\BusinessSubscription;
+use App\Models\Plan;
+use App\Models\SubscriptionAuditRecord;
+use App\Models\SubscriptionInvoice;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use LogicException;
+use Tests\TestCase;
+
+class MonthlyFinancialFoundationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_plan_versions_are_integer_immutable_and_non_overlapping(): void
+    {
+        $plan = $this->plan();
+        $service = app(SubscriptionPlanVersionService::class);
+        $first = $service->create($plan->id, $this->terms(1299900), CarbonImmutable::parse('2026-01-01 UTC'), 'Initial monthly terms', CarbonImmutable::parse('2026-03-01 UTC'));
+        try { $first->price_minor = 1; $first->save(); $this->fail('Historical version mutation must fail.'); } catch (LogicException $e) { $this->assertStringContainsString('IMMUTABLE', $e->getMessage()); }
+        $this->expectException(LogicException::class);
+        $service->create($plan->id, $this->terms(1499900), CarbonImmutable::parse('2026-02-01 UTC'), 'Overlapping terms');
+    }
+
+    public function test_new_plan_version_preserves_historical_invoice_snapshot(): void
+    {
+        $business = $this->monthlyBusiness('snapshot'); $plan = $this->plan();
+        $versions = app(SubscriptionPlanVersionService::class);
+        $v1 = $versions->create($plan->id, $this->terms(1299900), CarbonImmutable::parse('2026-01-01 UTC'), 'First', CarbonImmutable::parse('2026-02-01 UTC'));
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $v1->id, CarbonImmutable::parse('2026-01-10 08:00 UTC'));
+        $v2 = $versions->create($plan->id, $this->terms(1499900), CarbonImmutable::parse('2026-02-01 UTC'), 'New price');
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
+        $this->assertSame(1299900, $invoice->amount_minor);
+        $this->assertSame(1, $invoice->plan_snapshot['version']);
+        $this->assertSame($v2->id, $v2->id);
+    }
+
+    public function test_monthly_contract_is_required_and_only_one_current_subscription_is_allowed(): void
+    {
+        $business = $this->business('contractless'); $version = $this->version();
+        try { app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-02-01 UTC')); $this->fail('Expected monthly contract gate'); } catch (LogicException $e) { $this->assertStringContainsString('MONTHLY_CONTRACT_REQUIRED', $e->getMessage()); }
+        $this->monthlyContract($business, CarbonImmutable::parse('2026-02-01 UTC'));
+        app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-02-01 UTC'));
+        $this->expectException(LogicException::class);
+        app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-02-02 UTC'));
+    }
+
+    public function test_trial_creates_finalized_snapshot_invoice_and_audit_without_commercial_writes(): void
+    {
+        $business = $this->monthlyBusiness('trial'); $version = $this->version();
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
+        $this->assertSame('trialing', $subscription->status);
+        $this->assertSame(1299900, $invoice->outstanding_minor);
+        $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->due_at->toIso8601String());
+        $this->assertSame(3, SubscriptionAuditRecord::query()->where('business_id', $business->id)->count());
+        $this->assertDatabaseCount('order_billing_entries', 0);
+        $this->assertDatabaseCount('business_billing_statements', 0);
+    }
+
+    public function test_invoice_issuance_is_idempotent_and_renewal_obeys_five_day_window(): void
+    {
+        $business = $this->monthlyBusiness('idempotent'); $version = $this->version();
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-01 UTC'));
+        $service = app(SubscriptionInvoiceService::class);
+        $same = $service->issueInitial($sub->fresh(), CarbonImmutable::parse('2026-01-02 UTC'));
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        $this->assertSame($sub->id, $same->subscription_id);
+        $this->expectException(LogicException::class);
+        $service->issueRenewal($sub->fresh(), $sub->current_period_end->subDays(6), $sub->current_period_end->addMonth());
+    }
+
+    public function test_monthly_ledger_records_are_business_scoped(): void
+    {
+        $one = $this->monthlyBusiness('one'); $two = $this->monthlyBusiness('two'); $version = $this->version();
+        $first = app(BusinessSubscriptionService::class)->startTrial($one->id, $version->id, CarbonImmutable::parse('2026-01-02 UTC'));
+        app(BusinessSubscriptionService::class)->startTrial($two->id, $version->id, CarbonImmutable::parse('2026-01-02 UTC'));
+        $this->assertSame(1, SubscriptionInvoice::query()->where('business_id', $one->id)->count());
+        $this->assertSame(0, SubscriptionInvoice::query()->where('business_id', $one->id)->where('subscription_id', '!=', $first->id)->count());
+        $this->assertSame(3, SubscriptionAuditRecord::query()->where('business_id', $two->id)->count());
+    }
+
+    public function test_calendar_anchor_uses_true_local_calendar_months_in_karachi_and_dst(): void
+    {
+        $anchor = app(CalendarBillingAnchor::class);
+        $this->assertSame('2026-02-28 00:00:00', $anchor->nextBoundary(CarbonImmutable::parse('2026-01-31 10:00 UTC'), 31, 'Asia/Karachi')->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2028-02-29', $anchor->nextBoundary(CarbonImmutable::parse('2028-01-31 UTC'), 31, 'UTC')->format('Y-m-d'));
+        $this->assertSame('2026-04-30', $anchor->nextBoundary(CarbonImmutable::parse('2026-03-31 12:00', 'America/New_York'), 31, 'America/New_York')->setTimezone('America/New_York')->format('Y-m-d'));
+    }
+
+    private function plan(): Plan { return Plan::create(['id'=>'monthly-'.uniqid(), 'name'=>'Monthly', 'slug'=>'monthly-'.uniqid(), 'price_monthly'=>0, 'price_yearly'=>0, 'currency'=>'PKR', 'max_staff_users'=>1, 'features'=>[]]); }
+    private function terms(int $price): array { return ['price_minor'=>$price, 'currency'=>'PKR', 'staff_limit'=>5, 'features_snapshot'=>['orders'=>true]]; }
+    private function version(): \App\Models\SubscriptionPlanVersion { $plan=$this->plan(); return app(SubscriptionPlanVersionService::class)->create($plan->id, $this->terms(1299900), CarbonImmutable::parse('2026-01-01 UTC'), 'Fixture'); }
+    private function business(string $suffix): Business { return Business::create(['name'=>'Monthly '.$suffix,'slug'=>'monthly-'.$suffix.'-'.uniqid(),'type'=>'restaurant','phone'=>'+923001234567','currency'=>'PKR','timezone'=>'Asia/Karachi','is_active'=>true,'approval_status'=>'approved']); }
+    private function monthlyBusiness(string $suffix): Business { $b=$this->business($suffix); $this->monthlyContract($b, CarbonImmutable::parse('2026-01-01 UTC')); return $b; }
+    private function monthlyContract(Business $business, CarbonImmutable $from): void { app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, $from, 'Monthly foundation fixture'); }
+}

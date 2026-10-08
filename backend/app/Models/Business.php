@@ -188,6 +188,17 @@ class Business extends Model
         return $this->hasMany(Subscription::class);
     }
 
+    /** New isolated monthly financial ledger; legacy subscriptions remain for compatibility. */
+    public function monthlySubscriptions(): HasMany
+    {
+        return $this->hasMany(BusinessSubscription::class);
+    }
+
+    public function subscriptionInvoices(): HasMany
+    {
+        return $this->hasMany(SubscriptionInvoice::class);
+    }
+
     public function commercialPricingVersions(): HasMany
     {
         return $this->hasMany(BusinessBillingPricingVersion::class);
