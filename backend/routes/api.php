@@ -23,6 +23,8 @@ use App\Http\Controllers\Api\V1\RestaurantTableServiceRequestController;
 use App\Http\Controllers\Api\V1\RestaurantTableSettlementController;
 use App\Http\Controllers\Api\V1\StorefrontController;
 use App\Http\Controllers\Api\V1\SubscriptionController;
+use App\Http\Controllers\Api\V1\SubscriptionBillingAdminController;
+use App\Http\Controllers\Api\V1\SubscriptionBillingController;
 use App\Http\Controllers\Api\V1\SuperAdminController;
 use App\Http\Controllers\Api\V1\WhatsAppConnectionController;
 use App\Http\Controllers\Api\V1\WorkspaceController;
@@ -157,6 +159,14 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}/reminders', [CommercialBillingAdminController::class, 'reminders']);
             });
 
+            Route::prefix('subscription-billing')->group(function () {
+                Route::get('payments/{payment}', [SubscriptionBillingAdminController::class, 'payment'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [SubscriptionBillingAdminController::class, 'proof'])->whereUuid('payment');
+                Route::post('payments/{payment}/verify', [SubscriptionBillingAdminController::class, 'verify'])->whereUuid('payment');
+                Route::post('payments/{payment}/reject', [SubscriptionBillingAdminController::class, 'reject'])->whereUuid('payment');
+                Route::post('payments/{payment}/reverse', [SubscriptionBillingAdminController::class, 'reverse'])->whereUuid('payment');
+            });
+
             // AI usage and billing administration
             Route::prefix('ai')->group(function () {
                 Route::get('overview', [AiBillingController::class, 'adminOverview']);
@@ -204,6 +214,14 @@ Route::prefix('v1')->group(function () {
                 Route::get('payments/{payment}', [CommercialBillingController::class, 'payment'])->whereUuid('payment');
                 Route::post('payments/{payment}/proof', [CommercialBillingController::class, 'uploadPaymentProof'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [CommercialBillingController::class, 'paymentProof'])->whereUuid('payment');
+            });
+
+            Route::middleware('business.role:owner,manager')->prefix('subscription-billing')->group(function () {
+                Route::get('payments', [SubscriptionBillingController::class, 'payments']);
+                Route::post('payments', [SubscriptionBillingController::class, 'submit']);
+                Route::get('payments/{payment}', [SubscriptionBillingController::class, 'payment'])->whereUuid('payment');
+                Route::post('payments/{payment}/proof', [SubscriptionBillingController::class, 'uploadProof'])->whereUuid('payment');
+                Route::get('payments/{payment}/proof', [SubscriptionBillingController::class, 'proof'])->whereUuid('payment');
             });
 
             // Owner and manager AI usage/billing reads; owner-only mutations.
