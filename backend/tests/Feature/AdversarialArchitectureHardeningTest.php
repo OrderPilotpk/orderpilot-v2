@@ -896,7 +896,16 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $this->assertEquals(0, RestaurantOrder::where('business_id', $this->business->id)->count());
 
         // Step 2: Customer provides explicit final confirmation
-        $msgId = 'msg-conf-commit-999';
+        $confirmMsg = \App\Models\Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'content' => 'ha confirm kar do',
+            'created_at' => now()->addSecond(),
+        ]);
+        $msgId = (string) $confirmMsg->id;
         $res2 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',

@@ -155,7 +155,10 @@ class ProcessConversationMessage implements ShouldQueue
                             $cart,
                             [
                                 'fulfillment_type' => $pendingConfirmation['fulfillment_type'],
+                                'delivery_address' => $pendingConfirmation['delivery_address'],
+                                'delivery_address_source' => $pendingConfirmation['delivery_address_source'],
                                 'payment_method' => $pendingConfirmation['payment_method'],
+                                'notes' => $pendingConfirmation['notes'],
                             ]
                         );
 
@@ -367,13 +370,24 @@ class ProcessConversationMessage implements ShouldQueue
                 if ($canonicalMethod !== null) {
                     // Resolve canonical fulfillment mode: preserve selected mode, DO NOT force delivery
                     $groundedFulfillment = $grounder->resolveGroundedFulfillment($trimmedContent, $conversation, $conversation->business, null);
-                    $fulfillmentType = $groundedFulfillment['fulfillment_type'] ?? ($conversation->metadata['fulfillment_type'] ?? 'delivery');
+                    if (! $groundedFulfillment) {
+                        $replyText = 'Barah-e-karam batayein ke aap delivery karwana chahte hain ya khud pickup karenge?';
+                        $this->sendDeterministicReply($conversation, $replyText, [
+                            'intent' => 'fulfillment_selection_required',
+                            'error' => 'FULFILLMENT_SELECTION_REQUIRED',
+                            'is_deterministic' => true,
+                        ]);
+
+                        return;
+                    }
+
+                    $fulfillmentType = $groundedFulfillment['fulfillment_type'];
 
                     $deliveryAddress = null;
                     $deliveryAddressSource = null;
 
                     if ($fulfillmentType === 'delivery') {
-                        $grounding = $addressGrounder->ground($conversation, $cart->customer, null, $trimmedContent, false);
+                        $grounding = $addressGrounder->ground($conversation, $cart->customer, null, $trimmedContent, false, $cart);
                         if (! $grounding['grounded']) {
                             $replyText = 'Barah-e-karam apna delivery address bata dein taake order tayyar kiya ja sake.';
                             $this->sendDeterministicReply($conversation, $replyText, [
@@ -388,6 +402,7 @@ class ProcessConversationMessage implements ShouldQueue
                     } else {
                         $fulfillmentType = 'pickup';
                         $deliveryAddress = 'Pickup / Counter';
+                        $deliveryAddressSource = null;
                     }
 
                     // Calculate authoritative checkout summary
@@ -430,7 +445,7 @@ class ProcessConversationMessage implements ShouldQueue
                     $this->sendDeterministicReply($conversation, $replyText, [
                         'intent' => 'final_confirmation_required',
                         'is_deterministic' => true,
-                        'pending_confirmation' => $snapshot,
+                        'pending_confirmation' => $confirmationGuard->sanitizeSnapshotForExposure($snapshot),
                     ]);
 
                     $grounder->clearPendingClarification($conversation);

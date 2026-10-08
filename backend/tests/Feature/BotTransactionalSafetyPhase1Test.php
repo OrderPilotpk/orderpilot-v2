@@ -2,20 +2,24 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -93,58 +97,559 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->cartService = app(RestaurantCartService::class);
     }
 
+    private function createCustomerMessage(
+        string $content,
+        ?Conversation $conversation = null,
+        ?Business $business = null,
+        string $direction = 'inbound',
+        string $senderType = 'customer',
+        ?Carbon $createdAt = null
+    ): Message {
+        $conv = $conversation ?? $this->conversation;
+        $biz = $business ?? $this->business;
+
+        return Message::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => $direction,
+            'sender_type' => $senderType,
+            'message_type' => 'text',
+            'content' => $content,
+            'created_at' => $createdAt ?? now(),
+        ]);
+    }
+
+    private function createActiveCartWithItem(): Cart
+    {
+        $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
+        $this->cartService->addItem($cart, $this->item->id, 1);
+
+        return $cart->fresh();
+    }
+
     /**
-     * Test A1: No final customer confirmation -> zero orders created.
+     * Requirement 8.1: Arbitrary UUID cannot authorize a confirmation.
      */
-    public function test_no_final_confirmation_results_in_zero_orders(): void
+    public function test_1_arbitrary_uuid_cannot_authorize_a_confirmation(): void
     {
         $cart = $this->createActiveCartWithItem();
-        $tool = app(CreateOrderTool::class);
+        $guard = app(OrderConfirmationGuard::class);
 
-        // Step 1: LLM/checkout tool is invoked with customer address text. Prepares confirmation, no order created.
-        $step1 = $tool->execute([
+        $guard->prepare($this->conversation, $cart, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
             'payment_method' => 'cod',
-        ], [
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'House 42, Block B, Qasimabad, pay COD',
-            'trusted_programmatic_context' => false,
         ]);
 
-        $this->assertFalse($step1['success'] ?? true);
-        $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $step1['error']);
-        $this->assertTrue($step1['confirmation_required']);
+        $fakeUuid = (string) Str::uuid();
+        $authorized = $guard->authorize($this->conversation, $fakeUuid, $cart);
+
+        $this->assertFalse($authorized);
         $this->assertEquals(0, RestaurantOrder::count());
 
-        // Step 2: Unrelated customer message "Bhejo de2" is NOT an explicit confirmation. No order created.
-        $step2 = $tool->execute([
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
             'payment_method' => 'cod',
-        ], [
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'Bhejo de2',
-            'trusted_programmatic_context' => false,
+        ]);
+    }
+
+    /**
+     * Requirement 8.2: Null confirmation message ID cannot authorize a confirmation.
+     */
+    public function test_2_null_confirmation_message_id_cannot_authorize_a_confirmation(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
         ]);
 
-        $this->assertFalse($step2['success'] ?? true);
-        $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $step2['error']);
-        $this->assertTrue($step2['confirmation_required']);
+        $authorized = $guard->authorize($this->conversation, null, $cart);
+
+        $this->assertFalse($authorized);
+        $this->assertEquals(0, RestaurantOrder::count());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+    }
+
+    /**
+     * Requirement 8.3: Outbound assistant message cannot authorize an order.
+     */
+    public function test_3_outbound_assistant_message_cannot_authorize_an_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        $outboundMsg = $this->createCustomerMessage(
+            'Order confirm kar dein',
+            null,
+            null,
+            'outbound',
+            'ai',
+            now()->addSecond()
+        );
+
+        $authorized = $guard->authorize($this->conversation, (string) $outboundMsg->id, $cart);
+
+        $this->assertFalse($authorized);
         $this->assertEquals(0, RestaurantOrder::count());
     }
 
     /**
-     * Test A2: Explicit final confirmation bound to pending checkout -> exactly one order.
+     * Requirement 8.4: Inbound message from another conversation or business cannot authorize an order.
+     */
+    public function test_4_inbound_message_from_another_conversation_or_business_cannot_authorize_an_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        $otherBiz = Business::create([
+            'user_id' => $this->business->user_id,
+            'name' => 'Other Restaurant',
+            'slug' => 'other-'.Str::random(6),
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+
+        $otherConv = Conversation::create([
+            'business_id' => $otherBiz->id,
+            'customer_id' => $this->customer->id,
+            'handling_mode' => 'ai',
+        ]);
+
+        $foreignMsg = $this->createCustomerMessage(
+            'haan confirm kar do',
+            $otherConv,
+            $otherBiz,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        $authorized = $guard->authorize($this->conversation, (string) $foreignMsg->id, $cart);
+
+        $this->assertFalse($authorized);
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Requirement 8.5: Inbound customer message received before final-summary preparation cannot authorize the later checkout.
+     */
+    public function test_5_inbound_customer_message_received_before_final_summary_preparation_cannot_authorize_later_checkout(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        // Message received 5 minutes prior to checkout preparation
+        $staleMessage = $this->createCustomerMessage(
+            'haan confirm',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->subMinutes(5)
+        );
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        $authorized = $guard->authorize($this->conversation, (string) $staleMessage->id, $cart);
+
+        $this->assertFalse($authorized);
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Requirement 8.6: Customer "ok" without active confirmation cannot create an order.
+     */
+    public function test_6_customer_ok_without_active_confirmation_cannot_create_an_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $this->assertNull($guard->getPending($this->conversation));
+
+        $msg = $this->createCustomerMessage('ok');
+
+        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart);
+        $this->assertFalse($authorized);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED');
+
+        app(RestaurantOrderService::class)->createFromCart(
+            $this->business->id,
+            $this->conversation->id,
+            [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'House 42',
+                'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                'payment_method' => 'cod',
+            ]
+        );
+
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Requirement 8.7: Forged address expansion is rejected.
+     */
+    public function test_7_forged_address_expansion_is_rejected(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // Customer text is merely "Qasimabad", LLM proposes expanded "House 42, Block B, Qasimabad"
+        $grounding = $grounder->ground(
+            $this->conversation,
+            null,
+            'House 42, Block B, Qasimabad',
+            'Qasimabad',
+            false,
+            $cart
+        );
+
+        $this->assertFalse($grounding['grounded']);
+        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $grounding['error']);
+
+        // Check via CreateOrderTool execution
+        $tool = app(CreateOrderTool::class);
+        $res = $tool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'Qasimabad',
+        ]);
+
+        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $res['error']);
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Requirement 8.8: Equal-price item substitution invalidates old confirmation.
+     */
+    public function test_8_equal_price_item_substitution_invalidates_old_confirmation(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        // Item 2 has the exact same price (500 PKR)
+        $item2 = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $this->item->category_id,
+            'name' => 'Beef Gourmet Burger',
+            'price' => 500,
+            'is_available' => true,
+        ]);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        // Substitute item 1 with item 2 (totals remain 500 subtotal, 600 total)
+        $firstCartItem = $cart->items->first();
+        $this->cartService->removeItem($cart, (string) $firstCartItem->id);
+        $this->cartService->addItem($cart, (string) $item2->id, 1);
+        $cart->refresh();
+
+        $this->assertEquals(500.00, (float) $cart->subtotal);
+
+        $msg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now()->addSecond());
+
+        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart);
+        $this->assertFalse($authorized);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('STALE_FINAL_CONFIRMATION');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+    }
+
+    /**
+     * Requirement 8.9: Add-on or special-instruction changes invalidate old confirmation even if total remains identical.
+     */
+    public function test_9_special_instruction_changes_invalidate_old_confirmation_even_if_total_remains_identical(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $cartItem = $cart->items->first();
+        $cartItem->update(['special_instructions' => 'No mayo']);
+        $cart->refresh();
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        // Change special instructions without altering monetary total
+        $cartItem->update(['special_instructions' => 'Extra spicy, extra mayo']);
+        $cart->refresh();
+
+        $msg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'customer', now()->addSecond());
+
+        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart);
+        $this->assertFalse($authorized);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('STALE_FINAL_CONFIRMATION');
+
+        $guard->assertAuthorizedForOrder($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+    }
+
+    /**
+     * Requirement 8.10: Changed delivery address or payment method invalidates the old confirmation.
+     */
+    public function test_10_changed_delivery_address_or_payment_method_invalidates_the_old_confirmation(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Original Street 1',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        $msg = $this->createCustomerMessage('yes confirm', null, null, 'inbound', 'customer', now()->addSecond());
+
+        // 1. Changing delivery address mismatch
+        $authAddressChange = $guard->authorize($this->conversation, (string) $msg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Changed Street 99',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+        $this->assertFalse($authAddressChange);
+
+        // 2. Changing payment method mismatch
+        $authPaymentChange = $guard->authorize($this->conversation, (string) $msg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Original Street 1',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'easypaisa',
+        ]);
+        $this->assertFalse($authPaymentChange);
+    }
+
+    /**
+     * Requirement 8.11: Missing/null address provenance is rejected for WhatsApp AI delivery.
+     */
+    public function test_11_missing_null_address_provenance_is_rejected_for_whatsapp_ai_delivery(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+        $orderService = app(RestaurantOrderService::class);
+
+        $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => null,
+            'payment_method' => 'cod',
+        ]);
+
+        $msg = $this->createCustomerMessage('confirm', null, null, 'inbound', 'customer', now()->addSecond());
+        $guard->authorize($this->conversation, (string) $msg->id, $cart);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('DELIVERY_ADDRESS_PROVENANCE_REQUIRED');
+
+        $orderService->createFromCart(
+            $this->business->id,
+            $this->conversation->id,
+            [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'House 42, Block B, Qasimabad',
+                'delivery_address_source' => null,
+                'payment_method' => 'cod',
+            ]
+        );
+    }
+
+    /**
+     * Requirement 8.12: Outbound messages and tool responses never expose the confirmation token.
+     */
+    public function test_12_outbound_messages_and_tool_responses_never_expose_the_confirmation_token(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+        ]);
+
+        $this->assertArrayHasKey('confirmation_token', $snapshot);
+
+        // 1. Sanitize snapshot representation
+        $sanitized = $guard->sanitizeSnapshotForExposure($snapshot);
+        $this->assertArrayNotHasKey('confirmation_token', $sanitized);
+        $this->assertArrayNotHasKey('authorized', $sanitized);
+
+        // 2. Tool response check
+        $tool = app(CreateOrderTool::class);
+        $toolResponse = $tool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'House 42, Block B, Qasimabad, pay COD',
+        ]);
+
+        $this->assertArrayNotHasKey('confirmation_token', $toolResponse);
+        $this->assertStringNotContainsString((string) $snapshot['confirmation_token'], json_encode($toolResponse));
+    }
+
+    /**
+     * Requirement 8.13: Payment selection without a grounded fulfillment choice cannot silently default to delivery.
+     */
+    public function test_13_payment_selection_without_grounded_fulfillment_choice_cannot_silently_default_to_delivery(): void
+    {
+        $this->createActiveCartWithItem();
+        $grounder = app(CustomerChoiceGrounder::class);
+
+        // Both delivery and pickup are enabled on this restaurant
+        $enabled = $grounder->getEnabledFulfillmentTypes($this->business);
+        $this->assertContains('delivery', $enabled);
+        $this->assertContains('pickup', $enabled);
+
+        // Customer mentions only "EasyPaisa" without indicating fulfillment mode
+        $grounded = $grounder->resolveGroundedFulfillment('EasyPaisa', $this->conversation, $this->business, null);
+
+        // Must NOT assume delivery; returns null requiring explicit fulfillment choice
+        $this->assertNull($grounded);
+    }
+
+    /**
+     * Requirement 8.14: Duplicate confirmed-message processing creates exactly one order.
+     */
+    public function test_14_duplicate_confirmed_message_processing_creates_exactly_one_order(): void
+    {
+        $this->createActiveCartWithItem();
+        $tool = app(CreateOrderTool::class);
+
+        // Step 1: Prepare confirmation
+        $prep = $tool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'House 42, Block B, Qasimabad, pay COD',
+        ]);
+        $this->assertTrue($prep['confirmation_required']);
+
+        // Persist real inbound confirmation message
+        $confirmMsg = $this->createCustomerMessage(
+            'haan confirm kar do',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        // Execution 1: Order created
+        $res1 = $tool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'haan confirm kar do',
+            'incoming_message_id' => (string) $confirmMsg->id,
+        ]);
+
+        $this->assertTrue($res1['success']);
+        $this->assertNotNull($res1['order_id']);
+        $this->assertEquals(1, RestaurantOrder::count());
+
+        // Execution 2: Duplicate message replay returns same order
+        $res2 = $tool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'incoming_text' => 'haan confirm kar do',
+            'incoming_message_id' => (string) $confirmMsg->id,
+        ]);
+
+        $this->assertEquals(1, RestaurantOrder::count());
+        $this->assertEquals($res1['order_id'], $res2['order_id']);
+        $this->assertTrue($res2['is_replay']);
+    }
+
+    /**
+     * Integration test: Explicit final confirmation creates exactly one order with real persisted message.
      */
     public function test_explicit_final_confirmation_creates_exactly_one_order(): void
     {
-        $cart = $this->createActiveCartWithItem();
+        $this->createActiveCartWithItem();
         $tool = app(CreateOrderTool::class);
 
-        // Step 1: Tool call returns confirmation required
         $step1 = $tool->execute([
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
@@ -157,7 +662,15 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertTrue($step1['confirmation_required']);
         $this->assertEquals(0, RestaurantOrder::count());
 
-        // Step 2: Customer responds with explicit confirmation "ha confirm kar do"
+        $msg = $this->createCustomerMessage(
+            'ha confirm kar do',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
         $step2 = $tool->execute([
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
@@ -166,7 +679,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
             'incoming_text' => 'ha confirm kar do',
-            'incoming_message_id' => (string) Str::uuid(),
+            'incoming_message_id' => (string) $msg->id,
         ]);
 
         $this->assertTrue($step2['success']);
@@ -177,35 +690,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test A3: "ok" without awaiting_final_confirmation state -> zero orders.
-     */
-    public function test_ok_without_awaiting_final_confirmation_state_creates_zero_orders(): void
-    {
-        $cart = $this->createActiveCartWithItem();
-        $guard = app(OrderConfirmationGuard::class);
-
-        $this->assertNull($guard->getPending($this->conversation));
-
-        $isConfirmed = $guard->isExplicitConfirmation('ok');
-        $this->assertTrue($isConfirmed);
-
-        $authorized = $guard->authorize($this->conversation, (string) Str::uuid(), $cart);
-        $this->assertFalse($authorized);
-
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED');
-
-        app(RestaurantOrderService::class)->createFromCart(
-            $this->business->id,
-            $this->conversation->id,
-            ['fulfillment_type' => 'delivery', 'delivery_address' => 'House 42', 'payment_method' => 'cod']
-        );
-
-        $this->assertEquals(0, RestaurantOrder::count());
-    }
-
-    /**
-     * Test A4: "ok" while in awaiting_final_confirmation state -> order allowed.
+     * Integration test: "ok" while in awaiting_final_confirmation state allows order with real message.
      */
     public function test_ok_while_awaiting_final_confirmation_allows_order(): void
     {
@@ -214,14 +699,23 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         $guard->prepare($this->conversation, $cart, [
             'fulfillment_type' => 'delivery',
-            'delivery_address' => 'House 42, Qasimabad',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
             'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
             'payment_method' => 'cod',
         ]);
 
         $this->assertTrue($guard->isExplicitConfirmation('ok'));
 
-        $authorized = $guard->authorize($this->conversation, (string) Str::uuid(), $cart);
+        $msg = $this->createCustomerMessage(
+            'ok',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        $authorized = $guard->authorize($this->conversation, (string) $msg->id, $cart);
         $this->assertTrue($authorized);
 
         $orderData = app(RestaurantOrderService::class)->createFromCart(
@@ -229,7 +723,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             $this->conversation->id,
             [
                 'fulfillment_type' => 'delivery',
-                'delivery_address' => 'House 42, Qasimabad',
+                'delivery_address' => 'House 42, Block B, Qasimabad',
                 'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
                 'payment_method' => 'cod',
             ]
@@ -237,82 +731,6 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         $this->assertNotNull($orderData['order_id']);
         $this->assertEquals(1, RestaurantOrder::count());
-    }
-
-    /**
-     * Test A5: Material cart change invalidates old final confirmation.
-     */
-    public function test_material_cart_change_invalidates_old_final_confirmation(): void
-    {
-        $cart = $this->createActiveCartWithItem();
-        $guard = app(OrderConfirmationGuard::class);
-
-        $guard->prepare($this->conversation, $cart, [
-            'fulfillment_type' => 'delivery',
-            'delivery_address' => 'House 42',
-            'payment_method' => 'cod',
-        ]);
-
-        $this->cartService->addItem($cart, $this->item->id, 2);
-        $cart->refresh();
-
-        $authorized = $guard->authorize($this->conversation, (string) Str::uuid(), $cart);
-        $this->assertFalse($authorized);
-
-        $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('STALE_FINAL_CONFIRMATION');
-
-        app(RestaurantOrderService::class)->createFromCart(
-            $this->business->id,
-            $this->conversation->id,
-            ['fulfillment_type' => 'delivery', 'delivery_address' => 'House 42', 'payment_method' => 'cod']
-        );
-    }
-
-    /**
-     * Test A6: Retried final confirmation returns same order (idempotency).
-     */
-    public function test_retried_final_confirmation_returns_same_order(): void
-    {
-        $cart = $this->createActiveCartWithItem();
-        $tool = app(CreateOrderTool::class);
-
-        $tool->execute([
-            'fulfillment_type' => 'delivery',
-            'delivery_address' => 'House 42',
-            'payment_method' => 'cod',
-        ], [
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'House 42, pay COD',
-        ]);
-
-        $msgId = (string) Str::uuid();
-        $res1 = $tool->execute([
-            'fulfillment_type' => 'delivery',
-            'delivery_address' => 'House 42',
-            'payment_method' => 'cod',
-        ], [
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'confirm',
-            'incoming_message_id' => $msgId,
-        ]);
-
-        $res2 = $tool->execute([
-            'fulfillment_type' => 'delivery',
-            'delivery_address' => 'House 42',
-            'payment_method' => 'cod',
-        ], [
-            'business_id' => $this->business->id,
-            'conversation_id' => $this->conversation->id,
-            'incoming_text' => 'confirm',
-            'incoming_message_id' => $msgId,
-        ]);
-
-        $this->assertEquals(1, RestaurantOrder::count());
-        $this->assertEquals($res1['order_id'], $res2['order_id']);
-        $this->assertTrue($res2['is_replay']);
     }
 
     public static function pickupPaymentMethodsProvider(): array
@@ -326,12 +744,12 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test B: Payment selection must NEVER turn pickup into delivery even if saved address exists.
+     * Test: Payment selection must NEVER turn pickup into delivery even if saved address exists.
      */
     #[DataProvider('pickupPaymentMethodsProvider')]
     public function test_pickup_with_saved_address_remains_pickup(string $paymentMethod): void
     {
-        $cart = $this->createActiveCartWithItem();
+        $this->createActiveCartWithItem();
         $this->conversation->update([
             'metadata' => array_merge($this->conversation->metadata ?? [], ['fulfillment_type' => 'pickup']),
         ]);
@@ -351,6 +769,15 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertEquals('pickup', $res1['fulfillment_type']);
         $this->assertEquals(0, $res1['delivery_fee']);
 
+        $msg = $this->createCustomerMessage(
+            'ha confirm',
+            null,
+            null,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
         $res2 = $tool->execute([
             'fulfillment_type' => 'pickup',
             'payment_method' => $paymentMethod,
@@ -358,7 +785,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
             'incoming_text' => 'ha confirm',
-            'incoming_message_id' => (string) Str::uuid(),
+            'incoming_message_id' => (string) $msg->id,
         ]);
 
         $this->assertTrue($res2['success']);
@@ -368,11 +795,11 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test C1: Delivery address from current customer text is accepted.
+     * Delivery address from current customer text is accepted.
      */
     public function test_address_from_current_customer_text_is_accepted(): void
     {
-        $cart = $this->createActiveCartWithItem();
+        $this->createActiveCartWithItem();
         $setAddressTool = app(SetDeliveryAddressTool::class);
 
         $res = $setAddressTool->execute([
@@ -388,7 +815,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test C2: Saved address explicitly selected by customer ("wahi address") is accepted.
+     * Saved address explicitly selected by customer ("wahi address") is accepted.
      */
     public function test_saved_address_explicitly_selected_by_customer_is_accepted(): void
     {
@@ -400,7 +827,8 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             $this->customer,
             null,
             'wahi address par bhej do',
-            false
+            false,
+            $cart
         );
 
         $this->assertTrue($grounding['grounded']);
@@ -409,31 +837,11 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test C3: Saved address merely existing is NOT automatically authorized without customer selection.
-     */
-    public function test_saved_address_merely_existing_is_not_automatically_authorized(): void
-    {
-        $cart = $this->createActiveCartWithItem();
-        $grounder = app(DeliveryAddressGrounder::class);
-
-        $grounding = $grounder->ground(
-            $this->conversation,
-            $this->customer,
-            'House 99, Random Street',
-            'Khana pack kar do',
-            false
-        );
-
-        $this->assertFalse($grounding['grounded']);
-        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $grounding['error']);
-    }
-
-    /**
-     * Test C4: LLM-only fabricated address is rejected.
+     * LLM-only fabricated address is rejected.
      */
     public function test_llm_fabricated_address_is_rejected(): void
     {
-        $cart = $this->createActiveCartWithItem();
+        $this->createActiveCartWithItem();
         $setAddressTool = app(SetDeliveryAddressTool::class);
 
         $res = $setAddressTool->execute([
@@ -449,7 +857,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
     }
 
     /**
-     * Test D1: Voice input is NOT automatically trusted.
+     * Voice input is NOT automatically trusted.
      */
     public function test_voice_input_is_not_automatically_trusted(): void
     {
@@ -461,18 +869,19 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             $this->customer,
             'Fabricated Address',
             '🎤 [Voice Note Recording]',
-            false
+            false,
+            $cart
         );
 
         $this->assertFalse($grounding['grounded']);
     }
 
     /**
-     * Test D2: trusted_programmatic_context = true allows programmatic data but requires final customer consent.
+     * trusted_programmatic_context = true allows programmatic data but requires final customer consent.
      */
     public function test_trusted_programmatic_context_requires_final_confirmation(): void
     {
-        $cart = $this->createActiveCartWithItem();
+        $this->createActiveCartWithItem();
         $tool = app(CreateOrderTool::class);
 
         $res = $tool->execute([
@@ -488,12 +897,5 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertFalse($res['success'] ?? true);
         $this->assertTrue($res['confirmation_required']);
         $this->assertEquals(0, RestaurantOrder::count());
-    }
-
-    private function createActiveCartWithItem(): Cart
-    {
-        $cart = $this->cartService->getOrCreateCart($this->business->id, $this->conversation->id);
-        $this->cartService->addItem($cart, $this->item->id, 1);
-        return $cart->fresh();
     }
 }

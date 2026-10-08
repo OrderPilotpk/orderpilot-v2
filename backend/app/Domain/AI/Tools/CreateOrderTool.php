@@ -157,7 +157,8 @@ class CreateOrderTool implements AiToolInterface
                 $cart->customer,
                 $proposedAddress,
                 $customerText,
-                $isTrustedContext
+                $isTrustedContext,
+                $cart
             );
 
             if (! $grounding['grounded']) {
@@ -175,6 +176,7 @@ class CreateOrderTool implements AiToolInterface
                 $cart->conversation,
                 $deliveryAddress,
                 $deliveryAddressSource,
+                (string) $cart->id,
                 $incomingMessageId
             );
         } else {
@@ -247,7 +249,10 @@ class CreateOrderTool implements AiToolInterface
                     $cart,
                     [
                         'fulfillment_type' => $fulfillmentType,
+                        'delivery_address' => $deliveryAddress,
+                        'delivery_address_source' => $deliveryAddressSource,
                         'payment_method' => $canonicalPaymentMethod,
+                        'notes' => $args['notes'] ?? null,
                     ]
                 );
                 $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);

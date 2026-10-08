@@ -65,7 +65,8 @@ class SetDeliveryAddressTool implements AiToolInterface
                 $cart->customer,
                 $proposedAddress,
                 $customerText,
-                $isTrustedContext
+                $isTrustedContext,
+                $cart
             );
 
             if (! $grounding['grounded']) {
@@ -88,6 +89,7 @@ class SetDeliveryAddressTool implements AiToolInterface
                     $cart->conversation,
                     $groundedAddress,
                     $source,
+                    (string) $cart->id,
                     $context['incoming_message_id'] ?? null
                 );
             }

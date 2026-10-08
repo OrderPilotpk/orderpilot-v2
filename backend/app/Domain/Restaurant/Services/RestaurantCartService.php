@@ -321,7 +321,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -495,7 +495,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -721,7 +721,7 @@ class RestaurantCartService
             }
         });
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -750,7 +750,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -764,13 +764,13 @@ class RestaurantCartService
             $item->delete();
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
      * Recalculate cart totals, checking area-based delivery zones for exact fee calculation.
      */
-    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null): Cart
+    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null, bool $incrementVersion = false): Cart
     {
         $cart->load(['items', 'business', 'customer', 'conversation.customer']);
 
@@ -793,15 +793,13 @@ class RestaurantCartService
         $newDeliveryFee = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
         $newTotal = $total;
 
-        $hasChanged = (float) $cart->subtotal !== (float) $newSubtotal
-            || (float) $cart->delivery_fee !== (float) $newDeliveryFee
-            || (float) $cart->total !== (float) $newTotal;
+        $newVersion = $incrementVersion ? ((int) $cart->version + 1) : (int) $cart->version;
 
         $cart->update([
             'subtotal' => $newSubtotal,
             'delivery_fee' => $newDeliveryFee,
             'total' => $newTotal,
-            'version' => $hasChanged ? ((int) $cart->version + 1) : (int) $cart->version,
+            'version' => $newVersion,
         ]);
 
         return $cart->fresh(['items.menuItem', 'items.variant', 'business']);

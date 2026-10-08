@@ -120,8 +120,25 @@ class RestaurantOrderService
                     DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC,
                 ];
 
-                if (empty($deliveryAddress) || ($addressSource !== null && ! in_array($addressSource, $allowedSources, true))) {
-                    throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid grounded delivery address is required for delivery orders.');
+                if (empty($deliveryAddress)) {
+                    throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid delivery address is required for delivery orders.');
+                }
+
+                if (empty($addressSource) || ! in_array($addressSource, $allowedSources, true)) {
+                    throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: A valid non-null delivery address source is required for WhatsApp AI delivery orders.');
+                }
+
+                if ($cart->conversation) {
+                    $workflowAddressState = $cart->conversation->metadata['delivery_address_state'] ?? null;
+                    $storedSource = is_array($workflowAddressState) ? ($workflowAddressState['source'] ?? null) : null;
+                    $storedAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
+
+                    if ($storedSource !== null && $storedSource !== $addressSource) {
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address source does not match stored grounded evidence.');
+                    }
+                    if ($addressSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && (empty($storedSource) || $storedAddress !== $deliveryAddress)) {
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address does not match stored grounded evidence.');
+                    }
                 }
 
                 $deliveryArea = $params['area']

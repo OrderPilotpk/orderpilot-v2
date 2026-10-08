@@ -2,6 +2,7 @@
 
 namespace App\Domain\AI\Services;
 
+use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
 
@@ -39,7 +40,8 @@ class DeliveryAddressGrounder
         ?Customer $customer,
         ?string $proposedAddress,
         ?string $currentCustomerText,
-        bool $isTrustedContext = false
+        bool $isTrustedContext = false,
+        ?Cart $cart = null
     ): array {
         $proposedAddress = trim((string) $proposedAddress);
         $customerText = trim((string) $currentCustomerText);
@@ -65,7 +67,7 @@ class DeliveryAddressGrounder
             ];
         }
 
-        // 3. Ground against current customer text (if address/location mentioned in current message)
+        // 3. Ground against current customer text: proposed address must be supported by exact/conservatively normalized customer evidence
         if ($proposedAddress !== '' && $customerText !== '') {
             if ($this->isAddressPresentInText($proposedAddress, $customerText)) {
                 return [
@@ -79,30 +81,47 @@ class DeliveryAddressGrounder
 
         // 4. Ground against previously established workflow delivery address state in current conversation
         $workflowAddressState = $conversation->metadata['delivery_address_state'] ?? null;
-        if (is_array($workflowAddressState) && ! empty($workflowAddressState['address']) && ! empty($workflowAddressState['source'])) {
-            $workflowAddress = (string) $workflowAddressState['address'];
-            $workflowSource = (string) $workflowAddressState['source'];
-
-            // If proposed address matches workflow address OR proposed address is empty, reuse workflow address
-            if ($proposedAddress === '' || $this::normalize($proposedAddress) === $this::normalize($workflowAddress)) {
-                return [
-                    'grounded' => true,
-                    'address' => $workflowAddress,
-                    'source' => self::SOURCE_WORKFLOW_PRESERVED,
-                    'error' => null,
+        if (empty($workflowAddressState) && ! empty($conversation->metadata['pending_order_confirmation']['delivery_address'])) {
+            $pending = $conversation->metadata['pending_order_confirmation'];
+            if ((string) ($pending['business_id'] ?? '') === (string) $conversation->business_id &&
+                (string) ($pending['conversation_id'] ?? '') === (string) $conversation->id &&
+                ($cart === null || (string) ($pending['cart_id'] ?? '') === (string) $cart->id)) {
+                $workflowAddressState = [
+                    'business_id' => (string) $conversation->business_id,
+                    'conversation_id' => (string) $conversation->id,
+                    'cart_id' => $pending['cart_id'] ?? null,
+                    'address' => $pending['delivery_address'],
+                    'source' => $pending['delivery_address_source'] ?? self::SOURCE_WORKFLOW_PRESERVED,
                 ];
             }
         }
 
-        // 5. Customer text itself might be a direct raw address payload even if model didn't propose it
-        if ($proposedAddress === '' && $customerText !== '' && ! $this->isVoiceOrNonAddressText($customerText)) {
-            if (mb_strlen($customerText) >= 3 && mb_strlen($customerText) <= 250) {
-                return [
-                    'grounded' => true,
-                    'address' => $customerText,
-                    'source' => self::SOURCE_CUSTOMER_TEXT,
-                    'error' => null,
-                ];
+        if (is_array($workflowAddressState) && ! empty($workflowAddressState['address']) && ! empty($workflowAddressState['source'])) {
+            $workflowBusinessId = (string) ($workflowAddressState['business_id'] ?? '');
+            $workflowConvId = (string) ($workflowAddressState['conversation_id'] ?? '');
+            $workflowCartId = (string) ($workflowAddressState['cart_id'] ?? '');
+
+            $isSameScope = ($workflowBusinessId === '' || $workflowBusinessId === (string) $conversation->business_id)
+                && ($workflowConvId === '' || $workflowConvId === (string) $conversation->id);
+
+            // Stale cart address check: if active cart exists and cart_id was recorded, they must match
+            $isCartMatch = true;
+            if ($cart && ! empty($workflowCartId) && $workflowCartId !== (string) $cart->id) {
+                $isCartMatch = false;
+            }
+
+            if ($isSameScope && $isCartMatch) {
+                $workflowAddress = (string) $workflowAddressState['address'];
+                $workflowSource = (string) $workflowAddressState['source'];
+
+                if ($proposedAddress === '' || $this::normalize($proposedAddress) === $this::normalize($workflowAddress)) {
+                    return [
+                        'grounded' => true,
+                        'address' => $workflowAddress,
+                        'source' => self::SOURCE_WORKFLOW_PRESERVED,
+                        'error' => null,
+                    ];
+                }
             }
         }
 
@@ -135,27 +154,37 @@ class DeliveryAddressGrounder
 
     /**
      * Persist canonical grounded workflow address + provenance to conversation metadata.
+     * Binds strictly to current business, conversation, and cart.
      */
     public function persistWorkflowAddress(
         Conversation $conversation,
         string $address,
         string $source,
+        ?string $cartId = null,
         ?string $sourceMessageId = null
     ): void {
-        $metadata = $conversation->metadata ?? [];
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
         $metadata['delivery_address'] = $address;
         $metadata['delivery_address_state'] = [
+            'business_id' => (string) $conv->business_id,
+            'conversation_id' => (string) $conv->id,
+            'cart_id' => $cartId ? (string) $cartId : null,
             'address' => $address,
             'source' => $source,
             'source_message_id' => $sourceMessageId,
             'confirmed_at' => now()->toIso8601String(),
         ];
 
-        $conversation->update(['metadata' => $metadata]);
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
     }
 
     /**
      * Conservative normalization of address string for presence check.
+     * The normalized proposed address MUST be present in the normalized customer text,
+     * or the customer text itself must equal the proposed address.
+     * Token intersection and reverse partial matching are strictly prohibited.
      */
     private function isAddressPresentInText(string $proposed, string $text): bool
     {
@@ -166,45 +195,14 @@ class DeliveryAddressGrounder
             return false;
         }
 
-        // Substring check
-        if (str_contains($normText, $normProposed)) {
-            return true;
-        }
-
-        // Reverse check: text might be short street/area name inside proposed
-        if (mb_strlen($normText) >= 4 && str_contains($normProposed, $normText)) {
-            return true;
-        }
-
-        // Token intersection check (at least 60% of address tokens present in customer text)
-        $proposedTokens = array_filter(explode(' ', $normProposed), fn ($t) => mb_strlen($t) > 1);
-        if (empty($proposedTokens)) {
-            return false;
-        }
-
-        $matchedCount = 0;
-        foreach ($proposedTokens as $token) {
-            if (str_contains($normText, $token)) {
-                $matchedCount++;
-            }
-        }
-
-        return ($matchedCount / count($proposedTokens)) >= 0.6;
-    }
-
-    private function isVoiceOrNonAddressText(string $text): bool
-    {
-        $normalized = $this->normalize($text);
-        if (str_contains($normalized, 'voice') || str_contains($normalized, 'audio') || str_starts_with($normalized, '🎤')) {
-            return true;
-        }
-        return false;
+        return str_contains($normText, $normProposed) || $normText === $normProposed;
     }
 
     private static function normalize(string $string): string
     {
         $string = mb_strtolower(trim($string));
         $string = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $string);
+
         return trim(preg_replace('/\s+/', ' ', $string));
     }
 }
