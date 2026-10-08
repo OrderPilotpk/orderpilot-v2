@@ -29,6 +29,14 @@ class ProviderCallPricingService
                 return $this->update($call, ['cost_status' => 'no_usage', 'priced_at' => now(), 'pricing_error' => null]);
             }
 
+            if ($call->provider === 'bedrock') {
+                return $this->update($call, [
+                    'cost_status' => 'unresolved',
+                    'priced_at' => null,
+                    'pricing_error' => 'Bedrock pricing is not enabled in Phase 2.',
+                ]);
+            }
+
             if ($call->provider !== 'gemini') {
                 throw new PricingResolutionException('Provider cost calculator is unavailable for this provider.');
             }

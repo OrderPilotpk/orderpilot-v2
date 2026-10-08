@@ -18,17 +18,20 @@ class KnowledgeChunk extends Model
         'generation_id',
         'embedding_provider',
         'embedding_model',
+        'embedding_dimension',
         'content',
         'chunk_index',
         'metadata',
         'embedding',
         'embedding_vector',
+        'embedding_vector_1024',
     ];
 
     protected function casts(): array
     {
         return [
             'chunk_index' => 'integer',
+            'embedding_dimension' => 'integer',
             'metadata' => 'array',
             'embedding' => 'array',
         ];

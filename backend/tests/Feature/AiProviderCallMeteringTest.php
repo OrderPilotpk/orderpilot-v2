@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Clients\GeminiEmbeddingClient;
 use App\Domain\AI\Clients\GeminiLlmClient;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\Knowledge\Services\VectorSearchService;
@@ -124,11 +125,11 @@ class AiProviderCallMeteringTest extends TestCase
                 'ai.gemini.api_key' => 'vector-header-secret',
             ]);
             Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
-                'embedding' => ['values' => array_fill(0, VectorSearchService::VECTOR_DIMENSION, 0.1)],
+                'embedding' => ['values' => array_fill(0, 768, 0.1)],
                 'usageMetadata' => ['promptTokenCount' => 1],
             ], 200)]);
 
-            $result = app(VectorSearchService::class)->generateEmbeddingResult('vector test');
+            $result = app(GeminiEmbeddingClient::class)->embedResult('vector test');
 
             $this->assertSame('gemini', $result['provider']);
             Http::assertSent(function ($request): bool {

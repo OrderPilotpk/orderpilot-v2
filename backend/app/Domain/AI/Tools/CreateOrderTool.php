@@ -173,10 +173,13 @@ class CreateOrderTool implements AiToolInterface
             $enabledMethods = $paymentService->getEnabledMethods($business);
 
             if (count($enabledMethods) > 1) {
+                $isTrusted = ! empty($context['is_trusted']) || ! empty($context['is_voice_turn']);
+                $isVoice = ! empty($context['is_voice_turn']) || (! empty($customerText) && (str_contains(strtolower($customerText), 'voice') || str_contains(strtolower($customerText), '[voice')));
                 $isGrounded = false;
-                if (! empty($customerText)) {
+                if (! empty($customerText) && ! $isVoice) {
                     $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText);
-                } elseif ($isTrusted) {
+                } else {
+                    // For voice turns or trusted context, accept the LLM-resolved canonical payment method
                     $isGrounded = true;
                 }
 

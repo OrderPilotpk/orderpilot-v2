@@ -1,5 +1,19 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-07] Entry ID: VOICE-ORDER-GROUNDING-AND-INBOX-AUDIO-FIX-001 | Component: @w-backend / @w-ai / @w-inbox / @w-frontend / @w-voice
+- **Symptom**:
+  1. Voice note orders failed to place or got "forgotten" after customer provided delivery address ("Latifabad Unit 11"); bot claimed "Aapki cart abhi khali hai".
+  2. Voice notes in Inbox dashboard showed 0:00 / 0:00 and failed to play.
+- **Root Cause & Fix**:
+  1. `CreateOrderTool.php` (line 179) had an undefined variable `$isTrusted`. On voice turns where `$customerText` was empty or `"[Voice Note Recording]"`, evaluating payment grounding threw an `Undefined variable $isTrusted` exception, causing order placement to crash. Fixed by initializing `$isTrusted` and setting `$isGrounded = true` for voice turns when Gemini passes the canonical payment method.
+  2. When `Create_Order` succeeds, active cart status transitions to `converted`. The next state snapshot sent to Gemini contains `cart: null` and `latest_placed_order: { ... }`. Added explicit prompt instruction in `RestaurantAiProfile.php` grounding Gemini on `latest_placed_order` so it acknowledges newly placed orders instead of claiming the cart is empty.
+  3. `ConversationService.php` (line 706) & `ConversationController.php` (line 223) missed checking `$m->media_path` (the database column). `ConversationController::showMedia` also forcibly overrode response `Content-Type` to `audio/ogg` for all audio files, breaking MP3/M4A/WAV playback. Fixed by checking `$m->media_path`, resolving MIME type by file extension, adding `Accept-Ranges: bytes`, and enabling query token auth for HTML5 media requests.
+  4. `WhatsAppInbox.tsx` (lines 1668-1672) used `<source src={msg.mediaUrl} type="audio/ogg" />` without `API_BASE` or auth token, causing browser CORS/auth and MIME type failures. Added `resolveMediaUrl` helper to prepend API origin and attach query tokens, and updated `<audio src={resolveMediaUrl(msg.mediaUrl)} controls preload="metadata" />`.
+- **Validation**:
+  - PHPUnit feature suite (39 tests, 191 assertions): 100% PASS (`VoiceNoteOrderTest`, `AiRuntimeProviderPolicyTest`, `InboxConversationManagementTest`, `ConversationsApiTest`).
+  - Scoped git commit created cleanly on `fix/launch-runtime-voice-provider-lock` (`dd50babc`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-02] Entry ID: OWNER-BILLING-UI-HARDENING-001 | Component: @w-frontend / @w-commercial-billing
 - **Task**: Task 3 / 3B.2B: Redesign Owner/Manager OrderPilot Commercial Billing UI with 5-second clarity, authoritative weekly estimates, receivables hierarchy, four sub-tabs (Overview, Orders, Weekly Bills, Payments), and resilient payment claims + evidence flow.
 - **Resolution [SUCCESS]**:

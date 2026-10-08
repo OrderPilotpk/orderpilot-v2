@@ -850,6 +850,12 @@ class ProcessConversationMessage implements ShouldQueue
                     'intent' => $result['intent'] ?? null,
                     'confidence' => $result['confidence'] ?? null,
                     'used_tools' => $result['used_tools'] ?? [],
+                    'target_language' => $result['target_language'] ?? null,
+                    'question_echo_removed' => (bool) ($result['question_echo_removed'] ?? false),
+                    'quality_repair_attempted' => (bool) ($result['quality_repair_attempted'] ?? false),
+                    'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
+                    'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
+                    'quality_degraded' => ! empty($result['quality_degraded']) || ! empty($result['handoff_required']),
                 ],
             ]);
 

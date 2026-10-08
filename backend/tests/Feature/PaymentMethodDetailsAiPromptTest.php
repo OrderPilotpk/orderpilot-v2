@@ -20,6 +20,7 @@ class PaymentMethodDetailsAiPromptTest extends TestCase
 
     public function test_payment_methods_normalize_details_and_ai_profile_generates_prompt_without_crash(): void
     {
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
         $business = Business::create([
             'name' => 'Spicy Feast Grill',
             'slug' => 'spicy-feast-grill',

@@ -236,4 +236,100 @@ BEGIN
 END
 $$;
 
+\echo '== Synthetic vector(1024) Titan fixtures =='
+CREATE TEMP TABLE phase3a_titan_vector_probe (
+    id text PRIMARY KEY,
+    business_id text NOT NULL,
+    source_id text NOT NULL,
+    generation_id text NOT NULL,
+    embedding_provider text NOT NULL,
+    embedding_model text NOT NULL,
+    embedding_dimension integer NOT NULL,
+    embedding_vector_1024 vector(1024) NOT NULL
+);
+
+INSERT INTO phase3a_titan_vector_probe
+    (id, business_id, source_id, generation_id, embedding_provider, embedding_model, embedding_dimension, embedding_vector_1024)
+VALUES
+    ('titan-near', 'business-a', 'source-a', 'generation-current', 'bedrock', 'amazon.titan-embed-text-v2:0', 1024,
+        ('[1' || repeat(',0', 1023) || ']')::vector),
+    ('titan-far', 'business-a', 'source-a', 'generation-current', 'bedrock', 'amazon.titan-embed-text-v2:0', 1024,
+        ('[0,1' || repeat(',0', 1022) || ']')::vector),
+    ('titan-b-near', 'business-b', 'source-b', 'generation-current', 'bedrock', 'amazon.titan-embed-text-v2:0', 1024,
+        ('[1' || repeat(',0', 1023) || ']')::vector),
+    ('titan-stale', 'business-a', 'source-a', 'generation-stale', 'bedrock', 'amazon.titan-embed-text-v2:0', 1024,
+        ('[1' || repeat(',0', 1023) || ']')::vector),
+    ('titan-provider-mismatch', 'business-a', 'source-a', 'generation-current', 'gemini', 'amazon.titan-embed-text-v2:0', 1024,
+        ('[1' || repeat(',0', 1023) || ']')::vector),
+    ('titan-model-mismatch', 'business-a', 'source-a', 'generation-current', 'bedrock', 'other-model', 1024,
+        ('[1' || repeat(',0', 1023) || ']')::vector);
+
+SELECT 'valid vector(1024) accepted' AS proof,
+       vector_dims(embedding_vector_1024) AS dimensions
+FROM phase3a_titan_vector_probe
+WHERE id = 'titan-near';
+
+DO $$
+DECLARE
+    nearest_id text;
+    tenant_count integer;
+    generation_count integer;
+    compatibility_count integer;
+    nearest_similarity numeric;
+BEGIN
+    SELECT id, 1 - (embedding_vector_1024 <=> ('[1' || repeat(',0', 1023) || ']')::vector)
+    INTO nearest_id, nearest_similarity
+    FROM phase3a_titan_vector_probe
+    WHERE business_id = 'business-a'
+      AND generation_id = 'generation-current'
+      AND embedding_provider = 'bedrock'
+      AND embedding_model = 'amazon.titan-embed-text-v2:0'
+      AND embedding_dimension = 1024
+    ORDER BY embedding_vector_1024 <=> ('[1' || repeat(',0', 1023) || ']')::vector
+    LIMIT 1;
+
+    IF nearest_id <> 'titan-near' OR nearest_similarity <= 0.99 THEN
+        RAISE EXCEPTION 'Titan 1024 cosine nearest ordering or similarity semantics failed';
+    END IF;
+
+    SELECT count(*) INTO tenant_count
+    FROM phase3a_titan_vector_probe
+    WHERE business_id = 'business-a'
+      AND id = 'titan-b-near';
+    IF tenant_count <> 0 THEN
+        RAISE EXCEPTION 'cross-tenant row was visible in Titan 1024 search';
+    END IF;
+
+    SELECT count(*) INTO generation_count
+    FROM phase3a_titan_vector_probe
+    WHERE business_id = 'business-a'
+      AND generation_id = 'generation-current'
+      AND id = 'titan-stale';
+    IF generation_count <> 0 THEN
+        RAISE EXCEPTION 'stale generation row was visible in Titan 1024 search';
+    END IF;
+
+    SELECT count(*) INTO compatibility_count
+    FROM phase3a_titan_vector_probe
+    WHERE business_id = 'business-a'
+      AND generation_id = 'generation-current'
+      AND embedding_provider = 'bedrock'
+      AND embedding_model = 'amazon.titan-embed-text-v2:0'
+      AND embedding_dimension = 1024
+      AND id IN ('titan-provider-mismatch', 'titan-model-mismatch');
+    IF compatibility_count <> 0 THEN
+        RAISE EXCEPTION 'incompatible provider/model row was visible in Titan 1024 search';
+    END IF;
+
+    RAISE NOTICE 'Titan 1024 tenant, generation, provider/model/dimension filters passed';
+END
+$$;
+
+\echo '== HNSW index on vector(1024) =='
+CREATE INDEX phase3a_titan_vector_probe_hnsw
+    ON phase3a_titan_vector_probe
+    USING hnsw (embedding_vector_1024 vector_cosine_ops);
+\echo 'Titan 1024 HNSW index creation passed'
+DROP INDEX phase3a_titan_vector_probe_hnsw;
+
 \echo 'PGVECTOR CAPABILITY PROOF PASSED'

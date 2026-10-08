@@ -6,11 +6,13 @@ on:
       - main
       - develop
       - 'deployment/*'
+      - feat/ai-bedrock-managed-runtime
   pull_request:
     branches:
       - main
       - develop
       - 'deployment/*'
+      - feat/ai-bedrock-managed-runtime
 
 jobs:
   backend-ci:

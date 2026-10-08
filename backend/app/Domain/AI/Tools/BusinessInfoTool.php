@@ -24,7 +24,7 @@ class BusinessInfoTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Get canonical business operational truth: operating hours, opening and closing times, live payment method status (cash on delivery, bank transfer, JazzCash), delivery policy, delivery zones, and calculate exact delivery fee quotes for customer areas.';
+        return 'Get canonical business operational truth: operating hours, opening and closing times, live payment method status (cash on delivery, bank transfer, JazzCash), delivery coverage, delivery zones, and calculate exact delivery fee quotes for customer areas. NOTE: Business_Info provides delivery coverage and fees only; it does NOT provide delivery duration or ETA estimates.';
     }
 
     public function getParameters(): array

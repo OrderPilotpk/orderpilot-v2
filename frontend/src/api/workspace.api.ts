@@ -61,7 +61,12 @@ function mapWorkspace(d: any): Workspace {
     deliveryZones: normalizeDeliveryZones(Array.isArray(d.delivery_zones) ? d.delivery_zones : []),
     aiReplyStyle: d.ai_reply_style ?? null,
     aiResponseLength: d.ai_response_length ?? null,
-    aiLanguages: d.ai_languages ?? null,
+    aiLanguages: d.ai_languages ? {
+      english: Boolean(d.ai_languages.english),
+      urdu: Boolean(d.ai_languages.urdu),
+      romanUrdu: Boolean(d.ai_languages.romanUrdu ?? d.ai_languages.roman_urdu),
+      sindhi: d.ai_languages.sindhi !== undefined ? Boolean(d.ai_languages.sindhi) : true,
+    } : null,
     plan: d.plan ?? null,
     aiActive: d.ai_requested_active ?? d.ai_active ?? false,
     aiRequestedActive: d.ai_requested_active ?? d.ai_active ?? false,

@@ -105,10 +105,13 @@ class RestaurantCartService
             throw new \InvalidArgumentException('Quantity must be at least 1.');
         }
 
-        /** @var MenuItem $menuItem */
-        $menuItem = MenuItem::where('business_id', $cart->business_id)
-            ->with(['variants', 'addOns'])
-            ->find($menuItemId);
+        /** @var MenuItem|null $menuItem */
+        $menuItem = null;
+        if (\Illuminate\Support\Str::isUuid($menuItemId)) {
+            $menuItem = MenuItem::where('business_id', $cart->business_id)
+                ->with(['variants', 'addOns'])
+                ->find($menuItemId);
+        }
 
         if (! $menuItem) {
             throw new \InvalidArgumentException('Menu item not found in this restaurant.');
@@ -336,9 +339,12 @@ class RestaurantCartService
         }
 
         /** @var MenuDeal|null $deal */
-        $deal = MenuDeal::where('business_id', $cart->business_id)
-            ->with(['items.menuItem.variants'])
-            ->find($dealId);
+        $deal = null;
+        if (\Illuminate\Support\Str::isUuid($dealId)) {
+            $deal = MenuDeal::where('business_id', $cart->business_id)
+                ->with(['items.menuItem.variants'])
+                ->find($dealId);
+        }
 
         if (! $deal) {
             // Try matching by name or alias

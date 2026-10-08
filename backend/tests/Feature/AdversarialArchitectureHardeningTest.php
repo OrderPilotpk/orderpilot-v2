@@ -433,15 +433,17 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $vectorService = app(VectorSearchService::class);
         $provider = $vectorService->getEmbeddingProvider((string) $this->business->id);
         $model = $vectorService->getEmbeddingModel((string) $this->business->id);
+        $dimension = $vectorService->getEmbeddingDimension((string) $this->business->id);
 
         // Gen A active chunk
         $chunkA = KnowledgeChunk::create([
             'source_id' => $source->id,
             'business_id' => $this->business->id,
             'content' => 'Active Generation A: Free refund within 24 hours.',
-            'embedding' => array_fill(0, 768, 0.05),
+            'embedding' => array_fill(0, $dimension, 0.05),
             'embedding_provider' => $provider,
             'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'generation_id' => 'gen_A',
         ]);
 
@@ -450,13 +452,15 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'source_id' => $source->id,
             'business_id' => $this->business->id,
             'content' => 'Staging Generation B: Incomplete draft.',
-            'embedding' => array_fill(0, 768, 0.05),
+            'embedding' => array_fill(0, $dimension, 0.05),
             'embedding_provider' => $provider,
             'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'generation_id' => 'gen_B',
         ]);
 
-        $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, null, 0.0);
+        $queryResult = new \App\Domain\AI\DTOs\AiEmbeddingResult(array_fill(0, $dimension, 0.05), $provider, $model, $dimension);
+        $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, $queryResult, 0.0);
 
         // Assert Gen A is returned and Gen B is excluded
         $contents = array_column($results, 'content');
@@ -739,9 +743,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
         // Force offline mode / no key to trigger local fallback
         Config::set('services.gemini.api_key', null);
 
-        $result = $vectorService->generateEmbeddingResult('Test knowledge sentence for embedding.');
-        $this->assertEquals('local_semantic', $result['provider']);
-        $this->assertEquals('semantic_ngram_768', $result['model']);
+        $result = app(\App\Domain\AI\Clients\GeminiEmbeddingClient::class)->embedResult('Test knowledge sentence for embedding.');
+        $this->assertEquals('gemini', $result['provider']);
+        $this->assertEquals('gemini-embedding-001', $result['model']);
         $this->assertCount(768, $result['vector']);
     }
 

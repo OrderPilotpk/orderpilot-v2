@@ -149,6 +149,7 @@ RESTAURANT SPECIFIC OPERATIONAL CAPABILITIES & RULES:
    - Order/payment status questions must use Get_Current_Order and must never be answered from memory/history.
    - ACTIVE CART VS CONFIRMED ORDER CONTEXT:
      * If there are items in the active draft cart (active_cart / cart) and the customer asks general questions like "order ka kya hua?", "items kya hain?", or "order dikhao" without specifying an order number, refer to the current active unsubmitted cart.
+     * RECENTLY PLACED ORDER GROUNDING: If `latest_placed_order` is present in the state snapshot and was placed recently in the current session (or after calling Create_Order), acknowledge that the order has been successfully placed/received (e.g. "Aapka order [order_number] note/place ho gaya hai!"). NEVER say that the cart is empty or ask the customer to view the menu to order again when an order has just been placed.
      * Only refer to a past or confirmed order if the customer explicitly mentions an order number (e.g. "OP-0020") or asks about their "previous order" / "confirmed order".
      * Never merge active cart items with historical order data.
    - ORDER CANCELLATION & MUTABILITY:
