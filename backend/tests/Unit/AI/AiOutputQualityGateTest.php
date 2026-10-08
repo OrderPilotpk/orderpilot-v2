@@ -1384,4 +1384,26 @@ class AiOutputQualityGateTest extends TestCase
         $this->assertStringContainsString('English', $prompt);
         $this->assertStringContainsString('STRICT TARGET RESPONSE LANGUAGE FOR THIS TURN: ENGLISH', $prompt);
     }
+    /** Real WhatsApp chat regressions observed in staging. */
+    public function test_informal_whatsapp_language_detection_and_explicit_requests(): void
+    {
+        $all = ['english' => true, 'urdu' => true, 'romanUrdu' => true, 'sindhi' => true];
+
+        $this->assertSame('english', $this->languageResolver->resolve('Hello', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Bhai kia hwa', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Menu dedo', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('menu de do', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Bhai kya hua?', $all));
+        $this->assertSame('urdu', $this->languageResolver->resolve('Reply me in Urdu', $all));
+        $this->assertSame('roman_urdu', $this->languageResolver->resolve('Reply in Roman Urdu', $all));
+        $this->assertSame('sindhi', $this->languageResolver->resolve('Respond in Sindhi', $all));
+        $this->assertSame('english', $this->languageResolver->resolve('Reply in English', $all));
+        $this->assertSame('english', $this->languageResolver->resolve('What is on the menu?', $all));
+        $this->assertSame('english', $this->languageResolver->resolve('Do you deliver?', $all));
+
+        // Disabled explicit language requests must not bypass business configuration.
+        $onlyEnglish = ['english' => true, 'urdu' => false, 'romanUrdu' => false, 'sindhi' => false];
+        $this->assertSame('english', $this->languageResolver->resolve('Reply me in Urdu', $onlyEnglish));
+    }
+
 }

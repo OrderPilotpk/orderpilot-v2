@@ -18,6 +18,14 @@ class CustomerLanguageResolver
         $text = trim($incomingText);
         $detected = self::LANG_ENGLISH;
 
+        // An explicit request controls output language, not the language of the request itself.
+        // Respect the business allowlist: a disabled language is never silently enabled.
+        $requested = $this->requestedResponseLanguage($text);
+        $normalizedAllowed = self::normalizeConfig($allowedLanguages);
+        if ($requested !== null && ! empty($normalizedAllowed[$requested])) {
+            return $requested;
+        }
+
         if ($text !== '') {
             if (preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $text)) {
                 $detected = $this->resolveArabicScriptLanguage($text);
@@ -25,9 +33,6 @@ class CustomerLanguageResolver
                 $detected = $this->resolveLatinScriptLanguage($text);
             }
         }
-
-        // ALWAYS normalize allowed languages using the canonical single-source policy
-        $normalizedAllowed = self::normalizeConfig($allowedLanguages);
 
         if (! empty($normalizedAllowed[$detected])) {
             return $detected;
@@ -122,6 +127,26 @@ class CustomerLanguageResolver
         return $map;
     }
 
+    /**
+     * Detect deliberate customer requests to switch the response language.
+     * A request in English (e.g. "reply me in Urdu") is not an English preference.
+     */
+    public function requestedResponseLanguage(string $text): ?string
+    {
+        $clean = mb_strtolower(trim($text), 'UTF-8');
+        if (! preg_match('/\\b(?:reply|respond|answer|speak|talk|write|message|bolo|batao|jawab|baat)\\b.{0,45}\\b(?:in|mein|me|main|mai)\\s+(roman[ _-]?urdu|urdu|sindhi|english)\\b/iu', $clean, $matches)) {
+            return null;
+        }
+
+        return match (preg_replace('/[ _-]/', '', $matches[1])) {
+            'romanurdu' => self::LANG_ROMAN_URDU,
+            'urdu' => self::LANG_URDU,
+            'sindhi' => self::LANG_SINDHI,
+            'english' => self::LANG_ENGLISH,
+            default => null,
+        };
+    }
+
     public function normalizeAllowedLanguages(array $allowed): array
     {
         return self::normalizeConfig($allowed);
@@ -147,9 +172,9 @@ class CustomerLanguageResolver
         // Domain-neutral Roman Urdu phrases (high confidence)
         $romanUrduPhrases = [
             'kya aap', 'kya ap', 'delivery karte', 'delivery karti', 'delivery karta', 'kitni hai',
-            'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'bataen', 'batain',
+            'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'btao', 'bataen', 'batain',
             'kaise ho', 'kaisa hai', 'miley ga', 'milega', 'milay ga', 'kya u', 'ap log', 'aap log',
-            'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
+            'menu dedo', 'menu de do', 'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
             'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio',
             'appointment mil', 'services dete', 'baat ho', 'open hain', 'schedule ho', 'mil sakti hai',
             'kya kal', 'aap kon', 'kisi se', 'aaj aap', 'rabta kar', 'fees kitni', 'aa sakte', 'madad kar'
@@ -187,7 +212,7 @@ class CustomerLanguageResolver
 
         // Domain-neutral Roman Urdu lexical words (grammatical/context markers strictly separated from loanwords)
         $romanUrduWords = [
-            'kya', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
+            'kya', 'kia', 'bhai', 'hwa', 'hua', 'huwa', 'dedo', 'btao', 'mera', 'meri', 'mujhe', 'mjy', 'tum', 'tm', 'theek', 'acha', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
             'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
             'kar', 'kr', 'karo', 'karna', 'karten', 'karte', 'karti', 'karta', 'sakta', 'sakte',
             'sakti', 'hian', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
