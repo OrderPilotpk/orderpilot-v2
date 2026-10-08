@@ -76,7 +76,7 @@ final class SubscriptionLifecycleService
             }
 
             if (in_array($subscription->status, ['grace_period', 'suspended'], true) && $this->requiredBalancesCleared($subscription, $at)) {
-                if (! $this->isTrialGrace($subscription) && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                if ($subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
                     $this->advancePaidPeriods($subscription, $at, $actorId);
                     $subscription->refresh();
                     if ($subscription->current_period_end === null || $at->greaterThanOrEqualTo($subscription->current_period_end)) {
@@ -157,15 +157,33 @@ final class SubscriptionLifecycleService
 
     private function requiredBalancesCleared(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
-        if ($this->isTrialGrace($subscription)) {
-            return $subscription->current_period_end !== null
-                && $at->lessThan($subscription->current_period_end)
-                && $this->initialInvoiceSettled($subscription);
+        if ($subscription->current_period_end === null) {
+            return false;
         }
 
-        return $subscription->current_period_end !== null
-            && $at->greaterThanOrEqualTo($subscription->current_period_end)
-            && $this->renewalInvoiceSettled($subscription);
+        if ($this->isTrialGrace($subscription) && ! $this->initialInvoiceSettled($subscription)) {
+            return false;
+        }
+
+        if ($at->lessThan($subscription->current_period_end)) {
+            return $this->isTrialGrace($subscription);
+        }
+
+        $coveredUntil = CarbonImmutable::instance($subscription->current_period_end);
+        while ($at->greaterThanOrEqualTo($coveredUntil)) {
+            $renewal = SubscriptionInvoice::query()
+                ->where('subscription_id', $subscription->id)
+                ->where('period_start', $coveredUntil)
+                ->where('outstanding_minor', 0)
+                ->orderBy('period_end')
+                ->first();
+            if ($renewal === null || $renewal->period_end->lessThanOrEqualTo($coveredUntil)) {
+                return false;
+            }
+            $coveredUntil = CarbonImmutable::instance($renewal->period_end);
+        }
+
+        return true;
     }
 
     private function isTrialGrace(BusinessSubscription $subscription): bool

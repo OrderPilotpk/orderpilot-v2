@@ -72,6 +72,12 @@ final class BusinessServiceAccessPolicy
 
     private function hasCurrentMonthlyAccess(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
+        if ($subscription->cancel_at_period_end
+            && $subscription->current_period_end !== null
+            && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+            return false;
+        }
+
         if ($subscription->status === 'suspended') {
             return false;
         }
