@@ -81,7 +81,19 @@ final class SubscriptionPaymentService
             if ($reverse && $payment->status === SubscriptionPayment::STATUS_REVERSED) return $payment->fresh('allocations');
             if ($reverse ? $payment->status !== SubscriptionPayment::STATUS_VERIFIED : $payment->status !== SubscriptionPayment::STATUS_PENDING) throw new LogicException($reverse ? 'SUBSCRIPTION_PAYMENT_NOT_VERIFIED: Only verified payments can be reversed.' : 'SUBSCRIPTION_PAYMENT_NOT_PENDING: Only pending payments can be rejected.');
             if (! $reverse && $payment->allocations()->exists()) throw new LogicException('SUBSCRIPTION_PAYMENT_HAS_ALLOCATIONS: Allocated payments cannot be rejected.');
-            $invoices = $reverse ? SubscriptionInvoice::query()->whereIn('id', $payment->allocations()->pluck('subscription_invoice_id'))->orderBy('id')->lockForUpdate()->get() : collect();
+            // A locking allocation read is a current read under MySQL REPEATABLE READ. Do it
+            // before the similarly ordered invoice locks so recalculation never uses a stale
+            // snapshot while another payment verification is committing for the same invoice.
+            $invoiceIds = $reverse
+                ? SubscriptionPaymentAllocation::query()
+                    ->where('subscription_payment_id', $payment->id)
+                    ->orderBy('subscription_invoice_id')
+                    ->lockForUpdate()
+                    ->pluck('subscription_invoice_id')
+                : collect();
+            $invoices = $reverse
+                ? SubscriptionInvoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get()
+                : collect();
             $payment->update($reverse ? ['status'=>SubscriptionPayment::STATUS_REVERSED,'reversed_at'=>now(),'reversed_by_type'=>'user','reversed_by_id'=>$actorId,'reversal_reason'=>$reason] : ['status'=>SubscriptionPayment::STATUS_REJECTED,'rejected_at'=>now(),'rejected_by_type'=>'user','rejected_by_id'=>$actorId,'rejection_reason'=>$reason]);
             foreach ($invoices as $invoice) $this->recalculate($invoice);
             $this->audit->record($payment->business_id, null, $reverse ? 'subscription_payment_reversed' : 'subscription_payment_rejected', $actorId, ['status'=>$reverse ? SubscriptionPayment::STATUS_VERIFIED : SubscriptionPayment::STATUS_PENDING], ['payment_id'=>$payment->id,'status'=>$payment->status,'reason'=>$reason]);
@@ -91,6 +103,7 @@ final class SubscriptionPaymentService
 
     public function recalculate(SubscriptionInvoice $invoice): void
     {
+        // Callers hold the invoice row lock before aggregating verified allocations.
         $settled = (int) SubscriptionPaymentAllocation::query()->join('subscription_payments', 'subscription_payments.id', '=', 'subscription_payment_allocations.subscription_payment_id')->where('subscription_invoice_id', $invoice->id)->where('subscription_payments.status', SubscriptionPayment::STATUS_VERIFIED)->sum('subscription_payment_allocations.amount_minor');
         $outstanding = max(0, (int) $invoice->final_payable_minor - $settled);
         $invoice->update(['settled_minor'=>$settled,'outstanding_minor'=>$outstanding,'collection_status'=>$outstanding === 0 ? 'paid' : ($settled > 0 ? 'partial' : 'unpaid')]);

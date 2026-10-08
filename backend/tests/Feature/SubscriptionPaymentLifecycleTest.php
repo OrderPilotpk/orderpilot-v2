@@ -52,6 +52,22 @@ class SubscriptionPaymentLifecycleTest extends TestCase
         $this->assertSame(5, SubscriptionAuditRecord::query()->where('business_id', $business->id)->whereIn('event_type', ['subscription_payment_submitted','subscription_payment_verified','subscription_payment_reversed','subscription_payment_rejected'])->count());
     }
 
+    public function test_final_reconciliation_keeps_other_verified_payment_after_interleaved_style_reversal(): void
+    {
+        // SQLite's in-memory test database cannot create independent MySQL REPEATABLE READ
+        // transactions. This verifies the final reconciliation invariant exercised by the
+        // ordered locking path; production serialization relies on row locks.
+        $business = $this->business('reconcile'); $invoice = $this->invoice($business); $this->receivingAccount();
+        $first = $this->submit($business, 200); $second = $this->submit($business, 300);
+        $this->payments()->verify($first->id, [['invoice_id'=>$invoice->id,'amount_minor'=>200]], $this->actor());
+        $this->payments()->verify($second->id, [['invoice_id'=>$invoice->id,'amount_minor'=>300]], $this->actor());
+        $this->assertSame(500, $invoice->fresh()->settled_minor);
+        $this->payments()->reverse($first->id, 'Interleaved verification reconciliation', $this->actor());
+        $this->assertSame(300, $invoice->fresh()->settled_minor);
+        $this->assertSame($invoice->final_payable_minor - 300, $invoice->fresh()->outstanding_minor);
+        $this->assertSame('partial', $invoice->fresh()->collection_status);
+    }
+
     public function test_verification_rejects_cross_tenant_currency_overpayment_and_duplicate_intent(): void
     {
         $one = $this->business('one'); $two = $this->business('two'); $oneInvoice = $this->invoice($one); $twoInvoice = $this->invoice($two); $this->receivingAccount();
