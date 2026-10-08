@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Events\WhatsAppConnectionUpdated;
@@ -493,7 +494,7 @@ class GatewayEventProcessor
         event(new ConversationUpdated($conversation));
 
         // 7. Dispatch AI Orchestration if enabled (NEVER for outbound echo messages or blocked conversations)
-        if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled()) {
+        if (! $isOutbound && ! $conversation->isBlocked() && $conversation->handling_mode === 'ai' && $conversation->business?->is_active && $conversation->business->isAiEnabled() && app(BusinessServiceAccessPolicy::class)->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION)['allowed']) {
             ProcessConversationMessage::dispatch($conversation->id, $message->id);
         }
     }

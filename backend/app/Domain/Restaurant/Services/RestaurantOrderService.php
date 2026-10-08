@@ -4,6 +4,7 @@ namespace App\Domain\Restaurant\Services;
 
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Customer;
@@ -24,11 +25,12 @@ use InvalidArgumentException;
 class RestaurantOrderService
 {
     public function __construct(
-        private readonly RestaurantCartService $cartService = new RestaurantCartService,
-        private readonly BusinessPaymentMethodService $paymentMethodService = new BusinessPaymentMethodService,
-        private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService,
-        private readonly BusinessProfileService $profileService = new BusinessProfileService,
-        private readonly CommercialOrderIntakeGuard $intakeGuard = new CommercialOrderIntakeGuard
+        private readonly RestaurantCartService $cartService,
+        private readonly BusinessPaymentMethodService $paymentMethodService,
+        private readonly BusinessOperatingHoursService $operatingHoursService,
+        private readonly BusinessProfileService $profileService,
+        private readonly CommercialOrderIntakeGuard $intakeGuard,
+        private readonly BusinessServiceAccessPolicy $subscriptionAccess,
     ) {}
 
     /**
@@ -69,6 +71,7 @@ class RestaurantOrderService
 
             // Genuinely NEW order: assert commercial intake allowed
             $this->intakeGuard->assertIntakeAllowed($business, CommercialSourceNormalizer::WHATSAPP_AI);
+            $this->subscriptionAccess->assertAllowed($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
 
             // 1. Operating Hours validation
             $hours = $this->operatingHoursService->resolve($business);

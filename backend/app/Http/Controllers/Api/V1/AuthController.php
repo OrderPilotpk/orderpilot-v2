@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
@@ -225,7 +226,7 @@ class AuthController extends Controller
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin())
+            ->filter(fn ($b) => ! $b->isTrialExpired() || $user->isSuperAdmin() || app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b))
             ->values();
 
         // If Super Admin specified an X-Business-Id or X-Workspace-Id header, include that target business

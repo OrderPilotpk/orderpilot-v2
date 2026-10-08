@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Exceptions\BusinessSuspendedException;
 use App\Exceptions\RegistrationPendingException;
 use App\Exceptions\RegistrationRejectedException;
@@ -121,7 +122,7 @@ class AuthService
             ->where('businesses.is_active', true)
             ->where('businesses.approval_status', 'approved')
             ->get()
-            ->first(fn ($b) => ! $b->isTrialExpired());
+            ->first(fn ($b) => ! $b->isTrialExpired() || app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b));
 
         // 2. If a valid active business exists, login succeeds immediately
         if ($activeBusiness) {
@@ -154,7 +155,7 @@ class AuthService
 
         $supportEmail = app(PlatformSettingsService::class)->getSupportEmail();
 
-        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired());
+        $expiredBiz = $allBusinesses->first(fn ($b) => $b->isTrialExpired() && ! app(BusinessServiceAccessPolicy::class)->usesMonthlyLifecycle($b));
         if ($expiredBiz) {
             throw new TrialExpiredException(
                 "Your 3-day trial period for '{$expiredBiz->name}' has expired. Please contact support at {$supportEmail} to purchase a plan and activate your subscription."
