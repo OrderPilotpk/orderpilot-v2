@@ -70,6 +70,32 @@ class CommercialBillingContractIsolationTest extends TestCase
         $this->assertSame(OrderBillingEntry::STATUS_PENDING, $pending->fresh()->billing_status);
     }
 
+    public function test_non_completed_order_without_completion_timestamp_creates_no_entry(): void
+    {
+        $business = $this->business('non-completed-no-timestamp');
+        $this->contract($business, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, now()->subDay());
+        $this->pricing($business, now()->subWeek());
+        $order = $this->order($business, now());
+        $order->update(['status' => 'cancelled', 'completed_at' => null]);
+
+        $this->assertNull(app(CommercialOrderBillingService::class)->process($order->id));
+        $this->assertSame(0, OrderBillingEntry::withoutGlobalScopes()->where('restaurant_order_id', $order->id)->count());
+    }
+
+    public function test_open_monthly_or_contractless_statement_cannot_be_finalized_even_with_adjustment(): void
+    {
+        $business = $this->business('open-monthly-statement');
+        $start = Carbon::parse('2026-10-05 UTC');
+        $end = $start->copy()->addWeek();
+        $this->contract($business, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, Carbon::parse('2026-10-01 UTC'));
+        $statement = BusinessBillingStatement::create(['business_id' => $business->id, 'statement_number' => 'OPEN-'.uniqid(), 'period_start' => $start, 'period_end' => $end, 'currency' => 'PKR', 'statement_status' => BusinessBillingStatement::STATUS_OPEN, 'collection_status' => BusinessBillingStatement::COLLECTION_UNPAID]);
+        \App\Models\BillingAdjustment::create(['business_id' => $business->id, 'business_billing_statement_id' => $statement->id, 'amount_minor' => 100, 'adjustment_type' => 'correction', 'currency' => 'PKR', 'reason' => 'Audit fixture']);
+
+        $this->expectException(CommercialAccountingException::class);
+        $this->expectExceptionMessage('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO');
+        app(CommercialStatementService::class)->finalize($statement);
+    }
+
     public function test_ppo_completed_order_preserves_fee_calculation(): void
     {
         $business = $this->business('ppo-order');

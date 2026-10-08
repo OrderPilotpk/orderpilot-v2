@@ -104,6 +104,9 @@ final class CommercialStatementService
                 if ($current->statement_status !== BusinessBillingStatement::STATUS_OPEN) {
                     throw new CommercialAccountingException('COMMERCIAL_STATEMENT_NOT_OPEN: Only open statements can be finalized.');
                 }
+                if (! $this->hasPpoContractDuringPeriod($businessId, $current->period_start, $current->period_end)) {
+                    throw new CommercialAccountingException('COMMERCIAL_STATEMENT_PERIOD_NOT_PPO: Open commercial statements require historical PPO eligibility before finalization.');
+                }
 
                 $entries = $this->entriesForPeriod($current, false, true);
                 $claimed = BusinessBillingStatementItem::withoutGlobalScopes()

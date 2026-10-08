@@ -135,7 +135,7 @@ class CommercialBillingCoreTest extends TestCase
         $testEntry = $billing->process($this->order($business, 'web', 'completed', true)->id);
         $this->assertSame('test_order', $testEntry->exclusion_reason);
         $cancelledEntry = $billing->process($this->order($business, 'web', 'cancelled', false)->id);
-        $this->assertSame('charge_trigger_not_reached', $cancelledEntry->exclusion_reason);
+        $this->assertNull($cancelledEntry);
     }
 
     public function test_missing_pricing_is_pending_and_reconciliation_can_later_charge_once(): void

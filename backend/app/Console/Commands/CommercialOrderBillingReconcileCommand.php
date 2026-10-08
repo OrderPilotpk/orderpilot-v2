@@ -22,15 +22,18 @@ class CommercialOrderBillingReconcileCommand extends Command
         $limit = max(1, (int) $this->option('limit'));
 
         $pendingQuery = OrderBillingEntry::withoutGlobalScopes()
-            ->where('billing_status', OrderBillingEntry::STATUS_PENDING)
-            ->where('exclusion_reason', 'missing_pricing')
-            ->orderBy('created_at')
+            ->join('restaurant_orders', 'restaurant_orders.id', '=', 'order_billing_entries.restaurant_order_id')
+            ->where('order_billing_entries.billing_status', OrderBillingEntry::STATUS_PENDING)
+            ->where('order_billing_entries.exclusion_reason', 'missing_pricing')
+            ->whereNotNull('restaurant_orders.completed_at')
+            ->whereExists(fn ($query) => $this->historicalPpoContract($query, 'order_billing_entries.business_id', 'restaurant_orders.completed_at'))
+            ->orderBy('order_billing_entries.created_at')
             ->limit($limit);
         if ($this->option('business')) {
-            $pendingQuery->where('business_id', (string) $this->option('business'));
+            $pendingQuery->where('order_billing_entries.business_id', (string) $this->option('business'));
         }
 
-        $pendingOrderIds = $pendingQuery->pluck('restaurant_order_id')->all();
+        $pendingOrderIds = $pendingQuery->pluck('order_billing_entries.restaurant_order_id')->all();
 
         $since = $this->option('since')
             ? Carbon::parse((string) $this->option('since'))
@@ -41,6 +44,7 @@ class CommercialOrderBillingReconcileCommand extends Command
             ->whereNotNull('completed_at')
             ->where('completed_at', '>=', $since)
             ->whereDoesntHave('billingEntry')
+            ->whereExists(fn ($query) => $this->historicalPpoContract($query, 'restaurant_orders.business_id', 'restaurant_orders.completed_at'))
             ->when($this->option('business'), fn ($q) => $q->where('business_id', (string) $this->option('business')))
             ->orderBy('completed_at')
             ->limit($limit);
@@ -79,5 +83,18 @@ class CommercialOrderBillingReconcileCommand extends Command
         $this->info("Processed {$processed} pending commercial billing entries; skipped {$skipped} outside historical PPO contracts.");
 
         return self::SUCCESS;
+    }
+
+    private function historicalPpoContract($query, string $businessColumn, string $completedAtColumn): void
+    {
+        $query->selectRaw('1')
+            ->from('business_billing_contracts')
+            ->whereColumn('business_billing_contracts.business_id', $businessColumn)
+            ->where('business_billing_contracts.billing_model', BusinessBillingContract::MODEL_PAY_PER_ORDER)
+            ->whereColumn('business_billing_contracts.effective_from', '<=', $completedAtColumn)
+            ->where(function ($periodQuery) use ($completedAtColumn): void {
+                $periodQuery->whereNull('business_billing_contracts.effective_until')
+                    ->orWhereColumn('business_billing_contracts.effective_until', '>', $completedAtColumn);
+            });
     }
 }
