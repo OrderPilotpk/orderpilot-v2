@@ -44,6 +44,9 @@ final class SubscriptionInvoiceService
         if (! in_array($fresh->status, ['trialing', 'active', 'grace_period'], true)) {
             throw new LogicException('SUBSCRIPTION_INVOICE_STATE_INVALID: Renewal requires a billable current subscription state.');
         }
+        if ($fresh->cancel_at_period_end) {
+            throw new LogicException('SUBSCRIPTION_INVOICE_CANCELLING: Renewal cannot be issued for a subscription scheduled to end at this boundary.');
+        }
         if ($fresh->invoices()->where('due_at', '<=', $dueAt)->where('outstanding_minor', '>', 0)->exists()) {
             throw new LogicException('SUBSCRIPTION_RENEWAL_OUTSTANDING: A renewal cannot be issued while a required prior invoice remains outstanding.');
         }

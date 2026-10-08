@@ -17,6 +17,7 @@ use App\Models\CommercialReceivingAccount;
 use App\Models\Plan;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPaymentProof;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -40,7 +41,7 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_activated']);
     }
 
-    public function test_unpaid_trial_enters_grace_pending_full_claim_protects_then_rejection_suspends(): void
+    public function test_unproven_pending_claim_does_not_protect_grace_but_receipt_backed_claim_does(): void
     {
         $business = $this->monthlyBusiness('pending-protection');
         $sub = $this->subscription($business);
@@ -56,13 +57,15 @@ class SubscriptionLifecycleTest extends TestCase
         } finally {
             CarbonImmutable::setTestNow();
         }
-        $protected = $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at);
-        $this->assertSame('grace_period', $protected->status);
-        $this->payments()->reject($pending->id, 'Unable to verify deposit', $this->actor());
         $suspended = $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at);
         $this->assertSame('suspended', $suspended->status);
         $this->assertTrue($business->fresh()->is_active);
         $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_suspended']);
+
+        $sub->update(['status' => 'grace_period']);
+        $this->proof($business, $pending);
+        $protected = $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at);
+        $this->assertSame('grace_period', $protected->status);
     }
 
     public function test_partial_or_reversed_payment_does_not_reactivate_and_full_verified_payment_does(): void
@@ -99,6 +102,67 @@ class SubscriptionLifecycleTest extends TestCase
         }
 
         $this->assertSame(2, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+    }
+
+    public function test_early_paid_renewal_does_not_advance_entitlement_before_its_boundary(): void
+    {
+        $business = $this->monthlyBusiness('early-paid-renewal');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $renewal = app(\App\Domain\SubscriptionBilling\SubscriptionInvoiceService::class)->issueRenewal($sub, $sub->current_period_end->copy()->subDays(4), $sub->current_period_end->copy()->addMonth());
+        $this->verify($business, $renewal, $renewal->outstanding_minor);
+
+        $before = $this->lifecycle()->evaluate($sub->id, $sub->current_period_end->copy()->subSecond());
+        $this->assertSame($sub->current_period_start->toIso8601String(), $before->current_period_start->toIso8601String());
+        $this->assertSame($sub->current_period_end->toIso8601String(), $before->current_period_end->toIso8601String());
+
+        $advanced = $this->lifecycle()->evaluate($sub->id, $sub->current_period_end);
+        $this->assertSame($renewal->period_start->toIso8601String(), $advanced->current_period_start->toIso8601String());
+        $this->assertSame($renewal->period_end->toIso8601String(), $advanced->current_period_end->toIso8601String());
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($renewal->period_end->copy()->addDays(4)))['allowed']);
+    }
+
+    public function test_cancellation_at_original_boundary_preserves_prepaid_renewal_for_review(): void
+    {
+        $business = $this->monthlyBusiness('prepaid-cancel');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $renewal = app(\App\Domain\SubscriptionBilling\SubscriptionInvoiceService::class)->issueRenewal($sub, $sub->current_period_end->copy()->subDays(4), $sub->current_period_end->copy()->addMonth());
+        $this->verify($business, $renewal, $renewal->outstanding_minor);
+        $this->lifecycle()->requestCancellation($sub->id, $sub->current_period_end->copy()->subDay(), $this->actor());
+
+        $cancelled = $this->lifecycle()->evaluate($sub->id, $sub->current_period_end);
+        $this->assertSame('cancelled', $cancelled->status);
+        $this->assertSame($sub->current_period_end->toIso8601String(), $cancelled->cancelled_at->toIso8601String());
+        $this->assertSame(0, $renewal->fresh()->outstanding_minor);
+        $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_cancelled']);
+    }
+
+    public function test_missing_renewal_moves_stale_active_access_to_grace_then_recovers_invoice_idempotently(): void
+    {
+        $business = $this->monthlyBusiness('missing-renewal');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $this->lifecycle()->evaluate($sub->id, $sub->trial_ends_at);
+        $afterGrace = $sub->current_period_end->copy()->addDays(4);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($afterGrace))['allowed']);
+
+        CarbonImmutable::setTestNow($afterGrace);
+        try {
+            $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+            $this->artisan('subscription:generate-renewal-invoices')->assertSuccessful();
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+        $this->assertSame(2, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        $grace = $this->lifecycle()->evaluate($sub->id, $afterGrace);
+        $this->assertSame('grace_period', $grace->status);
     }
 
     public function test_cancellation_is_scheduled_and_becomes_terminal_at_period_boundary(): void
@@ -200,6 +264,11 @@ class SubscriptionLifecycleTest extends TestCase
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($amount), $this->actor());
 
         return $this->payments()->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => $amount]], $this->actor());
+    }
+
+    private function proof(Business $business, SubscriptionPayment $payment): SubscriptionPaymentProof
+    {
+        return SubscriptionPaymentProof::create(['subscription_payment_id' => $payment->id, 'business_id' => $business->id, 'storage_disk' => 'local', 'file_path' => 'private/test/'.$payment->id.'.pdf', 'mime_type' => 'application/pdf', 'file_size_bytes' => 1, 'sha256' => hash('sha256', $payment->id), 'uploaded_at' => $payment->submitted_at, 'uploaded_by_type' => 'user', 'uploaded_by_id' => $payment->submitted_by_id]);
     }
 
     private function actor(): string

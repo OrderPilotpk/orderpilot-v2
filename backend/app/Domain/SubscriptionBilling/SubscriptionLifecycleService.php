@@ -39,27 +39,40 @@ final class SubscriptionLifecycleService
                 return $subscription;
             }
 
-            $this->advancePaidPeriods($subscription, $at, $actorId);
-            $subscription->refresh();
-
             if ($subscription->cancel_at_period_end && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                $prepaid = SubscriptionInvoice::query()
+                    ->where('subscription_id', $subscription->id)
+                    ->where('period_start', $subscription->current_period_end)
+                    ->where('outstanding_minor', 0)
+                    ->get(['id', 'final_payable_minor']);
+
                 return $this->transition($subscription, 'cancelled', $at, $actorId, 'subscription_cancelled', [
                     'cancelled_at' => $at,
                     'ended_at' => $at,
                     'current_guard' => null,
+                ], [
+                    'prepaid_renewal_invoice_ids' => $prepaid->pluck('id')->all(),
+                    'prepaid_renewal_minor' => (int) $prepaid->sum('final_payable_minor'),
                 ]);
             }
 
             if ($subscription->status === 'trialing' && $subscription->trial_ends_at !== null && $at->greaterThanOrEqualTo($subscription->trial_ends_at)) {
-                if ($this->requiredBalancesCleared($subscription, $at)) {
+                if ($this->initialInvoiceSettled($subscription)) {
                     return $this->transition($subscription, 'active', $at, $actorId, 'subscription_activated');
                 }
 
                 return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->trial_ends_at), $at, $actorId);
             }
 
-            if ($subscription->status === 'active' && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end) && ! $this->requiredBalancesCleared($subscription, $at)) {
-                return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->current_period_end), $at, $actorId);
+            if ($subscription->status === 'active' && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                if (! $this->renewalInvoiceSettled($subscription)) {
+                    return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->current_period_end), $at, $actorId);
+                }
+                $this->advancePaidPeriods($subscription, $at, $actorId);
+                $subscription->refresh();
+                if ($subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                    return $this->enterGrace($subscription, CarbonImmutable::instance($subscription->current_period_end), $at, $actorId);
+                }
             }
 
             if (in_array($subscription->status, ['grace_period', 'suspended'], true) && $this->requiredBalancesCleared($subscription, $at)) {
@@ -100,7 +113,7 @@ final class SubscriptionLifecycleService
         return $this->transition($subscription, 'grace_period', $at, $actorId, 'grace_started', ['grace_ends_at' => $graceEndsAt]);
     }
 
-    private function transition(BusinessSubscription $subscription, string $to, CarbonImmutable $at, ?string $actorId, string $event, array $attributes = []): BusinessSubscription
+    private function transition(BusinessSubscription $subscription, string $to, CarbonImmutable $at, ?string $actorId, string $event, array $attributes = [], array $metadata = []): BusinessSubscription
     {
         if ($subscription->status === $to) {
             return $subscription;
@@ -108,14 +121,14 @@ final class SubscriptionLifecycleService
         $old = ['status' => $subscription->status, 'grace_ends_at' => $subscription->grace_ends_at?->toIso8601String()];
         $subscription->update(['status' => $to] + $attributes);
         $new = ['status' => $to, 'grace_ends_at' => $subscription->fresh()->grace_ends_at?->toIso8601String(), 'at' => $at->toIso8601String()];
-        $this->audit->record($subscription->business_id, $subscription->id, $event, $actorId, $old, $new);
+        $this->audit->record($subscription->business_id, $subscription->id, $event, $actorId, $old, $new, $metadata ?: null);
 
         return $subscription->fresh();
     }
 
     private function advancePaidPeriods(BusinessSubscription $subscription, CarbonImmutable $at, ?string $actorId): void
     {
-        while ($subscription->current_period_end !== null) {
+        while ($subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
             $renewal = SubscriptionInvoice::query()
                 ->where('subscription_id', $subscription->id)
                 ->where('period_start', $subscription->current_period_end)
@@ -136,14 +149,34 @@ final class SubscriptionLifecycleService
 
     private function requiredBalancesCleared(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
-        return ! SubscriptionInvoice::query()
+        $dueInvoices = SubscriptionInvoice::query()
             ->where('subscription_id', $subscription->id)
             ->where('due_at', '<=', $at)
-            ->where('outstanding_minor', '>', 0)
+            ->get(['id', 'outstanding_minor']);
+
+        return $dueInvoices->isNotEmpty() && $dueInvoices->every(fn (SubscriptionInvoice $invoice): bool => (int) $invoice->outstanding_minor === 0);
+    }
+
+    private function initialInvoiceSettled(BusinessSubscription $subscription): bool
+    {
+        return SubscriptionInvoice::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('period_start', $subscription->current_period_start)
+            ->where('period_end', $subscription->current_period_end)
+            ->where('outstanding_minor', 0)
             ->exists();
     }
 
-    private function hasTimelyFullPendingClaim(BusinessSubscription $subscription, CarbonImmutable $at): bool
+    private function renewalInvoiceSettled(BusinessSubscription $subscription): bool
+    {
+        return SubscriptionInvoice::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('period_start', $subscription->current_period_end)
+            ->where('outstanding_minor', 0)
+            ->exists();
+    }
+
+    public function hasTimelyFullPendingClaim(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
         $graceEndsAt = $subscription->grace_ends_at;
         if ($graceEndsAt === null || $at->lessThan($graceEndsAt)) {
@@ -158,6 +191,7 @@ final class SubscriptionLifecycleService
             ->where('currency', $subscription->currency)
             ->where('status', SubscriptionPayment::STATUS_PENDING)
             ->where('submitted_at', '<=', $graceEndsAt)
+            ->whereHas('proof')
             ->sum('amount_minor');
 
         return $pending >= $outstanding;
