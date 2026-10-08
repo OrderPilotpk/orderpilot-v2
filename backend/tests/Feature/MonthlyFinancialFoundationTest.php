@@ -70,6 +70,48 @@ class MonthlyFinancialFoundationTest extends TestCase
         $this->assertDatabaseCount('business_billing_statements', 0);
     }
 
+    public function test_initial_invoice_rejects_monthly_contract_gap_or_ppo_cutover(): void
+    {
+        foreach (['gap', 'ppo'] as $kind) {
+            $business = $this->business('initial-'.$kind);
+            app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, CarbonImmutable::parse('2026-01-01 UTC'), 'Monthly fixture', CarbonImmutable::parse('2026-02-01 UTC'));
+            if ($kind === 'gap') {
+                app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, CarbonImmutable::parse('2026-02-02 UTC'), 'Monthly after gap');
+            } else {
+                app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_PAY_PER_ORDER, CarbonImmutable::parse('2026-02-01 UTC'), 'PPO cutover');
+            }
+            try {
+                app(BusinessSubscriptionService::class)->startTrial($business->id, $this->version()->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
+                $this->fail('Initial invoice must not cross a non-monthly coverage interval.');
+            } catch (LogicException $exception) {
+                $this->assertStringContainsString('MONTHLY_CONTRACT_REQUIRED', $exception->getMessage());
+            }
+            $this->assertSame(0, BusinessSubscription::query()->where('business_id', $business->id)->count());
+            $this->assertSame(0, SubscriptionInvoice::query()->where('business_id', $business->id)->count());
+        }
+    }
+
+    public function test_finalized_invoice_identity_and_billing_dates_are_immutable_but_settlement_can_update(): void
+    {
+        $business = $this->monthlyBusiness('invoice-immutability');
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $this->version()->id, CarbonImmutable::parse('2026-01-01 UTC'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
+        try {
+            $invoice->invoice_number = 'rewritten';
+            $invoice->due_at = $invoice->due_at->addDay();
+            $invoice->save();
+            $this->fail('Finalized invoice identity and due date must not change.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('IMMUTABLE', $exception->getMessage());
+        }
+        $invoice = $invoice->fresh();
+        $invoice->settled_minor = 100;
+        $invoice->outstanding_minor -= 100;
+        $invoice->collection_status = 'partial';
+        $invoice->save();
+        $this->assertSame(100, $invoice->fresh()->settled_minor);
+    }
+
     public function test_invoice_issuance_is_idempotent_and_renewal_obeys_five_day_window(): void
     {
         $business = $this->monthlyBusiness('idempotent'); $version = $this->version();

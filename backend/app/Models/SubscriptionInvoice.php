@@ -15,8 +15,8 @@ class SubscriptionInvoice extends Model
     protected static function booted(): void
     {
         static::updating(function (self $invoice): void {
-            if ($invoice->isDirty(['plan_version_id', 'period_start', 'period_end', 'amount_minor', 'adjustments_minor', 'final_payable_minor', 'currency', 'plan_snapshot', 'receiving_accounts_snapshot'])) {
-                throw new LogicException('SUBSCRIPTION_INVOICE_FINANCIAL_SNAPSHOT_IMMUTABLE: Finalized invoice pricing and snapshots cannot be rewritten.');
+            if ($invoice->isDirty(['business_id', 'subscription_id', 'invoice_number', 'plan_version_id', 'period_start', 'period_end', 'amount_minor', 'adjustments_minor', 'final_payable_minor', 'currency', 'invoice_status', 'issued_at', 'due_at', 'finalized_at', 'plan_snapshot', 'receiving_accounts_snapshot'])) {
+                throw new LogicException('SUBSCRIPTION_INVOICE_FINANCIAL_SNAPSHOT_IMMUTABLE: Finalized invoice identity, billing dates, pricing, and snapshots cannot be rewritten.');
             }
         });
     }

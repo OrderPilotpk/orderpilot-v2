@@ -19,7 +19,15 @@ final class SubscriptionInvoiceService
 
     public function issueInitial(BusinessSubscription $subscription, CarbonInterface $issuedAt, ?string $actorId = null): SubscriptionInvoice
     {
-        return $this->issue($subscription, CarbonImmutable::instance($subscription->current_period_start), CarbonImmutable::instance($subscription->current_period_end), CarbonImmutable::instance($issuedAt), CarbonImmutable::instance($subscription->trial_ends_at), $actorId, prorateInitial: true);
+        $periodStart = CarbonImmutable::instance($subscription->current_period_start);
+        $periodEnd = CarbonImmutable::instance($subscription->current_period_end);
+        $existing = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('period_start', $periodStart)->where('period_end', $periodEnd)->first();
+        if ($existing !== null) { return $existing; }
+
+        // A first invoice cannot bridge a gap or PPO cutover from trial start into its paid period.
+        $this->assertMonthlyCoverage($subscription->business_id, CarbonImmutable::instance($subscription->trial_started_at), $periodEnd);
+
+        return $this->issue($subscription, $periodStart, $periodEnd, CarbonImmutable::instance($issuedAt), CarbonImmutable::instance($subscription->trial_ends_at), $actorId, prorateInitial: true);
     }
 
     public function issueRenewal(BusinessSubscription $subscription, CarbonInterface $issuedAt, CarbonInterface $periodEnd, ?string $actorId = null): SubscriptionInvoice
@@ -74,7 +82,7 @@ final class SubscriptionInvoiceService
         $cursor = $start;
         while ($cursor->lessThan($end)) {
             $contract = $this->contracts->resolveForBusinessAt($businessId, $cursor);
-            if ($contract?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) { throw new LogicException('SUBSCRIPTION_INVOICE_MONTHLY_CONTRACT_REQUIRED: Renewal period must be covered by a monthly contract.'); }
+            if ($contract?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) { throw new LogicException('SUBSCRIPTION_INVOICE_MONTHLY_CONTRACT_REQUIRED: Invoice period must be covered by a monthly contract.'); }
             if ($contract->effective_until === null || $contract->effective_until->greaterThanOrEqualTo($end)) { return; }
             $cursor = CarbonImmutable::instance($contract->effective_until);
         }
