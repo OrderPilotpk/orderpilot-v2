@@ -77,7 +77,10 @@ final class BusinessServiceAccessPolicy
         }
 
         if ($subscription->status === 'grace_period') {
-            if ($subscription->grace_ends_at === null || $at->lessThan($subscription->grace_ends_at)) {
+            if ($subscription->grace_ends_at === null) {
+                return false;
+            }
+            if ($at->lessThan($subscription->grace_ends_at)) {
                 return true;
             }
 
@@ -93,19 +96,32 @@ final class BusinessServiceAccessPolicy
                 return true;
             }
 
-            return $this->accessThroughGrace($subscription, CarbonImmutable::instance($subscription->current_period_end ?? $subscription->trial_ends_at), $at);
+            if (! $initial || (int) $initial->outstanding_minor > 0) {
+                return $this->accessThroughGrace($subscription, CarbonImmutable::instance($subscription->trial_ends_at), $at);
+            }
+
+            return $this->accessAfterCurrentPeriod($subscription, $at);
         }
 
         if ($subscription->status !== 'active' || $subscription->current_period_end === null || $at->lessThan($subscription->current_period_end)) {
             return $subscription->status === 'active';
         }
 
+        return $this->accessAfterCurrentPeriod($subscription, $at);
+    }
+
+    private function accessAfterCurrentPeriod(BusinessSubscription $subscription, CarbonImmutable $at): bool
+    {
         $renewal = $this->renewalInvoice($subscription);
         if ($renewal && (int) $renewal->outstanding_minor === 0 && $at->lessThan($renewal->period_end)) {
             return true;
         }
 
-        return $this->accessThroughGrace($subscription, $renewal ? CarbonImmutable::instance($renewal->period_end) : CarbonImmutable::instance($subscription->current_period_end), $at);
+        $boundary = $renewal && (int) $renewal->outstanding_minor === 0
+            ? CarbonImmutable::instance($renewal->period_end)
+            : CarbonImmutable::instance($subscription->current_period_end);
+
+        return $this->accessThroughGrace($subscription, $boundary, $at);
     }
 
     private function accessThroughGrace(BusinessSubscription $subscription, CarbonImmutable $dueAt, CarbonImmutable $at): bool

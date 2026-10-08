@@ -121,7 +121,31 @@ class SubscriptionLifecycleTest extends TestCase
         $advanced = $this->lifecycle()->evaluate($sub->id, $sub->current_period_end);
         $this->assertSame($renewal->period_start->toIso8601String(), $advanced->current_period_start->toIso8601String());
         $this->assertSame($renewal->period_end->toIso8601String(), $advanced->current_period_end->toIso8601String());
+        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($renewal->period_end->copy()->subSecond()))['allowed']);
         $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($renewal->period_end->copy()->addDays(4)))['allowed']);
+    }
+
+    public function test_stale_trialing_access_uses_trial_end_for_unpaid_initial_grace(): void
+    {
+        $business = $this->monthlyBusiness('stale-trial');
+        $sub = $this->subscription($business);
+
+        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDays(2)))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDays(4)))['allowed']);
+    }
+
+    public function test_stale_active_access_uses_current_boundary_for_unpaid_renewal_grace(): void
+    {
+        $business = $this->monthlyBusiness('stale-renewal');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $this->lifecycle()->evaluate($sub->id, $sub->trial_ends_at);
+        app(\App\Domain\SubscriptionBilling\SubscriptionInvoiceService::class)->issueRenewal($sub, $sub->current_period_end->copy()->subDays(4), $sub->current_period_end->copy()->addMonth());
+
+        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->addDays(2)))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->addDays(4)))['allowed']);
     }
 
     public function test_cancellation_at_original_boundary_preserves_prepaid_renewal_for_review(): void
@@ -163,6 +187,13 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertSame(2, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
         $grace = $this->lifecycle()->evaluate($sub->id, $afterGrace);
         $this->assertSame('grace_period', $grace->status);
+        $this->assertSame('suspended', $this->lifecycle()->evaluate($sub->id, $afterGrace)->status);
+        $renewal = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('period_start', $sub->current_period_end)->sole();
+        $this->verify($business, $renewal, $renewal->outstanding_minor);
+        $reactivated = $this->lifecycle()->evaluate($sub->id, $afterGrace);
+        $this->assertSame('active', $reactivated->status);
+        $this->assertSame($renewal->period_start->toIso8601String(), $reactivated->current_period_start->toIso8601String());
+        $this->assertSame($renewal->period_end->toIso8601String(), $reactivated->current_period_end->toIso8601String());
     }
 
     public function test_cancellation_is_scheduled_and_becomes_terminal_at_period_boundary(): void

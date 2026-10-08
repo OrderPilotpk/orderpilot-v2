@@ -76,6 +76,14 @@ final class SubscriptionLifecycleService
             }
 
             if (in_array($subscription->status, ['grace_period', 'suspended'], true) && $this->requiredBalancesCleared($subscription, $at)) {
+                if (! $this->isTrialGrace($subscription) && $subscription->current_period_end !== null && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                    $this->advancePaidPeriods($subscription, $at, $actorId);
+                    $subscription->refresh();
+                    if ($subscription->current_period_end === null || $at->greaterThanOrEqualTo($subscription->current_period_end)) {
+                        return $subscription;
+                    }
+                }
+
                 return $this->transition($subscription, 'active', $at, $actorId, 'subscription_reactivated', ['grace_ends_at' => null]);
             }
 
@@ -149,12 +157,27 @@ final class SubscriptionLifecycleService
 
     private function requiredBalancesCleared(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
-        $dueInvoices = SubscriptionInvoice::query()
-            ->where('subscription_id', $subscription->id)
-            ->where('due_at', '<=', $at)
-            ->get(['id', 'outstanding_minor']);
+        if ($this->isTrialGrace($subscription)) {
+            return $subscription->current_period_end !== null
+                && $at->lessThan($subscription->current_period_end)
+                && $this->initialInvoiceSettled($subscription);
+        }
 
-        return $dueInvoices->isNotEmpty() && $dueInvoices->every(fn (SubscriptionInvoice $invoice): bool => (int) $invoice->outstanding_minor === 0);
+        return $subscription->current_period_end !== null
+            && $at->greaterThanOrEqualTo($subscription->current_period_end)
+            && $this->renewalInvoiceSettled($subscription);
+    }
+
+    private function isTrialGrace(BusinessSubscription $subscription): bool
+    {
+        if ($subscription->trial_ends_at === null || $subscription->grace_ends_at === null) {
+            return false;
+        }
+
+        $timezone = $subscription->business()->value('timezone') ?: 'UTC';
+        $trialGraceEndsAt = CarbonImmutable::instance($subscription->trial_ends_at)->setTimezone($timezone)->addDays(self::GRACE_DAYS)->utc();
+
+        return $trialGraceEndsAt->equalTo($subscription->grace_ends_at);
     }
 
     private function initialInvoiceSettled(BusinessSubscription $subscription): bool
