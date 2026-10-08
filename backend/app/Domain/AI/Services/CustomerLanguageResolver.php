@@ -147,6 +147,32 @@ class CustomerLanguageResolver
         };
     }
 
+    /**
+     * Identify high-confidence natural menu requests even with informal spelling.
+     */
+    public function isHighConfidenceMenuRequest(string $incomingText): bool
+    {
+        $clean = mb_strtolower(trim($incomingText), 'UTF-8');
+        if ($clean === '') {
+            return false;
+        }
+
+        $patterns = [
+            '/\b(?:apna\s+)?menu\s*(?:dedo|dedou|da|bhejo|dikhao|dikhayein|dikhain|share\s*karo|share\s*krdo|chahiye|chahye|de\s*do|bhej\s*do|dikha\s*do|bhejen)?\b/ui',
+            '/\b(?:bhejo|dikhao|share\s*karo|chahiye)\s+menu\b/ui',
+            '/\b(?:where\s+is\s+the\s+menu|show\s+me\s+your\s+menu|show\s+menu|send\s+menu|share\s+menu|get\s+menu|view\s+menu|what\s+is\s+on\s+the\s+menu)\b/ui',
+            '/\b(?:مینو|مينو)\b/u',
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $clean)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function normalizeAllowedLanguages(array $allowed): array
     {
         return self::normalizeConfig($allowed);
@@ -174,7 +200,8 @@ class CustomerLanguageResolver
             'kya aap', 'kya ap', 'delivery karte', 'delivery karti', 'delivery karta', 'kitni hai',
             'kitna hai', 'pay kar', 'pay kr', 'kab band', 'kab khula', 'batao', 'btao', 'bataen', 'batain',
             'kaise ho', 'kaisa hai', 'miley ga', 'milega', 'milay ga', 'kya u', 'ap log', 'aap log',
-            'menu dedo', 'menu de do', 'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
+            'menu dedo', 'menu de do', 'menu da', 'apna menu', 'menu dedou', 'menu dikhao', 'menu dikhayein', 'menu dikhain', 'menu bhejo', 'menu bhejain', 'menu dikha',
+            'menu share', 'menu chahiye', 'menu chahye', 'menu bhejdo', 'menu dikhado',
             'share krdo', 'share kardo', 'send krdo', 'send kardo', 'bhej do', 'bhej dio',
             'appointment mil', 'services dete', 'baat ho', 'open hain', 'schedule ho', 'mil sakti hai',
             'kya kal', 'aap kon', 'kisi se', 'aaj aap', 'rabta kar', 'fees kitni', 'aa sakte', 'madad kar'
@@ -212,7 +239,7 @@ class CustomerLanguageResolver
 
         // Domain-neutral Roman Urdu lexical words (grammatical/context markers strictly separated from loanwords)
         $romanUrduWords = [
-            'kya', 'kia', 'bhai', 'hwa', 'hua', 'huwa', 'dedo', 'btao', 'mera', 'meri', 'mujhe', 'mjy', 'tum', 'tm', 'theek', 'acha', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
+            'kya', 'kia', 'bhai', 'hwa', 'hua', 'huwa', 'dedo', 'dedou', 'da', 'btao', 'mera', 'meri', 'mujhe', 'mjy', 'tum', 'tm', 'theek', 'acha', 'aap', 'ap', 'hum', 'ham', 'hmaray', 'mein', 'mai', 'main', 'sy', 'se',
             'per', 'par', 'bhi', 'bhe', 'ho', 'hai', 'hain', 'hen', 'nhi', 'nahi', 'nahin',
             'kar', 'kr', 'karo', 'karna', 'karten', 'karte', 'karti', 'karta', 'sakta', 'sakte',
             'sakti', 'hian', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',

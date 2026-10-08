@@ -225,6 +225,48 @@ class AgentRuntime
 
             // Model returned textual response without further tool calls
             $finalReply = (string) ($response->text ?? '');
+
+            if ($lastBrowseCatalogResult === null && ($allowedTools === null || in_array('Browse_Catalog', $allowedTools, true)) && $this->languageResolver->isHighConfidenceMenuRequest($incomingText)) {
+                Log::info("AgentRuntime: High-confidence menu request fallback triggering Browse_Catalog.");
+                $catResult = $this->toolRegistry->execute('Browse_Catalog', [], $context, $allowedTools);
+                $lastBrowseCatalogResult = $catResult;
+                $usedTools[] = 'Browse_Catalog';
+                $toolTraces[] = [
+                    'tool' => 'Browse_Catalog',
+                    'args' => [],
+                    'result' => $catResult,
+                ];
+
+                $isEmpty = ($lastBrowseCatalogResult['catalog_status'] ?? '') === 'empty'
+                    || (empty($lastBrowseCatalogResult['has_flyer_images'])
+                        && ($lastBrowseCatalogResult['total_items'] ?? 0) === 0
+                        && ($lastBrowseCatalogResult['total_deals'] ?? 0) === 0);
+
+                if ($isEmpty) {
+                    $finalReply = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Maazrat! Our menu is currently unavailable.',
+                        CustomerLanguageResolver::LANG_URDU => 'معذرت! ہمارا مینو فی الحال دستیاب نہیں ہے۔',
+                        CustomerLanguageResolver::LANG_SINDHI => 'معذرت! اسان جو مينو في الحال دستياب ناهي.',
+                        default => 'Maazrat! Hamara menu filhal available nahi hai.',
+                    };
+                } elseif (! empty($lastBrowseCatalogResult['has_flyer_images'])) {
+                    $finalReply = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Here is our menu! 📜',
+                        CustomerLanguageResolver::LANG_URDU => 'یہ رہا ہمارا مینو! 📜',
+                        CustomerLanguageResolver::LANG_SINDHI => 'هي رهيو اسان جو مينو! 📜',
+                        default => 'Yeh raha hamara menu! 📜',
+                    };
+                } else {
+                    $defaultFallback = match ($targetLanguage) {
+                        CustomerLanguageResolver::LANG_ENGLISH => 'Sorry! Menu info is unavailable.',
+                        CustomerLanguageResolver::LANG_URDU => 'معذرت! مینو کی معلومات دستیاب نہیں ہیں۔',
+                        CustomerLanguageResolver::LANG_SINDHI => 'معذرت! مينو جي معلومات دستياب ناهي.',
+                        default => 'Maazrat! Menu info available nahi hai.',
+                    };
+                    $finalReply = (string) ($lastBrowseCatalogResult['text_menu'] ?? $defaultFallback);
+                }
+            }
+
             break;
         }
 
@@ -308,16 +350,27 @@ class AgentRuntime
                     $finalReply = $repairedClean;
                     $qualityRepairSucceeded = true;
                     $qualityFailureReason = null;
+                    $handoffRequired = false;
                 } elseif ($lastSuccessfulMutation !== null) {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = 'authoritative_mutation_reply_preserved';
                     $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
-                    $handoffRequired = true;
+                    $handoffRequired = false;
+                } elseif ($lastBrowseCatalogResult !== null) {
+                    $qualityRepairSucceeded = false;
+                    $qualityFailureReason = 'authoritative_catalog_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
                 } else {
                     $qualityRepairSucceeded = false;
                     $qualityFailureReason = $repairedEchoRes['is_empty'] ? 'empty_after_echo_removal' : 'language_mismatch';
-                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
-                    $handoffRequired = true;
+                    if ($candidateReply !== '') {
+                        $finalReply = $candidateReply;
+                        $handoffRequired = false;
+                    } else {
+                        $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                        $handoffRequired = true;
+                    }
                 }
             } catch (\Throwable $e) {
                 Log::error('Language quality repair failed: '.SensitiveDataRedactor::redact($e->getMessage()));
@@ -325,11 +378,21 @@ class AgentRuntime
                 if ($lastSuccessfulMutation !== null) {
                     $qualityFailureReason = 'authoritative_mutation_reply_preserved';
                     $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
+                } elseif ($lastBrowseCatalogResult !== null) {
+                    $qualityFailureReason = 'authoritative_catalog_reply_preserved';
+                    $finalReply = $candidateReply !== '' ? $candidateReply : $sanitizedReply;
+                    $handoffRequired = false;
                 } else {
                     $qualityFailureReason = $repairReason;
-                    $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                    if ($candidateReply !== '') {
+                        $finalReply = $candidateReply;
+                        $handoffRequired = false;
+                    } else {
+                        $finalReply = $this->getFailSafeMessage($targetLanguage ?? CustomerLanguageResolver::LANG_ROMAN_URDU);
+                        $handoffRequired = true;
+                    }
                 }
-                $handoffRequired = true;
             }
         }
 
