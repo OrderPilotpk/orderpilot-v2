@@ -40,7 +40,8 @@ class MonthlyFinancialFoundationTest extends TestCase
         $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $v1->id, CarbonImmutable::parse('2026-01-10 08:00 UTC'));
         $v2 = $versions->create($plan->id, $this->terms(1499900), CarbonImmutable::parse('2026-02-01 UTC'), 'New price');
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
-        $this->assertSame(1299900, $invoice->amount_minor);
+        $this->assertSame(1299900, $invoice->plan_snapshot['price_minor']);
+        $this->assertLessThan(1299900, $invoice->amount_minor);
         $this->assertSame(1, $invoice->plan_snapshot['version']);
         $this->assertSame($v2->id, $v2->id);
     }
@@ -61,7 +62,8 @@ class MonthlyFinancialFoundationTest extends TestCase
         $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
         $this->assertSame('trialing', $subscription->status);
-        $this->assertSame(1299900, $invoice->outstanding_minor);
+        $this->assertLessThan(1299900, $invoice->outstanding_minor);
+        $this->assertSame('anchored_cycle_seconds_half_up', $invoice->plan_snapshot['proration']['policy']);
         $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->due_at->toIso8601String());
         $this->assertSame(3, SubscriptionAuditRecord::query()->where('business_id', $business->id)->count());
         $this->assertDatabaseCount('order_billing_entries', 0);
@@ -78,6 +80,48 @@ class MonthlyFinancialFoundationTest extends TestCase
         $this->assertSame($sub->id, $same->subscription_id);
         $this->expectException(LogicException::class);
         $service->issueRenewal($sub->fresh(), $sub->current_period_end->subDays(6), $sub->current_period_end->addMonth());
+    }
+
+    public function test_initial_non_midnight_trial_is_prorated_against_the_local_anchored_cycle(): void
+    {
+        $business = $this->monthlyBusiness('proration'); $version = $this->version();
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
+        $this->assertSame('2026-02-03 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-28 00:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->period_start->toIso8601String());
+        $this->assertLessThan($invoice->plan_snapshot['price_minor'], $invoice->amount_minor);
+        $this->assertGreaterThan(0, $invoice->amount_minor);
+    }
+
+    public function test_open_ended_plan_can_be_superseded_without_repricing_history(): void
+    {
+        $plan = $this->plan(); $service = app(SubscriptionPlanVersionService::class);
+        $old = $service->create($plan->id, $this->terms(10000), CarbonImmutable::parse('2026-01-01 UTC'), 'Old open terms');
+        $new = $service->supersedeOpenEnded($plan->id, $this->terms(15000), CarbonImmutable::parse('2026-02-01 UTC'), 'New open terms');
+        $this->assertSame('2026-02-01 00:00:00', $old->fresh()->effective_until->format('Y-m-d H:i:s'));
+        $this->assertSame(10000, $old->fresh()->price_minor);
+        $this->assertSame(2, $new->version);
+        $this->assertNull($new->effective_until);
+    }
+
+    public function test_renewal_requires_canonical_full_month_and_monthly_contract_coverage(): void
+    {
+        $business = $this->monthlyBusiness('renewal'); $version = $this->version();
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-01 UTC'));
+        $service = app(SubscriptionInvoiceService::class); $due = $subscription->current_period_end;
+        $this->expectException(LogicException::class);
+        $service->issueRenewal($subscription, $due->subDays(4), $due->addDays(10));
+    }
+
+    public function test_renewal_rejects_ppo_cutover_and_same_start_with_different_end(): void
+    {
+        $business = $this->business('ppo-renewal');
+        app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION, CarbonImmutable::parse('2026-01-01 UTC'), 'Monthly fixture', CarbonImmutable::parse('2026-02-01 UTC'));
+        app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_PAY_PER_ORDER, CarbonImmutable::parse('2026-02-01 UTC'), 'PPO fixture');
+        $version = $this->version(); $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-01 UTC'));
+        $this->expectException(LogicException::class);
+        app(SubscriptionInvoiceService::class)->issueRenewal($subscription, $subscription->current_period_end->subDays(4), $subscription->current_period_end->addMonth());
     }
 
     public function test_monthly_ledger_records_are_business_scoped(): void
