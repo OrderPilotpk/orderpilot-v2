@@ -34,6 +34,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -639,14 +640,21 @@ class ProcessConversationMessage implements ShouldQueue
                 event(new ConversationUpdated($conversation));
             }
 
-            // 9. Inspect tool traces for menu flyer media
+            // 9. Inspect tool traces for menu flyer media and checkout confirmation summary
             $flyerImages = [];
+            $checkoutConfirmationTrace = null;
             if (! empty($result['tool_traces'])) {
                 foreach ($result['tool_traces'] as $trace) {
-                    if (($trace['tool'] ?? '') === 'Browse_Catalog') {
+                    $toolName = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+                    if ($toolName === 'browsecatalog') {
                         $resData = $trace['result'] ?? [];
                         if (! empty($resData['has_flyer_images']) && ! empty($resData['flyer_images'])) {
                             $flyerImages = $resData['flyer_images'];
+                        }
+                    } elseif ($toolName === 'createorder') {
+                        $resData = $trace['result'] ?? [];
+                        if (! empty($resData['confirmation_required']) && ! empty($resData['snapshot_id'])) {
+                            $checkoutConfirmationTrace = $resData;
                         }
                     }
                 }
@@ -716,6 +724,7 @@ class ProcessConversationMessage implements ShouldQueue
                     'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
                     'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
                     'quality_degraded' => ! empty($result['quality_degraded']) || ! empty($result['handoff_required']),
+                    'checkout_summary_snapshot_id' => $checkoutConfirmationTrace['snapshot_id'] ?? null,
                 ],
             ]);
 
@@ -726,14 +735,6 @@ class ProcessConversationMessage implements ShouldQueue
 
             event(new MessageCreated($aiMessage));
             event(new ConversationUpdated($conversation));
-
-            // Mark confirmation prompt issued if pending confirmation awaits prompt issuance
-            $pendingAwaiting = app(OrderConfirmationGuard::class)->getPending($conversation);
-            if ($pendingAwaiting && ($pendingAwaiting['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && empty($pendingAwaiting['prompt_issued'])) {
-                if (in_array($aiMessage->status, ['sent', 'queued', 'delivered'], true)) {
-                    app(OrderConfirmationGuard::class)->markPromptIssued($conversation, (string) $aiMessage->id, \Illuminate\Support\Carbon::parse($aiMessage->created_at));
-                }
-            }
 
             // Flyer image/document dispatch
             $flyerService = app(MenuFlyerService::class);
@@ -792,21 +793,60 @@ class ProcessConversationMessage implements ShouldQueue
             }
 
             // WhatsApp Outbound Text Delivery
-            if (! $conversation->isTest()) {
+            $promptIssuanceDispatched = false;
+
+            if ($conversation->isTest()) {
+                // Diagnostic / test conversation: messages are delivered locally
+                $promptIssuanceDispatched = true;
+            } else {
                 $target = $conversation->canonical_reply_jid
                     ?: $conversation->remote_jid
                     ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
                     ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
-                if ($target) {
-                    SendWhatsAppMessage::dispatch(
-                        $conversation->business_id,
-                        (string) $target,
-                        $replyText,
-                        [
-                            'client_message_id' => $clientMessageId,
-                            'to_jid' => (string) $target,
-                        ]
+                if (! empty($target)) {
+                    try {
+                        SendWhatsAppMessage::dispatch(
+                            $conversation->business_id,
+                            (string) $target,
+                            $replyText,
+                            [
+                                'client_message_id' => $clientMessageId,
+                                'to_jid' => (string) $target,
+                            ]
+                        );
+                        $promptIssuanceDispatched = true;
+                    } catch (\Throwable $e) {
+                        Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
+                        $aiMessage->update(['status' => 'failed']);
+                        $promptIssuanceDispatched = false;
+                    }
+                } else {
+                    Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; prompt cannot be dispatched.");
+                    $aiMessage->update(['status' => 'failed']);
+                    $promptIssuanceDispatched = false;
+                }
+            }
+
+            // Dedicated final-summary issuance path: ONLY invoke markPromptIssued() if this turn produced a verified checkout summary
+            if ($checkoutConfirmationTrace !== null) {
+                if ($promptIssuanceDispatched) {
+                    try {
+                        app(OrderConfirmationGuard::class)->markPromptIssued(
+                            $conversation,
+                            (string) $aiMessage->id,
+                            (string) $checkoutConfirmationTrace['snapshot_id'],
+                            Carbon::parse($aiMessage->created_at)
+                        );
+                    } catch (\Throwable $guardEx) {
+                        Log::warning("OrderConfirmationGuard: Failed to mark prompt issued for conversation {$conversation->id}: {$guardEx->getMessage()}");
+                    }
+                } else {
+                    app(OrderConfirmationGuard::class)->markPromptIssuanceFailed(
+                        $conversation,
+                        (string) $aiMessage->id,
+                        (string) $checkoutConfirmationTrace['snapshot_id'],
+                        'Outbound transport dispatch failed or recipient missing'
                     );
                 }
             }
@@ -834,13 +874,6 @@ class ProcessConversationMessage implements ShouldQueue
 
         event(new MessageCreated($aiMessage));
         event(new ConversationUpdated($conversation));
-
-        $pendingAwaiting = app(OrderConfirmationGuard::class)->getPending($conversation);
-        if ($pendingAwaiting && ($pendingAwaiting['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && empty($pendingAwaiting['prompt_issued'])) {
-            if (in_array($aiMessage->status, ['sent', 'queued', 'delivered'], true)) {
-                app(OrderConfirmationGuard::class)->markPromptIssued($conversation, (string) $aiMessage->id, \Illuminate\Support\Carbon::parse($aiMessage->created_at));
-            }
-        }
 
         if (! $conversation->isTest()) {
             $target = $conversation->canonical_reply_jid

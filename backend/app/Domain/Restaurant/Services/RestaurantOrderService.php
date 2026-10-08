@@ -4,6 +4,7 @@ namespace App\Domain\Restaurant\Services;
 
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Models\Business;
@@ -42,8 +43,12 @@ class RestaurantOrderService
         string $businessId,
         string $conversationId,
         array $params = [],
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        ?ServerIssuedAuthorizationContext $serverAuthContext = null
     ): array {
+        // Remove caller-controlled trust authorization derived directly from order parameter arrays
+        unset($params['trusted_programmatic_context']);
+
         // 1. Check Idempotency Key first
         if (! empty($idempotencyKey)) {
             $existingOrder = RestaurantOrder::where('business_id', $businessId)
@@ -56,7 +61,7 @@ class RestaurantOrderService
             }
         }
 
-        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey) {
+        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey, $serverAuthContext) {
             $business = Business::with('hours')->lockForUpdate()->findOrFail($businessId);
 
             // Re-check idempotency key under locked transaction to avoid race conditions
@@ -145,8 +150,6 @@ class RestaurantOrderService
                         throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address does not match stored grounded evidence.');
                     }
 
-                    $isTrusted = ! empty($params['trusted_programmatic_context']) && $params['trusted_programmatic_context'] === true;
-
                     // Require authoritative stored evidence for all delivery provenance types
                     $isProven = $this->addressGrounder->verifyProvenanceEvidence(
                         $cart->conversation,
@@ -155,7 +158,7 @@ class RestaurantOrderService
                         $deliveryAddress,
                         $addressSource,
                         $sourceMessageId,
-                        $isTrusted
+                        $serverAuthContext
                     );
 
                     if (! $isProven) {

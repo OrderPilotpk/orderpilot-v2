@@ -5,12 +5,16 @@ namespace App\Domain\AI\Services;
 use App\Models\Cart;
 use App\Models\Conversation;
 use App\Models\Customer;
+use App\Models\Message;
 
 class DeliveryAddressGrounder
 {
     public const SOURCE_CUSTOMER_TEXT = 'current_customer_text';
+
     public const SOURCE_WORKFLOW_PRESERVED = 'workflow_preserved';
+
     public const SOURCE_SAVED_CONFIRMED = 'saved_address_confirmed';
+
     public const SOURCE_TRUSTED_PROGRAMMATIC = 'trusted_programmatic';
 
     private const SAVED_ADDRESS_CHOICE_PHRASES = [
@@ -40,14 +44,17 @@ class DeliveryAddressGrounder
         ?Customer $customer,
         ?string $proposedAddress,
         ?string $currentCustomerText,
-        bool $isTrustedContext = false,
+        mixed $authContext = null,
         ?Cart $cart = null
     ): array {
         $proposedAddress = trim((string) $proposedAddress);
         $customerText = trim((string) $currentCustomerText);
 
-        // 1. Trusted Programmatic Context (Must be explicit true flag)
-        if ($isTrustedContext && $proposedAddress !== '') {
+        // 1. Trusted Programmatic Context: requires verified server-issued authorization context
+        $isTrusted = ($authContext instanceof ServerIssuedAuthorizationContext)
+            && $authContext->verify((string) $conversation->business_id, (string) $conversation->id, ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE);
+
+        if ($isTrusted && $proposedAddress !== '') {
             return [
                 'grounded' => true,
                 'address' => $proposedAddress,
@@ -181,7 +188,7 @@ class DeliveryAddressGrounder
         string $address,
         string $source,
         ?string $sourceMessageId = null,
-        bool $isTrustedInvocation = false
+        mixed $authContext = null
     ): bool {
         $cleanAddress = trim($address);
         if ($cleanAddress === '') {
@@ -192,18 +199,18 @@ class DeliveryAddressGrounder
             case self::SOURCE_CUSTOMER_TEXT:
                 $msg = null;
                 if (! empty($sourceMessageId)) {
-                    $msg = \App\Models\Message::find($sourceMessageId);
+                    $msg = Message::find($sourceMessageId);
                 }
                 if (! $msg) {
                     $state = $conversation->metadata['delivery_address_state'] ?? null;
                     $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
                     if ($storedMsgId) {
-                        $msg = \App\Models\Message::find($storedMsgId);
+                        $msg = Message::find($storedMsgId);
                     }
                 }
                 if (! $msg) {
                     // Check for existing scoped customer-originated source message supporting exact address
-                    $msg = \App\Models\Message::where('business_id', $conversation->business_id)
+                    $msg = Message::where('business_id', $conversation->business_id)
                         ->where('conversation_id', $conversation->id)
                         ->where('direction', 'inbound')
                         ->whereIn('sender_type', ['customer', 'client'])
@@ -231,17 +238,17 @@ class DeliveryAddressGrounder
                 }
                 $msg = null;
                 if (! empty($sourceMessageId)) {
-                    $msg = \App\Models\Message::find($sourceMessageId);
+                    $msg = Message::find($sourceMessageId);
                 }
                 if (! $msg) {
                     $state = $conversation->metadata['delivery_address_state'] ?? null;
                     $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
                     if ($storedMsgId) {
-                        $msg = \App\Models\Message::find($storedMsgId);
+                        $msg = Message::find($storedMsgId);
                     }
                 }
                 if (! $msg) {
-                    $msg = \App\Models\Message::where('business_id', $conversation->business_id)
+                    $msg = Message::where('business_id', $conversation->business_id)
                         ->where('conversation_id', $conversation->id)
                         ->where('direction', 'inbound')
                         ->whereIn('sender_type', ['customer', 'client'])
@@ -291,11 +298,19 @@ class DeliveryAddressGrounder
                     $cleanAddress,
                     $origSource,
                     $state['source_message_id'] ?? null,
-                    $isTrustedInvocation
+                    $authContext
                 );
 
             case self::SOURCE_TRUSTED_PROGRAMMATIC:
-                return $isTrustedInvocation === true;
+                if (! $authContext instanceof ServerIssuedAuthorizationContext) {
+                    return false;
+                }
+
+                return $authContext->verify(
+                    (string) $conversation->business_id,
+                    (string) $conversation->id,
+                    ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+                );
 
             default:
                 return false;

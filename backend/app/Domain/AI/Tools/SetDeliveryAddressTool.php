@@ -3,6 +3,7 @@
 namespace App\Domain\AI\Tools;
 
 use App\Domain\AI\Services\DeliveryAddressGrounder;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Models\Business;
 
@@ -58,14 +59,16 @@ class SetDeliveryAddressTool implements AiToolInterface
             $cart->loadMissing('customer', 'conversation');
 
             $customerText = $context['incoming_text'] ?? null;
-            $isTrustedContext = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
+            $serverAuth = ($context['server_auth_context'] ?? null) instanceof ServerIssuedAuthorizationContext
+                ? $context['server_auth_context']
+                : null;
 
             $grounding = $this->addressGrounder->ground(
                 $cart->conversation,
                 $cart->customer,
                 $proposedAddress,
                 $customerText,
-                $isTrustedContext,
+                $serverAuth,
                 $cart
             );
 

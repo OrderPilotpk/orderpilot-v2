@@ -5,6 +5,7 @@ namespace App\Domain\AI\Tools;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
@@ -96,8 +97,10 @@ class CreateOrderTool implements AiToolInterface
             ];
         }
 
-        // Canonical trust flag
-        $isTrustedContext = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
+        // Verified server-issued authorization context
+        $serverAuthContext = ($context['server_auth_context'] ?? null) instanceof ServerIssuedAuthorizationContext
+            ? $context['server_auth_context']
+            : null;
 
         // 0.1 Check for existing order with stable idempotency key
         $incomingMessageId = $context['incoming_message_id'] ?? ($context['message_id'] ?? null);
@@ -157,7 +160,7 @@ class CreateOrderTool implements AiToolInterface
                 $cart->customer,
                 $proposedAddress,
                 $customerText,
-                $isTrustedContext,
+                $serverAuthContext,
                 $cart
             );
 
@@ -209,7 +212,7 @@ class CreateOrderTool implements AiToolInterface
 
             if (count($enabledMethods) > 1) {
                 $isGrounded = false;
-                if ($isTrustedContext) {
+                if ($serverAuthContext !== null) {
                     $isGrounded = true;
                 } elseif (! empty($customerText)) {
                     $isGrounded = $this->grounder->isPaymentMethodGrounded($canonicalPaymentMethod, $customerText);
@@ -294,7 +297,6 @@ class CreateOrderTool implements AiToolInterface
             'delivery_address_source' => $deliveryAddressSource,
             'payment_method' => $canonicalPaymentMethod,
             'notes' => $args['notes'] ?? null,
-            'trusted_programmatic_context' => $isTrustedContext,
         ];
 
         try {
@@ -302,7 +304,8 @@ class CreateOrderTool implements AiToolInterface
                 $businessId,
                 $conversationId,
                 $params,
-                $idempotencyKey
+                $idempotencyKey,
+                $serverAuthContext
             );
 
             // Clear pending clarification, fulfillment selection, and confirmation guard state upon success

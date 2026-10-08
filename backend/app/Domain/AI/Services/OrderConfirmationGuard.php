@@ -13,6 +13,7 @@ use InvalidArgumentException;
 class OrderConfirmationGuard
 {
     public const STATE_AWAITING = 'awaiting_final_confirmation';
+
     public const STATE_AUTHORIZED = 'authorized';
 
     /**
@@ -120,8 +121,11 @@ class OrderConfirmationGuard
         $paymentMethod = (string) ($params['payment_method'] ?? 'cod');
         $notes = $params['notes'] ?? null;
 
+        $snapshotId = 'snap_'.(string) Str::uuid();
+
         $snapshot = [
             'state' => self::STATE_AWAITING,
+            'snapshot_id' => $snapshotId,
             'confirmation_token' => Str::random(32),
             'business_id' => (string) $conversation->business_id,
             'conversation_id' => (string) $conversation->id,
@@ -142,6 +146,7 @@ class OrderConfirmationGuard
             'prompt_issued' => false,
             'prompt_issued_at' => null,
             'prompt_message_id' => null,
+            'prompt_snapshot_id' => null,
             'prompt_issuance_failed' => false,
             'authorized' => false,
             'confirmed_by_message_id' => null,
@@ -159,12 +164,27 @@ class OrderConfirmationGuard
 
     /**
      * Mark confirmation summary prompt as successfully queued/sent to the customer.
+     * Binds strictly to active awaiting snapshot identifier.
      */
-    public function markPromptIssued(Conversation $conversation, ?string $outboundMessageId = null, ?Carbon $issuedAt = null): array
-    {
+    public function markPromptIssued(
+        Conversation $conversation,
+        ?string $outboundMessageId = null,
+        string|\DateTimeInterface|null $snapshotId = null,
+        ?Carbon $issuedAt = null
+    ): array {
         $pending = $this->getPending($conversation);
         if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
             throw new InvalidArgumentException('No awaiting confirmation snapshot found to mark prompt issued.');
+        }
+
+        if ($snapshotId instanceof \DateTimeInterface) {
+            $issuedAt = $snapshotId instanceof Carbon ? $snapshotId : Carbon::instance($snapshotId);
+            $snapshotId = null;
+        }
+
+        $activeSnapshotId = $pending['snapshot_id'] ?? null;
+        if ($snapshotId !== null && $activeSnapshotId !== null && $snapshotId !== $activeSnapshotId) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Snapshot identifier does not match active awaiting snapshot.');
         }
 
         if ($outboundMessageId) {
@@ -182,12 +202,24 @@ class OrderConfirmationGuard
             if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
                 throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
             }
+
+            // Verify outbound message is actually a checkout summary for current snapshot
+            $msgSnapId = $msg->metadata['checkout_summary_snapshot_id'] ?? null;
+            $isSummary = ! empty($msg->metadata['is_checkout_summary']) || ! empty($msgSnapId);
+            if (! $isSummary) {
+                throw new InvalidArgumentException('UNVERIFIED_PROMPT_MESSAGE: Outbound message is not a verified checkout summary.');
+            }
+
+            if ($msgSnapId !== null && $activeSnapshotId !== null && $msgSnapId !== $activeSnapshotId) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Outbound message was generated for an obsolete checkout snapshot.');
+            }
         }
 
         $issuedTime = ($issuedAt ?? now())->toIso8601String();
         $pending['prompt_issued'] = true;
         $pending['prompt_issued_at'] = $issuedTime;
         $pending['prompt_message_id'] = $outboundMessageId;
+        $pending['prompt_snapshot_id'] = $activeSnapshotId ?? $snapshotId;
         $pending['prompt_issuance_failed'] = false;
 
         $conv = $conversation->fresh() ?? $conversation;
@@ -202,17 +234,28 @@ class OrderConfirmationGuard
     /**
      * Mark confirmation summary prompt issuance as failed (fail-closed guard).
      */
-    public function markPromptIssuanceFailed(Conversation $conversation, ?string $outboundMessageId = null): array
-    {
+    public function markPromptIssuanceFailed(
+        Conversation $conversation,
+        ?string $outboundMessageId = null,
+        ?string $snapshotId = null,
+        ?string $reason = null
+    ): array {
         $pending = $this->getPending($conversation);
         if (! $pending) {
             return [];
         }
 
+        $activeSnapshotId = $pending['snapshot_id'] ?? null;
+        if ($snapshotId !== null && $activeSnapshotId !== null && $snapshotId !== $activeSnapshotId) {
+            return $pending;
+        }
+
         $pending['prompt_issued'] = false;
         $pending['prompt_issued_at'] = null;
         $pending['prompt_message_id'] = $outboundMessageId;
+        $pending['prompt_snapshot_id'] = null;
         $pending['prompt_issuance_failed'] = true;
+        $pending['prompt_failure_reason'] = $reason;
 
         $conv = $conversation->fresh() ?? $conversation;
         $metadata = $conv->metadata ?? [];
@@ -321,6 +364,10 @@ class OrderConfirmationGuard
 
         // Fail closed: confirmation cannot succeed before customer-facing summary is issued
         if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
+            return false;
+        }
+
+        if (! empty($pending['snapshot_id']) && (empty($pending['prompt_snapshot_id']) || $pending['prompt_snapshot_id'] !== $pending['snapshot_id'])) {
             return false;
         }
 
@@ -535,6 +582,10 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer-facing confirmation summary has not been issued yet.');
         }
 
+        if (! empty($pending['snapshot_id']) && (empty($pending['prompt_snapshot_id']) || $pending['prompt_snapshot_id'] !== $pending['snapshot_id'])) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Summary prompt was not issued for the active checkout snapshot.');
+        }
+
         if (($pending['state'] ?? '') !== self::STATE_AUTHORIZED || empty($pending['authorized'])) {
             throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer final confirmation has not been authorized yet.');
         }
@@ -685,6 +736,7 @@ class OrderConfirmationGuard
             'success' => false,
             'error' => 'FINAL_CONFIRMATION_REQUIRED',
             'confirmation_required' => true,
+            'snapshot_id' => $pending['snapshot_id'] ?? null,
             'subtotal' => (float) ($pending['subtotal'] ?? 0),
             'delivery_fee' => (float) ($pending['delivery_fee'] ?? 0),
             'discount' => (float) ($pending['discount'] ?? 0),
