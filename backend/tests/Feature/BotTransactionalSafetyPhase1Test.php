@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
@@ -10,6 +11,7 @@ use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Jobs\ProcessConversationMessage;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\Conversation;
@@ -19,6 +21,7 @@ use App\Models\MenuItem;
 use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\User;
+use App\Services\BusinessPaymentMethodService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -58,6 +61,11 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'is_active' => true,
             'metadata' => [
                 'ai_enabled' => true,
+                'features' => [
+                    'order_placement' => true,
+                    'catalog_sync' => true,
+                    'ai_bot' => true,
+                ],
                 'accept_orders_when_closed' => true,
                 'delivery_fee' => 100,
                 'pickup_enabled' => true,
@@ -129,6 +137,66 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->cartService->addItem($cart, $this->item->id, 1);
 
         return $cart->fresh();
+    }
+
+    protected function issueCheckoutSummaryPrompt(
+        Conversation $conversation,
+        ?array $snapshot = null,
+        ?Carbon $issuedAt = null
+    ): Message {
+        $guard = app(OrderConfirmationGuard::class);
+        $pending = $guard->getPending($conversation);
+        $snapshotId = $snapshot['snapshot_id'] ?? $pending['snapshot_id'] ?? null;
+        if (! $snapshotId) {
+            throw new InvalidArgumentException('No snapshot ID available to issue checkout summary prompt.');
+        }
+
+        $issuedTime = $issuedAt ?? now()->subSeconds(2);
+        $summaryMsg = $this->createCustomerMessage(
+            'Order summary prompt',
+            $conversation,
+            null,
+            'outbound',
+            'ai',
+            $issuedTime
+        );
+        $summaryMsg->update([
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshotId,
+            ],
+        ]);
+
+        $guard->markPromptIssued($conversation, (string) $summaryMsg->id, $snapshotId, $issuedTime);
+
+        return $summaryMsg;
+    }
+
+    private function failingEngine(): ChatbotEngine
+    {
+        return new class implements ChatbotEngine
+        {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                throw new \RuntimeException('AI ChatbotEngine should not be called for deterministic flow.');
+            }
+        };
+    }
+
+    private function dummyEngine(): ChatbotEngine
+    {
+        return new class implements ChatbotEngine
+        {
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                return [
+                    'success' => true,
+                    'reply' => 'Maaf kijiye ga, abhi aap ka order confirm nahi ho sakta.',
+                    'intent' => 'fallback',
+                ];
+            }
+        };
     }
 
     /**
@@ -612,7 +680,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'incoming_message_id' => (string) $addrMsg->id,
         ]);
         $this->assertTrue($prep['confirmation_required']);
-        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
+        $this->issueCheckoutSummaryPrompt($this->conversation);
 
         // Persist real inbound confirmation message
         $confirmMsg = $this->createCustomerMessage(
@@ -686,7 +754,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         ]);
         $this->assertTrue($step1['confirmation_required']);
         $this->assertEquals(0, RestaurantOrder::count());
-        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
+        $this->issueCheckoutSummaryPrompt($this->conversation);
 
         $msg = $this->createCustomerMessage(
             'ha confirm kar do',
@@ -746,7 +814,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'payment_method' => 'cod',
             'notes' => null,
         ]);
-        $guard->markPromptIssued($this->conversation);
+        $this->issueCheckoutSummaryPrompt($this->conversation);
 
         $this->assertTrue($guard->isExplicitConfirmation('ok'));
 
@@ -819,7 +887,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertTrue($res1['confirmation_required']);
         $this->assertEquals('pickup', $res1['fulfillment_type']);
         $this->assertEquals(0, $res1['delivery_fee']);
-        app(OrderConfirmationGuard::class)->markPromptIssued($this->conversation);
+        $this->issueCheckoutSummaryPrompt($this->conversation);
 
         $msg = $this->createCustomerMessage(
             'ha confirm',
@@ -974,7 +1042,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'notes' => null,
         ], (string) $prepMsg->id);
 
-        $guard->markPromptIssued($this->conversation, null, now()->subSeconds(2));
+        $this->issueCheckoutSummaryPrompt($this->conversation, $snapshot, now()->subSeconds(2));
 
         // Message arrived 1 second BEFORE snapshot was prepared (within old 2s tolerance)
         $earlyConfirm = $this->createCustomerMessage(
@@ -1150,7 +1218,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'payment_method' => 'cod',
             'notes' => null,
         ], (string) $prepMsg->id);
-        $guard->markPromptIssued($this->conversation, null, now()->subSeconds(2));
+        $this->issueCheckoutSummaryPrompt($this->conversation, null, now()->subSeconds(2));
 
         $confirmMsg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now()->addSecond());
         $guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, [
@@ -1228,7 +1296,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'payment_method' => 'cod',
             'notes' => null,
         ], (string) $prepMsg->id);
-        $guard->markPromptIssued($this->conversation, null, now()->subSecond());
+        $this->issueCheckoutSummaryPrompt($this->conversation, null, now()->subSecond());
 
         $confirmMsg = $this->createCustomerMessage('haan confirm kar do', null, null, 'inbound', 'customer', now());
 
@@ -1295,7 +1363,7 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'total' => 600.00,
             'notes' => null,
         ], (string) $prepMsg->id);
-        $guard->markPromptIssued($this->conversation);
+        $this->issueCheckoutSummaryPrompt($this->conversation, $snapshot);
 
         $confirmMsg = $this->createCustomerMessage('confirm order', null, null, 'inbound', 'customer', now()->addSecond());
 
@@ -1706,5 +1774,364 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             null,
             $authContext
         );
+    }
+
+    /**
+     * Integration test: Customer selects COD via deterministic payment interceptor (Pickup),
+     * summary is generated and issued, then separate inbound confirm creates exactly one order.
+     */
+    public function test_deterministic_payment_interceptor_pickup_cod_and_customer_confirmation(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $this->conversation->update([
+            'metadata' => array_merge($this->conversation->metadata ?? [], [
+                'fulfillment_type' => 'pickup',
+                'is_test' => true,
+            ]),
+        ]);
+        app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
+            $this->conversation,
+            app(BusinessPaymentMethodService::class)->getEnabledMethods($this->business)
+        );
+
+        $inboundPaymentMsg = $this->createCustomerMessage(
+            'cod',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
+        // Run real ProcessConversationMessage job through deterministic interceptor
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        $this->conversation->refresh();
+
+        // Verify summary message was created and prompt marked issued
+        $guard = app(OrderConfirmationGuard::class);
+        $pending = $guard->getPending($this->conversation);
+        $this->assertNotNull($pending);
+        $this->assertEquals(OrderConfirmationGuard::STATE_AWAITING, $pending['state']);
+        $this->assertTrue($pending['prompt_issued']);
+        $this->assertNotEmpty($pending['prompt_snapshot_id']);
+        $this->assertNotEmpty($pending['prompt_message_id']);
+        $this->assertEquals('pickup', $pending['fulfillment_type']);
+        $this->assertEquals('cod', $pending['payment_method']);
+        $this->assertEquals(0, $pending['delivery_fee']);
+
+        // Verify outbound message was created with checkout_summary_snapshot_id metadata
+        $summaryMsg = Message::where('conversation_id', $this->conversation->id)
+            ->where('id', $pending['prompt_message_id'])
+            ->first();
+        $this->assertNotNull($summaryMsg);
+        $this->assertEquals('outbound', $summaryMsg->direction);
+        $this->assertEquals($pending['snapshot_id'], $summaryMsg->metadata['checkout_summary_snapshot_id'] ?? null);
+        $this->assertTrue($summaryMsg->metadata['is_checkout_summary'] ?? false);
+        $this->assertEquals(0, RestaurantOrder::count());
+
+        // Step 2: Customer sends separate inbound confirmation
+        $inboundConfirmMsg = $this->createCustomerMessage(
+            'haan confirm kar do',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->failingEngine());
+        $this->conversation->refresh();
+
+        // Assert exactly one order is created
+        $this->assertEquals(1, RestaurantOrder::count());
+        $order = RestaurantOrder::first();
+        $this->assertEquals('new', $order->status);
+        $this->assertEquals('pickup', $order->fulfillment_type);
+        $this->assertEquals('cod', $order->payment_method);
+        $this->assertEquals(0, (float) $order->delivery_fee);
+        $this->assertEquals(500.0, (float) $order->total);
+    }
+
+    /**
+     * Integration test: Customer selects JazzCash via deterministic payment interceptor (Delivery with grounded address),
+     * summary is generated and issued, then separate inbound confirm creates exactly one delivery order.
+     */
+    public function test_deterministic_payment_interceptor_delivery_jazzcash_and_customer_confirmation(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        $addrMsg = $this->createCustomerMessage(
+            'House 42, Block B, Qasimabad',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subSeconds(4)
+        );
+
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            'House 42, Block B, Qasimabad',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $cart->id,
+            (string) $addrMsg->id
+        );
+
+        $this->conversation->update([
+            'metadata' => array_merge($this->conversation->metadata ?? [], [
+                'fulfillment_type' => 'delivery',
+                'is_test' => true,
+            ]),
+        ]);
+        app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
+            $this->conversation,
+            app(BusinessPaymentMethodService::class)->getEnabledMethods($this->business)
+        );
+
+        $inboundPaymentMsg = $this->createCustomerMessage(
+            'jazzcash',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        $this->conversation->refresh();
+
+        $guard = app(OrderConfirmationGuard::class);
+        $pending = $guard->getPending($this->conversation);
+        $this->assertNotNull($pending);
+        $this->assertEquals(OrderConfirmationGuard::STATE_AWAITING, $pending['state']);
+        $this->assertTrue($pending['prompt_issued']);
+        $this->assertEquals('delivery', $pending['fulfillment_type']);
+        $this->assertEquals('jazzcash', $pending['payment_method']);
+        $this->assertEquals('House 42, Block B, Qasimabad', $pending['delivery_address']);
+        $this->assertEquals(100, $pending['delivery_fee']);
+
+        // Step 2: Customer sends separate inbound confirmation
+        $inboundConfirmMsg = $this->createCustomerMessage(
+            'confirm',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->failingEngine());
+        $this->conversation->refresh();
+
+        // Assert exactly one order is created
+        $this->assertEquals(1, RestaurantOrder::count());
+        $order = RestaurantOrder::first();
+        $this->assertEquals('new', $order->status);
+        $this->assertEquals('delivery', $order->fulfillment_type);
+        $this->assertEquals('jazzcash', $order->payment_method);
+        $this->assertEquals('House 42, Block B, Qasimabad', $order->delivery_address);
+        $this->assertEquals(100, (float) $order->delivery_fee);
+        $this->assertEquals(600.0, (float) $order->total);
+    }
+
+    /**
+     * Integration test: Outbound WhatsApp dispatch failure in payment interceptor leaves confirmation unauthorized.
+     */
+    public function test_deterministic_payment_dispatch_failure_leaves_confirmation_unauthorized(): void
+    {
+        $this->createActiveCartWithItem();
+        // Configure conversation without valid recipient targets and not in test mode
+        $this->conversation->update([
+            'channel' => 'whatsapp',
+            'canonical_reply_jid' => null,
+            'remote_jid' => null,
+            'metadata' => [
+                'fulfillment_type' => 'pickup',
+                'is_test' => false,
+                'transport' => 'whatsapp',
+            ],
+        ]);
+        $this->customer->update([
+            'phone' => null,
+            'whatsapp_jid' => null,
+        ]);
+        app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
+            $this->conversation,
+            app(BusinessPaymentMethodService::class)->getEnabledMethods($this->business)
+        );
+
+        $inboundPaymentMsg = $this->createCustomerMessage(
+            'cod',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $inboundPaymentMsg->id))->handle($this->failingEngine());
+        $this->conversation->refresh();
+
+        $guard = app(OrderConfirmationGuard::class);
+        $pending = $guard->getPending($this->conversation);
+        $this->assertNotNull($pending);
+        $this->assertFalse($pending['prompt_issued']);
+        $this->assertTrue($pending['prompt_issuance_failed'] ?? false);
+
+        // Outbound summary message was marked failed
+        $summaryMsg = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($summaryMsg);
+        $this->assertEquals('failed', $summaryMsg->status);
+
+        // Customer attempts to confirm
+        $inboundConfirmMsg = $this->createCustomerMessage(
+            'confirm',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->addSecond()
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $inboundConfirmMsg->id))->handle($this->dummyEngine());
+        $this->conversation->refresh();
+
+        // Zero orders created
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Integration test: An unrelated deterministic reply (e.g. cart read) does not mark checkout issued.
+     */
+    public function test_unrelated_deterministic_reply_does_not_mark_checkout_issued(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+        $prepMsg = $this->createCustomerMessage('Order now', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(5));
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'pickup',
+            'delivery_address' => 'Pickup / Counter',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+
+        $pending = $guard->getPending($this->conversation);
+        $this->assertFalse($pending['prompt_issued']);
+
+        // Customer sends cart read query: "cart dikhao"
+        $cartReadMsg = $this->createCustomerMessage(
+            'cart dikhao',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subSeconds(2)
+        );
+
+        (new ProcessConversationMessage($this->conversation->id, $cartReadMsg->id))->handle($this->failingEngine());
+
+        // Pending confirmation is still unissued
+        $pendingAfter = $guard->getPending($this->conversation);
+        $this->assertFalse($pendingAfter['prompt_issued']);
+        $this->assertNull($pendingAfter['prompt_snapshot_id'] ?? null);
+
+        // Attempting to confirm fails closed
+        $confirmMsg = $this->createCustomerMessage('confirm', $this->conversation, $this->business, 'inbound', 'customer', now()->addSecond());
+        (new ProcessConversationMessage($this->conversation->id, $confirmMsg->id))->handle($this->dummyEngine());
+
+        $this->assertEquals(0, RestaurantOrder::count());
+    }
+
+    /**
+     * Unit & Guard test: Wrong snapshot ID cannot mark prompt issued.
+     */
+    public function test_wrong_snapshot_id_cannot_mark_issuance(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+        $prepMsg = $this->createCustomerMessage('Order', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(5));
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'pickup',
+            'delivery_address' => 'Pickup / Counter',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+
+        $summaryMsg = $this->createCustomerMessage('Order summary', $this->conversation, $this->business, 'outbound', 'ai', now()->subSeconds(2));
+        $summaryMsg->update([
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => 'different-snapshot-uuid',
+            ],
+        ]);
+
+        // Mismatched snapshot ID in argument
+        try {
+            $guard->markPromptIssued($this->conversation, (string) $summaryMsg->id, 'wrong-snapshot-id');
+            $this->fail('Expected InvalidArgumentException for mismatched snapshot ID');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('STALE_FINAL_CONFIRMATION', $e->getMessage());
+        }
+
+        // Matching snapshot argument but mismatched message metadata snapshot ID
+        try {
+            $guard->markPromptIssued($this->conversation, (string) $summaryMsg->id, $snapshot['snapshot_id']);
+            $this->fail('Expected InvalidArgumentException for unverified outbound message metadata snapshot');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('UNVERIFIED_PROMPT_MESSAGE', $e->getMessage());
+        }
+    }
+
+    /**
+     * Integration test: A summary for an obsolete snapshot cannot authorize an order.
+     */
+    public function test_obsolete_snapshot_summary_cannot_authorize_order(): void
+    {
+        $cart = $this->createActiveCartWithItem();
+        $guard = app(OrderConfirmationGuard::class);
+
+        $prepMsg1 = $this->createCustomerMessage('Order 1', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(10));
+        $snapshot1 = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'pickup',
+            'delivery_address' => 'Pickup / Counter',
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg1->id);
+
+        // Summary 1 is issued for snapshot 1
+        $summaryMsg1 = $this->createCustomerMessage('Summary 1', $this->conversation, $this->business, 'outbound', 'ai', now()->subSeconds(8));
+        $summaryMsg1->update([
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshot1['snapshot_id'],
+            ],
+        ]);
+        $guard->markPromptIssued($this->conversation, (string) $summaryMsg1->id, $snapshot1['snapshot_id'], now()->subSeconds(8));
+
+        // Order is modified (e.g. extra item added, preparing a new snapshot 2)
+        $prepMsg2 = $this->createCustomerMessage('Add extra drink and order', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(4));
+        $snapshot2 = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'pickup',
+            'delivery_address' => 'Pickup / Counter',
+            'payment_method' => 'cod',
+            'notes' => 'Extra spicy',
+        ], (string) $prepMsg2->id);
+
+        $this->assertNotEquals($snapshot1['snapshot_id'], $snapshot2['snapshot_id']);
+        $pending = $guard->getPending($this->conversation);
+        $this->assertFalse($pending['prompt_issued']);
+
+        // Customer attempts to confirm before snapshot 2 summary is issued
+        $confirmMsg = $this->createCustomerMessage('haan confirm kar do', $this->conversation, $this->business, 'inbound', 'customer', now()->addSecond());
+        (new ProcessConversationMessage($this->conversation->id, $confirmMsg->id))->handle($this->dummyEngine());
+
+        // Order was NOT created
+        $this->assertEquals(0, RestaurantOrder::count());
     }
 }

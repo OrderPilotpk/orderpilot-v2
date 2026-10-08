@@ -164,12 +164,12 @@ class OrderConfirmationGuard
 
     /**
      * Mark confirmation summary prompt as successfully queued/sent to the customer.
-     * Binds strictly to active awaiting snapshot identifier.
+     * Binds strictly to active awaiting snapshot identifier and verified outbound message.
      */
     public function markPromptIssued(
         Conversation $conversation,
-        ?string $outboundMessageId = null,
-        string|\DateTimeInterface|null $snapshotId = null,
+        string $outboundMessageId,
+        string $snapshotId,
         ?Carbon $issuedAt = null
     ): array {
         $pending = $this->getPending($conversation);
@@ -177,49 +177,48 @@ class OrderConfirmationGuard
             throw new InvalidArgumentException('No awaiting confirmation snapshot found to mark prompt issued.');
         }
 
-        if ($snapshotId instanceof \DateTimeInterface) {
-            $issuedAt = $snapshotId instanceof Carbon ? $snapshotId : Carbon::instance($snapshotId);
-            $snapshotId = null;
+        $activeSnapshotId = $pending['snapshot_id'] ?? null;
+        if (empty($activeSnapshotId)) {
+            throw new InvalidArgumentException('Active confirmation snapshot is missing a required snapshot identifier.');
         }
 
-        $activeSnapshotId = $pending['snapshot_id'] ?? null;
-        if ($snapshotId !== null && $activeSnapshotId !== null && $snapshotId !== $activeSnapshotId) {
+        if (empty($snapshotId) || $snapshotId !== $activeSnapshotId) {
             throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Snapshot identifier does not match active awaiting snapshot.');
         }
 
-        if ($outboundMessageId) {
-            $msg = Message::find($outboundMessageId);
-            if (! $msg) {
-                throw new InvalidArgumentException('Referenced prompt message not found.');
-            }
-            if ((string) $msg->business_id !== (string) $conversation->business_id ||
-                (string) $msg->conversation_id !== (string) $conversation->id) {
-                throw new InvalidArgumentException('Prompt message belongs to another conversation.');
-            }
-            if ($msg->direction !== 'outbound') {
-                throw new InvalidArgumentException('Prompt message must be an outbound message.');
-            }
-            if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
-                throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
-            }
+        if (empty($outboundMessageId)) {
+            throw new InvalidArgumentException('Outbound checkout summary message ID is required to mark prompt issued.');
+        }
 
-            // Verify outbound message is actually a checkout summary for current snapshot
-            $msgSnapId = $msg->metadata['checkout_summary_snapshot_id'] ?? null;
-            $isSummary = ! empty($msg->metadata['is_checkout_summary']) || ! empty($msgSnapId);
-            if (! $isSummary) {
-                throw new InvalidArgumentException('UNVERIFIED_PROMPT_MESSAGE: Outbound message is not a verified checkout summary.');
-            }
+        $msg = Message::find($outboundMessageId);
+        if (! $msg) {
+            throw new InvalidArgumentException('Referenced prompt message not found.');
+        }
 
-            if ($msgSnapId !== null && $activeSnapshotId !== null && $msgSnapId !== $activeSnapshotId) {
-                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Outbound message was generated for an obsolete checkout snapshot.');
-            }
+        if ((string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id) {
+            throw new InvalidArgumentException('Prompt message belongs to another conversation.');
+        }
+
+        if ($msg->direction !== 'outbound') {
+            throw new InvalidArgumentException('Prompt message must be an outbound message.');
+        }
+
+        if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
+            throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
+        }
+
+        // Verify outbound message metadata is linked to the active snapshot (boolean alone is rejected)
+        $msgSnapId = $msg->metadata['checkout_summary_snapshot_id'] ?? null;
+        if (empty($msgSnapId) || $msgSnapId !== $activeSnapshotId) {
+            throw new InvalidArgumentException('UNVERIFIED_PROMPT_MESSAGE: Outbound message metadata is not linked to the active checkout snapshot.');
         }
 
         $issuedTime = ($issuedAt ?? now())->toIso8601String();
         $pending['prompt_issued'] = true;
         $pending['prompt_issued_at'] = $issuedTime;
-        $pending['prompt_message_id'] = $outboundMessageId;
-        $pending['prompt_snapshot_id'] = $activeSnapshotId ?? $snapshotId;
+        $pending['prompt_message_id'] = (string) $msg->id;
+        $pending['prompt_snapshot_id'] = $activeSnapshotId;
         $pending['prompt_issuance_failed'] = false;
 
         $conv = $conversation->fresh() ?? $conversation;

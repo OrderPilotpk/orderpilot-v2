@@ -443,7 +443,7 @@ class ProcessConversationMessage implements ShouldQueue
                         ."Total Bill: PKR {$total}\n\n"
                         .'Kya main aap ka order confirm kar doon?';
 
-                    $this->sendDeterministicReply($conversation, $replyText, [
+                    $this->dispatchCheckoutSummaryPrompt($conversation, $replyText, (string) $snapshot['snapshot_id'], [
                         'intent' => 'final_confirmation_required',
                         'is_deterministic' => true,
                         'pending_confirmation' => $confirmationGuard->sanitizeSnapshotForExposure($snapshot),
@@ -703,17 +703,11 @@ class ProcessConversationMessage implements ShouldQueue
                 return;
             }
 
-            // Save Outbound AI Text Message
             $clientMessageId = (string) Str::uuid();
-            $aiMessage = Message::create([
-                'business_id' => $conversation->business_id,
-                'conversation_id' => $conversation->id,
-                'client_message_id' => $clientMessageId,
-                'direction' => 'outbound',
-                'sender_type' => 'ai',
-                'content' => $replyText,
-                'status' => $conversation->isTest() ? 'sent' : 'queued',
-                'metadata' => [
+
+            // Dedicated final-summary issuance path vs normal AI reply
+            if ($checkoutConfirmationTrace !== null) {
+                $extraMeta = [
                     'request_id' => $result['request_id'] ?? null,
                     'intent' => $result['intent'] ?? null,
                     'confidence' => $result['confidence'] ?? null,
@@ -724,17 +718,74 @@ class ProcessConversationMessage implements ShouldQueue
                     'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
                     'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
                     'quality_degraded' => ! empty($result['quality_degraded']) || ! empty($result['handoff_required']),
-                    'checkout_summary_snapshot_id' => $checkoutConfirmationTrace['snapshot_id'] ?? null,
-                ],
-            ]);
+                ];
 
-            $conversation->update([
-                'last_message_preview' => Str::limit($replyText, 120),
-                'last_message_at' => now(),
-            ]);
+                $aiMessage = $this->dispatchCheckoutSummaryPrompt(
+                    $conversation,
+                    $replyText,
+                    (string) $checkoutConfirmationTrace['snapshot_id'],
+                    $extraMeta,
+                    $clientMessageId
+                );
+            } else {
+                // Save and dispatch standard Outbound AI Text Message
+                $aiMessage = Message::create([
+                    'business_id' => $conversation->business_id,
+                    'conversation_id' => $conversation->id,
+                    'client_message_id' => $clientMessageId,
+                    'direction' => 'outbound',
+                    'sender_type' => 'ai',
+                    'content' => $replyText,
+                    'status' => $conversation->isTest() ? 'sent' : 'queued',
+                    'metadata' => [
+                        'request_id' => $result['request_id'] ?? null,
+                        'intent' => $result['intent'] ?? null,
+                        'confidence' => $result['confidence'] ?? null,
+                        'used_tools' => $result['used_tools'] ?? [],
+                        'target_language' => $result['target_language'] ?? null,
+                        'question_echo_removed' => (bool) ($result['question_echo_removed'] ?? false),
+                        'quality_repair_attempted' => (bool) ($result['quality_repair_attempted'] ?? false),
+                        'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
+                        'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
+                        'quality_degraded' => ! empty($result['quality_degraded']) || ! empty($result['handoff_required']),
+                    ],
+                ]);
 
-            event(new MessageCreated($aiMessage));
-            event(new ConversationUpdated($conversation));
+                $conversation->update([
+                    'last_message_preview' => Str::limit($replyText, 120),
+                    'last_message_at' => now(),
+                ]);
+
+                event(new MessageCreated($aiMessage));
+                event(new ConversationUpdated($conversation));
+
+                if (! $conversation->isTest()) {
+                    $target = $conversation->canonical_reply_jid
+                        ?: $conversation->remote_jid
+                        ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+                        ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
+
+                    if (! empty($target)) {
+                        try {
+                            SendWhatsAppMessage::dispatch(
+                                $conversation->business_id,
+                                (string) $target,
+                                $replyText,
+                                [
+                                    'client_message_id' => $clientMessageId,
+                                    'to_jid' => (string) $target,
+                                ]
+                            );
+                        } catch (\Throwable $e) {
+                            Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
+                            $aiMessage->update(['status' => 'failed']);
+                        }
+                    } else {
+                        Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; message cannot be dispatched.");
+                        $aiMessage->update(['status' => 'failed']);
+                    }
+                }
+            }
 
             // Flyer image/document dispatch
             $flyerService = app(MenuFlyerService::class);
@@ -791,66 +842,117 @@ class ProcessConversationMessage implements ShouldQueue
                     }
                 }
             }
+        });
+    }
 
-            // WhatsApp Outbound Text Delivery
-            $promptIssuanceDispatched = false;
+    /**
+     * Dispatch an authoritative final checkout summary outbound message and record prompt issuance.
+     * Common to both LLM Create_Order confirmation and deterministic payment selection interceptor.
+     */
+    private function dispatchCheckoutSummaryPrompt(
+        Conversation $conversation,
+        string $replyText,
+        string $snapshotId,
+        array $extraMetadata = [],
+        ?string $clientMessageId = null
+    ): Message {
+        $confirmationGuard = app(OrderConfirmationGuard::class);
+        $pending = $confirmationGuard->getPending($conversation);
 
-            if ($conversation->isTest()) {
-                // Diagnostic / test conversation: messages are delivered locally
-                $promptIssuanceDispatched = true;
-            } else {
-                $target = $conversation->canonical_reply_jid
-                    ?: $conversation->remote_jid
-                    ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
-                    ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
+        // Verify active snapshot matches and cart belongs to current business/conversation
+        if (! $pending || ($pending['state'] ?? '') !== OrderConfirmationGuard::STATE_AWAITING) {
+            throw new InvalidArgumentException('No active awaiting confirmation snapshot found for checkout summary dispatch.');
+        }
 
-                if (! empty($target)) {
-                    try {
-                        SendWhatsAppMessage::dispatch(
-                            $conversation->business_id,
-                            (string) $target,
-                            $replyText,
-                            [
-                                'client_message_id' => $clientMessageId,
-                                'to_jid' => (string) $target,
-                            ]
-                        );
-                        $promptIssuanceDispatched = true;
-                    } catch (\Throwable $e) {
-                        Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
-                        $aiMessage->update(['status' => 'failed']);
-                        $promptIssuanceDispatched = false;
-                    }
-                } else {
-                    Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; prompt cannot be dispatched.");
+        if (empty($pending['snapshot_id']) || $pending['snapshot_id'] !== $snapshotId) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Summary snapshot ID does not match active awaiting snapshot.');
+        }
+
+        if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
+            (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
+            throw new InvalidArgumentException('Confirmation snapshot belongs to another business or conversation.');
+        }
+
+        $clientId = $clientMessageId ?: (string) Str::uuid();
+        $metadata = array_merge($extraMetadata, [
+            'checkout_summary_snapshot_id' => $snapshotId,
+            'is_checkout_summary' => true,
+        ]);
+
+        $aiMessage = Message::create([
+            'business_id' => $conversation->business_id,
+            'conversation_id' => $conversation->id,
+            'client_message_id' => $clientId,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => $replyText,
+            'status' => $conversation->isTest() ? 'sent' : 'queued',
+            'metadata' => $metadata,
+        ]);
+
+        $conversation->update([
+            'last_message_preview' => Str::limit($replyText, 120),
+            'last_message_at' => now(),
+        ]);
+
+        event(new MessageCreated($aiMessage));
+        event(new ConversationUpdated($conversation));
+
+        $promptIssuanceDispatched = false;
+
+        if ($conversation->isTest()) {
+            $promptIssuanceDispatched = true;
+        } else {
+            $target = $conversation->canonical_reply_jid
+                ?: $conversation->remote_jid
+                ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
+                ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
+
+            if (! empty($target)) {
+                try {
+                    SendWhatsAppMessage::dispatch(
+                        $conversation->business_id,
+                        (string) $target,
+                        $replyText,
+                        [
+                            'client_message_id' => $clientId,
+                            'to_jid' => (string) $target,
+                        ]
+                    );
+                    $promptIssuanceDispatched = true;
+                } catch (\Throwable $e) {
+                    Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
                     $aiMessage->update(['status' => 'failed']);
                     $promptIssuanceDispatched = false;
                 }
+            } else {
+                Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; prompt cannot be dispatched.");
+                $aiMessage->update(['status' => 'failed']);
+                $promptIssuanceDispatched = false;
             }
+        }
 
-            // Dedicated final-summary issuance path: ONLY invoke markPromptIssued() if this turn produced a verified checkout summary
-            if ($checkoutConfirmationTrace !== null) {
-                if ($promptIssuanceDispatched) {
-                    try {
-                        app(OrderConfirmationGuard::class)->markPromptIssued(
-                            $conversation,
-                            (string) $aiMessage->id,
-                            (string) $checkoutConfirmationTrace['snapshot_id'],
-                            Carbon::parse($aiMessage->created_at)
-                        );
-                    } catch (\Throwable $guardEx) {
-                        Log::warning("OrderConfirmationGuard: Failed to mark prompt issued for conversation {$conversation->id}: {$guardEx->getMessage()}");
-                    }
-                } else {
-                    app(OrderConfirmationGuard::class)->markPromptIssuanceFailed(
-                        $conversation,
-                        (string) $aiMessage->id,
-                        (string) $checkoutConfirmationTrace['snapshot_id'],
-                        'Outbound transport dispatch failed or recipient missing'
-                    );
-                }
+        if ($promptIssuanceDispatched) {
+            try {
+                $confirmationGuard->markPromptIssued(
+                    $conversation,
+                    (string) $aiMessage->id,
+                    $snapshotId,
+                    Carbon::parse($aiMessage->created_at)
+                );
+            } catch (\Throwable $guardEx) {
+                Log::warning("OrderConfirmationGuard: Failed to mark prompt issued for conversation {$conversation->id}: {$guardEx->getMessage()}");
             }
-        });
+        } else {
+            $confirmationGuard->markPromptIssuanceFailed(
+                $conversation,
+                (string) $aiMessage->id,
+                $snapshotId,
+                'Outbound transport dispatch failed or recipient missing'
+            );
+        }
+
+        return $aiMessage;
     }
 
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void

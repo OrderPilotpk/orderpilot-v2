@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Clients\GeminiEmbeddingClient;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
 use App\Domain\AI\Profiles\AiProfileResolver;
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
 use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
+use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\BusinessInfoTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
@@ -21,6 +24,7 @@ use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Services\BusinessPaymentMethodService;
@@ -459,7 +463,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'generation_id' => 'gen_B',
         ]);
 
-        $queryResult = new \App\Domain\AI\DTOs\AiEmbeddingResult(array_fill(0, $dimension, 0.05), $provider, $model, $dimension);
+        $queryResult = new AiEmbeddingResult(array_fill(0, $dimension, 0.05), $provider, $model, $dimension);
         $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, $queryResult, 0.0);
 
         // Assert Gen A is returned and Gen B is excluded
@@ -744,7 +748,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         // Force offline mode / no key to trigger local fallback
         Config::set('services.gemini.api_key', null);
 
-        $result = app(\App\Domain\AI\Clients\GeminiEmbeddingClient::class)->embedResult('Test knowledge sentence for embedding.');
+        $result = app(GeminiEmbeddingClient::class)->embedResult('Test knowledge sentence for embedding.');
         $this->assertEquals('gemini', $result['provider']);
         $this->assertEquals('gemini-embedding-001', $result['model']);
         $this->assertCount(768, $result['vector']);
@@ -881,7 +885,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
         ];
 
         // Step 1: Initial checkout attempt prepares final order confirmation snapshot
-        $prepMsg = \App\Models\Message::create([
+        $prepMsg = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $conversation->id,
             'direction' => 'inbound',
@@ -902,11 +906,26 @@ class AdversarialArchitectureHardeningTest extends TestCase
 
         $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $res1['error'] ?? null);
         $this->assertTrue($res1['confirmation_required'] ?? false);
-        $this->assertEquals(0, RestaurantOrder::where('business_id', $this->business->id)->count());
-        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued($conversation);
-
-        // Step 2: Customer provides explicit final confirmation
-        $confirmMsg = \App\Models\Message::create([
+        $summaryMsg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'message_type' => 'text',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $res1['snapshot_id'],
+            ],
+            'created_at' => now(),
+        ]);
+        app(OrderConfirmationGuard::class)->markPromptIssued(
+            $conversation,
+            (string) $summaryMsg->id,
+            (string) $res1['snapshot_id']
+        );
+        $confirmMsg = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $conversation->id,
             'direction' => 'inbound',
