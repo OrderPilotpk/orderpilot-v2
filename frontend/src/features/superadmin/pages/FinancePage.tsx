@@ -7,8 +7,9 @@ import { FinanceOverview } from '../finance/FinanceOverview';
 import { FinancePayments } from '../finance/FinancePayments';
 import { FinanceRestaurantBilling } from '../finance/FinanceRestaurantBilling';
 import { FinanceSetup } from '../finance/FinanceSetup';
+import { MonthlyFinanceWorkspace } from '../finance/MonthlyFinanceWorkspace';
 
-const financeSections = ['overview', 'restaurants', 'payments', 'costs', 'setup'] as const;
+const financeSections = ['overview', 'restaurants', 'payments', 'costs', 'setup', 'monthly'] as const;
 type FinanceSection = (typeof financeSections)[number];
 
 const sectionLabels: Record<FinanceSection, string> = {
@@ -17,6 +18,7 @@ const sectionLabels: Record<FinanceSection, string> = {
   payments: 'Payments',
   costs: 'Costs',
   setup: 'Setup',
+  monthly: 'Monthly Subscriptions',
 };
 
 export function FinancePage() {
@@ -26,6 +28,12 @@ export function FinancePage() {
     ? (rawSection as FinanceSection)
     : 'overview';
 
+  const setSection = (section: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('section', section);
+    setSearchParams(next);
+  };
+
   return (
     <div className="space-y-5">
       <AdminHeader
@@ -34,7 +42,7 @@ export function FinancePage() {
         primaryAction={<Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-700">Internal</Badge>}
       />
 
-      <Tabs value={activeSection} onValueChange={(section) => setSearchParams({ section })}>
+      <Tabs value={activeSection} onValueChange={setSection}>
         <div className="overflow-x-auto pb-1">
           <TabsList className="min-w-max justify-start bg-slate-100/80">
             {financeSections.map((section) => <TabsTrigger key={section} value={section}>{sectionLabels[section]}</TabsTrigger>)}
@@ -45,6 +53,7 @@ export function FinancePage() {
         <TabsContent value="payments"><FinancePayments /></TabsContent>
         <TabsContent value="costs"><FinanceCosts /></TabsContent>
         <TabsContent value="setup"><FinanceSetup /></TabsContent>
+        <TabsContent value="monthly"><MonthlyFinanceWorkspace /></TabsContent>
       </Tabs>
     </div>
   );
