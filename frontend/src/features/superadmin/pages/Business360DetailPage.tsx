@@ -1444,13 +1444,33 @@ export function Business360DetailPage() {
       <ApproveBusinessModal
         isOpen={isApprovalModalOpen}
         businessName={business.name}
+        requestedBillingModel={apiDetail?.requested_billing_model}
+        requestedPlanName={apiDetail?.requested_plan_name}
+        requestedPlanVersion={apiDetail?.requested_plan_version}
+        requestedPlanPriceMinor={apiDetail?.requested_plan_price_minor}
+        requestedPlanCurrency={apiDetail?.requested_plan_currency}
+        requestedPlanVersionId={apiDetail?.requested_plan_version_id}
+        isRequestedVersionEligible={apiDetail?.is_requested_version_eligible}
         onClose={() => setIsApprovalModalOpen(false)}
-        onApprove={async (billingModel) => {
+        onApprove={async (payload) => {
           if (!business?.id) return;
           try {
-            await approveBusiness({ id: business.id, trial_days: 3, billing_model: billingModel });
-            setIsApprovalModalOpen(false);
-            alert(`Business '${business.name}' approved! 3-day free trial activated.`);
+            const isMonthly = typeof payload === 'object' && payload?.billing_model === 'monthly_subscription';
+            if (isMonthly) {
+              await approveBusiness({
+                id: business.id,
+                billing_model: 'monthly_subscription',
+                plan_version_id: payload.plan_version_id || apiDetail?.requested_plan_version_id || undefined,
+              });
+              setIsApprovalModalOpen(false);
+            } else {
+              await approveBusiness({
+                id: business.id,
+                trial_days: 3,
+                billing_model: 'pay_per_order',
+              });
+              setIsApprovalModalOpen(false);
+            }
           } catch (err: any) {
             alert(err?.message || 'Failed to approve business');
           }

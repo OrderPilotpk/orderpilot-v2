@@ -95,4 +95,95 @@ describe('new-business billing model provisioning UI', () => {
     expect(onAdd.mock.calls[0][0]).toMatchObject({ activate_immediately: false });
     expect(onAdd.mock.calls[0][0]).not.toHaveProperty('billing_model');
   });
+
+  it('renders requested Monthly plan, price, version, 14-day trial badge, and submits exact plan_version_id', async () => {
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ApproveBusinessModal
+        isOpen
+        businessName="Monthly Bistro"
+        requestedBillingModel="monthly_subscription"
+        requestedPlanName="Growth Tier"
+        requestedPlanVersion={2}
+        requestedPlanPriceMinor={1500000}
+        requestedPlanCurrency="PKR"
+        requestedPlanVersionId="version-uuid-123"
+        isRequestedVersionEligible={true}
+        onClose={() => undefined}
+        onApprove={onApprove}
+      />,
+    );
+
+    expect(screen.getByText(/Growth Tier/)).toBeDefined();
+    expect(screen.getByText(/v2/)).toBeDefined();
+    expect(screen.getByText(/Rs\. 15,000 \/ month/)).toBeDefined();
+    expect(screen.getByText(/14-day trial starts on approval\./)).toBeDefined();
+
+    // PPO radio must be disabled for Monthly applicant (no switching)
+    expect((screen.getByRole('radio', { name: /^Pay Per Order/ }) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('radio', { name: /^Monthly Subscription/ }) as HTMLInputElement).checked).toBe(true);
+
+    const approveButton = screen.getByRole('button', { name: 'Approve & Activate' });
+    expect((approveButton as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(approveButton);
+    await waitFor(() => {
+      expect(onApprove).toHaveBeenCalledWith({
+        billing_model: 'monthly_subscription',
+        plan_version_id: 'version-uuid-123',
+      });
+    });
+  });
+
+  it('disables approval and displays stale warning when requested Monthly version is ineligible', () => {
+    const onApprove = vi.fn();
+    render(
+      <ApproveBusinessModal
+        isOpen
+        businessName="Stale Cafe"
+        requestedBillingModel="monthly_subscription"
+        requestedPlanName="Old Plan"
+        requestedPlanVersion={1}
+        requestedPlanPriceMinor={500000}
+        requestedPlanCurrency="PKR"
+        requestedPlanVersionId="version-stale-999"
+        isRequestedVersionEligible={false}
+        onClose={() => undefined}
+        onApprove={onApprove}
+      />,
+    );
+
+    expect(screen.getByText(/Plan Version Ineligible/)).toBeDefined();
+    expect(screen.getByText(/The requested plan version is unpublished, archived, superseded or no longer active\./)).toBeDefined();
+
+    const approveButton = screen.getByRole('button', { name: 'Approve & Activate' });
+    expect((approveButton as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends monthly_subscription and plan_version_id without trial_days for monthly approval API call', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn().mockReturnValue(null),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+    });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { id: 'business-2', billing_model: 'monthly_subscription' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await superAdminApi.approveBusiness('business-2', {
+      billing_model: 'monthly_subscription',
+      plan_version_id: 'version-uuid-123',
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/superadmin/businesses/business-2/approve',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ billing_model: 'monthly_subscription', plan_version_id: 'version-uuid-123' }),
+      }),
+    );
+  });
 });

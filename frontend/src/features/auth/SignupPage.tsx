@@ -138,6 +138,7 @@ export function SignupPage() {
 
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
+  const [submittedBillingModel, setSubmittedBillingModel] = useState<'pay_per_order' | 'monthly_subscription'>('pay_per_order');
 
   const { currentUser, setUser, setWorkspace } = useWorkspaceStore();
 
@@ -269,6 +270,7 @@ export function SignupPage() {
 
       if (result.approval_pending) {
         setSubmittedBizName(finalBizName);
+        setSubmittedBillingModel(billingModel);
         setIsPendingSubmitted(true);
         return;
       }
@@ -314,7 +316,11 @@ export function SignupPage() {
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
                 <li>SuperAdmin will review your restaurant account request.</li>
-                <li>Upon approval, your selected billing model will be activated. Monthly subscriptions receive a <strong>3-Day Free Trial</strong>.</li>
+                {submittedBillingModel === 'monthly_subscription' ? (
+                  <li>Upon approval, your selected Monthly subscription will be activated with a <strong>14-Day Free Trial</strong> starting on approval.</li>
+                ) : (
+                  <li>Upon approval, your selected Pay Per Order billing model will be activated.</li>
+                )}
                 <li>No online payment is required for setup.</li>
               </ul>
             </div>

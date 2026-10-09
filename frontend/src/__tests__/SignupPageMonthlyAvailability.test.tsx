@@ -92,6 +92,8 @@ describe('SignupPage Monthly availability', () => {
     expect(authApi.signup).toHaveBeenCalledWith(expect.objectContaining({
       requested_billing_model: 'monthly_subscription', requested_plan_version_id: 'version-1',
     }));
+    await vi.waitFor(() => expect(host.textContent).toContain('14-Day Free Trial'));
+    expect(host.textContent).not.toContain('3-Day Free Trial');
   });
 
   it('keeps Pay Per Order available and never submits a Monthly plan ID when Monthly is unavailable', async () => {
@@ -104,5 +106,8 @@ describe('SignupPage Monthly availability', () => {
     expect(authApi.signup).toHaveBeenCalledWith(expect.objectContaining({
       requested_billing_model: 'pay_per_order', requested_plan: 'trial', requested_plan_version_id: undefined,
     }));
+    await vi.waitFor(() => expect(host.textContent).toContain('Registration Received!'));
+    expect(host.textContent).toContain('Pay Per Order billing model will be activated');
+    expect(host.textContent).not.toContain('3-Day Free Trial');
   });
 });

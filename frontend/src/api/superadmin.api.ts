@@ -59,6 +59,22 @@ export interface BusinessItem {
     revenue: number;
   };
   created_at?: string;
+  requested_billing_model?: 'pay_per_order' | 'monthly_subscription';
+  requested_plan_version_id?: string | null;
+  requested_plan_name?: string | null;
+  requested_plan_price_minor?: number | null;
+  requested_plan_currency?: string | null;
+  requested_plan_version?: number | null;
+  is_requested_version_eligible?: boolean | null;
+  requested_plan_details?: {
+    id: string;
+    plan_id: string;
+    name?: string;
+    price_minor: number;
+    currency: string;
+    version: number;
+    is_eligible?: boolean | null;
+  } | null;
 }
 
 export interface SuperAdminBusinessDetail {
@@ -86,6 +102,22 @@ export interface SuperAdminBusinessDetail {
   address?: string | null;
   timezone?: string;
   currency?: string;
+  requested_billing_model?: 'pay_per_order' | 'monthly_subscription';
+  requested_plan_version_id?: string | null;
+  requested_plan_name?: string | null;
+  requested_plan_price_minor?: number | null;
+  requested_plan_currency?: string | null;
+  requested_plan_version?: number | null;
+  is_requested_version_eligible?: boolean | null;
+  requested_plan_details?: {
+    id: string;
+    plan_id: string;
+    name?: string;
+    price_minor: number;
+    currency: string;
+    version: number;
+    is_eligible?: boolean | null;
+  } | null;
   users?: any[];
   whatsapp?: any;
   metrics?: any;
@@ -262,7 +294,12 @@ export const superAdminApi = {
     return res.data;
   },
 
-  approveBusiness: async (id: string, params: { billing_model: 'pay_per_order' | 'monthly_subscription'; plan_id?: string; trial_days?: number }) => {
+  approveBusiness: async (id: string, params: {
+    billing_model: 'pay_per_order' | 'monthly_subscription';
+    plan_id?: string;
+    plan_version_id?: string;
+    trial_days?: number;
+  }) => {
     const res = await apiClient<ApiResponse<{ id: string; name: string; approval_status: string; is_active: boolean; message: string }>>(
       `/superadmin/businesses/${id}/approve`,
       {

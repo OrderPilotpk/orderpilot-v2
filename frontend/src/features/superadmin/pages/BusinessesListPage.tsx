@@ -132,7 +132,18 @@ export function BusinessesListPage() {
 
   // Modal States
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [approvalModalTarget, setApprovalModalTarget] = useState<{ id: string; name: string; planId: string } | null>(null);
+  const [approvalModalTarget, setApprovalModalTarget] = useState<{
+    id: string;
+    name: string;
+    planId: string;
+    requestedBillingModel?: 'pay_per_order' | 'monthly_subscription';
+    requestedPlanName?: string | null;
+    requestedPlanVersion?: number | null;
+    requestedPlanPriceMinor?: number | null;
+    requestedPlanCurrency?: string | null;
+    requestedPlanVersionId?: string | null;
+    isRequestedVersionEligible?: boolean | null;
+  } | null>(null);
   const [suspendModalTarget, setSuspendModalTarget] = useState<Business | null>(null);
   const [planModalTarget, setPlanModalTarget] = useState<Business | null>(null);
   const [resetWaModalTarget, setResetWaModalTarget] = useState<Business | null>(null);
@@ -158,6 +169,13 @@ export function BusinessesListPage() {
         trialEndsAt: item.trial_ends_at || null,
         approvalStatus: item.approval_status || 'approved',
         requestedPlan: item.requested_plan || 'trial',
+        requestedBillingModel: item.requested_billing_model,
+        requestedPlanVersionId: item.requested_plan_version_id,
+        requestedPlanName: item.requested_plan_name,
+        requestedPlanVersion: item.requested_plan_version,
+        requestedPlanPriceMinor: item.requested_plan_price_minor,
+        requestedPlanCurrency: item.requested_plan_currency,
+        isRequestedVersionEligible: item.is_requested_version_eligible,
         whatsappStatus: (item.whatsapp?.status || 'disconnected') as WhatsAppStatus,
         aiEnabled: Boolean(item.ai_enabled),
         onboardingStatus: (item.onboarding_status || 'pending') as any,
@@ -244,16 +262,27 @@ export function BusinessesListPage() {
     }
   };
 
-  const handleApproveBusiness = async (billingModel: 'pay_per_order') => {
+  const handleApproveBusiness = async (
+    payload: 'pay_per_order' | { billing_model: 'monthly_subscription'; plan_version_id?: string } | any
+  ) => {
     if (!approvalModalTarget) return;
 
     try {
-      await approveBusiness({
-        id: approvalModalTarget.id,
-        plan_id: approvalModalTarget.planId,
-        trial_days: 3,
-        billing_model: billingModel,
-      });
+      const isMonthly = typeof payload === 'object' && payload?.billing_model === 'monthly_subscription';
+      if (isMonthly) {
+        await approveBusiness({
+          id: approvalModalTarget.id,
+          billing_model: 'monthly_subscription',
+          plan_version_id: payload.plan_version_id || approvalModalTarget.requestedPlanVersionId || undefined,
+        });
+      } else {
+        await approveBusiness({
+          id: approvalModalTarget.id,
+          plan_id: approvalModalTarget.planId,
+          trial_days: 3,
+          billing_model: 'pay_per_order',
+        });
+      }
       setActiveMenuId(null);
       setApprovalModalTarget(null);
     } catch (e) {
@@ -563,12 +592,21 @@ export function BusinessesListPage() {
                                   id: b.id,
                                   name: b.name,
                                   planId: b.requestedPlan || 'business',
+                                  requestedBillingModel: b.requestedBillingModel,
+                                  requestedPlanName: b.requestedPlanName,
+                                  requestedPlanVersion: b.requestedPlanVersion,
+                                  requestedPlanPriceMinor: b.requestedPlanPriceMinor,
+                                  requestedPlanCurrency: b.requestedPlanCurrency,
+                                  requestedPlanVersionId: b.requestedPlanVersionId,
+                                  isRequestedVersionEligible: b.isRequestedVersionEligible,
                                 });
                               }}
                               className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50 rounded-lg"
                             >
                               <Check className="w-3.5 h-3.5 text-emerald-600" />
-                              Approve (3-Day Trial)
+                              {b.requestedBillingModel === 'monthly_subscription'
+                                ? 'Approve (14-Day Trial)'
+                                : 'Approve (3-Day Trial)'}
                             </button>
                             <button
                               onClick={() => handleRejectBusiness(b.id)}
@@ -673,6 +711,13 @@ export function BusinessesListPage() {
       <ApproveBusinessModal
         isOpen={!!approvalModalTarget}
         businessName={approvalModalTarget?.name || ''}
+        requestedBillingModel={approvalModalTarget?.requestedBillingModel}
+        requestedPlanName={approvalModalTarget?.requestedPlanName}
+        requestedPlanVersion={approvalModalTarget?.requestedPlanVersion}
+        requestedPlanPriceMinor={approvalModalTarget?.requestedPlanPriceMinor}
+        requestedPlanCurrency={approvalModalTarget?.requestedPlanCurrency}
+        requestedPlanVersionId={approvalModalTarget?.requestedPlanVersionId}
+        isRequestedVersionEligible={approvalModalTarget?.isRequestedVersionEligible}
         onClose={() => setApprovalModalTarget(null)}
         onApprove={handleApproveBusiness}
       />

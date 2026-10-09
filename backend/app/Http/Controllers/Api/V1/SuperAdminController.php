@@ -266,7 +266,27 @@ class SuperAdminController extends Controller
 
         $businesses = $query->latest()->paginate(20);
 
-        $items = collect($businesses->items())->map(function ($b) {
+        $businessItems = collect($businesses->items());
+        $businessIds = $businessItems->pluck('id');
+
+        $monthlySubs = BusinessSubscription::query()
+            ->with(['planVersion.plan', 'plan'])
+            ->whereIn('business_id', $businessIds)
+            ->whereNotNull('current_guard')
+            ->get()
+            ->keyBy('business_id');
+
+        $versionIds = $businessItems
+            ->map(fn ($b) => $b->metadata['subscription_billing_request']['plan_version_id'] ?? null)
+            ->filter(fn ($id) => is_string($id) && $id !== '')
+            ->unique()
+            ->values();
+
+        $preloadedVersions = $versionIds->isNotEmpty()
+            ? SubscriptionPlanVersion::with('plan')->findMany($versionIds)->keyBy('id')
+            : collect();
+
+        $items = $businessItems->map(function ($b) use ($monthlySubs, $preloadedVersions) {
             $owner = $b->users->first();
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
@@ -274,6 +294,31 @@ class SuperAdminController extends Controller
             $activeSub = $b->relationLoaded('activeSubscription')
                 ? $b->activeSubscription
                 : $b->activeSubscription()->with('plan')->first();
+
+            $monthlySub = $monthlySubs->get($b->id);
+            $versionId = $b->metadata['subscription_billing_request']['plan_version_id'] ?? null;
+            $preloadedVersion = $versionId ? $preloadedVersions->get($versionId) : null;
+            $billingRequest = $this->resolvePendingBillingRequest($b, $preloadedVersion);
+
+            if ($monthlySub) {
+                $planName = $monthlySub->planVersion?->plan?->name ?? $monthlySub->plan?->name ?? 'Monthly Subscription';
+                $planDisplay = $monthlySub->planVersion?->version ? "{$planName} (v{$monthlySub->planVersion->version})" : $planName;
+                $trialEndsAt = $monthlySub->trial_ends_at?->toIso8601String();
+                $isTrialExpired = $monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isPast();
+                $isTrialActive = $monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isFuture();
+            } elseif ($b->approval_status === 'pending' && $billingRequest['requested_billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+                $planDisplay = $billingRequest['requested_plan_name']
+                    ? "{$billingRequest['requested_plan_name']} (v{$billingRequest['requested_plan_version']})"
+                    : 'Monthly Subscription';
+                $trialEndsAt = null;
+                $isTrialExpired = false;
+                $isTrialActive = false;
+            } else {
+                $planDisplay = $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?: 'Business').' Plan');
+                $trialEndsAt = $b->trial_ends_at?->toIso8601String();
+                $isTrialExpired = $b->isTrialExpired();
+                $isTrialActive = $b->isTrialActive();
+            }
 
             return [
                 'id' => $b->id,
@@ -284,10 +329,10 @@ class SuperAdminController extends Controller
                 'is_active' => (bool) $b->is_active,
                 'approval_status' => $b->approval_status ?? 'approved',
                 'requested_plan' => $b->requested_plan ?? 'trial',
-                'trial_ends_at' => $b->trial_ends_at?->toIso8601String(),
-                'is_trial_expired' => $b->isTrialExpired(),
-                'is_trial_active' => $b->isTrialActive(),
-                'plan' => $activeSub?->plan?->name ?? (ucfirst($b->requested_plan ?? 'Business') . ' Plan'),
+                'trial_ends_at' => $trialEndsAt,
+                'is_trial_expired' => $isTrialExpired,
+                'is_trial_active' => $isTrialActive,
+                'plan' => $planDisplay,
                 'ai_enabled' => $b->isAiEnabled(),
                 'owner' => $owner ? [
                     'id' => $owner->id,
@@ -303,6 +348,14 @@ class SuperAdminController extends Controller
                     'revenue' => $totalRevenue,
                 ],
                 'created_at' => $b->created_at?->toIso8601String(),
+                'requested_billing_model' => $billingRequest['requested_billing_model'],
+                'requested_plan_version_id' => $billingRequest['requested_plan_version_id'],
+                'requested_plan_name' => $billingRequest['requested_plan_name'],
+                'requested_plan_price_minor' => $billingRequest['requested_plan_price_minor'],
+                'requested_plan_currency' => $billingRequest['requested_plan_currency'],
+                'requested_plan_version' => $billingRequest['requested_plan_version'],
+                'is_requested_version_eligible' => $billingRequest['is_requested_version_eligible'],
+                'requested_plan_details' => $billingRequest['requested_plan_details'],
             ];
         });
 
@@ -460,9 +513,29 @@ class SuperAdminController extends Controller
         $tokensUsed = (int) (clone $businessAiRuns)->selectRaw('COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) as total_tokens')->value('total_tokens');
 
         $activeSub = $business->activeSubscription()->with('plan')->first();
+        $monthlySub = BusinessSubscription::query()
+            ->with(['planVersion.plan', 'plan'])
+            ->where('business_id', $business->id)
+            ->whereNotNull('current_guard')
+            ->first();
+
+        $billingRequest = $this->resolvePendingBillingRequest($business);
 
         $planAccess = [
-            'active_subscription' => $activeSub ? [
+            'active_subscription' => $monthlySub ? [
+                'id' => (string) $monthlySub->id,
+                'plan_id' => (string) $monthlySub->plan_id,
+                'plan_name' => $monthlySub->planVersion?->plan?->name ?? $monthlySub->plan?->name ?? 'Monthly Subscription',
+                'plan_version' => $monthlySub->planVersion?->version,
+                'plan_version_id' => $monthlySub->plan_version_id,
+                'status' => $monthlySub->status,
+                'billing_cycle' => 'monthly',
+                'amount' => $monthlySub->planVersion?->price_minor !== null ? round($monthlySub->planVersion->price_minor / 100, 2) : 0,
+                'currency' => $monthlySub->currency ?? 'PKR',
+                'starts_at' => $monthlySub->trial_started_at?->toIso8601String(),
+                'trial_ends_at' => $monthlySub->trial_ends_at?->toIso8601String(),
+                'current_period_ends_at' => $monthlySub->current_period_end?->toIso8601String() ?? $monthlySub->trial_ends_at?->toIso8601String(),
+            ] : ($activeSub ? [
                 'id' => (string) $activeSub->id,
                 'plan_id' => (string) $activeSub->plan_id,
                 'plan_name' => $activeSub->plan?->name ?? 'Custom Plan',
@@ -473,10 +546,20 @@ class SuperAdminController extends Controller
                 'starts_at' => $activeSub->starts_at?->toIso8601String(),
                 'trial_ends_at' => $activeSub->trial_ends_at?->toIso8601String(),
                 'current_period_ends_at' => $activeSub->current_period_ends_at?->toIso8601String(),
-            ] : null,
-            'requested_plan' => $business->requested_plan,
-            'business_trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'trial_expired' => $business->isTrialExpired(),
+            ] : null),
+            'requested_plan' => $billingRequest['requested_billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                ? ($billingRequest['requested_plan_name'] ? "{$billingRequest['requested_plan_name']} (v{$billingRequest['requested_plan_version']})" : 'Monthly Subscription')
+                : $business->requested_plan,
+            'business_trial_ends_at' => $monthlySub?->trial_ends_at?->toIso8601String() ?? $business->trial_ends_at?->toIso8601String(),
+            'trial_expired' => $monthlySub ? ($monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isPast()) : $business->isTrialExpired(),
+            'requested_billing_model' => $billingRequest['requested_billing_model'],
+            'requested_plan_version_id' => $billingRequest['requested_plan_version_id'],
+            'requested_plan_name' => $billingRequest['requested_plan_name'],
+            'requested_plan_price_minor' => $billingRequest['requested_plan_price_minor'],
+            'requested_plan_currency' => $billingRequest['requested_plan_currency'],
+            'requested_plan_version' => $billingRequest['requested_plan_version'],
+            'is_requested_version_eligible' => $billingRequest['is_requested_version_eligible'],
+            'requested_plan_details' => $billingRequest['requested_plan_details'],
         ];
 
         $computedStatus = match ($business->approval_status) {
@@ -492,11 +575,30 @@ class SuperAdminController extends Controller
         };
 
         if ($business->approval_status === 'pending') {
-            $computedPlan = '3-Day Free Trial';
-            $subPlanName = '3-Day Free Trial (Pending Review)';
-            $subAmount = 0;
-            $subStatus = 'pending';
-            $subRenewsAt = 'Pending Approval';
+            if ($billingRequest['requested_billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+                $vName = $billingRequest['requested_plan_name'] ?: 'Monthly Subscription';
+                $vNum = $billingRequest['requested_plan_version'] ? " (v{$billingRequest['requested_plan_version']})" : '';
+                $computedPlan = "{$vName}{$vNum}";
+                $subPlanName = "{$vName}{$vNum} — 14-Day Free Trial (Pending Review)";
+                $subAmount = $billingRequest['requested_plan_price_minor'] !== null ? round($billingRequest['requested_plan_price_minor'] / 100, 2) : 0;
+                $subStatus = 'pending';
+                $subRenewsAt = '14-Day Free Trial upon Approval';
+            } else {
+                $computedPlan = '3-Day Free Trial';
+                $subPlanName = '3-Day Free Trial (Pending Review)';
+                $subAmount = 0;
+                $subStatus = 'pending';
+                $subRenewsAt = 'Pending Approval';
+            }
+        } elseif ($monthlySub) {
+            $planName = $monthlySub->planVersion?->plan?->name ?? $monthlySub->plan?->name ?? 'Monthly Subscription';
+            $computedPlan = $monthlySub->planVersion?->version ? "{$planName} (v{$monthlySub->planVersion->version})" : $planName;
+            $subPlanName = $computedPlan;
+            $subAmount = $monthlySub->planVersion?->price_minor !== null ? round($monthlySub->planVersion->price_minor / 100, 2) : 0;
+            $subStatus = $monthlySub->status;
+            $subRenewsAt = $monthlySub->status === 'trialing'
+                ? ($monthlySub->trial_ends_at ? $monthlySub->trial_ends_at->toFormattedDateString() : 'N/A')
+                : ($monthlySub->current_period_end ? $monthlySub->current_period_end->toFormattedDateString() : 'N/A');
         } elseif ($business->trial_ends_at && $business->trial_ends_at->isFuture() && ! $activeSub) {
             $computedPlan = '3-Day Free Trial';
             $subPlanName = '3-Day Free Trial (Business Plan)';
@@ -560,10 +662,12 @@ class SuperAdminController extends Controller
             ],
         ];
 
-        $hasAuthoritativePlan = (bool) ($activeSub && $activeSub->plan);
-        $featureAccess = array_map(function ($feat) use ($business, $activeSub, $hasAuthoritativePlan) {
+        $hasAuthoritativePlan = (bool) ($monthlySub?->planVersion || ($activeSub && $activeSub->plan));
+        $featureAccess = array_map(function ($feat) use ($business, $monthlySub, $activeSub, $hasAuthoritativePlan) {
             $key = $feat['featureKey'];
-            $planAccess = $hasAuthoritativePlan ? (bool) $activeSub->plan->hasFeature($key) : null;
+            $planAccess = $monthlySub?->planVersion
+                ? (bool) $monthlySub->planVersion->hasFeature($key)
+                : ($hasAuthoritativePlan ? (bool) $activeSub?->plan?->hasFeature($key) : null);
 
             return [
                 'featureKey' => $key,
@@ -588,10 +692,18 @@ class SuperAdminController extends Controller
             'status' => $computedStatus,
             'approval_status' => $business->approval_status ?? 'approved',
             'requested_plan' => $business->requested_plan ?? 'trial',
-            'trial_ends_at' => $business->trial_ends_at?->toIso8601String(),
-            'is_trial_expired' => $business->isTrialExpired(),
-            'is_trial_active' => $business->isTrialActive(),
+            'trial_ends_at' => $monthlySub?->trial_ends_at?->toIso8601String() ?? $business->trial_ends_at?->toIso8601String(),
+            'is_trial_expired' => $monthlySub ? ($monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isPast()) : $business->isTrialExpired(),
+            'is_trial_active' => $monthlySub ? ($monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isFuture()) : $business->isTrialActive(),
             'plan' => $computedPlan,
+            'requested_billing_model' => $billingRequest['requested_billing_model'],
+            'requested_plan_version_id' => $billingRequest['requested_plan_version_id'],
+            'requested_plan_name' => $billingRequest['requested_plan_name'],
+            'requested_plan_price_minor' => $billingRequest['requested_plan_price_minor'],
+            'requested_plan_currency' => $billingRequest['requested_plan_currency'],
+            'requested_plan_version' => $billingRequest['requested_plan_version'],
+            'is_requested_version_eligible' => $billingRequest['is_requested_version_eligible'],
+            'requested_plan_details' => $billingRequest['requested_plan_details'],
             'whatsappStatus' => $waConn?->status ?? 'disconnected',
             'whatsappNumber' => $waConn?->status === 'connected' ? ($waConn->display_phone_number ?? null) : null,
             'aiEnabled' => $business->isAiEnabled(),
@@ -747,6 +859,11 @@ class SuperAdminController extends Controller
                 $business = Business::query()->whereKey($id)->lockForUpdate()->firstOrFail();
                 $approvalAt = now();
 
+                $requestMetadata = $business->metadata['subscription_billing_request'] ?? null;
+                if (is_array($requestMetadata) && ($requestMetadata['billing_model'] ?? null) === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+                    throw new LogicException('BILLING_MODEL_MISMATCH');
+                }
+
                 if ($business->approval_status === 'approved' && (bool) $business->is_active) {
                     $contract = $this->provisionInitialBillingContract(
                         $business,
@@ -815,6 +932,14 @@ class SuperAdminController extends Controller
                 return ['business' => $business, 'contract' => $contract, 'already_approved' => false];
             });
         } catch (LogicException $exception) {
+            if ($exception->getMessage() === 'BILLING_MODEL_MISMATCH') {
+                return ApiResponse::error(
+                    'BILLING_MODEL_MISMATCH',
+                    'Cannot approve a Monthly subscription applicant as Pay Per Order.',
+                    422,
+                );
+            }
+
             if (in_array($exception->getMessage(), ['BILLING_CONTRACT_CONFLICT', 'BUSINESS_APPROVAL_STATE_CONFLICT'], true)) {
                 return ApiResponse::error(
                     $exception->getMessage(),
@@ -940,6 +1065,60 @@ class SuperAdminController extends Controller
                 ? "Business {$business->name} was already approved with its selected Monthly plan."
                 : "Registration approved and Monthly subscription trial provisioned for {$business->name}.",
         ]);
+    }
+
+    /**
+     * Resolve structured pending billing request attributes for a business.
+     *
+     * @param Business $business
+     * @param SubscriptionPlanVersion|null $preloadedVersion
+     * @return array<string, mixed>
+     */
+    private function resolvePendingBillingRequest(Business $business, ?SubscriptionPlanVersion $preloadedVersion = null): array
+    {
+        $metadata = $business->metadata['subscription_billing_request'] ?? null;
+        $isMonthly = is_array($metadata) && ($metadata['billing_model'] ?? null) === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION;
+
+        $requestedBillingModel = $isMonthly
+            ? BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+            : BusinessBillingContract::MODEL_PAY_PER_ORDER;
+
+        $requestedPlanVersionId = $isMonthly ? ($metadata['plan_version_id'] ?? null) : null;
+
+        $version = null;
+        if ($isMonthly && is_string($requestedPlanVersionId) && $requestedPlanVersionId !== '') {
+            $version = $preloadedVersion ?? SubscriptionPlanVersion::with('plan')->find($requestedPlanVersionId);
+        }
+
+        $isEligible = null;
+        if ($isMonthly) {
+            $now = now();
+            $isEligible = $version !== null
+                && (bool) $version->plan?->is_active
+                && (bool) $version->plan?->is_public
+                && $version->effective_from->lessThanOrEqualTo($now)
+                && ($version->effective_until === null || $version->effective_until->greaterThan($now))
+                && strtoupper((string) $version->currency) === strtoupper((string) ($business->currency ?? 'PKR'));
+        }
+
+        return [
+            'requested_billing_model' => $requestedBillingModel,
+            'requested_plan_version_id' => $requestedPlanVersionId,
+            'requested_plan_name' => $version?->plan?->name,
+            'requested_plan_price_minor' => $version?->price_minor,
+            'requested_plan_currency' => $version?->currency,
+            'requested_plan_version' => $version?->version,
+            'is_requested_version_eligible' => $isEligible,
+            'requested_plan_details' => $version ? [
+                'id' => $version->id,
+                'plan_id' => $version->plan_id,
+                'name' => $version->plan?->name,
+                'price_minor' => $version->price_minor,
+                'currency' => $version->currency,
+                'version' => $version->version,
+                'is_eligible' => $isEligible,
+            ] : null,
+        ];
     }
 
     /**

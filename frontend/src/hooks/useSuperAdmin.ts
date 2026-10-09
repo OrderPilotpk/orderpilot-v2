@@ -163,7 +163,7 @@ export function useSuperAdminMutations() {
   });
 
   const approveBusinessMutation = useMutation({
-    mutationFn: (params: { id: string; billing_model: 'pay_per_order' | 'monthly_subscription'; plan_id?: string; trial_days?: number }) =>
+    mutationFn: (params: { id: string; billing_model: 'pay_per_order' | 'monthly_subscription'; plan_id?: string; plan_version_id?: string; trial_days?: number }) =>
       superAdminApi.approveBusiness(params.id, params),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['superadmin-overview'] });
