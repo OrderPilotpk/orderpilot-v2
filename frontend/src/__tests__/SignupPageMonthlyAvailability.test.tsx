@@ -83,6 +83,7 @@ describe('SignupPage Monthly availability', () => {
     render();
     await openOperationalSetup();
     await vi.waitFor(() => expect(monthlyCard().disabled).toBe(false));
+    expect(host.textContent).toContain('14-day trial');
     await act(async () => { monthlyCard().click(); });
     await vi.waitFor(() => expect(host.textContent).toContain('Starter'));
     await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Starter'))?.click(); });

@@ -83,12 +83,12 @@ class MonthlySignupProvisioningTest extends TestCase
         $response->assertJsonPath('data.billing_model', BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION)
             ->assertJsonPath('data.subscription_id', $subscription->id)
             ->assertJsonPath('data.trial_started_at', Carbon::now()->toIso8601String())
-            ->assertJsonPath('data.trial_ends_at', Carbon::now()->copy()->addDays(3)->toIso8601String());
+            ->assertJsonPath('data.trial_ends_at', Carbon::now()->copy()->addDays(14)->toIso8601String());
         $this->assertTrue($business->fresh()->is_active);
         $this->assertSame('approved', $business->fresh()->approval_status);
         $this->assertSame('trialing', $subscription->status);
         $this->assertSame($version->id, $subscription->plan_version_id);
-        $this->assertTrue($subscription->trial_ends_at->equalTo(Carbon::now()->copy()->addDays(3)));
+        $this->assertTrue($subscription->trial_ends_at->equalTo(Carbon::now()->copy()->addDays(14)));
         $this->assertTrue($contract->effective_from->equalTo(Carbon::now()));
         $this->assertSame($subscription->id, $invoice->subscription_id);
         $this->assertSame($version->id, $invoice->plan_version_id);

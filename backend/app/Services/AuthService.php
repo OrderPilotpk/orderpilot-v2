@@ -173,8 +173,15 @@ class AuthService
 
         $pendingBiz = $allBusinesses->firstWhere('approval_status', 'pending');
         if ($pendingBiz) {
+            $metadata = $pendingBiz->metadata ?? [];
+            if (is_string($metadata)) {
+                $metadata = json_decode($metadata, true) ?? [];
+            }
+            $isMonthlyRequest = ($metadata['subscription_billing_request']['billing_model'] ?? null) === 'monthly_subscription';
+            $trialDescription = $isMonthlyRequest ? '14-day Monthly trial' : '3-day trial';
+
             throw new RegistrationPendingException(
-                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your 3-day trial will start once an administrator approves your account."
+                "Your account registration for '{$pendingBiz->name}' is pending SuperAdmin approval. Your {$trialDescription} will start once an administrator approves your account."
             );
         }
 

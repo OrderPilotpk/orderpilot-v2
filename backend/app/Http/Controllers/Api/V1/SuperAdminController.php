@@ -727,7 +727,7 @@ class SuperAdminController extends Controller
     }
 
     /**
-     * Approve business registration request and initiate 3-day free trial or chosen plan
+     * Approve a business registration request and initiate its canonical billing-model trial or chosen plan.
      */
     public function approveBusiness(Request $request, string $id): JsonResponse
     {

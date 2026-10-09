@@ -826,7 +826,7 @@ export function SignupPage() {
                         <span className="text-xs font-bold text-slate-900">Monthly Subscription</span>
                       </div>
                       <p className="text-xs font-bold text-brand-navy">Choose a published monthly plan</p>
-                      <p className="text-[11px] text-slate-500 mt-1">Your three-day trial begins only after SuperAdmin approval.</p>
+                      <p className="text-[11px] text-slate-500 mt-1">Your 14-day trial begins only after SuperAdmin approval.</p>
                     </button>
                   </div>
 
@@ -835,7 +835,7 @@ export function SignupPage() {
                       ? 'Monthly plans are loading. Please wait before selecting a Monthly plan.'
                       : !monthlyPlansAvailable
                         ? 'Monthly plans currently unavailable. You can still choose Pay Per Order.'
-                        : 'Choose a current Monthly plan to start a three-day trial after approval.'}
+                        : 'Choose a current Monthly plan to start a 14-day trial after approval.'}
                   </p>
 
                   {billingModel === 'monthly_subscription' && (

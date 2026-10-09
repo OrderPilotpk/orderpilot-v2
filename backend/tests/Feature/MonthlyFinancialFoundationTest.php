@@ -129,11 +129,39 @@ class MonthlyFinancialFoundationTest extends TestCase
         $business = $this->monthlyBusiness('proration'); $version = $this->version();
         $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
-        $this->assertSame('2026-02-03 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-14 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
         $this->assertSame('2026-02-28 00:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
         $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->period_start->toIso8601String());
+        $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->due_at->toIso8601String());
         $this->assertLessThan($invoice->plan_snapshot['price_minor'], $invoice->amount_minor);
         $this->assertGreaterThan(0, $invoice->amount_minor);
+    }
+
+    public function test_new_trials_use_fourteen_business_timezone_calendar_days_without_rewriting_existing_trials(): void
+    {
+        $business = $this->monthlyBusiness('fourteen-days');
+        $version = $this->version();
+        $startedAt = CarbonImmutable::parse('2026-01-31 18:30:00 UTC');
+        $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, $startedAt);
+
+        $this->assertSame(BusinessSubscriptionService::TRIAL_DAYS, 14);
+        $this->assertSame('2026-02-14 18:30:00', $subscription->trial_ends_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-14 23:30:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        $existingBusiness = $this->monthlyBusiness('historic-three-day-trial');
+        $existing = BusinessSubscription::create([
+            'business_id' => $existingBusiness->id, 'plan_id' => $version->plan_id, 'plan_version_id' => $version->id,
+            'status' => 'trialing', 'currency' => 'PKR', 'trial_started_at' => CarbonImmutable::parse('2026-01-01 UTC'),
+            'trial_ends_at' => CarbonImmutable::parse('2026-01-04 UTC'), 'current_period_start' => CarbonImmutable::parse('2026-01-04 UTC'),
+            'current_period_end' => CarbonImmutable::parse('2026-02-01 UTC'), 'billing_anchor_day' => 1, 'current_guard' => 'current',
+        ]);
+        try {
+            app(BusinessSubscriptionService::class)->startTrial($existingBusiness->id, $version->id, CarbonImmutable::parse('2026-01-02 UTC'));
+            $this->fail('Existing subscriptions must not be rewritten by a new-trial request.');
+        } catch (LogicException $exception) {
+            $this->assertStringContainsString('CURRENT_EXISTS', $exception->getMessage());
+        }
+        $this->assertSame('2026-01-04 00:00:00', $existing->fresh()->trial_ends_at->format('Y-m-d H:i:s'));
     }
 
     public function test_open_ended_plan_can_be_superseded_without_repricing_history(): void
