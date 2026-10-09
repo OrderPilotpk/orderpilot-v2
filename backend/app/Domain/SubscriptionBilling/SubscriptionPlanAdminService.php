@@ -70,8 +70,8 @@ final class SubscriptionPlanAdminService
         $priceMinor = (int) $data['price_minor'];
 
         $currency = strtoupper(trim((string) ($data['currency'] ?? 'PKR')));
-        if (! preg_match('/^[A-Z]{3}$/', $currency)) {
-            throw new InvalidArgumentException('SUBSCRIPTION_PLAN_CURRENCY_INVALID: Currency must be a 3-letter ISO code.');
+        if ($currency !== 'PKR') {
+            throw new InvalidArgumentException('SUBSCRIPTION_PLAN_CURRENCY_INVALID: Monthly subscription plans must use PKR currency.');
         }
 
         if (! is_int($data['staff_limit'] ?? null) || $data['staff_limit'] < 1) {
@@ -187,8 +187,8 @@ final class SubscriptionPlanAdminService
         $priceMinor = (int) $data['price_minor'];
 
         $currency = strtoupper(trim((string) ($data['currency'] ?? $plan->currency ?? 'PKR')));
-        if (! preg_match('/^[A-Z]{3}$/', $currency)) {
-            throw new InvalidArgumentException('SUBSCRIPTION_PLAN_CURRENCY_INVALID: Currency must be a 3-letter ISO code.');
+        if ($currency !== 'PKR') {
+            throw new InvalidArgumentException('SUBSCRIPTION_PLAN_CURRENCY_INVALID: Monthly subscription plans must use PKR currency.');
         }
 
         if (! is_int($data['staff_limit'] ?? null) || $data['staff_limit'] < 1) {
@@ -217,7 +217,7 @@ final class SubscriptionPlanAdminService
             $reason,
             $actorId
         ): SubscriptionPlanVersion {
-            $version = $this->versions->supersedeOpenEnded(
+            return $this->versions->supersedeOpenEnded(
                 $plan->id,
                 [
                     'price_minor' => $priceMinor,
@@ -229,15 +229,6 @@ final class SubscriptionPlanAdminService
                 $reason,
                 $actorId
             );
-
-            // Update cached plan attributes
-            $plan->update([
-                'price_monthly' => $priceMinor / 100,
-                'max_staff_users' => $staffLimit,
-                'features' => $features,
-            ]);
-
-            return $version;
         });
     }
 

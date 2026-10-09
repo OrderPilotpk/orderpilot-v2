@@ -46,7 +46,7 @@ final class SubscriptionBillingAdminController
             'slug' => ['required', 'string', 'min:1', 'max:100', 'alpha_dash'],
             'description' => ['nullable', 'string', 'max:500'],
             'price_minor' => ['required', 'integer', 'min:0'],
-            'currency' => ['nullable', 'string', 'size:3'],
+            'currency' => ['nullable', 'string', 'in:PKR,pkr'],
             'staff_limit' => ['required', 'integer', 'min:1'],
             'features' => ['required', 'array'],
             'is_public' => ['nullable', 'boolean'],
@@ -90,7 +90,7 @@ final class SubscriptionBillingAdminController
     {
         $data = $request->validate([
             'price_minor' => ['required', 'integer', 'min:0'],
-            'currency' => ['nullable', 'string', 'size:3'],
+            'currency' => ['nullable', 'string', 'in:PKR,pkr'],
             'staff_limit' => ['required', 'integer', 'min:1'],
             'features' => ['required', 'array'],
             'effective_from' => ['nullable', 'date'],

@@ -221,28 +221,31 @@ final class SubscriptionBillingReadService
     }
 
     /** @return array<string, mixed> */
-    public function adminPlanDetail(\App\Models\Plan $plan): array
+    public function adminPlanDetail(\App\Models\Plan $plan, ?CarbonImmutable $at = null): array
     {
         $versions = SubscriptionPlanVersion::query()
-            ->with(['creator'])
+            ->with(['creator', 'plan'])
             ->where('plan_id', $plan->id)
             ->orderByDesc('version')
             ->get();
 
-        $now = CarbonImmutable::now();
+        $now = $at ?? CarbonImmutable::now();
         $currentVersion = $versions->first(function (SubscriptionPlanVersion $v) use ($now) {
             return $v->effective_from->lessThanOrEqualTo($now)
                 && ($v->effective_until === null || $v->effective_until->greaterThan($now));
-        }) ?? $versions->first();
+        });
 
         return [
             'id' => $plan->id,
             'name' => $plan->name,
             'slug' => $plan->slug,
             'description' => $plan->description,
-            'currency' => $plan->currency,
-            'price_monthly' => $plan->price_monthly,
-            'max_staff_users' => $plan->max_staff_users,
+            'currency' => $currentVersion ? $currentVersion->currency : ($plan->currency ?? 'PKR'),
+            'price_minor' => $currentVersion ? (int) $currentVersion->price_minor : null,
+            'price_monthly' => $currentVersion ? (int) intdiv((int) $currentVersion->price_minor, 100) : null,
+            'max_staff_users' => $currentVersion ? (int) $currentVersion->staff_limit : null,
+            'staff_limit' => $currentVersion ? (int) $currentVersion->staff_limit : null,
+            'features' => $currentVersion ? ($currentVersion->features_snapshot ?? []) : [],
             'is_active' => (bool) $plan->is_active,
             'is_public' => (bool) $plan->is_public,
             'current_version' => $currentVersion ? $this->planVersion($currentVersion, true) : null,

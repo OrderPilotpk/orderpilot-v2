@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Domain\Billing\BillingContractService;
 use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
+use App\Domain\SubscriptionBilling\SubscriptionPlanAdminService;
 use App\Models\Business;
 use App\Models\BusinessBillingContract;
 use App\Models\BusinessSubscription;
@@ -12,6 +13,7 @@ use App\Models\SubscriptionPlanVersion;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use InvalidArgumentException;
 use Tests\TestCase;
 
 class SubscriptionPlanAdminTest extends TestCase
@@ -369,5 +371,394 @@ class SubscriptionPlanAdminTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame(BusinessBillingContract::MODEL_PAY_PER_ORDER, $contract->billing_model);
+    }
+
+    protected function tearDown(): void
+    {
+        CarbonImmutable::setTestNow(null);
+        parent::tearDown();
+    }
+
+    public function test_new_version_does_not_mutate_shared_legacy_plan_price_staff_limits_or_feature_flags(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // Create initial legacy Plan record
+        $plan = Plan::create([
+            'id' => 'legacy-shared-plan',
+            'name' => 'Legacy Shared Plan',
+            'slug' => 'legacy-shared-plan',
+            'description' => 'Original description',
+            'price_monthly' => 2500,
+            'max_staff_users' => 2,
+            'currency' => 'PKR',
+            'features' => ['ai_bot' => true, 'table_ordering' => false, 'whatsapp_gateway' => true],
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        SubscriptionPlanVersion::create([
+            'plan_id' => $plan->id,
+            'version' => 1,
+            'price_minor' => 250000,
+            'currency' => 'PKR',
+            'staff_limit' => 2,
+            'features_snapshot' => ['ai_bot' => true, 'table_ordering' => false, 'whatsapp_gateway' => true],
+            'effective_from' => CarbonImmutable::now()->subDays(10),
+            'effective_until' => null,
+            'reason' => 'v1 initial',
+            'created_by' => $admin->id,
+        ]);
+
+        // SuperAdmin creates Version 2 with distinct price, staff limit, and features
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$plan->id}/versions", [
+                'price_minor' => 750000,
+                'staff_limit' => 8,
+                'features' => ['ai_bot' => true, 'table_ordering' => true, 'whatsapp_gateway' => true],
+                'reason' => 'Version 2 with table ordering and higher staff limit',
+            ])
+            ->assertStatus(201);
+
+        // Assert shared legacy Plan fields were NOT mutated
+        $plan->refresh();
+        $this->assertEquals(2500, $plan->price_monthly);
+        $this->assertSame(2, $plan->max_staff_users);
+        $this->assertSame(['ai_bot' => true, 'table_ordering' => false, 'whatsapp_gateway' => true], $plan->features);
+
+        // Assert new version exists in subscription_plan_versions table
+        $this->assertDatabaseHas('subscription_plan_versions', [
+            'plan_id' => $plan->id,
+            'version' => 2,
+            'price_minor' => 750000,
+            'staff_limit' => 8,
+        ]);
+    }
+
+    public function test_existing_ppo_subscriber_retains_original_feature_entitlements_after_monthly_version_creation(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // Shared Plan
+        $plan = Plan::create([
+            'id' => 'ppo-entitlement-plan',
+            'name' => 'PPO Entitlement Plan',
+            'slug' => 'ppo-entitlement-plan',
+            'price_monthly' => 1200,
+            'max_staff_users' => 3,
+            'currency' => 'PKR',
+            'features' => ['ai_bot' => true, 'table_ordering' => false],
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        SubscriptionPlanVersion::create([
+            'plan_id' => $plan->id,
+            'version' => 1,
+            'price_minor' => 120000,
+            'currency' => 'PKR',
+            'staff_limit' => 3,
+            'features_snapshot' => ['ai_bot' => true, 'table_ordering' => false],
+            'effective_from' => CarbonImmutable::now()->subDays(30),
+            'effective_until' => null,
+            'reason' => 'Initial v1',
+            'created_by' => $admin->id,
+        ]);
+
+        // PPO Business with active legacy subscription referencing this plan
+        $ppoBusiness = Business::create([
+            'name' => 'PPO Cafe',
+            'slug' => 'ppo-cafe',
+            'type' => 'restaurant',
+            'is_active' => true,
+            'plan' => 'ppo-entitlement-plan',
+        ]);
+        app(BillingContractService::class)->create(
+            $ppoBusiness->id,
+            BusinessBillingContract::MODEL_PAY_PER_ORDER,
+            CarbonImmutable::parse('2026-01-01 UTC'),
+            'PPO contract'
+        );
+
+        $ppoBusiness->subscriptions()->create([
+            'plan_id' => $plan->id,
+            'status' => 'active',
+            'amount' => 1200,
+            'currency' => 'PKR',
+            'trial_ends_at' => null,
+            'starts_at' => CarbonImmutable::now()->subDays(20),
+        ]);
+
+        // Verify initial feature entitlement
+        $this->assertTrue($ppoBusiness->hasFeature('ai_bot'));
+        $this->assertFalse($ppoBusiness->hasFeature('table_ordering'));
+
+        // SuperAdmin creates Version 2 enabling table_ordering on the Monthly version
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$plan->id}/versions", [
+                'price_minor' => 600000,
+                'staff_limit' => 10,
+                'features' => ['ai_bot' => true, 'table_ordering' => true],
+                'reason' => 'Version 2 with table ordering',
+            ])
+            ->assertStatus(201);
+
+        // PPO business must retain original entitlements (table_ordering remains false)
+        $ppoBusiness->refresh();
+        $this->assertTrue($ppoBusiness->hasFeature('ai_bot'));
+        $this->assertFalse($ppoBusiness->hasFeature('table_ordering'));
+    }
+
+    public function test_future_effective_version_does_not_prematurely_change_currently_displayed_monthly_terms(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $now = CarbonImmutable::parse('2026-03-01 12:00:00 UTC');
+        CarbonImmutable::setTestNow($now);
+
+        // Create plan effective now
+        $createResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'Future Terms Tier',
+                'slug' => 'future-terms-tier',
+                'price_minor' => 400000,
+                'staff_limit' => 3,
+                'features' => ['ai_bot' => true, 'table_ordering' => false],
+                'effective_from' => $now->toIso8601String(),
+                'reason' => 'v1 initial',
+            ])
+            ->assertStatus(201);
+
+        $planId = $createResponse->json('data.id');
+
+        // Create Version 2 effective 10 days in the future
+        $futureDate = $now->addDays(10);
+        $v2Response = $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+                'price_minor' => 800000,
+                'staff_limit' => 6,
+                'features' => ['ai_bot' => true, 'table_ordering' => true],
+                'effective_from' => $futureDate->toIso8601String(),
+                'reason' => 'Scheduled v2',
+            ])
+            ->assertStatus(201);
+
+        // v2 response should show current_version is STILL v1, not the future v2
+        $v2Response->assertJsonPath('data.current_version.version', 1)
+            ->assertJsonPath('data.current_version.price_minor', 400000)
+            ->assertJsonPath('data.price_minor', 400000)
+            ->assertJsonPath('data.price_monthly', 4000)
+            ->assertJsonPath('data.staff_limit', 3);
+
+        // Query plan detail endpoint directly
+        $detail = $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/superadmin/subscription-billing/plans/{$planId}")
+            ->assertOk();
+
+        // Currently effective version must still be version 1
+        $detail->assertJsonPath('data.current_version.version', 1)
+            ->assertJsonPath('data.current_version.price_minor', 400000)
+            ->assertJsonPath('data.price_minor', 400000)
+            ->assertJsonPath('data.price_monthly', 4000)
+            ->assertJsonPath('data.staff_limit', 3)
+            ->assertJsonPath('data.features.table_ordering', false);
+
+        // Version 2 appears in versions array
+        $detail->assertJsonCount(2, 'data.versions')
+            ->assertJsonPath('data.versions.0.version', 2)
+            ->assertJsonPath('data.versions.0.price_minor', 800000);
+
+        // Also test a plan whose initial version is entirely in the future
+        $futurePlanResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'Completely Future Tier',
+                'slug' => 'completely-future-tier',
+                'price_minor' => 500000,
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true],
+                'effective_from' => $now->addMonths(1)->toIso8601String(),
+                'reason' => 'Future plan launch',
+            ])
+            ->assertStatus(201);
+
+        $futurePlanResponse->assertJsonPath('data.current_version', null)
+            ->assertJsonPath('data.price_minor', null)
+            ->assertJsonPath('data.price_monthly', null)
+            ->assertJsonPath('data.staff_limit', null);
+    }
+
+    public function test_effective_version_becomes_current_at_its_actual_boundary(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $t0 = CarbonImmutable::parse('2026-05-01 00:00:00 UTC');
+        CarbonImmutable::setTestNow($t0);
+
+        // Create plan at T0
+        $createResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'Boundary Tier',
+                'slug' => 'boundary-tier',
+                'price_minor' => 300000,
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true, 'table_ordering' => false],
+                'effective_from' => $t0->toIso8601String(),
+                'reason' => 'Boundary test initial',
+            ])
+            ->assertStatus(201);
+
+        $planId = $createResponse->json('data.id');
+
+        // Create Version 2 scheduled for T0 + 5 days
+        $tBoundary = $t0->addDays(5);
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+                'price_minor' => 600000,
+                'staff_limit' => 4,
+                'features' => ['ai_bot' => true, 'table_ordering' => true],
+                'effective_from' => $tBoundary->toIso8601String(),
+                'reason' => 'Scheduled v2 for day 5',
+            ])
+            ->assertStatus(201);
+
+        // 1. Right before boundary (T0 + 4 days, 23:59:59): v1 is current
+        CarbonImmutable::setTestNow($tBoundary->subSecond());
+        $beforeBoundary = $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/superadmin/subscription-billing/plans/{$planId}")
+            ->assertOk();
+
+        $beforeBoundary->assertJsonPath('data.current_version.version', 1)
+            ->assertJsonPath('data.current_version.price_minor', 300000)
+            ->assertJsonPath('data.price_minor', 300000)
+            ->assertJsonPath('data.features.table_ordering', false);
+
+        // 2. Exactly at boundary (T0 + 5 days): v2 becomes current
+        CarbonImmutable::setTestNow($tBoundary);
+        $atBoundary = $this->actingAs($admin, 'sanctum')
+            ->getJson("/api/v1/superadmin/subscription-billing/plans/{$planId}")
+            ->assertOk();
+
+        $atBoundary->assertJsonPath('data.current_version.version', 2)
+            ->assertJsonPath('data.current_version.price_minor', 600000)
+            ->assertJsonPath('data.price_minor', 600000)
+            ->assertJsonPath('data.price_monthly', 6000)
+            ->assertJsonPath('data.staff_limit', 4)
+            ->assertJsonPath('data.features.table_ordering', true);
+    }
+
+    public function test_usd_or_other_non_pkr_currencies_are_rejected_by_monthly_management_api(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // 1. Plan creation with USD rejected via API
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'USD Plan',
+                'slug' => 'usd-plan',
+                'price_minor' => 500000,
+                'currency' => 'USD',
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true],
+                'reason' => 'Should fail due to non-PKR',
+            ])
+            ->assertStatus(422);
+
+        // 2. Plan creation with EUR rejected via API
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'EUR Plan',
+                'slug' => 'eur-plan',
+                'price_minor' => 500000,
+                'currency' => 'EUR',
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true],
+                'reason' => 'Should fail due to non-PKR',
+            ])
+            ->assertStatus(422);
+
+        // 3. Create valid PKR plan first
+        $validPlanResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'PKR Plan',
+                'slug' => 'pkr-plan',
+                'price_minor' => 500000,
+                'currency' => 'PKR',
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true],
+                'reason' => 'Initial PKR',
+            ])
+            ->assertStatus(201);
+
+        $planId = $validPlanResponse->json('data.id');
+
+        // 4. Version creation with USD rejected via API
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+                'price_minor' => 700000,
+                'currency' => 'USD',
+                'staff_limit' => 3,
+                'features' => ['ai_bot' => true],
+                'reason' => 'USD version should fail',
+            ])
+            ->assertStatus(422);
+
+        // 5. Domain service level validation directly throws InvalidArgumentException
+        $service = app(SubscriptionPlanAdminService::class);
+        $plan = Plan::find($planId);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('SUBSCRIPTION_PLAN_CURRENCY_INVALID: Monthly subscription plans must use PKR currency.');
+        $service->createVersion($plan, [
+            'price_minor' => 700000,
+            'currency' => 'USD',
+            'staff_limit' => 3,
+            'features' => ['ai_bot' => true],
+            'reason' => 'Direct service call with USD',
+        ], (string) $admin->id);
+    }
+
+    public function test_public_catalog_only_exposes_currently_effective_version_of_published_plans(): void
+    {
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $now = CarbonImmutable::parse('2026-07-01 10:00:00 UTC');
+        CarbonImmutable::setTestNow($now);
+
+        // Create published plan with v1
+        $createResponse = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/superadmin/subscription-billing/plans', [
+                'name' => 'Catalog Effective Tier',
+                'slug' => 'catalog-effective-tier',
+                'price_minor' => 500000,
+                'staff_limit' => 2,
+                'features' => ['ai_bot' => true],
+                'effective_from' => $now->toIso8601String(),
+                'is_public' => true,
+                'is_active' => true,
+                'reason' => 'Catalog v1',
+            ])
+            ->assertStatus(201);
+
+        $planId = $createResponse->json('data.id');
+
+        // Add a future version (effective in 30 days)
+        $this->actingAs($admin, 'sanctum')
+            ->postJson("/api/v1/superadmin/subscription-billing/plans/{$planId}/versions", [
+                'price_minor' => 990000,
+                'staff_limit' => 5,
+                'features' => ['ai_bot' => true, 'analytics' => true],
+                'effective_from' => $now->addDays(30)->toIso8601String(),
+                'reason' => 'Future v2',
+            ])
+            ->assertStatus(201);
+
+        // Fetch public catalog
+        $catalog = $this->getJson('/api/v1/subscription-billing/plans')
+            ->assertOk()
+            ->json('data');
+
+        $planInCatalog = collect($catalog)->firstWhere('plan_id', $planId);
+        $this->assertNotNull($planInCatalog);
+        // Public catalog must show currently effective v1 terms (500000 minor units), NOT future v2 terms
+        $this->assertSame(1, $planInCatalog['version']);
+        $this->assertSame(500000, $planInCatalog['price_minor']);
+        $this->assertSame(2, $planInCatalog['staff_limit']);
     }
 }
