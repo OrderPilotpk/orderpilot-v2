@@ -168,6 +168,7 @@ DELIVERY RATE RULES FOR SPECIFIC AREA ENQUIRIES:
   1. ALWAYS match the requested area against the CONFIGURED DELIVERY ZONES list above FIRST.
   2. If the requested area matches any configured delivery zone name or coverage keyword, ALWAYS reply with that zone's EXACT configured delivery fee.
   {$deliveryRateRule}
+  4. NEVER invent delivery areas, zones, or rates. Only state rates from the configured delivery zones list or the default delivery fee.
 
 RESTAURANT AFTER-HOURS INSTRUCTIONS:
 - If Store Status Right Now is CLOSED (OUT OF OPERATING HOURS):

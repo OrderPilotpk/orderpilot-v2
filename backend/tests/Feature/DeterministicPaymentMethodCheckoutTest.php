@@ -76,7 +76,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
         $this->conversation = Conversation::create([
             'business_id' => $this->business->id,
             'customer_id' => $customer->id,
-            'channel' => 'whatsapp',
+            'channel' => 'test',
             'handling_mode' => 'ai',
             'metadata' => ['delivery_address' => $customer->delivery_address],
         ]);
@@ -110,6 +110,28 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
             'quantity' => 1,
             'line_total' => 650,
         ]);
+
+        $msg0 = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'House 12, Latifabad Unit 7',
+            'status' => 'received',
+        ]);
+
+        $this->conversation->update([
+            'metadata' => array_merge($this->conversation->metadata ?? [], [
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => (string) $this->cart->id,
+                    'address' => $customer->delivery_address,
+                    'source' => 'current_customer_text',
+                    'source_message_id' => (string) $msg0->id,
+                ],
+            ]),
+        ]);
     }
 
     public function test_cash_selection_creates_cod_order_without_calling_gemini(): void
@@ -117,6 +139,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
         $this->awaitPaymentSelection();
 
         $this->process('cash', $this->failingEngine());
+        $this->process('ji order confirm kar do', $this->failingEngine());
 
         $order = RestaurantOrder::sole();
         $this->assertSame('cod', $order->payment_method);
@@ -131,6 +154,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
         $this->awaitPaymentSelection();
 
         $this->process('bank transfer', $this->failingEngine());
+        $this->process('ji order confirm kar do', $this->failingEngine());
 
         $order = RestaurantOrder::sole();
         $this->assertSame('bank_transfer', $order->payment_method);
@@ -144,6 +168,7 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
         $this->awaitPaymentSelection();
 
         $this->process('jc', $this->failingEngine());
+        $this->process('ji order confirm kar do', $this->failingEngine());
 
         $order = RestaurantOrder::sole();
         $this->assertSame('jazzcash', $order->payment_method);
@@ -212,6 +237,8 @@ class DeterministicPaymentMethodCheckoutTest extends TestCase
 
     private function process(string $content, ChatbotEngine $engine): void
     {
+        sleep(1); // 1-second pause to ensure distinct 1-second DB timestamp resolution between turns
+
         $message = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,

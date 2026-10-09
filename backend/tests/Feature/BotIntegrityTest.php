@@ -425,7 +425,19 @@ class BotIntegrityTest extends TestCase
         // Add item to cart first
         $cart = $this->cartService->getOrCreateCart((string) $this->business->id, (string) $this->conversation->id);
         $this->cartService->addItem($cart, (string) $this->pizza->id, 1, (string) $this->mediumVariant->id);
-        $this->conversation->update(['metadata' => ['fulfillment_type' => 'delivery']]);
+        $this->conversation->update([
+            'metadata' => [
+                'fulfillment_type' => 'delivery',
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => (string) $cart->id,
+                    'address' => 'House 12, Street 4, Gulberg, Lahore',
+                    'source' => 'current_customer_text',
+                    'source_message_id' => 'msg-1',
+                ],
+            ],
+        ]);
 
         $contextUngrounded = [
             'business_id' => (string) $this->business->id,
@@ -452,8 +464,8 @@ class BotIntegrityTest extends TestCase
         ];
 
         $resGrounded = $this->createOrderTool->execute($args, $contextGrounded);
-        $this->assertTrue($resGrounded['success'] ?? false);
-        $this->assertEquals('cod', $resGrounded['payment_method'] ?? null);
+        $this->assertTrue($resGrounded['confirmation_required'] ?? false);
+        $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $resGrounded['error'] ?? null);
     }
 
     /**

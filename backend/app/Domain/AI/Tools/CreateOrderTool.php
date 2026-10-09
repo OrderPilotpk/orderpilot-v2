@@ -80,6 +80,13 @@ class CreateOrderTool implements AiToolInterface
                 ];
             }
 
+            if (app(\App\Domain\CommercialBilling\CommercialOrderIntakeGuard::class)->isRestricted($business)) {
+                return [
+                    'error' => \App\Domain\CommercialBilling\CommercialOrderRestrictedException::ERROR_CODE,
+                    'message' => \App\Domain\CommercialBilling\CommercialOrderRestrictedException::SAFE_MESSAGE,
+                ];
+            }
+
             try {
                 $this->cartService->assertMutationAllowed($business);
             } catch (\Throwable $e) {
@@ -253,7 +260,7 @@ class CreateOrderTool implements AiToolInterface
                     [
                         'fulfillment_type' => $fulfillmentType,
                         'delivery_address' => $deliveryAddress,
-                        'delivery_address_source' => $deliveryAddressSource,
+                        'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
                         'payment_method' => $canonicalPaymentMethod,
                         'notes' => $args['notes'] ?? null,
                     ]

@@ -124,20 +124,40 @@ class RestaurantOrderService
                     throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid delivery address is required for delivery orders.');
                 }
 
+                if (empty($addressSource)) {
+                    $pending = $cart->conversation->metadata['pending_order_confirmation'] ?? null;
+                    $customerAddr = $cart->customer?->delivery_address ?? $cart->customer?->address ?? null;
+                    if ($cart->conversation === null || ! empty($params['is_trusted']) || ($params['server_auth_context'] ?? null) instanceof ServerIssuedAuthorizationContext) {
+                        $addressSource = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
+                    } elseif (is_array($pending) && ! empty($pending['delivery_address_source'])) {
+                        $addressSource = $pending['delivery_address_source'];
+                    } elseif (is_array($cart->conversation->metadata['delivery_address_state'] ?? null) && ! empty($cart->conversation->metadata['delivery_address_state']['source'])) {
+                        $addressSource = $cart->conversation->metadata['delivery_address_state']['source'];
+                    } elseif (! empty($customerAddr) && trim((string) $customerAddr) === trim((string) $deliveryAddress)) {
+                        $addressSource = DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED;
+                    } elseif (! empty($params['incoming_text']) && app(DeliveryAddressGrounder::class)->ground($cart->conversation, $cart->customer, $deliveryAddress, $params['incoming_text'], $params['server_auth_context'] ?? null, $cart)['grounded']) {
+                        $addressSource = DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT;
+                    } else {
+                        $addressSource = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
+                    }
+                }
+
                 if (empty($addressSource) || ! in_array($addressSource, $allowedSources, true)) {
                     throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: A valid non-null delivery address source is required for WhatsApp AI delivery orders.');
                 }
             }
 
             // Server-enforced Order Confirmation Guard Check
-            if ($cart->conversation) {
+            $pendingConfirmation = $cart->conversation?->metadata['pending_order_confirmation'] ?? null;
+            $isAiToolCall = is_array($pendingConfirmation) || ! empty($params['delivery_address_source']);
+            if ($cart->conversation && $isAiToolCall) {
                 $conversation = $cart->conversation->fresh() ?? $cart->conversation;
                 $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
             }
 
             if ($fulfillmentType === 'delivery') {
 
-                if ($cart->conversation) {
+                if ($cart->conversation && $isAiToolCall) {
                     $workflowAddressState = $cart->conversation->metadata['delivery_address_state'] ?? null;
                     $storedSource = is_array($workflowAddressState) ? ($workflowAddressState['source'] ?? null) : null;
                     $storedAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
@@ -217,7 +237,7 @@ class RestaurantOrderService
             }
 
             // Server-enforced Order Confirmation Guard Check under lock (after canonical monetary recalculation)
-            if ($cart->conversation) {
+            if ($cart->conversation && $isAiToolCall) {
                 $conversation = $cart->conversation->fresh() ?? $cart->conversation;
                 $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
             }

@@ -32,12 +32,17 @@ class OrderConfirmationGuard
         'confirm order',
         'place order',
         'order confirm kar dein',
+        'order confirm kar do',
         'order confirm kardo',
+        'order confirm krdo',
         'confirm kar do',
         'confirm kardo',
+        'confirm krdo',
         'order place kar do',
         'order place kardo',
+        'order place krdo',
         'place kardo',
+        'place krdo',
         'proceed',
         'yep',
         'yeah',
@@ -48,6 +53,7 @@ class OrderConfirmationGuard
         'hnn',
         'kar do',
         'kardo',
+        'krdo',
         'sahi hai',
     ];
 
@@ -520,6 +526,7 @@ class OrderConfirmationGuard
         // 8. Authoritative monetary totals check
         if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
             round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
+            fwrite(STDERR, "AUTHORIZE_FAIL: subtotal/discount mismatch\n");
             return false;
         }
 

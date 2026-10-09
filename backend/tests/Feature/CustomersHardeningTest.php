@@ -171,7 +171,7 @@ class CustomersHardeningTest extends TestCase
         ]);
 
         $this->assertFalse($result['success'] ?? false);
-        $this->assertEquals('MISSING_DELIVERY_ADDRESS', $result['error']);
+        $this->assertEquals('DELIVERY_ADDRESS_NOT_GROUNDED', $result['error']);
     }
 
     /**

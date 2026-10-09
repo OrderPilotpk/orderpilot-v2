@@ -104,14 +104,63 @@ class PaymentMethodAliasOrderTest extends TestCase
         /** @var CreateOrderTool $tool */
         $tool = app(CreateOrderTool::class);
 
-        $result = $tool->execute([
-            'delivery_address' => 'House 12, Latifabad Unit 7',
-            'payment_method' => 'esypsa',
-        ], [
+        $authContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue(
+            (string) $business->id,
+            (string) $conversation->id,
+            \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+        );
+
+        $context = [
             'business_id' => (string) $business->id,
             'conversation_id' => (string) $conversation->id,
             'customer_id' => (string) $customer->id,
+            'server_auth_context' => $authContext,
+            'incoming_text' => 'House 12, Latifabad Unit 7 esypsa',
+        ];
+
+        $prepRes = $tool->execute([
+            'delivery_address' => 'House 12, Latifabad Unit 7',
+            'payment_method' => 'esypsa',
+        ], $context);
+
+        $snapshotId = $prepRes['snapshot_id'];
+
+        $issuedAt = now();
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+            'created_at' => $issuedAt,
         ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $conversation,
+            (string) $promptMsg->id,
+            $snapshotId,
+            $issuedAt
+        );
+
+        $msgConfirm = \App\Models\Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => $issuedAt->copy()->addSeconds(2),
+        ]);
+
+        $context['incoming_message_id'] = (string) $msgConfirm->id;
+        $context['incoming_text'] = $msgConfirm->content;
+
+        $result = $tool->execute([
+            'delivery_address' => 'House 12, Latifabad Unit 7',
+            'payment_method' => 'esypsa',
+        ], $context);
 
         $this->assertTrue($result['success'] ?? false);
         $this->assertEquals('new', $result['status']);

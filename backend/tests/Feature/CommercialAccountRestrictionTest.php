@@ -717,6 +717,7 @@ class CommercialAccountRestrictionTest extends TestCase
         ], [
             'business_id' => (string) $business->id,
             'conversation_id' => (string) $conversation->id,
+            'incoming_text' => 'House 42, St 5, PECHS cod pe bhej do',
         ]);
 
         $this->assertArrayHasKey('error', $result);
@@ -738,6 +739,12 @@ class CommercialAccountRestrictionTest extends TestCase
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->createBusiness();
+        $business->update([
+            'metadata' => array_merge($business->metadata ?? [], [
+                'delivery_enabled' => true,
+                'pickup_enabled' => false,
+            ]),
+        ]);
 
         $customer = Customer::create([
             'business_id' => $business->id,
@@ -749,9 +756,16 @@ class CommercialAccountRestrictionTest extends TestCase
         $conversation = Conversation::create([
             'business_id' => $business->id,
             'customer_id' => $customer->id,
-            'channel' => 'whatsapp',
+            'channel' => 'test',
             'handling_mode' => 'ai',
-            'metadata' => ['delivery_address' => $customer->delivery_address],
+            'metadata' => [
+                'delivery_address' => $customer->delivery_address,
+                'delivery_address_state' => [
+                    'address' => $customer->delivery_address,
+                    'source' => 'current_customer_text',
+                    'source_message_id' => 'msg-1',
+                ],
+            ],
         ]);
 
         $category = MenuCategory::create([
@@ -770,6 +784,28 @@ class CommercialAccountRestrictionTest extends TestCase
         $cart = $cartService->getOrCreateCart($business->id, (string) $conversation->id);
         $cart->update(['customer_id' => $customer->id]);
         $cartService->addItem($cart, $item->id, 1);
+
+        $msg0 = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'House 12, Latifabad Unit 7',
+            'status' => 'received',
+        ]);
+
+        $conversation->update([
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                'delivery_address_state' => [
+                    'business_id' => (string) $business->id,
+                    'conversation_id' => (string) $conversation->id,
+                    'cart_id' => (string) $cart->id,
+                    'address' => $customer->delivery_address,
+                    'source' => 'current_customer_text',
+                    'source_message_id' => (string) $msg0->id,
+                ],
+            ]),
+        ]);
 
         // Put conversation in pending payment selection state
         app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
@@ -796,6 +832,7 @@ class CommercialAccountRestrictionTest extends TestCase
             'content' => 'cash',
             'message_type' => 'text',
             'status' => 'received',
+            'created_at' => now()->subSeconds(5),
         ]);
 
         $failingEngine = new class implements ChatbotEngine
@@ -806,8 +843,20 @@ class CommercialAccountRestrictionTest extends TestCase
             }
         };
 
-        // Job execution should not throw CommercialOrderRestrictedException
         (new ProcessConversationMessage($conversation->id, $incoming->id))->handle($failingEngine);
+
+        $incomingConfirm = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'message_type' => 'text',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        (new ProcessConversationMessage($conversation->id, $incomingConfirm->id))->handle($failingEngine);
 
         // Outbound deterministic reply
         $reply = Message::where('conversation_id', $conversation->id)
@@ -834,6 +883,12 @@ class CommercialAccountRestrictionTest extends TestCase
     {
         $admin = User::factory()->create(['is_superadmin' => true]);
         $business = $this->createBusiness();
+        $business->update([
+            'metadata' => array_merge($business->metadata ?? [], [
+                'delivery_enabled' => true,
+                'pickup_enabled' => false,
+            ]),
+        ]);
 
         $customer = Customer::create([
             'business_id' => $business->id,
@@ -845,7 +900,7 @@ class CommercialAccountRestrictionTest extends TestCase
         $conversation = Conversation::create([
             'business_id' => $business->id,
             'customer_id' => $customer->id,
-            'channel' => 'whatsapp',
+            'channel' => 'test',
             'handling_mode' => 'ai',
             'metadata' => ['delivery_address' => $customer->delivery_address],
         ]);
@@ -866,6 +921,28 @@ class CommercialAccountRestrictionTest extends TestCase
         $cart = $cartService->getOrCreateCart($business->id, (string) $conversation->id);
         $cart->update(['customer_id' => $customer->id]);
         $cartService->addItem($cart, $item->id, 1);
+
+        $msg0 = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'House 12, Latifabad Unit 7',
+            'status' => 'received',
+        ]);
+
+        $conversation->update([
+            'metadata' => array_merge($conversation->metadata ?? [], [
+                'delivery_address_state' => [
+                    'business_id' => (string) $business->id,
+                    'conversation_id' => (string) $conversation->id,
+                    'cart_id' => (string) $cart->id,
+                    'address' => $customer->delivery_address,
+                    'source' => 'current_customer_text',
+                    'source_message_id' => (string) $msg0->id,
+                ],
+            ]),
+        ]);
 
         // Put conversation in pending payment selection state
         app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
@@ -890,8 +967,21 @@ class CommercialAccountRestrictionTest extends TestCase
             'content' => 'cash',
             'message_type' => 'text',
             'status' => 'received',
+            'created_at' => now()->subSeconds(5),
         ]);
         (new ProcessConversationMessage($conversation->id, $incoming1->id))->handle($failingEngine);
+
+        $incoming1Confirm = Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'message_type' => 'text',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+        (new ProcessConversationMessage($conversation->id, $incoming1Confirm->id))->handle($failingEngine);
 
         $this->assertSame(1, RestaurantOrder::count());
 
@@ -907,24 +997,21 @@ class CommercialAccountRestrictionTest extends TestCase
         ], (string) $admin->id);
 
         $conversation->refresh();
-        app(CustomerChoiceGrounder::class)->storePendingPaymentSelection(
-            $conversation,
-            app(BusinessPaymentMethodService::class)->getEnabledMethods($business)
-        );
+        $pendingConfirmation = $conversation->metadata['pending_order_confirmation'] ?? null;
+        if (is_array($pendingConfirmation)) {
+            $pendingConfirmation['state'] = \App\Domain\AI\Services\OrderConfirmationGuard::STATE_AWAITING;
+            $conversation->update([
+                'metadata' => array_merge($conversation->metadata ?? [], [
+                    'pending_order_confirmation' => $pendingConfirmation,
+                    'pending_clarification' => null,
+                ]),
+            ]);
+        }
         $cart->refresh();
         $cart->update(['status' => 'active']);
 
-        // 3. Replay checkout
-        $incoming2 = Message::create([
-            'business_id' => $business->id,
-            'conversation_id' => $conversation->id,
-            'direction' => 'inbound',
-            'sender_type' => 'customer',
-            'content' => 'cash',
-            'message_type' => 'text',
-            'status' => 'received',
-        ]);
-        (new ProcessConversationMessage($conversation->id, $incoming2->id))->handle($failingEngine);
+        // 3. Replay checkout confirmation message
+        (new ProcessConversationMessage($conversation->id, $incoming1Confirm->id))->handle($failingEngine);
 
         // Order count must not increase
         $this->assertSame(1, RestaurantOrder::count());

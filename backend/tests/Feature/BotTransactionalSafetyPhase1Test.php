@@ -568,18 +568,24 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $guard = app(OrderConfirmationGuard::class);
         $orderService = app(RestaurantOrderService::class);
 
-        $guard->prepare($this->conversation, $cart, [
+        $snapshot = $guard->prepare($this->conversation, $cart, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'House 42, Block B, Qasimabad',
             'delivery_address_source' => null,
             'payment_method' => 'cod',
         ]);
 
+        $this->issueCheckoutSummaryPrompt($this->conversation, $snapshot);
         $msg = $this->createCustomerMessage('confirm', null, null, 'inbound', 'customer', now()->addSecond());
-        $guard->authorize($this->conversation, (string) $msg->id, $cart);
+        $guard->authorize($this->conversation, (string) $msg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 42, Block B, Qasimabad',
+            'delivery_address_source' => null,
+            'payment_method' => 'cod',
+        ]);
 
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('DELIVERY_ADDRESS_PROVENANCE_REQUIRED');
+        $this->expectExceptionMessage('FINAL_CONFIRMATION_REQUIRED');
 
         $orderService->createFromCart(
             $this->business->id,

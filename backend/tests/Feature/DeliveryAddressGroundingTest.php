@@ -51,6 +51,9 @@ class DeliveryAddressGroundingTest extends TestCase
                     'cod_enabled' => true,
                     'default_payment_method' => 'cod',
                 ],
+                'feature_overrides' => [
+                    'order_placement' => true,
+                ],
                 'delivery_zones' => [
                     [
                         'name' => 'Qasimabad Zone',
@@ -131,11 +134,18 @@ class DeliveryAddressGroundingTest extends TestCase
      */
     public function test_get_current_order_exposes_saved_delivery_address(): void
     {
+        $authContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue(
+            (string) $this->restaurant->id,
+            (string) $this->conversation->id,
+            \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+        );
+
         $context = [
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
             'customer_id' => (string) $this->customer->id,
-            'trusted_programmatic_context' => true,
+            'server_auth_context' => $authContext,
+            'incoming_text' => '1 zinger burger delivery to House 465/c, Qasimabad cod pe',
         ];
 
         // 1. Add item and create order
@@ -144,7 +154,48 @@ class DeliveryAddressGroundingTest extends TestCase
             'quantity' => 1,
         ], $context);
 
+        $prepRes = $this->createOrderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'payment_method' => 'cod',
+            'delivery_address' => 'House 465/c, Qasimabad',
+        ], $context);
+
+        $snapshotId = $prepRes['snapshot_id'];
+
+        $issuedAt = now();
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->restaurant->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+            'created_at' => $issuedAt,
+        ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $this->conversation,
+            (string) $promptMsg->id,
+            $snapshotId,
+            $issuedAt
+        );
+
+        $msgConfirm = \App\Models\Message::create([
+            'business_id' => $this->restaurant->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => $issuedAt->copy()->addSeconds(2),
+        ]);
+
+        $context['incoming_message_id'] = (string) $msgConfirm->id;
+        $context['incoming_text'] = $msgConfirm->content;
+
         $orderRes = $this->createOrderTool->execute([
+            'fulfillment_type' => 'delivery',
             'payment_method' => 'cod',
             'delivery_address' => 'House 465/c, Qasimabad',
         ], $context);

@@ -215,7 +215,7 @@ class CustomerLanguageResolver
             'sakti', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
             'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'da',
             'chahiye', 'chahye', 'ji', 'haa', 'haan', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
-            'dedo', 'dedou', 'bhejdo', 'dikhado', 'shukriya', 'madad'
+            'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'shukriya', 'madad'
         ];
 
         $englishMarkers = [

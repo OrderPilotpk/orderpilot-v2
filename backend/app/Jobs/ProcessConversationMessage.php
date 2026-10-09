@@ -344,6 +344,15 @@ class ProcessConversationMessage implements ShouldQueue
                 && ($pendingClarification['type'] ?? null) === 'payment_selection';
 
             if ($isAwaitingPaymentMethod && $cart && $cart->items->isNotEmpty()) {
+                if ($conversation->business && app(\App\Domain\CommercialBilling\CommercialOrderIntakeGuard::class)->isRestricted($conversation->business)) {
+                    $this->sendDeterministicReply($conversation, 'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.', [
+                        'intent' => 'ordering_temporarily_unavailable',
+                        'is_deterministic' => true,
+                    ]);
+
+                    return;
+                }
+
                 $canonicalMethod = PaymentMethodResolver::resolve($trimmedContent);
                 $paymentService = app(BusinessPaymentMethodService::class);
                 $paymentResolution = $paymentService->resolve($conversation->business);
