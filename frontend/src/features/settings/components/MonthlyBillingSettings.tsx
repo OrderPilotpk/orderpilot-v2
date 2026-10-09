@@ -79,10 +79,34 @@ export function MonthlyBillingSettings({ overview }: { overview: SubscriptionBil
 
   const notices = useMemo(() => {
     const rows: Array<{ tone: 'amber' | 'red'; title: string; body: string }> = [];
-    if (!overview.access.new_managed_orders_allowed || !overview.access.ai_automation_allowed) rows.push({ tone: 'red', title: 'Some service access is restricted', body: overview.access.restriction_reason ? words(overview.access.restriction_reason) : 'Please review your outstanding Monthly subscription balance.' });
-    if (subscription?.status === 'grace_period') rows.push({ tone: 'amber', title: 'Grace period in progress', body: `Please submit payment before ${date(subscription.grace_ends_at)} to avoid interruption.` });
-    if (subscription?.status === 'suspended') rows.push({ tone: 'red', title: 'Subscription is suspended', body: 'Existing records and billing recovery remain available. New managed orders and AI automation may be restricted.' });
-    if (subscription?.cancel_at_period_end) rows.push({ tone: 'amber', title: 'Cancellation scheduled', body: `Access remains available until ${date(subscription.current_period_end)}.` });
+    if (!overview.access.new_managed_orders_allowed || !overview.access.ai_automation_allowed) {
+      rows.push({
+        tone: 'red',
+        title: 'Operational access restricted',
+        body: overview.access.restriction_reason ? words(overview.access.restriction_reason) : 'Service access is currently restricted based on your Monthly subscription account state.',
+      });
+    }
+    if (subscription?.status === 'grace_period') {
+      rows.push({
+        tone: 'amber',
+        title: 'Grace recovery period',
+        body: `Payment collection deadline is ${date(subscription.grace_ends_at)}. Grace period does not grant extra operational access; service access requires active trial or verified paid coverage.`,
+      });
+    }
+    if (subscription?.status === 'suspended') {
+      rows.push({
+        tone: 'red',
+        title: 'Subscription is suspended',
+        body: 'Existing records and billing recovery remain available. New managed orders and AI automation may be restricted.',
+      });
+    }
+    if (subscription?.cancel_at_period_end) {
+      rows.push({
+        tone: 'amber',
+        title: 'Cancellation scheduled',
+        body: `Subscription cancellation is scheduled for ${date(subscription.current_period_end)}. Cancellation does not override unpaid-access restrictions; service access requires verified payment coverage.`,
+      });
+    }
     return rows;
   }, [overview.access, subscription]);
 

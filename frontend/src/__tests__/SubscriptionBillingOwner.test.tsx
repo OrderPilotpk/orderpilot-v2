@@ -38,7 +38,7 @@ describe('Monthly owner billing', () => {
   it('routes by effective model without fetching PPO billing for Monthly or unclassified accounts', async () => {
     const commercial = vi.spyOn(commercialBillingApi, 'getOverview');
     render(<BillingUsageRouter />); await vi.waitFor(() => expect(host.textContent).toContain('Monthly subscription'));
-    expect(host.textContent).toContain('1,250.00'); expect(host.textContent).toContain('Grace period in progress'); expect(host.textContent).toContain('Cancellation scheduled'); expect(commercial).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('1,250.00'); expect(host.textContent).toContain('Grace recovery period'); expect(host.textContent).toContain('Cancellation scheduled'); expect(commercial).not.toHaveBeenCalled();
     vi.restoreAllMocks(); vi.spyOn(subscriptionBillingApi, 'overview').mockResolvedValue({ ...monthly, billing_model: 'unclassified', subscription: null });
     act(() => root.unmount()); render(<BillingUsageRouter />); await vi.waitFor(() => expect(host.textContent).toContain('Billing is being configured'));
   });
@@ -142,5 +142,27 @@ describe('Monthly owner billing', () => {
     await act(async () => { [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Submit for verification'))?.click(); });
 
     await vi.waitFor(() => expect(subscriptionBillingApi.submitPayment).toHaveBeenCalledWith(expect.objectContaining({ amount_minor: 10050 })));
+  });
+
+  it('truthfully explains restricted grace period and scheduled cancellation without promising free access', async () => {
+    const restrictedGrace: SubscriptionBillingOverview = {
+      ...monthly,
+      access: { new_managed_orders_allowed: false, ai_automation_allowed: false, restriction_reason: 'SUBSCRIPTION_UNPAID' },
+      subscription: {
+        ...monthly.subscription!,
+        status: 'grace_period',
+        grace_ends_at: '2026-11-10T00:00:00Z',
+        cancel_at_period_end: true,
+        current_period_end: '2026-11-04T00:00:00Z',
+      },
+    };
+
+    render(<MonthlyBillingSettings overview={restrictedGrace} />);
+    await vi.waitFor(() => expect(host.textContent).toContain('Operational access restricted'));
+
+    expect(host.textContent).toContain('Grace recovery period');
+    expect(host.textContent).toContain('Grace period does not grant extra operational access');
+    expect(host.textContent).toContain('Cancellation scheduled');
+    expect(host.textContent).toContain('Cancellation does not override unpaid-access restrictions');
   });
 });

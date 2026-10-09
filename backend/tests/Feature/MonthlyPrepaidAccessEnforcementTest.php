@@ -25,6 +25,7 @@ use App\Models\Plan;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
 use App\Models\User;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -652,6 +653,89 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
 
         $this->assertSame(1, $engine->called);
         $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+    }
+
+    public function test_scenario_29_payment_verification_owner_overview_reversal_access_chain(): void
+    {
+        $business = $this->monthlyBusiness('verification-overview-reversal-chain');
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        $owner = User::factory()->create();
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+
+        // During post-trial unpaid period, operational access is blocked
+        $paidPeriodDate = CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay());
+        Carbon::setTestNow($paidPeriodDate);
+        CarbonImmutable::setTestNow($paidPeriodDate);
+
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $paidPeriodDate)['allowed']);
+
+        // 1. Owner views billing overview: initial invoice unpaid, access restricted
+        $resBefore = $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/subscription-billing/overview')
+            ->assertOk();
+        $this->assertSame($initial->final_payable_minor, $resBefore->json('data.outstanding_minor'));
+        $this->assertFalse($resBefore->json('data.access.new_managed_orders_allowed'));
+        $this->assertFalse($resBefore->json('data.access.ai_automation_allowed'));
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $resBefore->json('data.access.restriction_reason'));
+
+        // 2. Owner submits payment claim
+        $payment = $this->payments()->submit($business->id, $this->paymentAttributes($initial->outstanding_minor), (string) $owner->id);
+        $this->assertSame(SubscriptionPayment::STATUS_PENDING, $payment->status);
+
+        // Claim pending does not unlock access
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $paidPeriodDate)['allowed']);
+
+        // 3. SuperAdmin verifies payment allocating to initial invoice
+        $verifiedPayment = $this->payments()->verify(
+            $payment->id,
+            [['invoice_id' => $initial->id, 'amount_minor' => $initial->outstanding_minor]],
+            $this->actor()
+        );
+        $this->assertSame(SubscriptionPayment::STATUS_VERIFIED, $verifiedPayment->status);
+        $this->assertSame(0, $initial->fresh()->outstanding_minor);
+        $this->assertSame('paid', $initial->fresh()->collection_status);
+
+        // Immediate access restoration without lifecycle scheduler
+        $this->assertTrue($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $paidPeriodDate)['allowed']);
+        $this->assertTrue($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION, $paidPeriodDate)['allowed']);
+
+        // 4. Owner views refreshed billing overview: settled invoice, active access
+        $resAfter = $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/subscription-billing/overview')
+            ->assertOk();
+        $this->assertSame(0, $resAfter->json('data.outstanding_minor'));
+        $this->assertTrue($resAfter->json('data.access.new_managed_orders_allowed'));
+        $this->assertTrue($resAfter->json('data.access.ai_automation_allowed'));
+        $this->assertNull($resAfter->json('data.access.restriction_reason'));
+
+        // 5. SuperAdmin reverses the verified payment
+        $this->payments()->reverse($verifiedPayment->id, 'Erroneous verification reversal', $this->actor());
+        $this->assertSame(SubscriptionPayment::STATUS_REVERSED, $verifiedPayment->fresh()->status);
+        $this->assertSame($initial->final_payable_minor, $initial->fresh()->outstanding_minor);
+        $this->assertSame('unpaid', $initial->fresh()->collection_status);
+
+        // Immediate access revocation upon reversal
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $paidPeriodDate)['allowed']);
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION, $paidPeriodDate)['allowed']);
+
+        // 6. Owner views overview after reversal: balance restored, access restricted
+        $resReversed = $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/subscription-billing/overview')
+            ->assertOk();
+        $this->assertSame($initial->final_payable_minor, $resReversed->json('data.outstanding_minor'));
+        $this->assertFalse($resReversed->json('data.access.new_managed_orders_allowed'));
+        $this->assertFalse($resReversed->json('data.access.ai_automation_allowed'));
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $resReversed->json('data.access.restriction_reason'));
+
+        Carbon::setTestNow();
+        CarbonImmutable::setTestNow();
     }
 
     private function payments(): SubscriptionPaymentService
