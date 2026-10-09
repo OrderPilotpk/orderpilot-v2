@@ -9,7 +9,7 @@ export interface SubscriptionBillingOverview {
   billing_model: 'pay_per_order' | 'monthly_subscription' | 'unclassified';
   subscription: {
     id: string;
-    status: 'trialing' | 'active' | 'grace' | 'suspended' | 'cancelled' | string;
+    status: 'trialing' | 'active' | 'grace_period' | 'suspended' | 'cancelled' | string;
     plan: SubscriptionPlanSummary | null;
     trial_started_at: string | null;
     trial_ends_at: string | null;
@@ -75,6 +75,7 @@ export interface SubscriptionPayment {
   reversed_at: string | null;
   rejection_reason?: string | null;
   reversal_reason?: string | null;
+  has_proof: boolean;
   proof?: { id: string; mime_type: string; file_size_bytes: number; original_name: string; uploaded_at: string } | null;
   allocations?: Array<{ id: string; invoice_id: string; invoice_number: string; amount_minor: number; created_at: string }>;
 }
