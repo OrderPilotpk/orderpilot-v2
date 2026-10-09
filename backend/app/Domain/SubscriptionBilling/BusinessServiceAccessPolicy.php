@@ -83,8 +83,8 @@ final class BusinessServiceAccessPolicy
             return false;
         }
 
-        // Terminal or suspended states never permit operational access
-        if (in_array($subscription->status, ['cancelled', 'expired', 'suspended'], true)) {
+        // Terminal states never permit operational access
+        if (in_array($subscription->status, ['cancelled', 'expired'], true)) {
             return false;
         }
 

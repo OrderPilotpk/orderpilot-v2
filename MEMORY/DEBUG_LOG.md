@@ -3100,3 +3100,13 @@
 - **Root Cause**: Legacy grace_period and pending proof coverage assumptions permitted operational access without verified payment
 - **Resolution [SUCCESS]**: All 56 focused subscription tests passed including 20 Phase A1 scenarios in MonthlyPrepaidAccessEnforcementTest
 - **Anti-Pattern / Rule Learned**: Monthly subscriptions require verified prepayment; grace and pending claims never grant operational access
+
+### [2026-10-10] Entry ID: ERR-044 | Component: @w-backend / @w-subscription-billing
+- **Symptom / Verbatim Error**:
+  ```
+  BusinessServiceAccessPolicy unconditionally denied suspended subscriptions even after full verified settlement
+  ```
+- **Attempted Fix**: Allowed verified paid-period settlement check in BusinessServiceAccessPolicy to evaluate suspended subscriptions immediately without waiting for lifecycle scheduler
+- **Root Cause**: Policy fast-fail treated non-terminal 'suspended' state as an immutable barrier rather than verifying actual invoice settlement
+- **Resolution [SUCCESS]**: Scenarios 21-25 added; verified payment restores operational access immediately while preserving unpaid/partial/reversal/terminal/admin restrictions
+- **Anti-Pattern / Rule Learned**: Non-terminal subscription states must allow immediate operational access when active period coverage is fully settled

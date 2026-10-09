@@ -433,6 +433,128 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
         $this->assertTrue($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $sub->trial_ends_at->copy()->addDay())['allowed']);
     }
 
+    public function test_scenario_21_suspended_subscription_regains_access_immediately_upon_full_verification_without_scheduler(): void
+    {
+        $business = $this->monthlyBusiness('suspended-immediate-recovery');
+        $sub = $this->subscription($business);
+        $sub->update(['status' => 'suspended']);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        // Before payment verification, access is denied
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $duringPaidPeriod = CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay());
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod)['allowed']);
+
+        // Verify full payment - do NOT run evaluate() or scheduler; status remains suspended in DB
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $this->assertSame('suspended', $sub->fresh()->status);
+        $this->assertSame(0, $initial->fresh()->outstanding_minor);
+
+        // Immediate operational access is granted without waiting for scheduler
+        $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod);
+        $this->assertTrue($decision['allowed']);
+        $this->assertNull($decision['reason_code']);
+        $policy->assertAllowed($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod);
+
+        $aiDecision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION, $duringPaidPeriod);
+        $this->assertTrue($aiDecision['allowed']);
+    }
+
+    public function test_scenario_22_suspended_subscription_denied_access_on_pending_or_partial_payment(): void
+    {
+        $business = $this->monthlyBusiness('suspended-partial-denied');
+        $sub = $this->subscription($business);
+        $sub->update(['status' => 'suspended']);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        // 1. Pending payment submitted with proof does not grant access
+        $pendingPayment = $this->payments()->submit($business->id, $this->paymentAttributes($initial->outstanding_minor), $this->actor());
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $duringPaidPeriod = CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay());
+        $this->assertFalse($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod)['allowed']);
+
+        // 2. Partial payment verified does not grant access
+        $partialAmount = intdiv($initial->final_payable_minor, 2);
+        $partialPayment = $this->payments()->submit($business->id, $this->paymentAttributes($partialAmount), $this->actor());
+        $this->payments()->verify($partialPayment->id, [['invoice_id' => $initial->id, 'amount_minor' => $partialAmount]], $this->actor());
+        $this->assertGreaterThan(0, $initial->fresh()->outstanding_minor);
+        $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod);
+        $this->assertFalse($decision['allowed']);
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $decision['reason_code']);
+    }
+
+    public function test_scenario_23_suspended_subscription_denied_access_when_payment_is_reversed(): void
+    {
+        $business = $this->monthlyBusiness('suspended-reversal-revoked');
+        $sub = $this->subscription($business);
+        $sub->update(['status' => 'suspended']);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        // Fully verify payment -> access allowed immediately
+        $verified = $this->verify($business, $initial, $initial->outstanding_minor);
+        $duringPaidPeriod = CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay());
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $this->assertTrue($policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod)['allowed']);
+
+        // Reverse payment -> access immediately denied
+        $this->payments()->reverse($verified->id, 'Chargeback reversal', $this->actor());
+        $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod);
+        $this->assertFalse($decision['allowed']);
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $decision['reason_code']);
+    }
+
+    public function test_scenario_24_suspended_subscription_denied_access_for_unpaid_renewal_period(): void
+    {
+        $business = $this->monthlyBusiness('suspended-unpaid-renewal');
+        $sub = $this->subscription($business);
+        $sub->update(['status' => 'suspended']);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        // Pay initial invoice
+        $this->verify($business, $initial, $initial->outstanding_minor);
+
+        // Advance time to renewal period without paying renewal invoice
+        $renewal = app(SubscriptionInvoiceService::class)->issueRenewal(
+            $sub,
+            $sub->current_period_end->copy()->subDays(4),
+            $sub->current_period_end->copy()->addMonth()
+        );
+
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $insideRenewalPeriod = CarbonImmutable::instance($sub->current_period_end->copy()->addDay());
+        $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $insideRenewalPeriod);
+
+        $this->assertFalse($decision['allowed']);
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $decision['reason_code']);
+    }
+
+    public function test_scenario_25_admin_disabled_business_cannot_gain_operational_access_via_payment_settlement(): void
+    {
+        $business = $this->monthlyBusiness('admin-disabled-paid');
+        $business->update(['is_active' => false]);
+        $sub = $this->subscription($business);
+        $initial = $this->invoice($sub->id);
+        $this->receivingAccount();
+
+        // Settle subscription invoice
+        $this->verify($business, $initial, $initial->outstanding_minor);
+        $this->assertSame(0, $initial->fresh()->outstanding_minor);
+
+        // Owner cannot access workspace API due to admin suspension
+        $owner = User::factory()->create();
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
+
+        $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/workspace')
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'BUSINESS_SUSPENDED');
+    }
+
     private function payments(): SubscriptionPaymentService
     {
         return app(SubscriptionPaymentService::class);
