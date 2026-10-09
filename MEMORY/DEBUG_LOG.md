@@ -3090,3 +3090,13 @@
 - **Attempt [FAILED]**: The first fixture supplied `created_at` through mass assignment (which the model intentionally guards) and created a cross-tenant order without its required customer. Raw outcomes: an empty date-range result and SQLite `NOT NULL constraint failed: restaurant_orders.customer_id`.
 - **Attempt [FAILED]**: The second fixture used a direct timestamp update and a valid cross-tenant customer, but labeled UTC boundary instants as `Asia/Karachi` local values. Raw assertion: expected `['ORD-DATE-END', 'ORD-DATE-START']`; actual `['ORD-DATE-AFTER', 'ORD-DATE-END']`.
 - **Root cause**: `Carbon::parse($value, 'Asia/Karachi')->utc()` correctly converts local input. The fixture values therefore shifted five hours earlier than their labels, while the controller correctly computes `2026-10-05` as `[2026-10-04 19:00:00 UTC, 2026-10-05 18:59:59 UTC]`. Correct only the fixture's local wall-clock values; no production query semantics change is required.
+
+### [2026-10-09] Entry ID: ERR-043 | Component: @w-backend / @w-subscription-billing
+- **Symptom / Verbatim Error**:
+  ```
+  Permissive grace and pending claim access allowed unpaid service after trial and at renewal boundaries
+  ```
+- **Attempted Fix**: Implemented continuous verified period settlement check in BusinessServiceAccessPolicy and removed pending claim suspension bypass in SubscriptionLifecycleService
+- **Root Cause**: Legacy grace_period and pending proof coverage assumptions permitted operational access without verified payment
+- **Resolution [SUCCESS]**: All 56 focused subscription tests passed including 20 Phase A1 scenarios in MonthlyPrepaidAccessEnforcementTest
+- **Anti-Pattern / Rule Learned**: Monthly subscriptions require verified prepayment; grace and pending claims never grant operational access

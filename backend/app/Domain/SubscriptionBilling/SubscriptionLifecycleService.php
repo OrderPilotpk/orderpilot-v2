@@ -87,7 +87,7 @@ final class SubscriptionLifecycleService
                 return $this->transition($subscription, 'active', $at, $actorId, 'subscription_reactivated', ['grace_ends_at' => null]);
             }
 
-            if ($subscription->status === 'grace_period' && $subscription->grace_ends_at !== null && $at->greaterThanOrEqualTo($subscription->grace_ends_at) && ! $this->hasTimelyFullPendingClaim($subscription, $at)) {
+            if ($subscription->status === 'grace_period' && $subscription->grace_ends_at !== null && $at->greaterThanOrEqualTo($subscription->grace_ends_at)) {
                 return $this->transition($subscription, 'suspended', $at, $actorId, 'subscription_suspended');
             }
 

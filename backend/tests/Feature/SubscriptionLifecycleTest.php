@@ -41,7 +41,7 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_activated']);
     }
 
-    public function test_unproven_pending_claim_does_not_protect_grace_but_receipt_backed_claim_does(): void
+    public function test_pending_claim_with_or_without_proof_cannot_grant_access_or_prevent_suspension_after_grace(): void
     {
         $business = $this->monthlyBusiness('pending-protection');
         $sub = $this->subscription($business);
@@ -50,6 +50,9 @@ class SubscriptionLifecycleTest extends TestCase
         $grace = $this->lifecycle()->evaluate($sub->id, $sub->trial_ends_at);
         $this->assertSame('grace_period', $grace->status);
         $this->assertSame($sub->trial_ends_at->copy()->addDays(3)->toIso8601String(), $grace->grace_ends_at->toIso8601String());
+
+        // Grace period does not grant operational access
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay()))['allowed']);
 
         CarbonImmutable::setTestNow($sub->trial_ends_at->copy()->addDay());
         try {
@@ -62,10 +65,12 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertTrue($business->fresh()->is_active);
         $this->assertDatabaseHas('subscription_audit_records', ['business_subscription_id' => $sub->id, 'event_type' => 'subscription_suspended']);
 
+        // Even with uploaded receipt proof, pending payment cannot grant access or prevent suspension after grace
         $sub->update(['status' => 'grace_period']);
         $this->proof($business, $pending);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDay()))['allowed']);
         $protected = $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at);
-        $this->assertSame('grace_period', $protected->status);
+        $this->assertSame('suspended', $protected->status);
     }
 
     public function test_partial_or_reversed_payment_does_not_reactivate_and_full_verified_payment_does(): void
@@ -101,7 +106,7 @@ class SubscriptionLifecycleTest extends TestCase
         } finally {
             CarbonImmutable::setTestNow();
         }
-        $this->assertSame('grace_period', $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at)->status);
+        $this->assertSame('suspended', $this->lifecycle()->evaluate($sub->id, $grace->grace_ends_at)->status);
 
         $late = $sub->current_period_end->copy()->addDay();
         CarbonImmutable::setTestNow($late);
@@ -221,16 +226,18 @@ class SubscriptionLifecycleTest extends TestCase
         $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($renewal->period_end->copy()->addDays(4)))['allowed']);
     }
 
-    public function test_stale_trialing_access_uses_trial_end_for_unpaid_initial_grace(): void
+    public function test_stale_trialing_access_blocks_at_trial_end_without_unpaid_grace_access(): void
     {
         $business = $this->monthlyBusiness('stale-trial');
         $sub = $this->subscription($business);
 
-        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDays(2)))['allowed']);
+        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->subSecond()))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDays(2)))['allowed']);
         $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->trial_ends_at->copy()->addDays(4)))['allowed']);
     }
 
-    public function test_stale_active_access_uses_current_boundary_for_unpaid_renewal_grace(): void
+    public function test_stale_active_access_blocks_at_current_boundary_without_unpaid_renewal_grace(): void
     {
         $business = $this->monthlyBusiness('stale-renewal');
         $sub = $this->subscription($business);
@@ -240,7 +247,9 @@ class SubscriptionLifecycleTest extends TestCase
         $this->lifecycle()->evaluate($sub->id, $sub->trial_ends_at);
         app(\App\Domain\SubscriptionBilling\SubscriptionInvoiceService::class)->issueRenewal($sub, $sub->current_period_end->copy()->subDays(4), $sub->current_period_end->copy()->addMonth());
 
-        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->addDays(2)))['allowed']);
+        $this->assertTrue(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->subSecond()))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end))['allowed']);
+        $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->addDays(2)))['allowed']);
         $this->assertFalse(app(BusinessServiceAccessPolicy::class)->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::instance($sub->current_period_end->copy()->addDays(4)))['allowed']);
     }
 

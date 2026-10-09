@@ -19,9 +19,9 @@ final class BusinessServiceAccessPolicy
     public function __construct(private readonly BillingContractResolver $contracts, private readonly SubscriptionLifecycleService $lifecycle) {}
 
     /** @return array{allowed:bool,reason_code:?string,safe_message:?string} */
-    public function decide(Business $business, string $capability, ?CarbonImmutable $at = null): array
+    public function decide(Business $business, string $capability, ?\Carbon\CarbonInterface $at = null): array
     {
-        $at ??= CarbonImmutable::now();
+        $at = $at !== null ? CarbonImmutable::instance($at) : CarbonImmutable::now();
         $contract = $this->contracts->resolveForBusinessAt($business->id, $at);
 
         // Contractless and PPO businesses retain their established behavior. They are
@@ -51,7 +51,7 @@ final class BusinessServiceAccessPolicy
         ];
     }
 
-    public function assertAllowed(Business $business, string $capability, ?CarbonImmutable $at = null): void
+    public function assertAllowed(Business $business, string $capability, ?\Carbon\CarbonInterface $at = null): void
     {
         $decision = $this->decide($business, $capability, $at);
         if (! $decision['allowed']) {
@@ -59,97 +59,91 @@ final class BusinessServiceAccessPolicy
         }
     }
 
-    public function usesMonthlyLifecycle(Business $business, ?CarbonImmutable $at = null): bool
+    public function usesMonthlyLifecycle(Business $business, ?\Carbon\CarbonInterface $at = null): bool
     {
-        return $this->contracts->resolveForBusinessAt($business->id, $at ?? CarbonImmutable::now())?->billing_model
+        $at = $at !== null ? CarbonImmutable::instance($at) : CarbonImmutable::now();
+
+        return $this->contracts->resolveForBusinessAt($business->id, $at)?->billing_model
             === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION;
     }
 
     private static function reasonFor(?string $status): string
     {
-        return $status === 'suspended' ? 'MONTHLY_PAYMENT_REQUIRED' : 'MONTHLY_SUBSCRIPTION_REQUIRED';
+        return in_array($status, ['suspended', 'grace_period', 'active', 'trialing'], true)
+            ? 'MONTHLY_PAYMENT_REQUIRED'
+            : 'MONTHLY_SUBSCRIPTION_REQUIRED';
     }
 
     private function hasCurrentMonthlyAccess(BusinessSubscription $subscription, CarbonImmutable $at): bool
     {
+        // Scheduled cancellation at period boundary blocks access at/after boundary
         if ($subscription->cancel_at_period_end
             && $subscription->current_period_end !== null
             && $at->greaterThanOrEqualTo($subscription->current_period_end)) {
             return false;
         }
 
-        if ($subscription->status === 'suspended') {
+        // Terminal or suspended states never permit operational access
+        if (in_array($subscription->status, ['cancelled', 'expired', 'suspended'], true)) {
             return false;
         }
 
-        if ($subscription->status === 'grace_period') {
-            if ($subscription->grace_ends_at === null) {
-                return false;
+        // Valid trial access is allowed before trial expiry.
+        // At the exact expiry instant, trial-based access ends.
+        // Missing or invalid trial-end dates must not grant unlimited trial access.
+        if ($subscription->trial_started_at !== null
+            && $subscription->trial_ends_at !== null
+            && $at->greaterThanOrEqualTo($subscription->trial_started_at)
+            && $at->lessThan($subscription->trial_ends_at)) {
+            return $subscription->status === 'trialing';
+        }
+
+        // Missing trial-end cannot grant access
+        if ($subscription->trial_ends_at === null) {
+            return false;
+        }
+
+        // Paid-period access:
+        // Grace status does not authorize unpaid new managed orders or AI automation.
+        // Pending claims do not authorize operational access.
+        // Operational paid access requires verified settlement of the applicable finalized invoice(s).
+        return $this->isCoveredByVerifiedSettlement($subscription, $at);
+    }
+
+    private function isCoveredByVerifiedSettlement(BusinessSubscription $subscription, CarbonImmutable $at): bool
+    {
+        $paidStart = CarbonImmutable::instance($subscription->trial_ends_at);
+
+        if ($at->lessThan($paidStart)) {
+            return false;
+        }
+
+        $invoices = SubscriptionInvoice::query()
+            ->where('business_id', $subscription->business_id)
+            ->where('subscription_id', $subscription->id)
+            ->where('invoice_status', 'finalized')
+            ->where('currency', $subscription->currency)
+            ->where('outstanding_minor', 0)
+            ->where('period_start', '>=', $paidStart)
+            ->orderBy('period_start')
+            ->get(['period_start', 'period_end']);
+
+        $cursor = $paidStart;
+        foreach ($invoices as $invoice) {
+            $periodStart = CarbonImmutable::instance($invoice->period_start);
+            $periodEnd = CarbonImmutable::instance($invoice->period_end);
+
+            if ($periodStart->notEqualTo($cursor) || $periodEnd->lessThanOrEqualTo($cursor)) {
+                break;
             }
-            if ($at->lessThan($subscription->grace_ends_at)) {
+
+            $cursor = $periodEnd;
+
+            if ($at->lessThan($cursor)) {
                 return true;
             }
-
-            return $this->lifecycle->hasTimelyFullPendingClaim($subscription, $at);
         }
 
-        if ($subscription->status === 'trialing') {
-            if ($subscription->trial_ends_at === null || $at->lessThan($subscription->trial_ends_at)) {
-                return true;
-            }
-            $initial = $this->initialInvoice($subscription);
-            if ($initial && (int) $initial->outstanding_minor === 0 && $subscription->current_period_end !== null && $at->lessThan($subscription->current_period_end)) {
-                return true;
-            }
-
-            if (! $initial || (int) $initial->outstanding_minor > 0) {
-                return $this->accessThroughGrace($subscription, CarbonImmutable::instance($subscription->trial_ends_at), $at);
-            }
-
-            return $this->accessAfterCurrentPeriod($subscription, $at);
-        }
-
-        if ($subscription->status !== 'active' || $subscription->current_period_end === null || $at->lessThan($subscription->current_period_end)) {
-            return $subscription->status === 'active';
-        }
-
-        return $this->accessAfterCurrentPeriod($subscription, $at);
-    }
-
-    private function accessAfterCurrentPeriod(BusinessSubscription $subscription, CarbonImmutable $at): bool
-    {
-        $renewal = $this->renewalInvoice($subscription);
-        if ($renewal && (int) $renewal->outstanding_minor === 0 && $at->lessThan($renewal->period_end)) {
-            return true;
-        }
-
-        $boundary = $renewal && (int) $renewal->outstanding_minor === 0
-            ? CarbonImmutable::instance($renewal->period_end)
-            : CarbonImmutable::instance($subscription->current_period_end);
-
-        return $this->accessThroughGrace($subscription, $boundary, $at);
-    }
-
-    private function accessThroughGrace(BusinessSubscription $subscription, CarbonImmutable $dueAt, CarbonImmutable $at): bool
-    {
-        $graceEndsAt = $dueAt->setTimezone($subscription->business()->value('timezone') ?: 'UTC')->addDays(SubscriptionLifecycleService::GRACE_DAYS)->utc();
-        if ($at->lessThan($graceEndsAt)) {
-            return true;
-        }
-
-        $snapshot = $subscription->replicate();
-        $snapshot->grace_ends_at = $graceEndsAt;
-
-        return $this->lifecycle->hasTimelyFullPendingClaim($snapshot, $at);
-    }
-
-    private function initialInvoice(BusinessSubscription $subscription): ?SubscriptionInvoice
-    {
-        return SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('period_start', $subscription->current_period_start)->first();
-    }
-
-    private function renewalInvoice(BusinessSubscription $subscription): ?SubscriptionInvoice
-    {
-        return SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('period_start', $subscription->current_period_end)->first();
+        return false;
     }
 }
