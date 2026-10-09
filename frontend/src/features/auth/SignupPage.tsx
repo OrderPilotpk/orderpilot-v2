@@ -173,6 +173,7 @@ export function SignupPage() {
       .then((plans) => {
         if (!active) return;
         setMonthlyPlans(plans);
+        setPlansError(null);
       })
       .catch(() => {
         if (active) setPlansError('Monthly plans are temporarily unavailable. You can still choose Pay Per Order.');
@@ -182,6 +183,19 @@ export function SignupPage() {
       });
     return () => { active = false; };
   }, []);
+
+  const monthlyPlansAvailable = !plansLoading && !plansError && monthlyPlans.length > 0;
+  const selectedPlanIsCurrent = selectedPlanVersionId !== null
+    && monthlyPlans.some((plan) => plan.version_id === selectedPlanVersionId);
+
+  useEffect(() => {
+    if (monthlyPlansAvailable && (selectedPlanVersionId === null || selectedPlanIsCurrent)) return;
+
+    setSelectedPlanVersionId(null);
+    if (billingModel === 'monthly_subscription') {
+      setBillingModel('pay_per_order');
+    }
+  }, [billingModel, monthlyPlansAvailable, selectedPlanIsCurrent, selectedPlanVersionId]);
 
   const passwordValue = watch('password', '');
   const { score, passed } = usePasswordStrength(passwordValue);
@@ -207,7 +221,7 @@ export function SignupPage() {
 
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
-    if (billingModel === 'monthly_subscription' && !selectedPlanVersionId) {
+    if (billingModel === 'monthly_subscription' && (!monthlyPlansAvailable || !selectedPlanIsCurrent)) {
       setApiError('Select a current Monthly plan before submitting your registration.');
       return;
     }
@@ -795,11 +809,17 @@ export function SignupPage() {
                     </button>
                     <button
                       type="button"
+                      disabled={!monthlyPlansAvailable}
+                      aria-describedby="monthly-plan-availability"
                       onClick={() => setBillingModel('monthly_subscription')}
-                      className={`p-3 rounded-xl border-2 cursor-pointer transition-all ${
+                      className={`p-3 rounded-xl border-2 transition-all ${
                         billingModel === 'monthly_subscription'
                           ? 'border-brand-primary bg-brand-primary/5 shadow-xs'
                           : 'border-slate-200 bg-white hover:border-slate-300'
+                      } ${
+                        monthlyPlansAvailable
+                          ? 'cursor-pointer'
+                          : 'cursor-not-allowed opacity-60'
                       }`}
                     >
                       <div className="flex items-center justify-between mb-1">
@@ -809,6 +829,14 @@ export function SignupPage() {
                       <p className="text-[11px] text-slate-500 mt-1">Your three-day trial begins only after SuperAdmin approval.</p>
                     </button>
                   </div>
+
+                  <p id="monthly-plan-availability" className="text-xs text-brand-muted" role="status" aria-live="polite">
+                    {plansLoading
+                      ? 'Monthly plans are loading. Please wait before selecting a Monthly plan.'
+                      : !monthlyPlansAvailable
+                        ? 'Monthly plans currently unavailable. You can still choose Pay Per Order.'
+                        : 'Choose a current Monthly plan to start a three-day trial after approval.'}
+                  </p>
 
                   {billingModel === 'monthly_subscription' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
