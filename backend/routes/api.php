@@ -170,6 +170,13 @@ Route::prefix('v1')->group(function () {
                 Route::get('businesses/{business}', [SubscriptionBillingAdminController::class, 'business']);
                 Route::get('payments', [SubscriptionBillingAdminController::class, 'payments']);
                 Route::get('plans', [SubscriptionBillingAdminController::class, 'plans']);
+                Route::post('plans', [SubscriptionBillingAdminController::class, 'storePlan']);
+                Route::get('plans/{plan}', [SubscriptionBillingAdminController::class, 'plan']);
+                Route::patch('plans/{plan}', [SubscriptionBillingAdminController::class, 'updatePlan']);
+                Route::post('plans/{plan}/versions', [SubscriptionBillingAdminController::class, 'createPlanVersion']);
+                Route::post('plans/{plan}/publish', [SubscriptionBillingAdminController::class, 'publishPlan']);
+                Route::post('plans/{plan}/unpublish', [SubscriptionBillingAdminController::class, 'unpublishPlan']);
+                Route::post('plans/{plan}/archive', [SubscriptionBillingAdminController::class, 'archivePlan']);
                 Route::get('payments/{payment}', [SubscriptionBillingAdminController::class, 'payment'])->whereUuid('payment');
                 Route::get('payments/{payment}/proof', [SubscriptionBillingAdminController::class, 'proof'])->whereUuid('payment');
                 Route::post('payments/{payment}/verify', [SubscriptionBillingAdminController::class, 'verify'])->whereUuid('payment');

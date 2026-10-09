@@ -221,6 +221,55 @@ final class SubscriptionBillingReadService
     }
 
     /** @return array<string, mixed> */
+    public function adminPlanDetail(\App\Models\Plan $plan): array
+    {
+        $versions = SubscriptionPlanVersion::query()
+            ->with(['creator'])
+            ->where('plan_id', $plan->id)
+            ->orderByDesc('version')
+            ->get();
+
+        $now = CarbonImmutable::now();
+        $currentVersion = $versions->first(function (SubscriptionPlanVersion $v) use ($now) {
+            return $v->effective_from->lessThanOrEqualTo($now)
+                && ($v->effective_until === null || $v->effective_until->greaterThan($now));
+        }) ?? $versions->first();
+
+        return [
+            'id' => $plan->id,
+            'name' => $plan->name,
+            'slug' => $plan->slug,
+            'description' => $plan->description,
+            'currency' => $plan->currency,
+            'price_monthly' => $plan->price_monthly,
+            'max_staff_users' => $plan->max_staff_users,
+            'is_active' => (bool) $plan->is_active,
+            'is_public' => (bool) $plan->is_public,
+            'current_version' => $currentVersion ? $this->planVersion($currentVersion, true) : null,
+            'versions' => $versions->map(function (SubscriptionPlanVersion $version): array {
+                return [
+                    'id' => $version->id,
+                    'version' => (int) $version->version,
+                    'price_minor' => (int) $version->price_minor,
+                    'currency' => $version->currency,
+                    'staff_limit' => (int) $version->staff_limit,
+                    'features' => $version->features_snapshot ?? [],
+                    'effective_from' => $version->effective_from?->toIso8601String(),
+                    'effective_until' => $version->effective_until?->toIso8601String(),
+                    'reason' => $version->reason,
+                    'created_by' => $version->created_by,
+                    'creator' => $version->creator ? [
+                        'id' => $version->creator->id,
+                        'name' => $version->creator->name,
+                        'email' => $version->creator->email,
+                    ] : null,
+                    'created_at' => $version->created_at?->toIso8601String(),
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
     private function subscription(BusinessSubscription $subscription): array
     {
         return [

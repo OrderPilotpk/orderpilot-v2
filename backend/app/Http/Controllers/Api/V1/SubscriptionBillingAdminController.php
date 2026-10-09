@@ -7,7 +7,9 @@ use App\Domain\SubscriptionBilling\SubscriptionPaymentProofStorageService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentReadService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentService;
 use App\Domain\SubscriptionBilling\SubscriptionBillingReadService;
+use App\Domain\SubscriptionBilling\SubscriptionPlanAdminService;
 use App\Models\Business;
+use App\Models\Plan;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +21,15 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class SubscriptionBillingAdminController
 {
-    public function __construct(private readonly SubscriptionPaymentService $payments,private readonly SubscriptionPaymentReadService $read,private readonly SubscriptionPaymentProofService $proofs,private readonly SubscriptionPaymentProofStorageService $storage,private readonly SubscriptionBillingReadService $billingRead) {}
+    public function __construct(
+        private readonly SubscriptionPaymentService $payments,
+        private readonly SubscriptionPaymentReadService $read,
+        private readonly SubscriptionPaymentProofService $proofs,
+        private readonly SubscriptionPaymentProofStorageService $storage,
+        private readonly SubscriptionBillingReadService $billingRead,
+        private readonly SubscriptionPlanAdminService $planAdmin
+    ) {}
+
     public function overview(): JsonResponse { return ApiResponse::success($this->billingRead->adminOverview()); }
     public function businesses(Request $request): JsonResponse { $data=$request->validate(['search'=>['nullable','string','max:120'],'status'=>['nullable','in:trialing,active,grace_period,suspended,expired,cancelled'],'plan_id'=>['nullable','string','max:100'],'payment_status'=>['nullable','in:unpaid,partial,paid'],'renewal_from'=>['nullable','date'],'renewal_to'=>['nullable','date','after_or_equal:renewal_from'],'sort'=>['nullable','in:created_at,current_period_end,status'],'direction'=>['nullable','in:asc,desc'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->billingRead->adminBusinesses($data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function business(Business $business): JsonResponse { return ApiResponse::success($this->billingRead->adminBusiness($business)); }
@@ -27,6 +37,92 @@ final class SubscriptionBillingAdminController
     public function invoice(Business $business, string $invoice): JsonResponse { return ApiResponse::success($this->billingRead->adminBusinessInvoice($business, $invoice)); }
     public function payments(Request $request): JsonResponse { $data=$request->validate(['business_id'=>['nullable','uuid'],'status'=>['nullable','in:pending_verification,verified,rejected,reversed'],'payment_method'=>['nullable','in:bank_transfer,easypaisa,jazzcash,raast'],'submitted_from'=>['nullable','date'],'submitted_to'=>['nullable','date','after_or_equal:submitted_from'],'search'=>['nullable','string','max:160'],'per_page'=>['nullable','integer','min:1','max:100']]); $page=$this->read->adminPayments($data); return ApiResponse::success($page->items(),['current_page'=>$page->currentPage(),'last_page'=>$page->lastPage(),'per_page'=>$page->perPage(),'total'=>$page->total()]); }
     public function plans(): JsonResponse { return ApiResponse::success($this->billingRead->adminPlans()); }
+    public function plan(Plan $plan): JsonResponse { return ApiResponse::success($this->billingRead->adminPlanDetail($plan)); }
+
+    public function storePlan(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'min:1', 'max:100'],
+            'slug' => ['required', 'string', 'min:1', 'max:100', 'alpha_dash'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'price_minor' => ['required', 'integer', 'min:0'],
+            'currency' => ['nullable', 'string', 'size:3'],
+            'staff_limit' => ['required', 'integer', 'min:1'],
+            'features' => ['required', 'array'],
+            'is_public' => ['nullable', 'boolean'],
+            'is_active' => ['nullable', 'boolean'],
+            'effective_from' => ['nullable', 'date'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+        ]);
+
+        try {
+            $plan = $this->planAdmin->createPlan($data, (string) $request->user()->id);
+            return ApiResponse::success($this->billingRead->adminPlanDetail($plan), [], 201);
+        } catch (InvalidArgumentException|LogicException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function updatePlan(Request $request, Plan $plan): JsonResponse
+    {
+        if ($request->hasAny(['price_minor', 'staff_limit', 'features', 'features_snapshot', 'currency'])) {
+            return response()->json([
+                'message' => 'SUBSCRIPTION_PLAN_IMMUTABLE: Price, currency, staff limit, and features cannot be updated directly on historical plans. Create a new plan version instead.',
+            ], 422);
+        }
+
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'min:1', 'max:100'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'is_public' => ['nullable', 'boolean'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $updated = $this->planAdmin->updatePlan($plan, $data, (string) $request->user()->id);
+            return ApiResponse::success($this->billingRead->adminPlanDetail($updated));
+        } catch (InvalidArgumentException|LogicException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function createPlanVersion(Request $request, Plan $plan): JsonResponse
+    {
+        $data = $request->validate([
+            'price_minor' => ['required', 'integer', 'min:0'],
+            'currency' => ['nullable', 'string', 'size:3'],
+            'staff_limit' => ['required', 'integer', 'min:1'],
+            'features' => ['required', 'array'],
+            'effective_from' => ['nullable', 'date'],
+            'reason' => ['required', 'string', 'min:1', 'max:500'],
+        ]);
+
+        try {
+            $this->planAdmin->createVersion($plan, $data, (string) $request->user()->id);
+            return ApiResponse::success($this->billingRead->adminPlanDetail($plan->fresh()), [], 201);
+        } catch (InvalidArgumentException|LogicException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function publishPlan(Request $request, Plan $plan): JsonResponse
+    {
+        $plan = $this->planAdmin->publish($plan, (string) $request->user()->id);
+        return ApiResponse::success($this->billingRead->adminPlanDetail($plan));
+    }
+
+    public function unpublishPlan(Request $request, Plan $plan): JsonResponse
+    {
+        $plan = $this->planAdmin->unpublish($plan, (string) $request->user()->id);
+        return ApiResponse::success($this->billingRead->adminPlanDetail($plan));
+    }
+
+    public function archivePlan(Request $request, Plan $plan): JsonResponse
+    {
+        $plan = $this->planAdmin->archive($plan, (string) $request->user()->id);
+        return ApiResponse::success($this->billingRead->adminPlanDetail($plan));
+    }
+
     public function payment(string $payment): JsonResponse { return ApiResponse::success($this->read->adminPayment($payment)); }
     public function proof(string $payment): StreamedResponse|JsonResponse { try{return $this->storage->response($this->proofs->adminProof($payment));}catch(RuntimeException $e){return ApiResponse::error('SUBSCRIPTION_PAYMENT_PROOF_UNAVAILABLE','Payment proof file is unavailable.',404);} }
     public function verify(Request $request,string $payment): JsonResponse { $data=$request->validate(['allocations'=>['required','array','min:1'],'allocations.*.invoice_id'=>['required','uuid'],'allocations.*.amount_minor'=>['required','integer','min:1']]); try{$this->payments->verify($payment,$data['allocations'],(string)$request->user()->id);return ApiResponse::success($this->read->adminPayment($payment));}catch(InvalidArgumentException|LogicException $e){return response()->json(['message'=>$e->getMessage()],422);} }
