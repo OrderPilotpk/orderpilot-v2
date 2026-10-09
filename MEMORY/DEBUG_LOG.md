@@ -1,5 +1,20 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-08] Entry ID: P0-DYNAMIC-AI-ARCHITECTURE-CORRECTION-001 | Component: @w-backend / @w-ai / @w-bedrock / @w-runtime
+- **Symptom**:
+  1. Bedrock migration introduced hardcoded customer phrase lists, regex menu interceptors (`isHighConfidenceMenuRequest`), and hardcoded string assembly in `AgentRuntime.php` (`Browse_Catalog` and mutation tools immediately broke out with fixed synthetic sentences instead of feeding tool outputs back into Bedrock context).
+  2. Language detection used brittle hardcoded English/Roman Urdu phrase and word dictionaries.
+  3. Quality guard relied on hardcoded Roman Urdu pattern scoring that caused unwanted human handoffs or text replacements.
+- **Root Cause & Fix**:
+  1. `CustomerLanguageResolver.php`: Stripped hardcoded phrase dictionaries (`$englishPhrases`, `$romanUrduPhrases`), word lists (`$englishWords`, `$romanUrduWords`), `$latinScores`, and regex menu router (`isHighConfidenceMenuRequest`). Language resolution uses clean script and structural marker classification while respecting business-allowed language configurations.
+  2. `BrowseCatalogTool.php`: Updated tool description so Bedrock model understands when to invoke `Browse_Catalog` dynamically for any customer menu/deals/catalog query across all languages.
+  3. `AgentRuntime.php`: Removed early `break` statements and hardcoded string assembly for `Browse_Catalog` and mutation tools. Tool outputs are fed back to Bedrock via `AiMessage::tool(...)`, allowing Bedrock to dynamically synthesize localized responses in the customer's language incorporating authoritative database items, prices, and totals. Maintained non-destructive fallback logic if model inference fails post-mutation or post-catalog browse.
+  4. `AiResponseQualityGuard.php`: Removed hardcoded vocabulary score checks and pattern score evaluation. Simplified to deterministic script compliance (Arabic vs Latin script) and echo removal.
+- **Validation**:
+  - Full AI Unit Test suite passed: 96 / 96 tests passed (100%), including `AiOutputQualityGateTest`, `BedrockRuntimeTest`, `ProviderNeutralAiRuntimeTest`, `BedrockManagedGroundingHardeningTest`.
+  - Local commit created cleanly on `fix/bedrock-chatbot-response-reliability` (`e011684a4500db992ba4d688ca5fc9a03832eb92`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-07] Entry ID: VOICE-ORDER-GROUNDING-AND-INBOX-AUDIO-FIX-001 | Component: @w-backend / @w-ai / @w-inbox / @w-frontend / @w-voice
 - **Symptom**:
   1. Voice note orders failed to place or got "forgotten" after customer provided delivery address ("Latifabad Unit 11"); bot claimed "Aapki cart abhi khali hai".
