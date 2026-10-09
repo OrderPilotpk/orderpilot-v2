@@ -354,6 +354,107 @@ class MonthlyFeatureEntitlementTest extends TestCase
         $this->assertTrue($business->hasFeature('analytics'));
     }
 
+    public function test_monthly_snapshot_analytics_false_and_legacy_metadata_features_analytics_true_is_denied(): void
+    {
+        $business = $this->monthlyBusinessWithFeatures([
+            'analytics' => false,
+            'ai_bot' => true,
+        ]);
+
+        // Legacy metadata.features must NEVER override monthly snapshot
+        $meta = $business->metadata ?? [];
+        $meta['features'] = ['analytics' => true];
+        $business->metadata = $meta;
+        $business->save();
+
+        $this->assertFalse($business->hasFeature('analytics'));
+    }
+
+    public function test_monthly_snapshot_ai_bot_false_and_legacy_attributes_features_true_is_denied(): void
+    {
+        $business = $this->monthlyBusinessWithFeatures([
+            'ai_bot' => false,
+            'whatsapp_gateway' => true,
+        ]);
+
+        // Legacy attributes.features must NEVER override monthly snapshot
+        $business->setRawAttributes(array_merge($business->getAttributes(), [
+            'features' => ['ai_bot' => true],
+        ]));
+
+        $this->assertFalse($business->hasFeature('ai_bot'));
+    }
+
+    public function test_snapshot_string_false_or_truthy_non_boolean_does_not_enable_feature(): void
+    {
+        $business = $this->monthlyBusinessWithFeatures([
+            'analytics' => 'false',
+            'table_ordering' => 'true',
+            'voice_ordering' => 1,
+            'ai_bot' => true,
+        ]);
+
+        // "false" string must fail closed
+        $this->assertFalse($business->hasFeature('analytics'));
+
+        // "true" string, 1 integer, etc., are malformed and must fail closed
+        $this->assertFalse($business->hasFeature('table_ordering'));
+        $this->assertFalse($business->hasFeature('voice_ordering'));
+
+        // Strict boolean true works
+        $this->assertTrue($business->hasFeature('ai_bot'));
+    }
+
+    public function test_ppo_legacy_metadata_features_behavior_remains_unchanged(): void
+    {
+        $ppo = Business::create([
+            'name' => 'PPO Legacy Features Cafe',
+            'slug' => 'ppo-legacy-features-cafe',
+            'type' => 'restaurant',
+            'is_active' => true,
+        ]);
+        app(BillingContractService::class)->create(
+            $ppo->id,
+            BusinessBillingContract::MODEL_PAY_PER_ORDER,
+            CarbonImmutable::parse('2026-01-01 UTC'),
+            'PPO'
+        );
+
+        // PPO can use legacy metadata.features when no active plan or explicit override exists
+        $meta = $ppo->metadata ?? [];
+        $meta['features'] = ['analytics' => true];
+        $ppo->metadata = $meta;
+        $ppo->save();
+
+        $this->assertTrue($ppo->hasFeature('analytics'));
+    }
+
+    public function test_existing_prepaid_operational_restriction_cannot_be_bypassed_by_feature_override(): void
+    {
+        $business = $this->monthlyBusinessWithFeatures([
+            'ai_bot' => false,
+        ]);
+        $business->update(['ai_enabled' => true]);
+
+        // Suspend the monthly subscription (unpaid)
+        $sub = BusinessSubscription::query()->where('business_id', $business->id)->firstOrFail();
+        $sub->update([
+            'status' => 'suspended',
+            'trial_ends_at' => CarbonImmutable::now()->subDays(5),
+        ]);
+
+        // Explicit SuperAdmin override grants feature entitlement
+        $business->setFeatureOverride('ai_bot', true, 'Admin test override');
+        $this->assertTrue($business->hasFeature('ai_bot'));
+        $this->assertTrue($business->isAiEnabled());
+
+        // But prepaid operational policy STILL blocks execution due to suspended / unpaid subscription
+        $policy = app(BusinessServiceAccessPolicy::class);
+        $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
+        $this->assertFalse($decision['allowed']);
+        $this->assertSame('MONTHLY_PAYMENT_REQUIRED', $decision['reason_code']);
+    }
+
     /**
      * Helper to create a Monthly business with a defined feature snapshot.
      */
