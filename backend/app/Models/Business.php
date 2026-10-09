@@ -347,12 +347,7 @@ class Business extends Model
                 return false;
             }
 
-            $features = $planVersion->features_snapshot;
-            if (! is_array($features)) {
-                return false;
-            }
-
-            return $this->resolveStrictFeatureFromSnapshot($features, $featureKey);
+            return $planVersion->hasFeature($featureKey);
         }
 
         // 3. Legacy feature override for non-monthly contracts

@@ -220,6 +220,106 @@ class MonthlySignupApprovalIntegrationTest extends TestCase
         $this->assertSame('pending', $business->fresh()->approval_status);
     }
 
+    public function test_approved_monthly_business_detail_and_feature_access_contract(): void
+    {
+        $version = $this->createVersion('detail-monthly', priceMinor: 120000, features: [
+            'ai_bot' => true,
+            'catalog_sync' => true,
+            'order_placement' => true,
+            'analytics' => false,
+            'broadcast' => false,
+        ]);
+
+        $this->signup('detail-monthly', $version->id);
+        $business = Business::where('name', 'Monthly detail-monthly')->sole();
+
+        $this->actingAs($this->admin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve", [
+            'billing_model' => BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION,
+            'plan_version_id' => $version->id,
+        ])->assertOk();
+
+        // 1. Approved Monthly business detail endpoint returns HTTP 200
+        $res = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/businesses/{$business->id}");
+        $res->assertOk();
+
+        $res->assertJsonPath('data.approval_status', 'approved');
+        $res->assertJsonPath('data.plan', 'Plan detail-monthly (v1)');
+        $res->assertJsonPath('data.plan_access.active_subscription.plan_name', 'Plan detail-monthly');
+        $res->assertJsonPath('data.plan_access.active_subscription.plan_version', 1);
+        $res->assertJsonPath('data.plan_access.active_subscription.status', 'trialing');
+        $res->assertJsonPath('data.plan_access.active_subscription.billing_cycle', 'monthly');
+        $res->assertJsonPath('data.plan_access.active_subscription.amount', 1200);
+        $this->assertNull($res->json('data.plan_access.requested_plan'), 'Approved business must not have pending requested plan');
+
+        // 2. Feature access mapping
+        $features = collect($res->json('data.feature_access'));
+        $aiFeature = $features->firstWhere('featureKey', 'ai_bot');
+        $analyticsFeature = $features->firstWhere('featureKey', 'analytics');
+        $broadcastFeature = $features->firstWhere('featureKey', 'broadcast');
+
+        $this->assertTrue($aiFeature['planAccess']);
+        $this->assertNull($aiFeature['adminOverride']);
+        $this->assertTrue($aiFeature['finalAccess']);
+
+        $this->assertFalse($analyticsFeature['planAccess']);
+        $this->assertNull($analyticsFeature['adminOverride']);
+        $this->assertFalse($analyticsFeature['finalAccess']);
+
+        $this->assertFalse($broadcastFeature['planAccess']);
+        $this->assertNull($broadcastFeature['adminOverride']);
+        $this->assertFalse($broadcastFeature['finalAccess']);
+
+        // 3. Explicit SuperAdmin feature override is represented correctly
+        $business->setFeatureOverride('analytics', true, 'VIP trial grant');
+
+        $res2 = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/businesses/{$business->id}");
+        $res2->assertOk();
+        $features2 = collect($res2->json('data.feature_access'));
+        $analyticsFeature2 = $features2->firstWhere('featureKey', 'analytics');
+
+        $this->assertFalse($analyticsFeature2['planAccess']);
+        $this->assertTrue($analyticsFeature2['adminOverride']);
+        $this->assertTrue($analyticsFeature2['finalAccess']);
+        $this->assertSame('VIP trial grant', $analyticsFeature2['overrideReason']);
+
+        // 4. Legacy metadata.features does NOT misrepresent Monthly entitlements or show as admin override
+        $meta = $business->fresh()->metadata ?? [];
+        $meta['features'] = ['broadcast' => true];
+        $business->metadata = $meta;
+        $business->save();
+
+        $res3 = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/businesses/{$business->id}");
+        $res3->assertOk();
+        $features3 = collect($res3->json('data.feature_access'));
+        $broadcastFeature3 = $features3->firstWhere('featureKey', 'broadcast');
+
+        $this->assertFalse($broadcastFeature3['planAccess']);
+        $this->assertNull($broadcastFeature3['adminOverride'], 'Legacy metadata.features must not be exposed as explicit admin override for Monthly');
+        $this->assertFalse($broadcastFeature3['finalAccess'], 'Legacy metadata.features must not bypass Monthly plan version features');
+
+        // 5. PPO business detail behavior remains unchanged
+        $this->postJson('/api/v1/auth/signup', [
+            'name' => 'PPO Detail Biz',
+            'email' => 'ppo-detail@example.test',
+            'password' => 'Password123!',
+            'business_name' => 'PPO Detail Biz',
+            'business_type' => 'restaurant',
+            'currency' => 'PKR',
+            'requested_billing_model' => BusinessBillingContract::MODEL_PAY_PER_ORDER,
+        ])->assertCreated();
+
+        $ppoBiz = Business::where('name', 'PPO Detail Biz')->sole();
+        $this->actingAs($this->admin)->postJson("/api/v1/superadmin/businesses/{$ppoBiz->id}/approve", [
+            'billing_model' => BusinessBillingContract::MODEL_PAY_PER_ORDER,
+            'trial_days' => 5,
+        ])->assertOk();
+
+        $ppoRes = $this->actingAs($this->admin)->getJson("/api/v1/superadmin/businesses/{$ppoBiz->id}");
+        $ppoRes->assertOk();
+        $ppoRes->assertJsonPath('data.approval_status', 'approved');
+        $ppoRes->assertJsonPath('data.status', 'trial_active');
+    }
+
     private function signup(string $suffix, string $versionId)
     {
         return $this->postJson('/api/v1/auth/signup', [
@@ -234,7 +334,7 @@ class MonthlySignupApprovalIntegrationTest extends TestCase
         ]);
     }
 
-    private function createVersion(string $suffix, int $priceMinor = 100000, bool $public = true): SubscriptionPlanVersion
+    private function createVersion(string $suffix, int $priceMinor = 100000, bool $public = true, array $features = ['ai_bot' => true]): SubscriptionPlanVersion
     {
         $plan = Plan::create([
             'id' => 'plan-'.$suffix.'-'.uniqid(),
@@ -255,7 +355,7 @@ class MonthlySignupApprovalIntegrationTest extends TestCase
                 'price_minor' => $priceMinor,
                 'currency' => 'PKR',
                 'staff_limit' => 2,
-                'features_snapshot' => ['ai_bot' => true],
+                'features_snapshot' => $features,
             ],
             CarbonImmutable::parse('2026-01-01 00:00:00 UTC'),
             'Fixture version',

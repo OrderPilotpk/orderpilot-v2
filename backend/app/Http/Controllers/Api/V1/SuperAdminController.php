@@ -547,9 +547,11 @@ class SuperAdminController extends Controller
                 'trial_ends_at' => $activeSub->trial_ends_at?->toIso8601String(),
                 'current_period_ends_at' => $activeSub->current_period_ends_at?->toIso8601String(),
             ] : null),
-            'requested_plan' => $billingRequest['requested_billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
-                ? ($billingRequest['requested_plan_name'] ? "{$billingRequest['requested_plan_name']} (v{$billingRequest['requested_plan_version']})" : 'Monthly Subscription')
-                : $business->requested_plan,
+            'requested_plan' => ($business->approval_status === 'pending' || ! ($monthlySub || $activeSub))
+                ? ($billingRequest['requested_billing_model'] === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                    ? ($billingRequest['requested_plan_name'] ? "{$billingRequest['requested_plan_name']} (v{$billingRequest['requested_plan_version']})" : 'Monthly Subscription')
+                    : $business->requested_plan)
+                : null,
             'business_trial_ends_at' => $monthlySub?->trial_ends_at?->toIso8601String() ?? $business->trial_ends_at?->toIso8601String(),
             'trial_expired' => $monthlySub ? ($monthlySub->status === 'trialing' && $monthlySub->trial_ends_at?->isPast()) : $business->isTrialExpired(),
             'requested_billing_model' => $billingRequest['requested_billing_model'],
@@ -663,18 +665,23 @@ class SuperAdminController extends Controller
         ];
 
         $hasAuthoritativePlan = (bool) ($monthlySub?->planVersion || ($activeSub && $activeSub->plan));
-        $featureAccess = array_map(function ($feat) use ($business, $monthlySub, $activeSub, $hasAuthoritativePlan) {
+        $isMonthlyBusiness = (bool) ($monthlySub !== null);
+        $featureAccess = array_map(function ($feat) use ($business, $monthlySub, $activeSub, $hasAuthoritativePlan, $isMonthlyBusiness) {
             $key = $feat['featureKey'];
             $planAccess = $monthlySub?->planVersion
                 ? (bool) $monthlySub->planVersion->hasFeature($key)
                 : ($hasAuthoritativePlan ? (bool) $activeSub?->plan?->hasFeature($key) : null);
+
+            $adminOverride = $isMonthlyBusiness
+                ? $business->getExplicitAdminFeatureOverride($key)
+                : $business->getFeatureOverride($key);
 
             return [
                 'featureKey' => $key,
                 'featureName' => $feat['featureName'],
                 'description' => $feat['description'],
                 'planAccess' => $planAccess,
-                'adminOverride' => $business->getFeatureOverride($key),
+                'adminOverride' => $adminOverride,
                 'finalAccess' => (bool) $business->hasFeature($key),
                 'overrideReason' => $business->getFeatureOverrideReason($key),
             ];

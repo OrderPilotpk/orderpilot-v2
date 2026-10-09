@@ -1229,7 +1229,7 @@ export function Business360DetailPage() {
                 <h2 className="text-base font-bold text-brand-navy">Subscription & Plan Entitlement</h2>
                 <p className="text-xs text-brand-muted">Active tier parameters and core feature access</p>
               </div>
-              {apiDetail?.plan_access?.requested_plan && (
+              {(apiDetail?.approval_status === 'pending' || !activeSub) && apiDetail?.plan_access?.requested_plan && (
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                   <span>Pending Requested Plan:</span>
                   <strong>{apiDetail.plan_access.requested_plan}</strong>
