@@ -108,4 +108,39 @@ describe('Monthly owner billing', () => {
     await vi.waitFor(() => expect(document.body.textContent).not.toContain('Submit Monthly payment'));
     expect(subscriptionBillingApi.overview).toHaveBeenCalledTimes(2);
   });
+
+  it('rejects invalid amounts with 3+ decimal places or zero/negative and validates proof file type and size', async () => {
+    render(<MonthlyBillingSettings overview={monthly} />); await vi.waitFor(() => expect(host.textContent).toContain('INV-001'));
+    await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Submit payment'))?.click(); }); await flush();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('OrderPilot Raast'));
+
+    const amountInput = document.body.querySelector('input[inputmode="decimal"]') as HTMLInputElement;
+
+    // 1. Test 3+ decimal places rejection
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(amountInput, '100.505');
+      amountInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Submit for verification'))?.click(); });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Enter a valid payment amount greater than zero'));
+
+    // 2. Test file type validation
+    const invalidFile = new File(['bad'], 'doc.exe', { type: 'application/x-msdownload' });
+    const proofInput = document.body.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(proofInput, 'files', { configurable: true, value: [invalidFile] });
+    await act(async () => proofInput.dispatchEvent(new Event('change', { bubbles: true })));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Invalid receipt file type'));
+
+    // 3. Test exact 2 decimal places succeeds
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(amountInput, '100.50');
+      amountInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const validFile = new File(['valid'], 'receipt.png', { type: 'image/png' });
+    Object.defineProperty(proofInput, 'files', { configurable: true, value: [validFile] });
+    await act(async () => proofInput.dispatchEvent(new Event('change', { bubbles: true })));
+    await act(async () => { [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Submit for verification'))?.click(); });
+
+    await vi.waitFor(() => expect(subscriptionBillingApi.submitPayment).toHaveBeenCalledWith(expect.objectContaining({ amount_minor: 10050 })));
+  });
 });

@@ -8,6 +8,7 @@ import { Input } from '../../../components/ui/input';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../../components/ui/sheet';
 import { Badge } from '../../../components/ui/badge';
 import { useWorkspaceStore } from '../../../store/workspace.store';
+import { parsePkrToMinor } from '../../superadmin/api/subscriptionBillingAdminApi';
 import {
   subscriptionBillingApi,
   type SubscriptionBillingOverview,
@@ -58,11 +59,17 @@ export function MonthlyBillingSettings({ overview }: { overview: SubscriptionBil
   const refresh = () => cache.invalidateQueries({ queryKey: ['subscription-billing-overview', businessId] });
   const submit = useMutation({
     mutationFn: async () => {
-      const minor = Math.round(Number(amount) * 100);
-      if (!Number.isSafeInteger(minor) || minor <= 0) throw new Error('Enter a valid payment amount greater than zero.');
+      const minor = parsePkrToMinor(amount);
+      if (minor === null || minor <= 0) throw new Error('Enter a valid payment amount greater than zero.');
       const payment = await subscriptionBillingApi.submitPayment({ amount_minor: minor, currency, payment_method: method, external_reference: reference.trim() || null, notes: notes.trim() || null, idempotency_key: key });
       setCreatedPayment(payment.id);
-      if (proof) await subscriptionBillingApi.uploadPaymentProof(payment.id, proof);
+      if (proof) {
+        try {
+          await subscriptionBillingApi.uploadPaymentProof(payment.id, proof);
+        } catch (proofErr) {
+          throw new Error(`Payment submitted for verification, but receipt upload failed: ${proofErr instanceof Error ? proofErr.message : 'Upload failed'}. You can retry uploading the receipt.`);
+        }
+      }
       return payment;
     },
     onSuccess: () => { setPaymentDialog(false); setCreatedPayment(null); setRecoveringExistingPayment(false); refresh(); cache.invalidateQueries({ queryKey: ['subscription-payments', businessId] }); cache.invalidateQueries({ queryKey: ['subscription-invoices', businessId] }); },
@@ -81,6 +88,26 @@ export function MonthlyBillingSettings({ overview }: { overview: SubscriptionBil
 
   const openPayment = () => { setAmount(''); setMethod('bank_transfer'); setReference(''); setNotes(''); setProof(null); setCreatedPayment(null); setRecoveringExistingPayment(false); setPaymentError(null); setKey(idempotency()); setPaymentDialog(true); };
   const recoverPaymentProof = (paymentId: string) => { setProof(null); setPaymentError(null); setRecoveringExistingPayment(true); setCreatedPayment(paymentId); setPaymentDialog(true); };
+
+  const handleProofSelection = (file: File | null) => {
+    if (!file) {
+      setProof(null);
+      return;
+    }
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowedTypes.includes(file.type)) {
+      setPaymentError('Invalid receipt file type. Please upload a JPEG, PNG, WebP image or PDF document.');
+      setProof(null);
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPaymentError('Receipt file size exceeds the 10 MB limit.');
+      setProof(null);
+      return;
+    }
+    setPaymentError(null);
+    setProof(file);
+  };
 
   return <div className="space-y-6" aria-label="Monthly subscription billing">
     <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
@@ -105,7 +132,7 @@ export function MonthlyBillingSettings({ overview }: { overview: SubscriptionBil
     </CardContent></Card>
 
     <Sheet open={Boolean(selectedInvoice)} onOpenChange={(open) => !open && setSelectedInvoice(null)}><SheetContent className="overflow-y-auto sm:max-w-lg"><SheetHeader><SheetTitle>Invoice details</SheetTitle><SheetDescription>Issued pricing and plan details are immutable.</SheetDescription></SheetHeader>{invoice.isLoading ? <Loader2 className="m-8 h-6 w-6 animate-spin" /> : invoice.data && <InvoiceDetail invoice={invoice.data} />}</SheetContent></Sheet>
-    <PaymentDialog open={paymentDialog} onOpenChange={setPaymentDialog} accounts={accounts.data ?? []} accountsLoading={accounts.isLoading} amount={amount} setAmount={setAmount} method={method} setMethod={setMethod} reference={reference} setReference={setReference} notes={notes} setNotes={setNotes} proof={proof} setProof={setProof} error={paymentError} createdPayment={createdPayment} recovery={recoveringExistingPayment} pending={submit.isPending || retryProof.isPending} onSubmit={() => { setPaymentError(null); submit.mutate(); }} onRetry={() => { setPaymentError(null); retryProof.mutate(); }} />
+    <PaymentDialog open={paymentDialog} onOpenChange={setPaymentDialog} accounts={accounts.data ?? []} accountsLoading={accounts.isLoading} amount={amount} setAmount={setAmount} method={method} setMethod={setMethod} reference={reference} setReference={setReference} notes={notes} setNotes={setNotes} proof={proof} handleFileChange={handleProofSelection} error={paymentError} createdPayment={createdPayment} recovery={recoveringExistingPayment} pending={submit.isPending || retryProof.isPending} onSubmit={() => { setPaymentError(null); submit.mutate(); }} onRetry={() => { setPaymentError(null); retryProof.mutate(); }} />
   </div>;
 }
 
@@ -118,4 +145,4 @@ function Pager({ page, meta, onPage }: { page: number; meta: any; onPage: (next:
 function Loading() { return <div className="flex justify-center p-10"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>; }
 function ErrorState() { return <div className="flex items-center gap-2 rounded-xl bg-red-50 p-4 text-sm text-red-700"><AlertCircle className="h-4 w-4" />Unable to load this billing data. Please retry.</div>; }
 function Empty({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) { return <div className="py-10 text-center text-slate-500"><div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-slate-100">{icon}</div><p className="font-semibold text-slate-700">{title}</p><p className="mx-auto mt-1 max-w-sm text-xs">{body}</p></div>; }
-function PaymentDialog({ open, onOpenChange, accounts, accountsLoading, amount, setAmount, method, setMethod, reference, setReference, notes, setNotes, proof, setProof, error, createdPayment, recovery, pending, onSubmit, onRetry }: any) { return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>{recovery ? 'Upload payment receipt' : 'Submit Monthly payment'}</DialogTitle><DialogDescription>{recovery ? 'Attach the missing receipt to this existing pending payment. No second payment will be created.' : 'Use an approved OrderPilot receiving account. Submission does not settle an invoice until it is verified.'}</DialogDescription></DialogHeader><div className="space-y-4">{!recovery && <><div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">{accountsLoading ? 'Loading payment instructions…' : accounts.length ? accounts.map((a: any) => <p key={`${a.method}-${a.label}`}><strong>{a.label}</strong>: {a.instructions || a.account_number || a.iban || a.raast_id || a.provider_name}</p>) : 'No approved receiving accounts are available yet.'}</div><label className="block text-sm font-medium">Amount (PKR)<Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></label><label className="block text-sm font-medium">Method<select className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3" value={method} onChange={(e) => setMethod(e.target.value)}>{Object.entries(methodLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="block text-sm font-medium">Reference (optional)<Input value={reference} onChange={(e) => setReference(e.target.value)} /></label><label className="block text-sm font-medium">Note (optional)<Input value={notes} onChange={(e) => setNotes(e.target.value)} /></label></>}<label className="block text-sm font-medium">Receipt proof {recovery ? '' : '(optional)'}<Input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => setProof(e.target.files?.[0] ?? null)} /><span className="mt-1 block text-xs text-slate-500">JPEG, PNG, WebP or PDF, up to 10 MB.</span></label>{error && <p className="text-sm text-red-600">{recovery ? error : createdPayment ? `Payment was submitted for verification. ${error}` : error}</p>}</div><DialogFooter>{createdPayment ? <Button onClick={onRetry} disabled={!proof || pending} className="gap-2"><Upload className="h-4 w-4" />Retry receipt upload</Button> : <Button onClick={onSubmit} disabled={pending || accountsLoading || accounts.length === 0} className="gap-2">{pending && <Loader2 className="h-4 w-4 animate-spin" />}Submit for verification</Button>}</DialogFooter></DialogContent></Dialog>; }
+function PaymentDialog({ open, onOpenChange, accounts, accountsLoading, amount, setAmount, method, setMethod, reference, setReference, notes, setNotes, proof, handleFileChange, error, createdPayment, recovery, pending, onSubmit, onRetry }: any) { return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>{recovery ? 'Upload payment receipt' : 'Submit Monthly payment'}</DialogTitle><DialogDescription>{recovery ? 'Attach the missing receipt to this existing pending payment. No second payment will be created.' : 'Use an approved OrderPilot receiving account. Submission does not settle an invoice until it is verified.'}</DialogDescription></DialogHeader><div className="space-y-4">{!recovery && <><div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">{accountsLoading ? 'Loading payment instructions…' : accounts.length ? accounts.map((a: any) => <p key={`${a.method}-${a.label}`}><strong>{a.label}</strong>: {a.instructions || a.account_number || a.iban || a.raast_id || a.provider_name}</p>) : 'No approved receiving accounts are available yet.'}</div><label className="block text-sm font-medium">Amount (PKR)<Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" /></label><label className="block text-sm font-medium">Method<select className="mt-1 h-10 w-full rounded-md border border-slate-200 bg-white px-3" value={method} onChange={(e) => setMethod(e.target.value)}>{Object.entries(methodLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="block text-sm font-medium">Reference (optional)<Input value={reference} onChange={(e) => setReference(e.target.value)} /></label><label className="block text-sm font-medium">Note (optional)<Input value={notes} onChange={(e) => setNotes(e.target.value)} /></label></>}<label className="block text-sm font-medium">Receipt proof {recovery ? '' : '(optional)'}<Input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)} /><span className="mt-1 block text-xs text-slate-500">JPEG, PNG, WebP or PDF, up to 10 MB.</span></label>{error && <p className="text-sm text-red-600">{recovery ? error : createdPayment ? `Payment was submitted for verification. ${error}` : error}</p>}</div><DialogFooter>{createdPayment ? <Button onClick={onRetry} disabled={!proof || pending} className="gap-2"><Upload className="h-4 w-4" />Retry receipt upload</Button> : <Button onClick={onSubmit} disabled={pending || accountsLoading || accounts.length === 0} className="gap-2">{pending && <Loader2 className="h-4 w-4 animate-spin" />}Submit for verification</Button>}</DialogFooter></DialogContent></Dialog>; }
