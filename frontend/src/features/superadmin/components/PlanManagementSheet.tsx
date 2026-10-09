@@ -17,6 +17,14 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../../../components/ui/dialog';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../../../components/ui/sheet';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
@@ -42,6 +50,8 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
   const [activeTab, setActiveTab] = useState<'overview' | 'history'>('overview');
   const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [unpublishConfirmOpen, setUnpublishConfirmOpen] = useState(false);
 
   // Metadata editing state
   const [editName, setEditName] = useState('');
@@ -100,6 +110,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
       queryClient.invalidateQueries({ queryKey: ['superadmin', 'subscription-plans'] });
       queryClient.invalidateQueries({ queryKey: ['admin-subscription-plans'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin', 'subscription-plan-detail', planId] });
+      setPublishConfirmOpen(false);
     },
     onError: (err: any) => {
       toast.error(err?.message || 'Failed to publish plan');
@@ -116,6 +127,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
       queryClient.invalidateQueries({ queryKey: ['superadmin', 'subscription-plans'] });
       queryClient.invalidateQueries({ queryKey: ['admin-subscription-plans'] });
       queryClient.invalidateQueries({ queryKey: ['superadmin', 'subscription-plan-detail', planId] });
+      setUnpublishConfirmOpen(false);
     },
     onError: (err: any) => {
       toast.error(err?.message || 'Failed to unpublish plan');
@@ -196,7 +208,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => unpublishMutation.mutate()}
+                            onClick={() => setUnpublishConfirmOpen(true)}
                             disabled={unpublishMutation.isPending}
                             className="text-xs h-8 border-slate-200 text-slate-700 hover:bg-slate-50"
                           >
@@ -211,7 +223,7 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => publishMutation.mutate()}
+                            onClick={() => setPublishConfirmOpen(true)}
                             disabled={publishMutation.isPending}
                             className="text-xs h-8 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
                           >
@@ -555,6 +567,78 @@ export function PlanManagementSheet({ planId, open, onOpenChange }: PlanManageme
           onOpenChange={setArchiveDialogOpen}
           onSuccess={() => refetch()}
         />
+      )}
+
+      {/* Publish Confirm Dialog */}
+      {planDetail && (
+        <Dialog open={publishConfirmOpen} onOpenChange={setPublishConfirmOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-slate-900">
+                <Eye className="w-5 h-5 text-emerald-600" />
+                Publish Plan
+              </DialogTitle>
+              <DialogDescription className="text-slate-600 text-xs pt-1">
+                Publishing this plan will make it immediately visible in the public catalog for new subscriptions. Are you sure you want to publish <strong className="text-slate-800">{planDetail.name}</strong>?
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="flex gap-2 justify-end pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setPublishConfirmOpen(false)}
+                disabled={publishMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => publishMutation.mutate()}
+                disabled={publishMutation.isPending}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                {publishMutation.isPending && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+                Confirm Publish
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Unpublish Confirm Dialog */}
+      {planDetail && (
+        <Dialog open={unpublishConfirmOpen} onOpenChange={setUnpublishConfirmOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-slate-900">
+                <EyeOff className="w-5 h-5 text-amber-600" />
+                Unpublish Plan
+              </DialogTitle>
+              <DialogDescription className="text-slate-600 text-xs pt-1">
+                Unpublishing this plan will hide it from the public catalog. Existing subscribers will retain their access. Are you sure you want to unpublish <strong className="text-slate-800">{planDetail.name}</strong>?
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="flex gap-2 justify-end pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setUnpublishConfirmOpen(false)}
+                disabled={unpublishMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => unpublishMutation.mutate()}
+                disabled={unpublishMutation.isPending}
+                className="bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                {unpublishMutation.isPending && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+                Confirm Unpublish
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </>
   );

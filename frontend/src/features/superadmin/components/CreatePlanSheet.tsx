@@ -34,8 +34,7 @@ export function CreatePlanSheet({ open, onOpenChange }: CreatePlanSheetProps) {
   const [features, setFeatures] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const feat of KNOWN_FEATURES) {
-      // Default common essential features
-      initial[feat.key] = ['order_placement', 'catalog_sync', 'whatsapp_gateway', 'ai_bot'].includes(feat.key);
+      initial[feat.key] = false;
     }
     return initial;
   });
@@ -54,7 +53,7 @@ export function CreatePlanSheet({ open, onOpenChange }: CreatePlanSheetProps) {
     setEffectiveFrom('');
     const initial: Record<string, boolean> = {};
     for (const feat of KNOWN_FEATURES) {
-      initial[feat.key] = ['order_placement', 'catalog_sync', 'whatsapp_gateway', 'ai_bot'].includes(feat.key);
+      initial[feat.key] = false;
     }
     setFeatures(initial);
     setFormError(null);

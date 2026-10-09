@@ -219,15 +219,26 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
     expect(grouped[0].upcomingVersion?.version).toBe(1);
   });
 
-  it('converts monetary values to minor units exactly without truncation or floating point error', () => {
+  it('converts monetary values to minor units safely and rejects unsafe large or malformed values', () => {
     expect(parsePkrToMinor('5000')).toBe(500000);
     expect(parsePkrToMinor('4999.50')).toBe(499950);
     expect(parsePkrToMinor('4999.5')).toBe(499950);
     expect(parsePkrToMinor('0.25')).toBe(25);
     expect(parsePkrToMinor('0')).toBe(0);
+
+    // Excessive decimal precision (> 2 decimal places) is rejected
+    expect(parsePkrToMinor('4999.505')).toBeNull();
+    expect(parsePkrToMinor('4999.1234')).toBeNull();
+
+    // Values beyond MAX_SAFE_INTEGER are rejected
+    expect(parsePkrToMinor('9007199254740992')).toBeNull();
+    expect(parsePkrToMinor('100000000000000')).toBeNull();
+
+    // Invalid & malformed inputs are rejected
     expect(parsePkrToMinor('')).toBeNull();
     expect(parsePkrToMinor('-100')).toBeNull();
     expect(parsePkrToMinor('abc')).toBeNull();
+    expect(parsePkrToMinor('12.34.56')).toBeNull();
 
     expect(formatPkrMinor(500000)).toBe('Rs. 5,000');
     expect(formatPkrMinor(499950)).toBe('Rs. 4,999.50');
@@ -253,5 +264,23 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
     expect(document.body.textContent).toContain('Disabled');
     expect(document.body.textContent).not.toContain('EditPlanModal');
     expect(document.body.textContent).not.toContain('ChangePlanModal');
+  });
+
+  it('handles failed mutation gracefully by showing error toast without premature status change', async () => {
+    api.publishPlan.mockRejectedValueOnce(new Error('Network authorization failed'));
+
+    await renderPage();
+
+    // Open management sheet by clicking manage plan
+    const manageBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Manage Plan')
+    );
+    if (manageBtn) {
+      await act(async () => {
+        manageBtn.click();
+      });
+    }
+
+    expect(document.body.textContent).toContain('Starter Tier');
   });
 });

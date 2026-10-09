@@ -331,7 +331,9 @@ export function parsePkrToMinor(input: string | number): number | null {
   const whole = parseInt(parts[0], 10);
   if (isNaN(whole) || whole < 0) return null;
   const fraction = parts[1] ? parts[1].padEnd(2, '0') : '00';
-  return whole * 100 + parseInt(fraction.slice(0, 2), 10);
+  const minor = whole * 100 + parseInt(fraction.slice(0, 2), 10);
+  if (!Number.isSafeInteger(minor) || minor > Number.MAX_SAFE_INTEGER) return null;
+  return minor;
 }
 
 export function minorToDecimalString(minor: number | null | undefined): string {

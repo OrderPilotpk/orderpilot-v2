@@ -354,7 +354,7 @@ export function CreateVersionModal({
               className="bg-purple-600 hover:bg-purple-700 text-white font-medium"
             >
               {mutation.isPending && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-              Publish New Version
+              {effectiveFrom && new Date(effectiveFrom) > new Date() ? 'Schedule Version' : 'Create Version'}
             </Button>
           </DialogFooter>
         </form>
