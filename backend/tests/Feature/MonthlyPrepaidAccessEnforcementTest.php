@@ -2,11 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Contracts\ChatbotEngine;
 use App\Domain\Billing\BillingContractService;
 use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Domain\SubscriptionBilling\BusinessSubscriptionService;
 use App\Domain\SubscriptionBilling\MonthlySubscriptionAccessDeniedException;
 use App\Domain\SubscriptionBilling\SubscriptionInvoiceService;
+use App\Jobs\ProcessConversationMessage;
+use App\Models\Conversation;
+use App\Models\Customer;
+use App\Models\Message;
 use App\Domain\SubscriptionBilling\SubscriptionLifecycleService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentProofService;
 use App\Domain\SubscriptionBilling\SubscriptionPaymentService;
@@ -555,6 +560,100 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
             ->assertJsonPath('error.code', 'BUSINESS_SUSPENDED');
     }
 
+    public function test_scenario_26_queued_monthly_message_processed_after_unpaid_boundary_skips_ai_response(): void
+    {
+        $business = $this->monthlyBusiness('queued-ai-unpaid');
+        $sub = $this->subscription($business);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Test Customer', 'phone' => '+923001111111']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
+        $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hello']);
+
+        $engine = new class implements ChatbotEngine
+        {
+            public int $called = 0;
+
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $this->called++;
+
+                return ['success' => true, 'reply' => 'AI response'];
+            }
+        };
+
+        CarbonImmutable::setTestNow($sub->trial_ends_at->copy()->addDay());
+        try {
+            (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $this->assertSame(0, $engine->called);
+        $this->assertSame(0, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+    }
+
+    public function test_scenario_27_queued_monthly_message_processed_during_valid_trial_or_paid_period_emits_ai_response(): void
+    {
+        $business = $this->monthlyBusiness('queued-ai-valid-trial');
+        $sub = $this->subscription($business);
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Test Customer', 'phone' => '+923002222222']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
+        $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'menu']);
+
+        $engine = new class implements ChatbotEngine
+        {
+            public int $called = 0;
+
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $this->called++;
+
+                return ['success' => true, 'reply' => 'Here is our menu'];
+            }
+        };
+
+        CarbonImmutable::setTestNow($sub->trial_ends_at->copy()->subSecond());
+        try {
+            (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
+        } finally {
+            CarbonImmutable::setTestNow();
+        }
+
+        $this->assertSame(1, $engine->called);
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+    }
+
+    public function test_scenario_28_queued_ppo_message_processed_normally_emits_ai_response(): void
+    {
+        $business = $this->business('queued-ai-ppo');
+        app(BillingContractService::class)->create(
+            $business->id,
+            BusinessBillingContract::MODEL_PAY_PER_ORDER,
+            CarbonImmutable::parse('2026-01-01 UTC'),
+            'PPO contract'
+        );
+
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Test Customer', 'phone' => '+923003333333']);
+        $conversation = Conversation::create(['business_id' => $business->id, 'customer_id' => $customer->id, 'channel' => 'test', 'handling_mode' => 'ai']);
+        $message = Message::create(['business_id' => $business->id, 'conversation_id' => $conversation->id, 'direction' => 'inbound', 'sender_type' => 'customer', 'content' => 'hi']);
+
+        $engine = new class implements ChatbotEngine
+        {
+            public int $called = 0;
+
+            public function respond(Conversation $conversation, Message $message, array $options = []): array
+            {
+                $this->called++;
+
+                return ['success' => true, 'reply' => 'Welcome to PPO restaurant'];
+            }
+        };
+
+        (new ProcessConversationMessage($conversation->id, $message->id))->handle($engine);
+
+        $this->assertSame(1, $engine->called);
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->where('direction', 'outbound')->count());
+    }
+
     private function payments(): SubscriptionPaymentService
     {
         return app(SubscriptionPaymentService::class);
@@ -571,6 +670,8 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
             'timezone' => 'UTC',
             'is_active' => true,
             'approval_status' => 'approved',
+            'plan' => 'Business',
+            'ai_enabled' => true,
         ]);
     }
 
