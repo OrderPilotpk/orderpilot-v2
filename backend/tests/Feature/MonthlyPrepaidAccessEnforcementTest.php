@@ -703,7 +703,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
 
         $version = app(SubscriptionPlanVersionService::class)->create(
             $plan->id,
-            ['price_minor' => 1000, 'currency' => 'PKR', 'staff_limit' => 1, 'features_snapshot' => []],
+            ['price_minor' => 1000, 'currency' => 'PKR', 'staff_limit' => 1, 'features_snapshot' => ['ai_bot' => true]],
             CarbonImmutable::parse('2026-01-01 UTC'),
             'Fixture'
         );
