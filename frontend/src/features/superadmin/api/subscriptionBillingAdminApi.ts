@@ -74,6 +74,13 @@ export const subscriptionBillingAdminApi = {
   invoices: async (businessId: string, filters: InvoiceFilters = {}) => apiClient<Page<SubscriptionInvoice>>(`/superadmin/subscription-billing/businesses/${businessId}/invoices?${query({ ...filters, per_page: filters.per_page ?? 20 })}`),
   invoice: async (businessId: string, invoiceId: string) => (await apiClient<{ data: SubscriptionInvoice }>(`/superadmin/subscription-billing/businesses/${businessId}/invoices/${invoiceId}`)).data,
   plans: async () => (await apiClient<{ data: PlanVersion[] }>('/superadmin/subscription-billing/plans')).data,
+  plan: async (planId: string) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}`)).data,
+  createPlan: async (payload: CreatePlanPayload) => (await apiClient<{ data: AdminPlanDetail }>('/superadmin/subscription-billing/plans', { method: 'POST', body: JSON.stringify(payload) })).data,
+  updatePlan: async (planId: string, payload: UpdatePlanPayload) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}`, { method: 'PATCH', body: JSON.stringify(payload) })).data,
+  createVersion: async (planId: string, payload: CreatePlanVersionPayload) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}/versions`, { method: 'POST', body: JSON.stringify(payload) })).data,
+  publishPlan: async (planId: string) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}/publish`, { method: 'POST' })).data,
+  unpublishPlan: async (planId: string) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}/unpublish`, { method: 'POST' })).data,
+  archivePlan: async (planId: string) => (await apiClient<{ data: AdminPlanDetail }>(`/superadmin/subscription-billing/plans/${planId}/archive`, { method: 'POST' })).data,
   payments: async (filters: SubscriptionPaymentFilters = {}) => apiClient<Page<SubscriptionPayment>>(`/superadmin/subscription-billing/payments?${query({ ...filters, submitted_from: paymentDateBoundary(filters.submitted_from, false), submitted_to: paymentDateBoundary(filters.submitted_to, true), per_page: filters.per_page ?? 20 })}`),
   payment: async (paymentId: string) => (await apiClient<{ data: SubscriptionPayment }>(`/superadmin/subscription-billing/payments/${paymentId}`)).data,
   paymentProof: (paymentId: string) => apiBlob(`/superadmin/subscription-billing/payments/${paymentId}/proof`),
@@ -81,3 +88,254 @@ export const subscriptionBillingAdminApi = {
   rejectPayment: async (paymentId: string, reason: string) => (await apiClient<{ data: SubscriptionPayment }>(`/superadmin/subscription-billing/payments/${paymentId}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
   reversePayment: async (paymentId: string, reason: string) => (await apiClient<{ data: SubscriptionPayment }>(`/superadmin/subscription-billing/payments/${paymentId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) })).data,
 };
+
+export interface AdminPlanVersionItem {
+  id: string;
+  version: number;
+  price_minor: number;
+  currency: string;
+  staff_limit: number;
+  features: Record<string, boolean>;
+  effective_from: string | null;
+  effective_until: string | null;
+  reason: string;
+  created_by: string | null;
+  creator?: {
+    id: string;
+    name: string;
+    email: string;
+  } | null;
+  created_at: string | null;
+}
+
+export interface AdminPlanDetail {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  currency: string;
+  price_minor: number | null;
+  price_monthly: number | null;
+  max_staff_users: number | null;
+  staff_limit: number | null;
+  features: Record<string, boolean>;
+  is_active: boolean;
+  is_public: boolean;
+  current_version: PlanVersion | null;
+  versions: AdminPlanVersionItem[];
+}
+
+export interface CreatePlanPayload {
+  name: string;
+  slug: string;
+  description?: string;
+  price_minor: number;
+  currency?: string;
+  staff_limit: number;
+  features: Record<string, boolean>;
+  is_public?: boolean;
+  is_active?: boolean;
+  effective_from?: string;
+  reason: string;
+}
+
+export interface UpdatePlanPayload {
+  name?: string;
+  description?: string | null;
+  is_public?: boolean;
+  is_active?: boolean;
+}
+
+export interface CreatePlanVersionPayload {
+  price_minor: number;
+  currency?: string;
+  staff_limit: number;
+  features: Record<string, boolean>;
+  effective_from?: string;
+  reason: string;
+}
+
+export interface GroupedPlan {
+  plan_id: string;
+  name: string;
+  description: string | null;
+  plan_active: boolean;
+  plan_public: boolean;
+  status: 'published' | 'draft' | 'archived';
+  currentVersion: PlanVersion | null;
+  upcomingVersion: PlanVersion | null;
+  allVersions: PlanVersion[];
+}
+
+export interface FeatureDefinition {
+  key: string;
+  name: string;
+  description: string;
+  category: 'core' | 'ai' | 'ordering' | 'communication';
+}
+
+export const KNOWN_FEATURES: FeatureDefinition[] = [
+  {
+    key: 'ai_bot',
+    name: 'AI Assistant',
+    description: 'Autonomous customer ordering and query handling powered by Gemini',
+    category: 'ai',
+  },
+  {
+    key: 'whatsapp_gateway',
+    name: 'WhatsApp Gateway',
+    description: 'Direct customer chat routing and messaging via WhatsApp',
+    category: 'communication',
+  },
+  {
+    key: 'baileys_gateway',
+    name: 'Baileys Gateway',
+    description: 'QR-linked multi-device WhatsApp gateway connectivity',
+    category: 'communication',
+  },
+  {
+    key: 'meta_cloud_api',
+    name: 'Meta Cloud API',
+    description: 'Official Meta WhatsApp Business Cloud API connectivity',
+    category: 'communication',
+  },
+  {
+    key: 'table_ordering',
+    name: 'Table Ordering',
+    description: 'QR dine-in digital menu and instant table ordering capability',
+    category: 'ordering',
+  },
+  {
+    key: 'voice_ordering',
+    name: 'Voice Ordering',
+    description: 'Speech-to-text audio note parsing and automated order creation',
+    category: 'ordering',
+  },
+  {
+    key: 'catalog_sync',
+    name: 'Catalog Sync',
+    description: 'Real-time multi-channel digital menu synchronization',
+    category: 'core',
+  },
+  {
+    key: 'order_placement',
+    name: 'Order Placement',
+    description: 'Direct cart checkout and order receipt dispatch',
+    category: 'core',
+  },
+  {
+    key: 'analytics',
+    name: 'Analytics',
+    description: 'Sales velocity, customer retention, and peak hour performance metrics',
+    category: 'core',
+  },
+  {
+    key: 'knowledge_faqs',
+    name: 'Knowledge FAQs',
+    description: 'Vector embeddings and retrieval grounding for custom restaurant FAQs',
+    category: 'ai',
+  },
+  {
+    key: 'broadcast',
+    name: 'Broadcast',
+    description: 'Segmented customer notifications and campaign messaging',
+    category: 'communication',
+  },
+  {
+    key: 'menu_flyer_processing',
+    name: 'Menu Flyer Processing',
+    description: 'Automated AI vision extraction from printed flyers and photo menus',
+    category: 'ai',
+  },
+  {
+    key: 'priority_support',
+    name: 'Priority Support',
+    description: 'Dedicated technical assistance and platform SLA guarantees',
+    category: 'core',
+  },
+];
+
+export function groupPlanVersions(versions: PlanVersion[], now: Date = new Date()): GroupedPlan[] {
+  const groups = new Map<string, PlanVersion[]>();
+  for (const v of versions) {
+    const list = groups.get(v.plan_id) || [];
+    list.push(v);
+    groups.set(v.plan_id, list);
+  }
+
+  const result: GroupedPlan[] = [];
+
+  for (const [planId, list] of groups.entries()) {
+    const sorted = [...list].sort((a, b) => b.version - a.version);
+
+    const currentVersion = sorted.find((v) => {
+      const from = v.effective_from ? new Date(v.effective_from) : null;
+      const until = v.effective_until ? new Date(v.effective_until) : null;
+      const isStarted = !from || from <= now;
+      const isNotEnded = !until || until > now;
+      return isStarted && isNotEnded;
+    }) || null;
+
+    const upcomingVersions = sorted.filter((v) => {
+      const from = v.effective_from ? new Date(v.effective_from) : null;
+      return from && from > now;
+    }).sort((a, b) => (new Date(a.effective_from!).getTime() - new Date(b.effective_from!).getTime()));
+
+    const upcomingVersion = upcomingVersions[0] || null;
+
+    const rep = currentVersion || sorted[0];
+
+    const plan_active = rep?.plan_active ?? false;
+    const plan_public = rep?.plan_public ?? false;
+
+    let status: 'published' | 'draft' | 'archived' = 'draft';
+    if (!plan_active) {
+      status = 'archived';
+    } else if (plan_public) {
+      status = 'published';
+    }
+
+    result.push({
+      plan_id: planId,
+      name: rep?.name || planId,
+      description: rep?.description || null,
+      plan_active,
+      plan_public,
+      status,
+      currentVersion,
+      upcomingVersion,
+      allVersions: sorted,
+    });
+  }
+
+  return result.sort((a, b) => {
+    const statusOrder = { published: 0, draft: 1, archived: 2 };
+    if (statusOrder[a.status] !== statusOrder[b.status]) {
+      return statusOrder[a.status] - statusOrder[b.status];
+    }
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function formatPkrMinor(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined) return '—';
+  const major = minor / 100;
+  return `Rs. ${major.toLocaleString('en-PK', { minimumFractionDigits: minor % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`;
+}
+
+export function parsePkrToMinor(input: string | number): number | null {
+  const str = String(input).trim();
+  if (!str) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(str)) return null;
+  const parts = str.split('.');
+  const whole = parseInt(parts[0], 10);
+  if (isNaN(whole) || whole < 0) return null;
+  const fraction = parts[1] ? parts[1].padEnd(2, '0') : '00';
+  return whole * 100 + parseInt(fraction.slice(0, 2), 10);
+}
+
+export function minorToDecimalString(minor: number | null | undefined): string {
+  if (minor === null || minor === undefined || isNaN(minor)) return '';
+  const major = minor / 100;
+  return minor % 100 === 0 ? String(major) : major.toFixed(2);
+}
