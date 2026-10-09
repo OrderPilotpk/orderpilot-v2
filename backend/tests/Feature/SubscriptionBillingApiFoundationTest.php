@@ -166,6 +166,57 @@ class SubscriptionBillingApiFoundationTest extends TestCase
             ->assertOk()->assertJsonPath('data.billing_model', BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION);
     }
 
+    public function test_superadmin_can_list_filter_and_paginate_business_invoices(): void
+    {
+        [$business, $subscription, $unpaid] = $this->monthly('admin-invoices');
+        $partial = $this->additionalInvoice($subscription, ['collection_status' => 'partial', 'settled_minor' => 400, 'outstanding_minor' => 600, 'period_start' => '2026-02-01 00:00:00 UTC', 'period_end' => '2026-03-01 00:00:00 UTC', 'issued_at' => '2026-03-02 00:00:00 UTC']);
+        $paid = $this->additionalInvoice($subscription, ['collection_status' => 'paid', 'settled_minor' => 1000, 'outstanding_minor' => 0, 'period_start' => '2026-03-01 00:00:00 UTC', 'period_end' => '2026-04-01 00:00:00 UTC', 'issued_at' => '2026-03-03 00:00:00 UTC']);
+        $void = $this->additionalInvoice($subscription, ['invoice_status' => 'void', 'collection_status' => 'unpaid', 'outstanding_minor' => 1000, 'period_start' => '2026-04-01 00:00:00 UTC', 'period_end' => '2026-05-01 00:00:00 UTC', 'issued_at' => '2026-03-04 00:00:00 UTC']);
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $path = '/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/invoices';
+
+        $this->actingAs($admin, 'sanctum')->getJson($path.'?collection_status=partial&per_page=1')
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('meta.per_page', 1)->assertJsonPath('data.0.id', $partial->id);
+        $this->actingAs($admin, 'sanctum')->getJson($path.'?outstanding_only=1')
+            ->assertOk()->assertJsonPath('meta.total', 2)
+            ->assertJsonFragment(['id' => $unpaid->id])->assertJsonFragment(['id' => $partial->id])
+            ->assertJsonMissing(['id' => $paid->id])->assertJsonMissing(['id' => $void->id]);
+        $this->actingAs($admin, 'sanctum')->getJson($path.'?invoice_status=void&period_start=2026-04-01&period_end=2026-05-01')
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $void->id);
+    }
+
+    public function test_superadmin_invoice_detail_is_business_scoped_and_exposes_only_safe_snapshots(): void
+    {
+        [$business, $subscription, $invoice] = $this->monthly('admin-invoice-detail', 'suspended');
+        $invoice = $this->additionalInvoice($subscription, [
+            'plan_snapshot' => ['plan_id' => 'historical-plan', 'price_minor' => 1000, 'features' => ['historical' => true]],
+            'receiving_accounts_snapshot' => [['method' => 'bank_transfer', 'account_number' => '123', 'instructions' => 'Pay here', 'private_path' => 'private/never-leak.pdf']],
+        ]);
+        BusinessBillingContract::query()->where('business_id', $business->id)->whereNull('effective_until')->update(['effective_until' => CarbonImmutable::parse('2026-04-01 UTC')]);
+        app(BillingContractService::class)->create($business->id, BusinessBillingContract::MODEL_PAY_PER_ORDER, CarbonImmutable::parse('2026-04-01 UTC'), 'Switched after historical invoice');
+        [$otherBusiness, , $otherInvoice] = $this->monthly('admin-invoice-other');
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $path = '/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/invoices/';
+
+        $response = $this->actingAs($admin, 'sanctum')->getJson($path.$invoice->id)->assertOk();
+        $response->assertJsonPath('data.id', $invoice->id)
+            ->assertJsonPath('data.plan_snapshot.plan_id', 'historical-plan')
+            ->assertJsonPath('data.receiving_accounts_snapshot.0.account_number', '123')
+            ->assertJsonMissingPath('data.receiving_accounts_snapshot.0.private_path');
+        $this->actingAs($admin, 'sanctum')->getJson($path.$otherInvoice->id)->assertNotFound();
+        $this->assertNotSame($business->id, $otherBusiness->id);
+    }
+
+    public function test_only_superadmins_can_read_admin_invoice_routes(): void
+    {
+        [$business] = $this->monthly('admin-invoice-roles');
+        $path = '/api/v1/superadmin/subscription-billing/businesses/'.$business->id.'/invoices';
+
+        foreach (['owner', 'manager', 'operator'] as $role) {
+            $this->actingAs($this->member($business, $role), 'sanctum')->getJson($path)->assertForbidden();
+        }
+    }
+
     public function test_superadmin_payment_queue_defaults_to_pending_and_supports_filters(): void
     {
         [$one] = $this->monthly('queue-one');
@@ -234,6 +285,31 @@ class SubscriptionBillingApiFoundationTest extends TestCase
     private function payment(Business $business, string $status, string $reference): SubscriptionPayment
     {
         return SubscriptionPayment::create(['business_id' => $business->id, 'amount_minor' => 100, 'currency' => 'PKR', 'payment_method' => 'bank_transfer', 'external_reference' => $reference, 'status' => $status, 'submitted_at' => now(), 'submitted_by_type' => 'user', 'submitted_by_id' => User::factory()->create()->id, 'idempotency_key' => uniqid('api-payment-', true)]);
+    }
+
+    private function additionalInvoice(BusinessSubscription $subscription, array $overrides = []): SubscriptionInvoice
+    {
+        return SubscriptionInvoice::create(array_replace([
+            'business_id' => $subscription->business_id,
+            'subscription_id' => $subscription->id,
+            'invoice_number' => 'SUB-API-'.uniqid(),
+            'plan_version_id' => $subscription->plan_version_id,
+            'period_start' => '2026-02-01 00:00:00 UTC',
+            'period_end' => '2026-03-01 00:00:00 UTC',
+            'amount_minor' => 1000,
+            'adjustments_minor' => 0,
+            'final_payable_minor' => 1000,
+            'settled_minor' => 0,
+            'outstanding_minor' => 1000,
+            'currency' => 'PKR',
+            'invoice_status' => 'finalized',
+            'collection_status' => 'unpaid',
+            'issued_at' => '2026-02-01 00:00:00 UTC',
+            'due_at' => '2026-02-01 00:00:00 UTC',
+            'finalized_at' => '2026-02-01 00:00:00 UTC',
+            'plan_snapshot' => ['plan_id' => $subscription->plan_id, 'price_minor' => 1000],
+            'receiving_accounts_snapshot' => [],
+        ], $overrides));
     }
 
     private function receivingAccount(): void

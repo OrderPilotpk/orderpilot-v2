@@ -99,6 +99,25 @@ final class SubscriptionBillingReadService
         return $this->invoice(SubscriptionInvoice::query()->where('business_id', $business->id)->findOrFail($id), true);
     }
 
+    public function adminBusinessInvoices(Business $business, array $filters): LengthAwarePaginator
+    {
+        $query = SubscriptionInvoice::query()->where('business_id', $business->id);
+        $this->applyInvoiceFilters($query, $filters);
+        if (! empty($filters['outstanding_only'])) {
+            $query->where('invoice_status', 'finalized')->where('outstanding_minor', '>', 0);
+        }
+        $page = $query->orderByDesc('issued_at')->orderByDesc('id')->paginate($this->perPage($filters));
+        $page->setCollection($page->getCollection()->map(fn (SubscriptionInvoice $invoice): array => $this->invoice($invoice)));
+
+        return $page;
+    }
+
+    /** @return array<string, mixed> */
+    public function adminBusinessInvoice(Business $business, string $id): array
+    {
+        return $this->invoice(SubscriptionInvoice::query()->where('business_id', $business->id)->findOrFail($id), true);
+    }
+
     /** @return array<string, mixed> */
     public function adminOverview(): array
     {
