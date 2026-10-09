@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinancePage } from '../features/superadmin/pages/FinancePage';
 import { decimalToMinor, validateMonthlyAllocations } from '../features/superadmin/finance/MonthlyPaymentsWorkspace';
-import { subscriptionBillingAdminApi, type SubscriptionInvoice, type SubscriptionPayment } from '../features/superadmin/api/subscriptionBillingAdminApi';
+import { paymentDateBoundary, subscriptionBillingAdminApi, type SubscriptionInvoice, type SubscriptionPayment } from '../features/superadmin/api/subscriptionBillingAdminApi';
 
 vi.mock('../features/superadmin/api/subscriptionBillingAdminApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../features/superadmin/api/subscriptionBillingAdminApi')>()),
@@ -27,6 +27,8 @@ describe('Monthly payment operations', () => {
   afterEach(() => { act(() => root.unmount()); container.remove(); });
   const render = async (url = '/admin/finance?section=monthly&sub_tab=payments&sub_pay_id=pay-1') => { await act(async () => root.render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter initialEntries={[url]}><Routes><Route path="/admin/finance" element={<FinancePage/>}/></Routes></MemoryRouter></QueryClientProvider>)); for (let i = 0; i < 6; i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); };
   const enter = (input: HTMLInputElement, value: string) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); };
+  const button = (label: string) => Array.from(document.querySelectorAll('button')).find(node => node.textContent === label) as HTMLButtonElement;
+  const settle = async (milliseconds = 20) => { await act(async () => { await new Promise(resolve => setTimeout(resolve, milliseconds)); }); };
 
   it('uses exact integer minor conversion and rejects invalid financial allocations', () => {
     expect(decimalToMinor('1500.05')).toBe(150005); expect(decimalToMinor('1.005')).toBeNull();
@@ -36,11 +38,63 @@ describe('Monthly payment operations', () => {
     expect(validateMonthlyAllocations(payment(), [invoice('a', 'A', 100000)], { a: '1000' }).isValid).toBe(false);
   });
 
+  it('converts Pakistan finance dates to the correct UTC midnight boundaries', () => {
+    expect(paymentDateBoundary('2026-10-09', false)).toBe('2026-10-08T19:00:00.000Z');
+    expect(paymentDateBoundary('2026-10-09', true)).toBe('2026-10-09T18:59:59.999Z');
+    expect(paymentDateBoundary('2026-10-09T12:30:00Z', false)).toBe('2026-10-09T12:30:00Z');
+  });
+
   it('renders the pending queue with namespaced filters and keeps PPO payments isolated', async () => { await render('/admin/finance?section=monthly&sub_tab=payments&sub_pay_status=verified&sub_pay_page=2'); expect(api.payments).toHaveBeenCalledWith(expect.objectContaining({ status: 'verified', page: 2 })); expect(document.body.textContent).toContain('RAAST-1500'); expect(document.body.textContent).not.toContain('Weekly bill'); });
 
   it('loads proof securely only on request', async () => { await render(); expect(api.paymentProof).not.toHaveBeenCalled(); const button = Array.from(document.querySelectorAll('button')).find(node => node.textContent?.includes('View secure proof'))!; await act(async () => { button.click(); await new Promise(resolve => setTimeout(resolve, 10)); }); expect(api.paymentProof).toHaveBeenCalledWith('pay-1'); expect(document.querySelector('img[alt="Monthly payment proof"]')).toBeTruthy(); });
 
-  it('verifies only after exact multi-invoice allocation and explicit funds confirmation', async () => { await render(); const inputs = Array.from(document.querySelectorAll('input[aria-label^="Allocation for"]')) as HTMLInputElement[]; await act(async () => { enter(inputs[0], '1000'); enter(inputs[1], '500'); }); const checkbox = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement; await act(async () => { checkbox.click(); }); const verify = Array.from(document.querySelectorAll('button')).find(node => node.textContent === 'Verify payment') as HTMLButtonElement; expect(verify.disabled).toBe(false); await act(async () => { verify.click(); await new Promise(resolve => setTimeout(resolve, 20)); }); expect(api.verifyPayment).toHaveBeenCalledWith('pay-1', [{ invoice_id: 'inv-1', amount_minor: 100000 }, { invoice_id: 'inv-2', amount_minor: 50000 }]); });
+  it('verifies only after exact integer allocations and confirmation of the current allocation state', async () => { await render(); const inputs = Array.from(document.querySelectorAll('input[aria-label^="Allocation for"]')) as HTMLInputElement[]; await act(async () => { enter(inputs[0], '1000'); enter(inputs[1], '500'); }); const checkbox = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement; expect(button('Verify payment').disabled).toBe(true); await act(async () => { checkbox.click(); }); expect(button('Verify payment').disabled).toBe(false); await act(async () => { button('Verify payment').click(); }); await settle(); expect(api.verifyPayment).toHaveBeenCalledWith('pay-1', [{ invoice_id: 'inv-1', amount_minor: 100000 }, { invoice_id: 'inv-2', amount_minor: 50000 }]); });
 
-  it('preserves allocations across invoice pages and resets state between payment IDs', async () => { await render(); const first = document.querySelector('input[aria-label="Allocation for SUB-001"]') as HTMLInputElement; await act(async () => { enter(first, '1000'); }); const next = Array.from(document.querySelectorAll('button')).find(node => node.textContent === 'Next invoices')!; await act(async () => { next.click(); await new Promise(resolve => setTimeout(resolve, 20)); }); expect(api.invoices).toHaveBeenLastCalledWith('biz-1', expect.objectContaining({ page: 2 })); expect(document.body.textContent).toContain('AllocatedPKR 1,000'); });
+  it('preserves and summarizes every selected invoice across pages before verification', async () => {
+    api.invoices.mockImplementation(async (_businessId, filters) => filters?.page === 2
+      ? { data: [invoice('inv-2', 'SUB-002', 50000)], meta: { current_page: 2, last_page: 2, per_page: 10, total: 2 } }
+      : { data: [invoice('inv-1', 'SUB-001', 100000)], meta: { current_page: 1, last_page: 2, per_page: 10, total: 2 } });
+    await render();
+    await act(async () => { enter(document.querySelector('input[aria-label="Allocation for SUB-001"]') as HTMLInputElement, '1000'); button('Next invoices').click(); }); await settle();
+    await act(async () => { enter(document.querySelector('input[aria-label="Allocation for SUB-002"]') as HTMLInputElement, '500'); });
+    const review = document.querySelector('[aria-label="Complete allocation review"]')!;
+    expect(review.textContent).toContain('SUB-001'); expect(review.textContent).toContain('inv-1'); expect(review.textContent).toContain('PKR 1,000');
+    expect(review.textContent).toContain('SUB-002'); expect(review.textContent).toContain('inv-2'); expect(review.textContent).toContain('PKR 500');
+    expect(review.textContent).toContain('Total allocatedPKR 1,500'); expect(review.textContent).toContain('Remaining paymentPKR 0');
+  });
+
+  it('resets financial confirmation when an allocation is edited or removed', async () => {
+    await render(); const first = document.querySelector('input[aria-label="Allocation for SUB-001"]') as HTMLInputElement; const second = document.querySelector('input[aria-label="Allocation for SUB-002"]') as HTMLInputElement;
+    await act(async () => { enter(first, '1000'); enter(second, '500'); }); const checkbox = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement;
+    await act(async () => { checkbox.click(); }); expect(checkbox.checked).toBe(true); expect(button('Verify payment').disabled).toBe(false);
+    await act(async () => { enter(second, '400'); }); expect(checkbox.checked).toBe(false); expect(button('Verify payment').disabled).toBe(true);
+    await act(async () => { enter(second, ''); }); expect(checkbox.checked).toBe(false); expect(document.querySelector('[aria-label="Complete allocation review"]')?.textContent).not.toContain('SUB-002');
+  });
+
+  it('requires a reason to reject a pending payment', async () => {
+    await render(); await act(async () => { button('Reject claim').click(); }); const confirm = button('Confirm reject'); const reason = document.querySelector('input[aria-label="Monthly payment decision reason"]') as HTMLInputElement;
+    expect(confirm.disabled).toBe(true); expect(api.rejectPayment).not.toHaveBeenCalled(); await act(async () => { enter(reason, 'Reference could not be confirmed'); }); expect(confirm.disabled).toBe(false);
+    await act(async () => { confirm.click(); }); await settle(); expect(api.rejectPayment).toHaveBeenCalledWith('pay-1', 'Reference could not be confirmed');
+  });
+
+  it('allows reversal only for verified payments and requires a reason', async () => {
+    api.payment.mockResolvedValue(payment('verified')); await render(); expect(button('Reject claim')).toBeUndefined(); await act(async () => { button('Reverse verification').click(); });
+    const confirm = button('Confirm reverse'); const reason = document.querySelector('input[aria-label="Monthly payment decision reason"]') as HTMLInputElement; expect(confirm.disabled).toBe(true);
+    await act(async () => { enter(reason, 'Bank transfer was reversed'); }); expect(confirm.disabled).toBe(false); await act(async () => { confirm.click(); }); await settle(); expect(api.reversePayment).toHaveBeenCalledWith('pay-1', 'Bank transfer was reversed');
+  });
+
+  it('does not show success when verification fails', async () => {
+    let invoiceReads = 0; api.invoices.mockImplementation(async () => { invoiceReads++; return { data: [invoice('inv-1', 'SUB-001', invoiceReads > 1 ? 90000 : 100000), invoice('inv-2', 'SUB-002', 80000)], meta: { current_page: 1, last_page: 1, per_page: 10, total: 2 } }; });
+    api.verifyPayment.mockRejectedValue(new Error('Allocation conflict')); await render(); const inputs = Array.from(document.querySelectorAll('input[aria-label^="Allocation for"]')) as HTMLInputElement[];
+    await act(async () => { enter(inputs[0], '1000'); enter(inputs[1], '500'); }); const checkbox = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement; await act(async () => { checkbox.click(); button('Verify payment').click(); }); await settle();
+    expect(document.body.textContent).toContain('Allocation conflict'); expect(document.body.textContent).not.toContain('Payment verified'); expect(checkbox.checked).toBe(false); expect(button('Verify payment').disabled).toBe(true);
+  });
+
+  it('clears allocation and confirmation state when the selected payment changes', async () => {
+    const secondPayment = { ...payment(), id: 'pay-2', external_reference: 'RAAST-SECOND' };
+    api.payments.mockResolvedValue({ data: [payment(), secondPayment], meta: { current_page: 1, last_page: 1, per_page: 20, total: 2 } }); api.payment.mockImplementation(async id => id === 'pay-2' ? secondPayment : payment());
+    await render(); const inputs = Array.from(document.querySelectorAll('input[aria-label^="Allocation for"]')) as HTMLInputElement[]; await act(async () => { enter(inputs[0], '1000'); enter(inputs[1], '500'); }); const checkbox = Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement; await act(async () => { checkbox.click(); }); expect(checkbox.checked).toBe(true);
+    const reviews = Array.from(document.querySelectorAll('button')).filter(node => node.textContent === 'Review'); await act(async () => { (reviews[1] as HTMLButtonElement).click(); }); await settle();
+    expect(api.payment).toHaveBeenCalledWith('pay-2'); expect((document.querySelector('input[aria-label="Allocation for SUB-001"]') as HTMLInputElement).value).toBe(''); expect((Array.from(document.querySelectorAll('input[type="checkbox"]')).pop() as HTMLInputElement).checked).toBe(false);
+  });
 });

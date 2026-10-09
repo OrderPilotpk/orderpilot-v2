@@ -61,7 +61,11 @@ const query = (values: Record<string, unknown>) => {
   });
   return params.toString();
 };
-const paymentDateBoundary = (value: string | undefined, end: boolean) => value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${end ? '23:59:59.999' : '00:00:00.000'}Z` : value;
+export const paymentDateBoundary = (value: string | undefined, end: boolean) => {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const localTime = end ? '23:59:59.999' : '00:00:00.000';
+  return new Date(`${value}T${localTime}+05:00`).toISOString();
+};
 
 export const subscriptionBillingAdminApi = {
   overview: async () => (await apiClient<{ data: SubscriptionOverview }>('/superadmin/subscription-billing/overview')).data,
