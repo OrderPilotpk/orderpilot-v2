@@ -1,5 +1,22 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-09] Entry ID: PRE-DEPLOYMENT-AI-RUNTIME-PHASE1-AUDIT-001 | Component: @w-backend / @w-ai / @w-cart / @w-commercial-billing
+- **Task**: Perform pre-deployment failure root-cause audit and resolution on branch `integration/ai-runtime-phase1-staging`.
+- **Symptom & Root Cause**:
+  1. `RestaurantTransactionalAiToolsTest.php`: `$prepRes['snapshot_id']` extraction crashed because snapshot ID was in `'snapshot_id'` key. Customer text grounder also required item grounding ("Zinger Burger") in customer text (`$msgInit`).
+  2. `DeterministicPaymentMethodCheckoutTest.php`: Automated PHPUnit tests executed within 0ms timestamp offsets. `OrderConfirmationGuard::authorize` requires prompt message timestamp to be strictly earlier (`lt`) than confirmation message timestamp. Resolved by enforcing 1s timestamp offset in test fixtures and using test conversation channel.
+  3. `CommercialAccountRestrictionTest.php` (test 2): Replaying an order confirmation turn on a restricted business in 2-step checkout previously set state to `pending_clarification: payment_selection` instead of `pending_order_confirmation: STATE_AWAITING`. In 2-step checkout, replaying a confirmation turn requires state to be `STATE_AWAITING` so `RestaurantOrderService::createFromCart` returns existing order via `idempotency_key` without throwing `CommercialOrderRestrictedException`.
+- **Resolution [SUCCESS]**:
+  - Grounded customer text in transactional AI tool test context.
+  - Added timestamp separation between prompt issuance and explicit confirmation in test helpers.
+  - Aligned idempotent replay state in `CommercialAccountRestrictionTest` test 2 to 2-step `STATE_AWAITING` snapshot metadata.
+- **Validation [PASS]**:
+  - Focused feature test suite: 79/79 passed (100%).
+  - Full backend test suite (`php artisan test`): 1485 passed (8252 assertions), 0 failures.
+  - Scoped git commit created: `29029f04ee88ebccba5bfbdcb9094ed47bbec7be`.
+  - Pushed to `integration/ai-runtime-phase1-staging`.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-07] Entry ID: VOICE-ORDER-GROUNDING-AND-INBOX-AUDIO-FIX-001 | Component: @w-backend / @w-ai / @w-inbox / @w-frontend / @w-voice
 - **Symptom**:
   1. Voice note orders failed to place or got "forgotten" after customer provided delivery address ("Latifabad Unit 11"); bot claimed "Aapki cart abhi khali hai".

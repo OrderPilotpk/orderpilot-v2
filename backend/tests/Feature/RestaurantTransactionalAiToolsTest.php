@@ -352,6 +352,12 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         $snapshotId = $prepRes['snapshot_id'];
 
+        $guard = app(\App\Domain\AI\Services\OrderConfirmationGuard::class);
+        $this->convA1->refresh();
+        $pending = $guard->getPending($this->convA1);
+        $pending['created_at'] = now()->subSeconds(10)->toIso8601String();
+        $this->convA1->update(['metadata' => array_merge($this->convA1->metadata ?? [], ['pending_order_confirmation' => $pending])]);
+
         $promptIssuedAt = now()->subSeconds(2);
         $promptMsg = \App\Models\Message::create([
             'business_id' => $this->restaurantA->id,
@@ -367,7 +373,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             ],
         ]);
 
-        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+        $guard->markPromptIssued(
             $this->convA1,
             (string) $promptMsg->id,
             $snapshotId,
@@ -457,6 +463,12 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         $snapshotId = $prepRes['snapshot_id'];
 
+        $guard = app(\App\Domain\AI\Services\OrderConfirmationGuard::class);
+        $this->convA1->refresh();
+        $pending = $guard->getPending($this->convA1);
+        $pending['created_at'] = now()->subSeconds(10)->toIso8601String();
+        $this->convA1->update(['metadata' => array_merge($this->convA1->metadata ?? [], ['pending_order_confirmation' => $pending])]);
+
         $promptIssuedAt = now()->subSeconds(2);
         $promptMsg = \App\Models\Message::create([
             'business_id' => $this->restaurantA->id,
@@ -472,7 +484,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             ],
         ]);
 
-        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+        $guard->markPromptIssued(
             $this->convA1,
             (string) $promptMsg->id,
             $snapshotId,

@@ -794,12 +794,13 @@ class RestaurantMenuHardeningTest extends TestCase
 
         // Create order via RestaurantOrderService
         $orderService = app(RestaurantOrderService::class);
+        $sysAuth = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue((string)$this->businessA->id, (string)$conversation->id, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
         $orderData = $orderService->createFromCart($this->businessA->id, $conversation->id, [
             'fulfillment_type' => 'delivery',
             'customer_name' => 'Order Customer',
             'customer_phone' => '+923004445566',
             'delivery_address' => 'House 12, Street 3',
-        ]);
+        ], null, $sysAuth);
 
         $order = RestaurantOrder::find($orderData['order_id'] ?? $orderData['id']);
         $this->assertNotNull($order);

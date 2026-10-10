@@ -400,6 +400,8 @@ class CommercialAccountRestrictionTest extends TestCase
 
         $orderCountBefore = RestaurantOrder::count();
 
+        $serverAuthContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue($business->id, $conversationId, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
+
         // Attempt order creation via RestaurantOrderService
         $orderService = app(RestaurantOrderService::class);
 
@@ -408,7 +410,7 @@ class CommercialAccountRestrictionTest extends TestCase
                 'fulfillment_type' => 'delivery',
                 'delivery_address' => 'Test Address 123',
                 'payment_method' => 'cod',
-            ]);
+            ], null, $serverAuthContext);
             $this->fail('Expected CommercialOrderRestrictedException to be thrown.');
         } catch (CommercialOrderRestrictedException $exception) {
             $this->assertStringContainsString('ORDERING_TEMPORARILY_UNAVAILABLE', $exception->getMessage());
@@ -463,6 +465,7 @@ class CommercialAccountRestrictionTest extends TestCase
 
         $orderService = app(RestaurantOrderService::class);
         $idempotencyKey = 'wa-idemp-'.uniqid();
+        $serverAuthContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue($business->id, $conversationId, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
 
         // 1. Create order while UNRESTRICTED
         $createdOrderData = $orderService->createFromCart(
@@ -473,7 +476,8 @@ class CommercialAccountRestrictionTest extends TestCase
                 'delivery_address' => 'Test Address 123',
                 'payment_method' => 'cod',
             ],
-            $idempotencyKey
+            $idempotencyKey,
+            $serverAuthContext
         );
         $this->assertNotEmpty($createdOrderData['order_number']);
 
@@ -499,7 +503,8 @@ class CommercialAccountRestrictionTest extends TestCase
                 'delivery_address' => 'Test Address 123',
                 'payment_method' => 'cod',
             ],
-            $idempotencyKey
+            $idempotencyKey,
+            $serverAuthContext
         );
 
         $this->assertSame($createdOrderData['order_number'], $replayOrderData['order_number']);

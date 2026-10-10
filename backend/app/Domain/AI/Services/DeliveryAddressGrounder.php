@@ -50,17 +50,16 @@ class DeliveryAddressGrounder
         $proposedAddress = trim((string) $proposedAddress);
         $customerText = trim((string) $currentCustomerText);
 
-        // 1. Trusted Programmatic Context: requires verified server-issued authorization context
-        $isTrusted = ($authContext instanceof ServerIssuedAuthorizationContext)
-            && $authContext->verify((string) $conversation->business_id, (string) $conversation->id, ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE);
-
-        if ($isTrusted && $proposedAddress !== '') {
-            return [
-                'grounded' => true,
-                'address' => $proposedAddress,
-                'source' => self::SOURCE_TRUSTED_PROGRAMMATIC,
-                'error' => null,
-            ];
+        // 1. Ground against current customer text: proposed address must be supported by exact/conservatively normalized customer evidence
+        if ($proposedAddress !== '' && $customerText !== '') {
+            if ($this->isAddressPresentInText($proposedAddress, $customerText)) {
+                return [
+                    'grounded' => true,
+                    'address' => $proposedAddress,
+                    'source' => self::SOURCE_CUSTOMER_TEXT,
+                    'error' => null,
+                ];
+            }
         }
 
         // 2. Check if customer text explicitly chose their saved DB address
@@ -74,16 +73,17 @@ class DeliveryAddressGrounder
             ];
         }
 
-        // 3. Ground against current customer text: proposed address must be supported by exact/conservatively normalized customer evidence
-        if ($proposedAddress !== '' && $customerText !== '') {
-            if ($this->isAddressPresentInText($proposedAddress, $customerText)) {
-                return [
-                    'grounded' => true,
-                    'address' => $proposedAddress,
-                    'source' => self::SOURCE_CUSTOMER_TEXT,
-                    'error' => null,
-                ];
-            }
+        // 3. Trusted Programmatic Context: requires verified server-issued authorization context
+        $isTrusted = ($authContext instanceof ServerIssuedAuthorizationContext)
+            && $authContext->verify((string) $conversation->business_id, (string) $conversation->id, ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE);
+
+        if ($isTrusted && $proposedAddress !== '') {
+            return [
+                'grounded' => true,
+                'address' => $proposedAddress,
+                'source' => self::SOURCE_TRUSTED_PROGRAMMATIC,
+                'error' => null,
+            ];
         }
 
         // 4. Ground against previously established workflow delivery address state in current conversation
@@ -188,7 +188,8 @@ class DeliveryAddressGrounder
         string $address,
         string $source,
         ?string $sourceMessageId = null,
-        mixed $authContext = null
+        mixed $authContext = null,
+        ?string $incomingText = null
     ): bool {
         $cleanAddress = trim($address);
         if ($cleanAddress === '') {
@@ -197,15 +198,24 @@ class DeliveryAddressGrounder
 
         switch ($source) {
             case self::SOURCE_CUSTOMER_TEXT:
+                if (! empty($incomingText) && $this->isAddressPresentInText($cleanAddress, $incomingText)) {
+                    return true;
+                }
                 $msg = null;
                 if (! empty($sourceMessageId)) {
-                    $msg = Message::find($sourceMessageId);
+                    $candidateMsg = Message::find($sourceMessageId);
+                    if ($candidateMsg && $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content)) {
+                        $msg = $candidateMsg;
+                    }
                 }
                 if (! $msg) {
                     $state = $conversation->metadata['delivery_address_state'] ?? null;
                     $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
-                    if ($storedMsgId) {
-                        $msg = Message::find($storedMsgId);
+                    if ($storedMsgId && $storedMsgId !== $sourceMessageId) {
+                        $candidateMsg = Message::find($storedMsgId);
+                        if ($candidateMsg && $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content)) {
+                            $msg = $candidateMsg;
+                        }
                     }
                 }
                 if (! $msg) {
@@ -219,6 +229,12 @@ class DeliveryAddressGrounder
                         ->first(fn ($m) => $this->isAddressPresentInText($cleanAddress, (string) $m->content));
                 }
                 if (! $msg) {
+                    $state = $conversation->metadata['delivery_address_state'] ?? null;
+                    if (is_array($state) && ! empty($state['source_text'])) {
+                        if ($this->isAddressPresentInText($cleanAddress, (string) $state['source_text'])) {
+                            return true;
+                        }
+                    }
                     return false;
                 }
                 if ((string) $msg->business_id !== (string) $conversation->business_id ||
@@ -327,7 +343,8 @@ class DeliveryAddressGrounder
         string $source,
         string $cartId,
         ?string $sourceMessageId = null,
-        ?string $originalSource = null
+        ?string $originalSource = null,
+        ?string $sourceText = null
     ): void {
         $conv = $conversation->fresh() ?? $conversation;
         $metadata = $conv->metadata ?? [];
@@ -336,12 +353,33 @@ class DeliveryAddressGrounder
         $origSource = $originalSource;
         $finalSourceMessageId = $sourceMessageId;
 
+        $existingAddress = (string) ($existingState['address'] ?? '');
+        $existingMsgId = $existingState['source_message_id'] ?? null;
+        $existingOrigSource = $existingState['original_source'] ?? $existingState['source'] ?? null;
+        $existingSourceText = $existingState['source_text'] ?? null;
+
+        $finalSourceText = $sourceText;
+
+        if (! empty($existingAddress) && self::normalize($existingAddress) === self::normalize($address)) {
+            if (empty($origSource)) {
+                $origSource = $existingOrigSource;
+            }
+            if ($source === self::SOURCE_WORKFLOW_PRESERVED || $source === self::SOURCE_TRUSTED_PROGRAMMATIC) {
+                if (! empty($existingMsgId)) {
+                    $finalSourceMessageId = (string) $existingMsgId;
+                }
+                if (! empty($existingSourceText) && $this->isAddressPresentInText($address, (string) $existingSourceText)) {
+                    $finalSourceText = (string) $existingSourceText;
+                }
+            }
+        }
+
         if ($source === self::SOURCE_WORKFLOW_PRESERVED) {
             if (empty($origSource)) {
-                $origSource = $existingState['original_source'] ?? $existingState['source'] ?? null;
+                $origSource = $existingOrigSource;
             }
-            if (! empty($existingState['source_message_id'])) {
-                $finalSourceMessageId = (string) $existingState['source_message_id'];
+            if (! empty($existingMsgId)) {
+                $finalSourceMessageId = (string) $existingMsgId;
             }
         } else {
             $origSource = $origSource ?: $source;
@@ -356,6 +394,7 @@ class DeliveryAddressGrounder
             'source' => $source,
             'original_source' => $origSource,
             'source_message_id' => $finalSourceMessageId,
+            'source_text' => $finalSourceText,
             'confirmed_at' => now()->toIso8601String(),
         ];
 

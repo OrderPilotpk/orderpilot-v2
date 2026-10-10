@@ -47,7 +47,14 @@ class RestaurantOrderService
         ?ServerIssuedAuthorizationContext $serverAuthContext = null
     ): array {
         // Remove caller-controlled trust authorization derived directly from order parameter arrays
-        unset($params['trusted_programmatic_context']);
+        unset($params['trusted_programmatic_context'], $params['is_trusted'], $params['server_auth_context']);
+
+        // Verify server authorization boundary
+        $hasVerifiedSystemAuth = ($serverAuthContext !== null)
+            && $serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
+        $hasVerifiedAddressAuth = ($serverAuthContext !== null)
+            && ($serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE)
+                || $serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER));
 
         // 1. Check Idempotency Key first
         if (! empty($idempotencyKey)) {
@@ -61,7 +68,7 @@ class RestaurantOrderService
             }
         }
 
-        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey, $serverAuthContext) {
+        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey, $serverAuthContext, $hasVerifiedSystemAuth, $hasVerifiedAddressAuth) {
             $business = Business::with('hours')->lockForUpdate()->findOrFail($businessId);
 
             // Re-check idempotency key under locked transaction to avoid race conditions
@@ -99,6 +106,15 @@ class RestaurantOrderService
             }
 
             $cart->loadMissing(['customer', 'business', 'conversation']);
+            $conversation = $cart->conversation?->fresh() ?? $cart->conversation;
+
+            // Determine if this is a WhatsApp AI order subject to Phase 1 Order Confirmation Guard
+            $isWhatsAppAiOrder = ($conversation !== null) && ! $hasVerifiedSystemAuth;
+
+            // Server-enforced Order Confirmation Guard Check for ALL WhatsApp AI orders
+            if ($isWhatsAppAiOrder) {
+                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
+            }
 
             // 3. Resolve Fulfillment & Grounded Delivery Address
             $fulfillmentType = $params['fulfillment_type'] ?? 'delivery';
@@ -113,81 +129,68 @@ class RestaurantOrderService
                 $deliveryAddress = $params['delivery_address'] ?? null;
                 $addressSource = $params['delivery_address_source'] ?? null;
 
-                $allowedSources = [
-                    DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
-                    DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
-                    DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
-                    DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC,
-                ];
-
                 if (empty($deliveryAddress)) {
                     throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid delivery address is required for delivery orders.');
                 }
 
                 if (empty($addressSource)) {
-                    $pending = $cart->conversation->metadata['pending_order_confirmation'] ?? null;
-                    $customerAddr = $cart->customer?->delivery_address ?? $cart->customer?->address ?? null;
-                    if ($cart->conversation === null || ! empty($params['is_trusted']) || ($params['server_auth_context'] ?? null) instanceof ServerIssuedAuthorizationContext) {
+                    $pending = $conversation?->metadata['pending_order_confirmation'] ?? null;
+                    if ($hasVerifiedAddressAuth) {
                         $addressSource = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
                     } elseif (is_array($pending) && ! empty($pending['delivery_address_source'])) {
                         $addressSource = $pending['delivery_address_source'];
-                    } elseif (is_array($cart->conversation->metadata['delivery_address_state'] ?? null) && ! empty($cart->conversation->metadata['delivery_address_state']['source'])) {
-                        $addressSource = $cart->conversation->metadata['delivery_address_state']['source'];
-                    } elseif (! empty($customerAddr) && trim((string) $customerAddr) === trim((string) $deliveryAddress)) {
-                        $addressSource = DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED;
-                    } elseif (! empty($params['incoming_text']) && app(DeliveryAddressGrounder::class)->ground($cart->conversation, $cart->customer, $deliveryAddress, $params['incoming_text'], $params['server_auth_context'] ?? null, $cart)['grounded']) {
-                        $addressSource = DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT;
-                    } else {
-                        $addressSource = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
+                    } elseif (is_array($conversation?->metadata['delivery_address_state'] ?? null) && ! empty($conversation->metadata['delivery_address_state']['source'])) {
+                        $addressSource = $conversation->metadata['delivery_address_state']['source'];
+                    } elseif (! empty($params['incoming_text']) && $conversation) {
+                        $grounding = app(DeliveryAddressGrounder::class)->ground($conversation, $cart->customer, $deliveryAddress, $params['incoming_text'], null, $cart);
+                        if ($grounding['grounded']) {
+                            $addressSource = $grounding['source'];
+                        }
                     }
+                }
+
+                $allowedSources = [
+                    DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
+                    DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+                ];
+
+                if ($hasVerifiedAddressAuth) {
+                    $allowedSources[] = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
                 }
 
                 if (empty($addressSource) || ! in_array($addressSource, $allowedSources, true)) {
                     throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: A valid non-null delivery address source is required for WhatsApp AI delivery orders.');
                 }
-            }
 
-            // Server-enforced Order Confirmation Guard Check
-            $pendingConfirmation = $cart->conversation?->metadata['pending_order_confirmation'] ?? null;
-            $isAiToolCall = is_array($pendingConfirmation) || ! empty($params['delivery_address_source']);
-            if ($cart->conversation && $isAiToolCall) {
-                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
-                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
-            }
-
-            if ($fulfillmentType === 'delivery') {
-
-                if ($cart->conversation && $isAiToolCall) {
-                    $workflowAddressState = $cart->conversation->metadata['delivery_address_state'] ?? null;
-                    $storedSource = is_array($workflowAddressState) ? ($workflowAddressState['source'] ?? null) : null;
+                if ($isWhatsAppAiOrder) {
+                    $workflowAddressState = $conversation->metadata['delivery_address_state'] ?? null;
                     $storedAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
                     $sourceMessageId = is_array($workflowAddressState) ? ($workflowAddressState['source_message_id'] ?? null) : null;
 
-                    if ($storedSource !== null && $storedSource !== $addressSource && $addressSource !== DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
-                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address source does not match stored grounded evidence.');
-                    }
-                    if ($addressSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && (empty($storedSource) || $storedAddress !== $deliveryAddress)) {
+                    if ($addressSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && (empty($storedAddress) || $storedAddress !== $deliveryAddress)) {
                         throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address does not match stored grounded evidence.');
                     }
 
                     // Require authoritative stored evidence for all delivery provenance types
                     $isProven = $this->addressGrounder->verifyProvenanceEvidence(
-                        $cart->conversation,
+                        $conversation,
                         $cart,
                         $cart->customer,
                         $deliveryAddress,
                         $addressSource,
                         $sourceMessageId,
-                        $serverAuthContext
+                        $serverAuthContext,
+                        $params['incoming_text'] ?? null
                     );
 
                     if (! $isProven) {
-                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: Delivery address provenance lacks authoritative stored evidence.');
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: Delivery address evidence could not be verified for WhatsApp AI delivery order.');
                     }
                 }
 
                 $deliveryArea = $params['area']
-                    ?? ($cart->conversation?->metadata['area'] ?? null)
+                    ?? ($conversation?->metadata['area'] ?? null)
                     ?? $cart->customer?->delivery_area;
             } else {
                 $deliveryAddress = 'Pickup / Counter';
@@ -237,7 +240,7 @@ class RestaurantOrderService
             }
 
             // Server-enforced Order Confirmation Guard Check under lock (after canonical monetary recalculation)
-            if ($cart->conversation && $isAiToolCall) {
+            if ($isWhatsAppAiOrder) {
                 $conversation = $cart->conversation->fresh() ?? $cart->conversation;
                 $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
             }

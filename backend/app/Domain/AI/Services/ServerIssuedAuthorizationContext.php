@@ -16,6 +16,7 @@ use InvalidArgumentException;
 final class ServerIssuedAuthorizationContext
 {
     public const OP_DELIVERY_PROVENANCE = 'delivery_address_provenance';
+    public const OP_SYSTEM_ORDER = 'system_order_creation';
 
     private function __construct(
         public readonly string $businessId,

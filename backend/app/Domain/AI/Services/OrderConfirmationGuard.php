@@ -526,7 +526,6 @@ class OrderConfirmationGuard
         // 8. Authoritative monetary totals check
         if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
             round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
-            fwrite(STDERR, "AUTHORIZE_FAIL: subtotal/discount mismatch\n");
             return false;
         }
 

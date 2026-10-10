@@ -2140,4 +2140,208 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         // Order was NOT created
         $this->assertEquals(0, RestaurantOrder::count());
     }
+
+    /**
+     * Mandatory security negative tests covering P0 order confirmation bypass requirements.
+     */
+    public function test_mandatory_security_negative_assertions_for_order_confirmation_bypass(): void
+    {
+        $service = app(RestaurantOrderService::class);
+        $cart = $this->createActiveCartWithItem();
+
+        // 1. Calling createFromCart without pending confirmation or provenance must fail closed
+        try {
+            $service->createFromCart($this->business->id, $this->conversation->id, [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'payment_method' => 'cod',
+            ]);
+            $this->fail('Expected InvalidArgumentException when calling createFromCart without confirmation');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('FINAL_CONFIRMATION_REQUIRED', $e->getMessage());
+        }
+
+        // 2. Supplying is_trusted = true in params must not bypass confirmation
+        try {
+            $service->createFromCart($this->business->id, $this->conversation->id, [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'payment_method' => 'cod',
+                'is_trusted' => true,
+                'trusted_programmatic_context' => true,
+            ]);
+            $this->fail('Expected InvalidArgumentException when supplying is_trusted flag in params');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('FINAL_CONFIRMATION_REQUIRED', $e->getMessage());
+        }
+
+        // 3. Supplying a customer saved address must not bypass consent
+        $this->customer->update(['delivery_address' => 'Flat 4B, Latifabad Unit 7']);
+        try {
+            $service->createFromCart($this->business->id, $this->conversation->id, [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'payment_method' => 'cod',
+            ]);
+            $this->fail('Expected InvalidArgumentException when supplying customer saved address without confirmation');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('FINAL_CONFIRMATION_REQUIRED', $e->getMessage());
+        }
+
+        // 4. Removing delivery_address_source must not bypass authorization
+        try {
+            $service->createFromCart($this->business->id, $this->conversation->id, [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'payment_method' => 'cod',
+            ]);
+            $this->fail('Expected InvalidArgumentException when delivery_address_source is omitted');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('FINAL_CONFIRMATION_REQUIRED', $e->getMessage());
+        }
+
+        // 5. Calling from a different business or conversation must fail
+        $guard = app(OrderConfirmationGuard::class);
+        $prepMsg = $this->createCustomerMessage('1 Zinger Flat 4B, Latifabad Unit 7 cod', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(20));
+        $snapshot = $guard->prepare($this->conversation, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+            'notes' => null,
+        ], (string) $prepMsg->id);
+
+        $pending = $guard->getPending($this->conversation);
+        $pending['created_at'] = now()->subSeconds(15)->toIso8601String();
+        $this->conversation->update([
+            'metadata' => array_merge($this->conversation->metadata ?? [], [
+                'pending_order_confirmation' => $pending,
+            ]),
+        ]);
+
+        $promptMsg = $this->createCustomerMessage('Summary Prompt', $this->conversation, $this->business, 'outbound', 'system', now()->subSeconds(8));
+        $promptMsg->update([
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshot['snapshot_id'],
+            ],
+        ]);
+        $guard->markPromptIssued($this->conversation, (string) $promptMsg->id, $snapshot['snapshot_id'], now()->subSeconds(8));
+
+        $confirmMsg = $this->createCustomerMessage('ji confirm kar do', $this->conversation, $this->business, 'inbound', 'customer', now()->addSeconds(2));
+        $authorized = $guard->authorize($this->conversation, (string) $confirmMsg->id, $cart, [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'payment_method' => 'cod',
+            'notes' => null,
+        ]);
+        $this->assertTrue($authorized);
+
+        // Cross-business / cross-conversation call must fail
+        $otherBiz = \App\Models\Business::create(['name' => 'Other Biz', 'slug' => 'other-biz-'.(string) \Illuminate\Support\Str::uuid(), 'metadata' => ['accept_orders_when_closed' => true]]);
+        $otherCart = Cart::create([
+            'business_id' => $otherBiz->id,
+            'conversation_id' => $this->conversation->id,
+            'customer_id' => $this->customer->id,
+            'status' => 'active',
+            'subtotal' => 500,
+            'total' => 500,
+        ]);
+        $firstItem = $cart->items->first();
+        \App\Models\CartItem::create([
+            'cart_id' => $otherCart->id,
+            'menu_item_id' => $firstItem->menu_item_id,
+            'item_name_snapshot' => $firstItem->item_name_snapshot,
+            'unit_price' => 500,
+            'unit_price_snapshot' => 500,
+            'quantity' => 1,
+            'line_total' => 500,
+        ]);
+
+        try {
+            $service->createFromCart($otherBiz->id, $this->conversation->id, [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                'payment_method' => 'cod',
+                'notes' => null,
+            ]);
+            $this->fail('Expected InvalidArgumentException for cross-business createFromCart call');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('STALE_FINAL_CONFIRMATION', $e->getMessage());
+        }
+
+        // 6. Legitimate authenticated non-AI order creation must still work via ServerIssuedAuthorizationContext
+        $nonAiConv = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'channel' => 'system',
+            'status' => 'active',
+        ]);
+        $nonAiCart = Cart::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $nonAiConv->id,
+            'customer_id' => $this->customer->id,
+            'status' => 'active',
+            'subtotal' => 500,
+            'total' => 500,
+        ]);
+        $cat = MenuCategory::firstOrCreate(['business_id' => $this->business->id], ['name' => 'Main']);
+        $item = MenuItem::create(['business_id' => $this->business->id, 'category_id' => $cat->id, 'name' => 'Non AI Item', 'price' => 500, 'is_available' => true]);
+        \App\Models\CartItem::create([
+            'cart_id' => $nonAiCart->id,
+            'menu_item_id' => $item->id,
+            'item_name_snapshot' => $item->name,
+            'unit_price' => 500,
+            'unit_price_snapshot' => 500,
+            'quantity' => 1,
+            'line_total' => 500,
+        ]);
+
+        $serverAuthContext = ServerIssuedAuthorizationContext::issue($this->business->id, $nonAiCart->conversation_id, ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
+        $orderRes = $service->createFromCart(
+            $this->business->id,
+            $nonAiCart->conversation_id,
+            [
+                'fulfillment_type' => 'pickup',
+                'payment_method' => 'cod',
+            ],
+            'non_ai_idempotency_key_1',
+            $serverAuthContext
+        );
+        $this->assertArrayHasKey('order_number', $orderRes);
+
+        // 7. Repeated confirmed WhatsApp requests create exactly one order
+        $idempotencyKey = 'confirmed_order_idempotency_key_123';
+        $res1 = $service->createFromCart(
+            $this->business->id,
+            $this->conversation->id,
+            [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                'payment_method' => 'cod',
+                'notes' => null,
+            ],
+            $idempotencyKey
+        );
+        $this->assertFalse($res1['is_replay'] ?? false);
+
+        $res2 = $service->createFromCart(
+            $this->business->id,
+            $this->conversation->id,
+            [
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Flat 4B, Latifabad Unit 7',
+                'delivery_address_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                'payment_method' => 'cod',
+                'notes' => null,
+            ],
+            $idempotencyKey
+        );
+        $this->assertTrue($res2['is_replay']);
+        $this->assertEquals($res1['order_number'], $res2['order_number']);
+    }
 }

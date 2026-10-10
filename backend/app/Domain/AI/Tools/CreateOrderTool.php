@@ -187,7 +187,9 @@ class CreateOrderTool implements AiToolInterface
                 $deliveryAddress,
                 $deliveryAddressSource,
                 (string) $cart->id,
-                $incomingMessageId
+                $incomingMessageId,
+                null,
+                $customerText
             );
         } else {
             $deliveryAddress = 'Pickup / Counter';
@@ -301,7 +303,7 @@ class CreateOrderTool implements AiToolInterface
         $params = [
             'fulfillment_type' => $fulfillmentType,
             'delivery_address' => $deliveryAddress,
-            'delivery_address_source' => $deliveryAddressSource,
+            'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
             'payment_method' => $canonicalPaymentMethod,
             'notes' => $args['notes'] ?? null,
         ];
