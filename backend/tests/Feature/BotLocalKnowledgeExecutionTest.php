@@ -1262,6 +1262,97 @@ class BotLocalKnowledgeExecutionTest extends TestCase
         $this->assertContains('uncommitted_order_claimed_as_placed', $res['violations']);
         $this->assertStringContainsString('Is waqt order confirm nahi ho saka', $res['reply']);
     }
+
+    public function test_add_to_cart_mutation_enforces_canonical_items_prices_and_totals(): void
+    {
+        $business = Business::create(['name' => 'Cart Fact Biz', 'slug' => 'cart-fact-biz', 'type' => 'restaurant', 'plan' => 'Pro', 'is_active' => true]);
+        $cat = MenuCategory::create(['business_id' => $business->id, 'name' => 'Main']);
+        $item = MenuItem::create(['business_id' => $business->id, 'category_id' => $cat->id, 'name' => 'Chicken Biryani', 'price' => 380, 'is_available' => true]);
+        MenuItemVariant::create(['business_id' => $business->id, 'item_id' => $item->id, 'menu_item_id' => $item->id, 'name' => 'Regular', 'price_override' => 380, 'is_available' => true]);
+        MenuItemAddOn::create(['business_id' => $business->id, 'item_id' => $item->id, 'menu_item_id' => $item->id, 'name' => 'Extra Raita', 'price' => 50, 'is_available' => true]);
+
+        $validator = new CatalogFactualValidator;
+
+        // 1. Tool added Chicken Biryani, but model reply hallucinates unsupported Mutton BBQ Plate
+        $toolTraces1 = [
+            [
+                'tool' => 'Add_To_Cart',
+                'result' => [
+                    'success' => true,
+                    'added_item' => [
+                        'name' => 'Chicken Biryani',
+                        'variant' => 'Regular',
+                        'add_ons' => ['Extra Raita'],
+                        'unit_price' => 380,
+                    ],
+                    'total' => 430,
+                ],
+            ],
+        ];
+
+        $hallucinatedReply = 'Mutton BBQ Plate PKR 1,200 cart mein add kar diya gaya hai.';
+        $res1 = $validator->validate($hallucinatedReply, 'Biryani add karein', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $toolTraces1);
+
+        $this->assertFalse($res1['is_valid']);
+        $this->assertSame('repaired', $res1['status']);
+        $this->assertStringNotContainsString('Mutton BBQ Plate', $res1['reply']);
+        $this->assertStringContainsString('Chicken Biryani', $res1['reply']);
+        $this->assertStringContainsString('430', $res1['reply']);
+
+        // 2. Legitimate variant and add-on confirmation is preserved, while wrong total is corrected
+        $replyWithWrongTotal = 'Chicken Biryani (Regular) with Extra Raita add kar diya hai. Total bill PKR 1,500 hai.';
+        $res2 = $validator->validate($replyWithWrongTotal, 'Biryani regular raita ke sath add karein', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $toolTraces1);
+
+        $this->assertFalse($res2['is_valid']);
+        $this->assertSame('repaired', $res2['status']);
+        $this->assertContains('incorrect_cart_total (claimed: 1500, actual: 430)', $res2['violations']);
+        $this->assertStringContainsString('Chicken Biryani (Regular)', $res2['reply']);
+        $this->assertStringContainsString('Extra Raita', $res2['reply']);
+        $this->assertStringContainsString('430', $res2['reply']);
+        $this->assertStringNotContainsString('1,500', $res2['reply']);
+    }
+
+    public function test_create_order_awaiting_receipt_enforces_pending_payment_verification_semantics(): void
+    {
+        $business = Business::create(['name' => 'Online Pay Biz', 'slug' => 'online-pay-biz', 'type' => 'restaurant', 'plan' => 'Pro', 'is_active' => true]);
+        $validator = new CatalogFactualValidator;
+
+        $onlinePendingResult = [
+            'success' => true,
+            'order_id' => '0192e2b3-7649-7230-9b43-ef8912345678',
+            'order_number' => 'OP-2048',
+            'subtotal' => 1000,
+            'delivery_fee' => 150,
+            'total' => 1150,
+            'payment_method' => 'easypaisa',
+            'payment_status' => 'awaiting_receipt',
+            'requires_receipt' => true,
+        ];
+
+        $toolTraces = [
+            ['tool' => 'Create_Order', 'result' => $onlinePendingResult],
+        ];
+
+        // 1. Model falsely claims payment is already verified / settled
+        $fictionalPaidReply = 'Aap ki payment verify ho gayi hai! Order #OP-2048 confirm ho gaya.';
+        $res1 = $validator->validate($fictionalPaidReply, 'Order confirm karein', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $toolTraces);
+
+        $this->assertFalse($res1['is_valid']);
+        $this->assertSame('repaired', $res1['status']);
+        $this->assertContains('payment_receipt_verification_required', $res1['violations']);
+        $this->assertStringContainsString('OP-2048', $res1['reply']);
+        $this->assertStringContainsString('1,150', $res1['reply']);
+        $this->assertStringContainsString('Payment verification pending hai', $res1['reply']);
+        $this->assertStringContainsString('receipt/screenshot share karein', $res1['reply']);
+
+        // 2. Model properly asks customer for receipt verification
+        $validReceiptPrompt = 'Aap ka order #OP-2048 receive ho gaya hai (Total: PKR 1,150 via EASYPAISA). Barah-e-karam payment receipt share karein.';
+        $res2 = $validator->validate($validReceiptPrompt, 'Order confirm karein', ['business_id' => (string) $business->id, 'target_language' => 'romanUrdu'], $toolTraces);
+
+        $this->assertTrue($res2['is_valid']);
+        $this->assertSame('verified_transactional', $res2['status']);
+        $this->assertSame([], $res2['violations']);
+    }
 }
 
 

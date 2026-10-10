@@ -212,6 +212,7 @@ class CatalogFactualValidator
                     if ($displayOrderNum !== '') {
                         $formattedTotal = $authTotal !== null ? number_format($authTotal, 0) : null;
                         $repairedTx = $replyText;
+                        $orderViolations = [];
 
                         // Enforce authoritative customer-facing order number (never UUID!)
                         if (preg_match('/#\s*([0-9a-zA-Z\-_]+)/', $repairedTx, $mId)) {
@@ -244,17 +245,36 @@ class CatalogFactualValidator
                             }
                         }
 
+                        // Enforce payment-pending semantics when awaiting receipt
+                        if ($requiresReceipt) {
+                            $falselyClaimsPaid = (bool) preg_match('/(?:payment (?:is )?(?:receive|received|verified|verify|confirm|confirmed|settled|done|ho gayi|mil gayi|kar di)|adaigi (?:ho gayi|wasool)|pese mil gaye)/iu', $repairedTx);
+                            $hasReceiptInstruction = (bool) preg_match('/(?:(?:receipt|screenshot|slip|rasid)\s*(?:bhejein|share|send|upload|de dein|faraham)|(?:bhejein|share|send|upload|provide)\s*(?:your\s*)?(?:receipt|screenshot|slip|rasid)|payment verification (?:ke liye|pending|required|is pending))/iu', $repairedTx);
+
+                            if ($falselyClaimsPaid || ! $hasReceiptInstruction) {
+                                $orderViolations[] = 'payment_receipt_verification_required';
+                                $repairedTx = match (strtolower($targetLanguage)) {
+                                    CustomerLanguageResolver::LANG_ENGLISH => "Order #{$displayOrderNum} received (Total: PKR {$formattedTotal} via {$paymentMethod}). Payment verification is pending — please share your payment receipt/screenshot to confirm your order.",
+                                    CustomerLanguageResolver::LANG_URDU => "آرڈر #{$displayOrderNum} موصول ہو گیا (کل رقم {$formattedTotal} روپے بذریعہ {$paymentMethod})۔ ادائیگی کی تصدیق زیر التواء ہے — برائے مہربانی رسید یا اسکرین شاٹ شیئر کریں۔",
+                                    CustomerLanguageResolver::LANG_SINDHI => "آرڊر #{$displayOrderNum} ملي ويو (ڪل رقم {$formattedTotal} رپيا {$paymentMethod} ذريعي). ادائيگي جي تصديق پينڊنگ آهي — مهرباني ڪري رسيد يا اسڪرين شاٽ شيئر ڪريو.",
+                                    default => "Aap ka order #{$displayOrderNum} receive ho gaya hai (Total: PKR {$formattedTotal} via {$paymentMethod}). Payment verification pending hai — barah-e-karam confirmation ke liye payment receipt/screenshot share karein.",
+                                };
+                            }
+                        }
+
+                        $isOrderValid = empty($orderViolations);
+
                         return [
-                            'is_valid' => true,
+                            'is_valid' => $isOrderValid,
                             'reply' => $repairedTx,
-                            'status' => 'verified_transactional',
-                            'violations' => [],
+                            'status' => $isOrderValid ? 'verified_transactional' : 'repaired',
+                            'violations' => $orderViolations,
                             'evidence_summary' => [
                                 'order_number' => $displayOrderNum,
                                 'subtotal' => $authSubtotal,
                                 'delivery_fee' => $authDelivery,
                                 'total' => $authTotal,
                                 'payment_status' => $paymentStatus,
+                                'payment_method' => $paymentMethod,
                             ],
                         ];
                     }
@@ -262,23 +282,126 @@ class CatalogFactualValidator
             }
         }
 
-        // 3. Cart mutation enforcement: failed or pending mutations must never produce success confirmation
+        // 3. Cart mutation enforcement: validate cart mutations against canonical database and mutation facts
         foreach ($toolTraces as $trace) {
             $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
             if (in_array($tool, ['addtocart', 'adddealtocart'], true)) {
                 $res = $trace['result'] ?? [];
                 if (! empty($res['success'])) {
-                    $addedItem = $res['added_item']['name'] ?? ($res['deal_name'] ?? 'Item');
-                    $tot = isset($res['total']) ? (float) $res['total'] : null;
+                    $authAddedItemName = (string) ($res['added_item']['name'] ?? $res['deal_name'] ?? $res['item_name'] ?? '');
+                    $authVariant = (string) ($res['added_item']['variant'] ?? '');
+                    $authAddOns = (array) ($res['added_item']['add_ons'] ?? []);
+                    $authUnitPrice = isset($res['added_item']['unit_price']) ? (float) $res['added_item']['unit_price'] : (isset($res['price']) ? (float) $res['price'] : null);
+                    $authTotal = isset($res['total']) ? (float) $res['total'] : null;
+                    $authSubtotal = isset($res['subtotal']) ? (float) $res['subtotal'] : null;
+
+                    $evidence = $this->buildEvidence($businessId, $toolTraces);
+                    $repairedCartReply = $replyText;
+                    $cartViolations = [];
+
+                    // Scan candidate dishes in reply to ensure no unsupported products are mentioned
+                    $dishCandidates = $this->extractCandidateDishes($replyText);
+                    $unsupportedFound = false;
+                    foreach ($dishCandidates as $dishCand) {
+                        $normCand = CatalogEvidence::normalizeName($dishCand);
+                        $matchedItem = $evidence->findItem($dishCand);
+                        $matchedDeal = $evidence->findDeal($dishCand);
+                        $matchesAdded = $authAddedItemName !== '' && (
+                            strcasecmp($dishCand, $authAddedItemName) === 0 ||
+                            CatalogEvidence::normalizeName($authAddedItemName) === $normCand
+                        );
+
+                        $isKnownEntity = false;
+                        if ($matchedItem || $matchedDeal || $matchesAdded) {
+                            $isKnownEntity = true;
+                        } elseif ($authVariant !== '' && (strcasecmp($dishCand, $authVariant) === 0 || stripos($authVariant, $dishCand) !== false)) {
+                            $isKnownEntity = true;
+                        } else {
+                            foreach ($authAddOns as $ao) {
+                                if (strcasecmp($dishCand, (string) $ao) === 0 || stripos((string) $ao, $dishCand) !== false || stripos($dishCand, (string) $ao) !== false) {
+                                    $isKnownEntity = true;
+                                    break;
+                                }
+                            }
+                            if (! $isKnownEntity) {
+                                foreach ($evidence->items as $it) {
+                                    foreach ($it['variants'] ?? [] as $v) {
+                                        if (strcasecmp($dishCand, (string) $v['name']) === 0) {
+                                            $isKnownEntity = true;
+                                            break 2;
+                                        }
+                                    }
+                                    foreach ($it['add_ons'] ?? [] as $a) {
+                                        if (strcasecmp($dishCand, (string) $a['name']) === 0 || stripos((string) $a['name'], $dishCand) !== false || stripos($dishCand, (string) $a['name']) !== false) {
+                                            $isKnownEntity = true;
+                                            break 2;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (! $isKnownEntity) {
+                            $unsupportedFound = true;
+                            $cartViolations[] = "unsupported_item:{$dishCand}";
+                        }
+                    }
+
+                    if ($authAddedItemName !== '' && $unsupportedFound) {
+                        $formattedTotalStr = $authTotal !== null ? number_format($authTotal, 0) : '';
+                        $safeCartSuccess = match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => "Added {$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " to your cart." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                            CustomerLanguageResolver::LANG_URDU => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " آپ کے کارٹ میں شامل کر دیا گیا۔" . ($formattedTotalStr !== '' ? " کارٹ کا کل بل: {$formattedTotalStr} روپے۔" : ''),
+                            CustomerLanguageResolver::LANG_SINDHI => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " توهان جي ڪارٽ ۾ شامل ڪيو ويو." . ($formattedTotalStr !== '' ? " ڪل بل: {$formattedTotalStr} رپيا." : ''),
+                            default => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " aap ke cart mein add kar diya gaya hai." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                        };
+
+                        return [
+                            'is_valid' => false,
+                            'reply' => $safeCartSuccess,
+                            'status' => 'repaired',
+                            'violations' => $cartViolations,
+                            'evidence_summary' => [
+                                'added_item' => $authAddedItemName,
+                                'variant' => $authVariant,
+                                'add_ons' => $authAddOns,
+                                'total' => $authTotal,
+                            ],
+                        ];
+                    }
+
+                    // Independent Cart Total Enforcement
+                    if ($authTotal !== null && preg_match('/\b(?:total|bill|total bill|cart total)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedCartReply, $mTot)) {
+                        $claimedTot = (float) str_replace(',', '', $mTot[1]);
+                        if ($claimedTot !== $authTotal) {
+                            $cartViolations[] = "incorrect_cart_total (claimed: {$claimedTot}, actual: {$authTotal})";
+                            $repairedCartReply = (string) preg_replace('/(\b(?:total|bill|total bill|cart total)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authTotal, 0), $repairedCartReply, 1);
+                        }
+                    }
+
+                    // Independent Unit Price Enforcement for added item
+                    if ($authUnitPrice !== null && $authAddedItemName !== '') {
+                        if (preg_match('/' . preg_quote($authAddedItemName, '/') . '[^.!?\n]*?\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedCartReply, $mPrice)) {
+                            $claimedPrice = (float) str_replace(',', '', $mPrice[1]);
+                            if ($claimedPrice !== $authUnitPrice && $claimedPrice > 0 && $claimedPrice !== $authTotal) {
+                                $cartViolations[] = "incorrect_price:{$authAddedItemName} (claimed: {$claimedPrice}, actual: {$authUnitPrice})";
+                                $repairedCartReply = (string) preg_replace('/(' . preg_quote($authAddedItemName, '/') . '[^.!?\n]*?\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authUnitPrice, 0), $repairedCartReply, 1);
+                            }
+                        }
+                    }
+
+                    $isValid = empty($cartViolations);
 
                     return [
-                        'is_valid' => true,
-                        'reply' => $replyText,
-                        'status' => 'verified_cart_mutation',
-                        'violations' => [],
+                        'is_valid' => $isValid,
+                        'reply' => $repairedCartReply,
+                        'status' => $isValid ? 'verified_cart_mutation' : 'repaired',
+                        'violations' => $cartViolations,
                         'evidence_summary' => [
-                            'added_item' => $addedItem,
-                            'total' => $tot,
+                            'added_item' => $authAddedItemName,
+                            'variant' => $authVariant,
+                            'add_ons' => $authAddOns,
+                            'total' => $authTotal,
                         ],
                     ];
                 } elseif (empty($res['success'])) {
@@ -601,6 +724,11 @@ class CatalogFactualValidator
                     'name' => (string) $v->name,
                     'price' => (float) ($v->price_override ?? $item->price),
                 ])->all(),
+                'add_ons' => $item->addOns->map(fn ($a) => [
+                    'id' => (string) $a->id,
+                    'name' => (string) $a->name,
+                    'price' => (float) ($a->price ?? 0),
+                ])->all(),
             ];
         }
 
@@ -685,21 +813,65 @@ class CatalogFactualValidator
         }
 
         $lower = strtolower($clean);
-        $nonDishWords = [
+        $nonDishTokens = [
             'our', 'my', 'the', 'this', 'that', 'we', 'you', 'order', 'please', 'hello', 'salam',
             'ji', 'bilkul', 'shukriya', 'delivery', 'pickup', 'address', 'total', 'bill', 'receipt',
-            'timing', 'timing is', 'available', 'unavailable', 'service', 'store', 'restaurant',
-            'cash', 'payment', 'charges', 'delivery fee', 'fee', 'status',
-            'aur iski', 'iski', 'iski price', 'unki', 'unka', 'iska', 'kuch', 'bhi',
+            'subtotal', 'timing', 'available', 'unavailable', 'service', 'store', 'restaurant',
+            'cash', 'payment', 'charges', 'fee', 'status',
+            'aur', 'iski', 'unki', 'unka', 'iska', 'kuch', 'bhi', 'hai', 'hain',
             'latifabad', 'saddar', 'karachi', 'lahore', 'islamabad', 'hyderabad',
             'deal', 'deals', 'menu', 'item', 'items', 'dish', 'dishes', 'rate', 'rates', 'price', 'prices',
             'food', 'khana', 'fast food',
+            'diya', 'gaya', 'kardiya', 'hogaya', 'karein', 'karo', 'karna', 'kariye', 'mein', 'hoga', 'milega', 'with', 'and', 'ya',
         ];
 
-        if (in_array($lower, $nonDishWords, true)) {
+        if (in_array($lower, $nonDishTokens, true)) {
+            return false;
+        }
+
+        $words = array_filter(explode(' ', $lower));
+        $allNonDish = true;
+        foreach ($words as $w) {
+            if (! in_array($w, $nonDishTokens, true)) {
+                $allNonDish = false;
+                break;
+            }
+        }
+        if ($allNonDish) {
             return false;
         }
 
         return true;
+    }
+
+    /**
+     * Extract probable dish candidate names mentioned in text.
+     *
+     * @return array<int, string>
+     */
+    private function extractCandidateDishes(string $text): array
+    {
+        $dishPatterns = [
+            '/(?:haan|ji|yes)?,?\s*([A-Za-z0-9\s]{3,35}?)\s*\b(?:PKR|Rs\.?)\s*\d+[\d,]*(?:\s*mein)?\s*(?:available|mil jaye|dastiyab|order|cart)/iu',
+            '/(?:aap|you can|order|try|recommend|have|offer)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:try|order|PKR|\bRs\b|mein|for|available|add|cart|\.|\!|\,|$))/iu',
+            '/(?:dish is|popular dish is|special dish is)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:for|at|PKR|\bRs\b|\.|\!|\,|$))/iu',
+            '/([A-Za-z0-9\s]{3,35}?)\s*(?:\([A-Za-z0-9\s]+\)\s*)?(?:with\s+[A-Za-z0-9\s]+\s*)?(?:cart mein|cart me|add kar|added to cart|mein add)/iu',
+            '/([A-Za-z0-9\s]{3,35}?)\s*\b(?:PKR|Rs\.?)\s*\d+[\d,]*/iu',
+        ];
+
+        $candidates = [];
+        foreach ($dishPatterns as $pattern) {
+            if (preg_match_all($pattern, $text, $matches, PREG_SET_ORDER)) {
+                foreach ($matches as $m) {
+                    $cand = trim((string) ($m[1] ?? ''));
+                    $candClean = trim((string) preg_replace('/^(?:aap|hamara|hamari|our|the|we|you)\s+/i', '', $cand));
+                    if ($this->isProbableDishName($candClean)) {
+                        $candidates[] = $candClean;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($candidates));
     }
 }
