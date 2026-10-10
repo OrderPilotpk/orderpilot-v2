@@ -29,6 +29,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
@@ -89,11 +90,16 @@ final class CommercialBillingAdminController
     public function updateStatus(Request $request, Business $business): JsonResponse
     {
         $data = $request->validate(['status' => ['required', 'in:active,paused'], 'reason' => ['required', 'string', 'max:500']]);
-        $old = ['status' => $business->commercial_billing_status ?? 'active'];
-        $business->forceFill(['commercial_billing_status' => $data['status']])->save();
-        $this->audit->record($business->id, 'billing_status_changed', $business, 'user', (string) $request->user()->id, $data['reason'], null, $old, ['status' => $data['status']]);
+        $status = DB::transaction(function () use ($business, $data, $request): string {
+            $lockedBusiness = Business::query()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+            $old = ['status' => $lockedBusiness->commercial_billing_status ?? 'active'];
+            $lockedBusiness->forceFill(['commercial_billing_status' => $data['status']])->save();
+            $this->audit->record($lockedBusiness->id, 'billing_status_changed', $lockedBusiness, 'user', (string) $request->user()->id, $data['reason'], null, $old, ['status' => $data['status']]);
 
-        return ApiResponse::success(['status' => $business->commercial_billing_status]);
+            return (string) $lockedBusiness->commercial_billing_status;
+        });
+
+        return ApiResponse::success(['status' => $status]);
     }
 
     public function pricing(Request $request, Business $business): JsonResponse

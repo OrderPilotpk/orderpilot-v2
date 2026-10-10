@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Domain\CommercialBilling\CommercialOrderBillingService;
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialPricingVersionService;
 use App\Models\BillingAdjustment;
 use App\Models\Business;
 use App\Models\BusinessBillingPricingVersion;
+use App\Models\CommercialAuditRecord;
 use App\Models\Customer;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
@@ -79,7 +81,16 @@ class CommercialBillingAdminApiTest extends TestCase
 
         $admin = User::factory()->create(['is_superadmin' => true]);
         $this->actingAs($admin)->patchJson('/api/v1/superadmin/commercial-billing/businesses/'.$business->id.'/billing-status', ['status' => 'paused', 'reason' => 'Collections review'])->assertOk()->assertJsonPath('data.status', 'paused');
-        $this->assertDatabaseHas('commercial_audit_records', ['business_id' => $business->id, 'action' => 'billing_status_changed', 'reason' => 'Collections review']);
+        $this->assertSame('paused', $business->fresh()->commercial_billing_status);
+        $this->assertTrue($business->fresh()->is_active);
+        $this->assertFalse(app(CommercialOrderIntakeGuard::class)->isRestricted($business->fresh()));
+        $audit = CommercialAuditRecord::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->where('action', 'billing_status_changed')
+            ->where('reason', 'Collections review')
+            ->sole();
+        $this->assertSame(['status' => 'active'], $audit->old_values);
+        $this->assertSame(['status' => 'paused'], $audit->new_values);
     }
 
     public function test_pricing_creation_is_versioned_and_overlap_is_rejected(): void
@@ -301,7 +312,10 @@ class CommercialBillingAdminApiTest extends TestCase
 
     private function business(string $suffix): Business
     {
-        return Business::create(['name' => 'Admin '.$suffix.' '.uniqid(), 'slug' => 'admin-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $business = Business::create(['name' => 'Admin '.$suffix.' '.uniqid(), 'slug' => 'admin-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business): BusinessBillingPricingVersion

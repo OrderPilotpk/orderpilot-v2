@@ -106,6 +106,7 @@ class CommercialBillingApiTest extends TestCase
     private function businessWithMember(string $suffix): array
     {
         $business = Business::create(['name' => 'Billing API '.$suffix.' '.uniqid(), 'slug' => 'billing-api-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
         $owner = User::factory()->create();
         BusinessMember::create(['business_id' => $business->id, 'user_id' => $owner->id, 'role' => 'owner', 'is_active' => true]);
 

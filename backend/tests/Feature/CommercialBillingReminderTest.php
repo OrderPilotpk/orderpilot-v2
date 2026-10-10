@@ -900,7 +900,7 @@ class CommercialBillingReminderTest extends TestCase
 
     private function createBusiness(string $timezone = 'Asia/Karachi', string $currency = 'PKR'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Reminder Test '.uniqid(),
             'slug' => 'reminder-test-'.uniqid(),
             'type' => 'restaurant',
@@ -910,6 +910,9 @@ class CommercialBillingReminderTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
+
+        return $business;
     }
 
     private function businessWithRole(string $role): array

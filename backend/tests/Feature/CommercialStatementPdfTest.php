@@ -725,7 +725,7 @@ class CommercialStatementPdfTest extends TestCase
 
     private function createBusiness(string $name = 'Test Restaurant', string $timezone = 'Asia/Karachi'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => $name,
             'slug' => 'test-restaurant-'.uniqid(),
             'type' => 'restaurant',
@@ -735,6 +735,9 @@ class CommercialStatementPdfTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
+
+        return $business;
     }
 
     private function createPricing(Business $business, int $rateBps, Carbon $effectiveFrom, ?Carbon $effectiveUntil = null): BusinessBillingPricingVersion

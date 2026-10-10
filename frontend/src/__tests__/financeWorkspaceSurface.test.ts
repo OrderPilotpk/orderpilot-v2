@@ -20,10 +20,10 @@ describe('Finance workspace foundation', () => {
     expect(sidebar).toContain('AI Monitoring');
   });
 
-  it('has five URL-controlled sections with a safe overview fallback', () => {
-    expect(financePage).toContain("['overview', 'restaurants', 'payments', 'costs', 'setup']");
+  it('has six URL-controlled sections with a safe overview fallback', () => {
+    expect(financePage).toContain("['overview', 'restaurants', 'payments', 'costs', 'setup', 'monthly']");
     expect(financePage).toContain(": 'overview'");
     expect(financePage).toContain('value={activeSection}');
-    expect(financePage).toContain('setSearchParams({ section })');
+    expect(financePage).toContain('setSearchParams(next)');
   });
 });

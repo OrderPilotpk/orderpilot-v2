@@ -6,10 +6,12 @@ use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\MultiTenancy\CurrentBusinessResolver;
 use App\Domain\Restaurant\Services\CustomerMetricsService;
-use App\Domain\Restaurant\Services\RestaurantOrderService;
-use App\Domain\Restaurant\Services\RestaurantTableSessionService;
-use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
 use App\Domain\Restaurant\Services\RestaurantOrderChangeRequestService;
+use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\Restaurant\Services\RestaurantTableServiceRequestService;
+use App\Domain\Restaurant\Services\RestaurantTableSessionService;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
+use App\Domain\SubscriptionBilling\MonthlySubscriptionAccessDeniedException;
 use App\Enums\BusinessMemberRole;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
@@ -20,6 +22,8 @@ use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use App\Models\RestaurantOrder;
 use App\Models\RestaurantOrderItem;
+use App\Models\RestaurantTableServiceRequest;
+use App\Models\RestaurantTableSession;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use App\Services\BusinessProfileService;
@@ -31,7 +35,6 @@ use App\Services\TableOrderingAvailabilityService;
 use App\Support\ApiResponse;
 use App\Support\OrderTrackingToken;
 use App\Support\PhoneNormalizer;
-use App\Support\StorefrontHostname;
 use App\Support\TableIdentifier;
 use App\Support\TableToken;
 use Illuminate\Database\QueryException;
@@ -50,8 +53,7 @@ class StorefrontController extends Controller
         private readonly TableOrderingAvailabilityService $tableOrderingAvailability,
         private readonly StorefrontTenantResolver $storefrontTenantResolver,
         private readonly StorefrontDomainProvisioningService $domainProvisioningService,
-    ) {
-    }
+    ) {}
 
     private const DEFAULT_TABLE_ORDERING_SETTINGS = [
         'enabled' => false,
@@ -413,8 +415,9 @@ class StorefrontController extends Controller
         $tableSession = null;
         $orderService = app(RestaurantOrderService::class);
         $intakeGuard = app(CommercialOrderIntakeGuard::class);
+        $subscriptionAccess = app(BusinessServiceAccessPolicy::class);
         try {
-            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $presentedTableSessionToken, $isSupplementalOrder, $authorizedSession, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
+            $order = DB::transaction(function () use ($business, $validated, $paymentMethod, $orderService, $tableSessionService, $intakeGuard, $subscriptionAccess, $presentedTableSessionToken, $isSupplementalOrder, $authorizedSession, &$wasIdempotentRetry, &$trackingToken, &$tableSession, &$tableSessionToken) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
                 $tableOrdering = $this->tableOrderingSettings($business);
                 if (! $this->tableOrderingAvailability->isEntitled($business)) {
@@ -450,6 +453,7 @@ class StorefrontController extends Controller
 
                 // Genuinely NEW order: assert commercial intake allowed
                 $intakeGuard->assertIntakeAllowed($business, 'qr_menu');
+                $subscriptionAccess->assertAllowed($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
 
                 // Validate and price all items from DB
                 $orderItems = [];
@@ -686,6 +690,9 @@ class StorefrontController extends Controller
                     403
                 );
             }
+            if ($e instanceof MonthlySubscriptionAccessDeniedException || str_starts_with($e->getMessage(), 'MONTHLY_')) {
+                return ApiResponse::error(MonthlySubscriptionAccessDeniedException::ERROR_CODE, MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE, 403);
+            }
             if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
                 return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);
             }
@@ -811,22 +818,43 @@ class StorefrontController extends Controller
                 'amountDue' => (float) $orders->where('status', '!=', 'cancelled')->sum('total') - (float) $orders->where('status', '!=', 'cancelled')->where('payment_status', 'paid')->sum('total'),
             ],
             'requests' => $session->serviceRequests()->orderBy('requested_at')->get()->map(fn ($serviceRequest) => $this->transformPublicTableServiceRequest($serviceRequest))->values()->all(),
-            'orderRequests' => $session->orderChangeRequests()->with('order')->orderBy('requested_at')->get()->map(fn ($item) => app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item))->values()->all(),
+            'orderRequests' => $session->orderChangeRequests()->with('order')->orderBy('requested_at')->get()->map(fn ($item) => app(RestaurantOrderChangeRequestController::class)->dto($item))->values()->all(),
         ]);
     }
 
     public function createOrderChangeRequest(Request $request, string $slug): JsonResponse
     {
-        $validator = Validator::make($request->all(), ['table_number'=>'required|string|max:16','order_id'=>'required|uuid','type'=>'required|in:change_order,cancel_order','reason_code'=>'nullable|in:ordered_by_mistake,no_longer_needed,duplicate_order,other','customer_note'=>'nullable|string|max:300']);
-        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR','Please provide a valid order request.',422);
-        $data=$validator->validated(); $data['customer_note']=isset($data['customer_note'])?trim($data['customer_note']):null;
-        if($data['type']==='change_order' && mb_strlen((string)$data['customer_note'])<3)return ApiResponse::error('VALIDATION_ERROR','Please describe the change you need.',422);
-        if($data['type']==='cancel_order' && empty($data['reason_code']))return ApiResponse::error('VALIDATION_ERROR','Please choose a cancellation reason.',422);
-        $business=$this->storefrontTenantResolver->resolve($request,$slug); if(!$business||!TableIdentifier::isValid($data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
-        $sessions=app(RestaurantTableSessionService::class); $session=$sessions->findActive($business->id,$data['table_number']); if(!$sessions->validateCredential($session,$request->header('X-Table-Session-Token'),$business->id,$data['table_number']))return ApiResponse::error('NOT_FOUND','Table visit not found.',404);
-        $order=RestaurantOrder::where('business_id',$business->id)->where('id',$data['order_id'])->where('table_session_id',$session->id)->where('table_number',$session->table_number)->first();
-        if(!$order)return ApiResponse::error('NOT_FOUND','Order not found.',404); if(in_array($order->status,['completed','cancelled'],true))return ApiResponse::error('ORDER_NOT_ELIGIBLE','This order can no longer accept requests.',422);
-        $item=app(RestaurantOrderChangeRequestService::class)->createOrReturnActive($session,$order,$data['type'],$data['reason_code']??null,$data['customer_note']); $session->update(['last_activity_at'=>now()]); return ApiResponse::success(app(\App\Http\Controllers\Api\V1\RestaurantOrderChangeRequestController::class)->dto($item));
+        $validator = Validator::make($request->all(), ['table_number' => 'required|string|max:16', 'order_id' => 'required|uuid', 'type' => 'required|in:change_order,cancel_order', 'reason_code' => 'nullable|in:ordered_by_mistake,no_longer_needed,duplicate_order,other', 'customer_note' => 'nullable|string|max:300']);
+        if ($validator->fails()) {
+            return ApiResponse::error('VALIDATION_ERROR', 'Please provide a valid order request.', 422);
+        }
+        $data = $validator->validated();
+        $data['customer_note'] = isset($data['customer_note']) ? trim($data['customer_note']) : null;
+        if ($data['type'] === 'change_order' && mb_strlen((string) $data['customer_note']) < 3) {
+            return ApiResponse::error('VALIDATION_ERROR', 'Please describe the change you need.', 422);
+        }
+        if ($data['type'] === 'cancel_order' && empty($data['reason_code'])) {
+            return ApiResponse::error('VALIDATION_ERROR', 'Please choose a cancellation reason.', 422);
+        }
+        $business = $this->storefrontTenantResolver->resolve($request, $slug);
+        if (! $business || ! TableIdentifier::isValid($data['table_number'])) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+        $sessions = app(RestaurantTableSessionService::class);
+        $session = $sessions->findActive($business->id, $data['table_number']);
+        if (! $sessions->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $data['table_number'])) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
+        $order = RestaurantOrder::where('business_id', $business->id)->where('id', $data['order_id'])->where('table_session_id', $session->id)->where('table_number', $session->table_number)->first();
+        if (! $order) {
+            return ApiResponse::error('NOT_FOUND', 'Order not found.', 404);
+        } if (in_array($order->status, ['completed', 'cancelled'], true)) {
+            return ApiResponse::error('ORDER_NOT_ELIGIBLE', 'This order can no longer accept requests.', 422);
+        }
+        $item = app(RestaurantOrderChangeRequestService::class)->createOrReturnActive($session, $order, $data['type'], $data['reason_code'] ?? null, $data['customer_note']);
+        $session->update(['last_activity_at' => now()]);
+
+        return ApiResponse::success(app(RestaurantOrderChangeRequestController::class)->dto($item));
     }
 
     public function createTableServiceRequest(Request $request, string $slug): JsonResponse
@@ -836,18 +864,29 @@ class StorefrontController extends Controller
             'type' => 'required|string|in:call_waiter,request_bill',
             'reason' => 'nullable|string|in:general_assistance,water_cutlery,payment_help,other',
         ]);
-        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a valid table request.', 422);
+        if ($validator->fails()) {
+            return ApiResponse::error('VALIDATION_ERROR', 'Please choose a valid table request.', 422);
+        }
         $validated = $validator->validated();
-        if ($validated['type'] === 'call_waiter' && empty($validated['reason'])) return ApiResponse::error('VALIDATION_ERROR', 'Please choose a reason for calling staff.', 422);
-        if ($validated['type'] === 'request_bill') $validated['reason'] = null;
+        if ($validated['type'] === 'call_waiter' && empty($validated['reason'])) {
+            return ApiResponse::error('VALIDATION_ERROR', 'Please choose a reason for calling staff.', 422);
+        }
+        if ($validated['type'] === 'request_bill') {
+            $validated['reason'] = null;
+        }
 
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
-        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        if (! $business || ! TableIdentifier::isValid($validated['table_number'])) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
         $sessionService = app(RestaurantTableSessionService::class);
         $session = $sessionService->findActive($business->id, $validated['table_number']);
-        if (! $sessionService->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        if (! $sessionService->validateCredential($session, $request->header('X-Table-Session-Token'), $business->id, $validated['table_number'])) {
+            return ApiResponse::error('NOT_FOUND', 'Table visit not found.', 404);
+        }
         $serviceRequest = app(RestaurantTableServiceRequestService::class)->createOrReturn($session, $validated['type'], $validated['reason'] ?? null);
         $session->update(['last_activity_at' => now()]);
+
         return ApiResponse::success($this->transformPublicTableServiceRequest($serviceRequest));
     }
 
@@ -873,14 +912,19 @@ class StorefrontController extends Controller
     public function deliveryQuote(Request $request, string $slug): JsonResponse
     {
         $validator = Validator::make($request->all(), ['delivery_address' => 'required|string|max:500']);
-        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        if ($validator->fails()) {
+            return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        }
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
-        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        if (! $business) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
         $input = $validator->validated();
         $quote = app(DeliveryZoneService::class)->quote($business, $input['delivery_address']);
         if ($quote['fee'] === null) {
             return ApiResponse::error('DELIVERY_UNAVAILABLE', 'This address is outside the restaurant delivery area.', 422);
         }
+
         return ApiResponse::success(['deliverable' => true, 'fee' => (float) $quote['fee'], 'area' => $quote['matched_zone_name'], 'minimumOrder' => $quote['min_order']]);
     }
 
@@ -894,88 +938,177 @@ class StorefrontController extends Controller
         $maxQuantity = (int) config('storefront.limits.max_quantity_per_line', 50);
         $maxAddOns = (int) config('storefront.limits.max_add_ons_per_line', 20);
         $validator = Validator::make($request->all(), [
-            'fulfillment_type' => 'required|in:delivery,pickup', 'items' => ['required','array','min:1','max:'.$maxLines],
+            'fulfillment_type' => 'required|in:delivery,pickup', 'items' => ['required', 'array', 'min:1', 'max:'.$maxLines],
             'items.*.menu_item_id' => 'nullable|uuid', 'items.*.menu_deal_id' => 'nullable|uuid',
-            'items.*.quantity' => ['required','integer','min:1','max:'.$maxQuantity], 'items.*.variant_id' => 'nullable|uuid',
-            'items.*.add_on_ids' => ['nullable','array','max:'.$maxAddOns], 'items.*.add_on_ids.*' => 'uuid',
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:'.$maxQuantity], 'items.*.variant_id' => 'nullable|uuid',
+            'items.*.add_on_ids' => ['nullable', 'array', 'max:'.$maxAddOns], 'items.*.add_on_ids.*' => 'uuid',
             'items.*.expected_unit_price' => 'nullable|numeric|min:0', 'items.*.special_instructions' => 'nullable|string|max:500',
             'customer_name' => 'required|string|max:180', 'customer_phone' => 'required|string|max:32',
             'delivery_address' => 'nullable|string|max:500', 'area' => 'nullable|string|max:180',
             'payment_method' => 'required|string|max:50', 'notes' => 'nullable|string|max:1000', 'idempotency_key' => 'nullable|string|max:128',
         ]);
-        if ($validator->fails()) return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        if ($validator->fails()) {
+            return ApiResponse::error('VALIDATION_ERROR', $validator->errors()->first(), 422);
+        }
         $data = $validator->validated();
-        foreach ($data['items'] as $item) if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
-        if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
+        foreach ($data['items'] as $item) {
+            if (empty($item['menu_item_id']) && empty($item['menu_deal_id'])) {
+                return ApiResponse::error('VALIDATION_ERROR', 'Each item must identify a menu item or deal.', 422);
+            }
+        }
+        if ($data['fulfillment_type'] === 'delivery' && trim((string) ($data['delivery_address'] ?? '')) === '') {
+            return ApiResponse::error('DELIVERY_ADDRESS_REQUIRED', 'Delivery address is required.', 422);
+        }
         $business = $this->storefrontTenantResolver->resolve($request, $slug);
-        if (! $business) return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
-        if (! app(BusinessOperatingHoursService::class)->resolve($business)['is_open']) return ApiResponse::error('RESTAURANT_CLOSED', 'This restaurant is currently closed.', 422);
+        if (! $business) {
+            return ApiResponse::error('NOT_FOUND', 'Restaurant not found or inactive', 404);
+        }
+        if (! app(BusinessOperatingHoursService::class)->resolve($business)['is_open']) {
+            return ApiResponse::error('RESTAURANT_CLOSED', 'This restaurant is currently closed.', 422);
+        }
         $phone = PhoneNormalizer::normalize(trim($data['customer_phone']));
-        if (! $phone) return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
-        try { $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']); }
-        catch (\InvalidArgumentException $e) { return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422); }
-        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
-        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        if (! $phone) {
+            return ApiResponse::error('CUSTOMER_PHONE_INVALID', 'Enter a valid phone number.', 422);
+        }
         try {
-            $retry = false; $token = null;
+            $payment = app(BusinessPaymentMethodService::class)->validateForOrder($business, $data['payment_method']);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable.', 422);
+        }
+        // A public receipt submission endpoint does not exist. Do not accept a method that needs one.
+        if (($payment['requires_receipt'] ?? false) || ($payment['method'] ?? '') !== 'cod') {
+            return ApiResponse::error('PAYMENT_METHOD_INVALID', 'This payment method is unavailable for web ordering.', 422);
+        }
+        try {
+            $retry = false;
+            $token = null;
             $order = DB::transaction(function () use ($business, $data, $phone, $payment, &$retry, &$token) {
                 $business = Business::whereKey($business->id)->lockForUpdate()->firstOrFail();
-                if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
-                    $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
+                if (! empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id', $business->id)->where('idempotency_key', $data['idempotency_key'])->with('items')->first())) {
+                    $retry = true;
+                    $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null;
+
+                    return $existing;
                 }
                 app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
+                app(BusinessServiceAccessPolicy::class)->assertAllowed($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER);
                 $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
                 if ($data['fulfillment_type'] === 'delivery') {
                     $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
-                    if ($quote['fee'] === null) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
+                    if ($quote['fee'] === null) {
+                        throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
+                    }
                 }
                 [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
-                if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) throw new \InvalidArgumentException('MINIMUM_ORDER');
+                if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) {
+                    throw new \InvalidArgumentException('MINIMUM_ORDER');
+                }
                 $customer = Customer::firstOrNew(['business_id' => $business->id, 'phone' => $phone]);
                 $customer->name = $customer->name ?: trim($data['customer_name']);
-                if ($data['fulfillment_type'] === 'delivery') { $customer->delivery_address = trim($data['delivery_address']); $customer->delivery_area = $quote['matched_zone_name']; }
+                if ($data['fulfillment_type'] === 'delivery') {
+                    $customer->delivery_address = trim($data['delivery_address']);
+                    $customer->delivery_area = $quote['matched_zone_name'];
+                }
                 $customer->save();
-                $credential = OrderTrackingToken::issue(); $token = $credential['plain'];
-                $order = RestaurantOrder::create(['business_id'=>$business->id,'order_number'=>app(RestaurantOrderService::class)->generateOrderNumber($business->id),'customer_id'=>$customer->id,'status'=>'new','fulfillment_type'=>$data['fulfillment_type'],'delivery_address'=>$data['fulfillment_type']==='delivery' ? trim($data['delivery_address']) : null,'area'=>$data['fulfillment_type']==='delivery' ? $quote['matched_zone_name'] : null,'subtotal'=>$subtotal,'delivery_fee'=>$data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0,'discount'=>0,'total'=>$subtotal + ($data['fulfillment_type']==='delivery' ? (float)$quote['fee'] : 0),'payment_method'=>$payment['method'],'payment_status'=>'pending','source'=>'web','idempotency_key'=>$data['idempotency_key'] ?? null,'tracking_token_hash'=>$credential['hash'],'encrypted_tracking_token'=>Crypt::encryptString($token),'notes'=>$data['notes'] ?? null,'placed_at'=>now()]);
-                foreach ($items as $item) RestaurantOrderItem::create($item + ['restaurant_order_id'=>$order->id]);
-                CustomerMetricsService::recalculate($customer); return $order;
+                $credential = OrderTrackingToken::issue();
+                $token = $credential['plain'];
+                $order = RestaurantOrder::create(['business_id' => $business->id, 'order_number' => app(RestaurantOrderService::class)->generateOrderNumber($business->id), 'customer_id' => $customer->id, 'status' => 'new', 'fulfillment_type' => $data['fulfillment_type'], 'delivery_address' => $data['fulfillment_type'] === 'delivery' ? trim($data['delivery_address']) : null, 'area' => $data['fulfillment_type'] === 'delivery' ? $quote['matched_zone_name'] : null, 'subtotal' => $subtotal, 'delivery_fee' => $data['fulfillment_type'] === 'delivery' ? (float) $quote['fee'] : 0, 'discount' => 0, 'total' => $subtotal + ($data['fulfillment_type'] === 'delivery' ? (float) $quote['fee'] : 0), 'payment_method' => $payment['method'], 'payment_status' => 'pending', 'source' => 'web', 'idempotency_key' => $data['idempotency_key'] ?? null, 'tracking_token_hash' => $credential['hash'], 'encrypted_tracking_token' => Crypt::encryptString($token), 'notes' => $data['notes'] ?? null, 'placed_at' => now()]);
+                foreach ($items as $item) {
+                    RestaurantOrderItem::create($item + ['restaurant_order_id' => $order->id]);
+                }
+                CustomerMetricsService::recalculate($customer);
+
+                return $order;
             });
-        } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
-        catch (\InvalidArgumentException $e) { return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409); }
-        $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
+        } catch (CommercialOrderRestrictedException $e) {
+            return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403);
+        } catch (MonthlySubscriptionAccessDeniedException $e) {
+            return ApiResponse::error(MonthlySubscriptionAccessDeniedException::ERROR_CODE, MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE, 403);
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409);
+        }
+        $order->load('items');
+
+        return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
     }
 
     /** @return array{0: array<int, array<string,mixed>>, 1: float} */
     private function priceWebOrderItems(Business $business, array $cartItems): array
     {
-        $items = []; $subtotal = 0.0;
+        $items = [];
+        $subtotal = 0.0;
         foreach ($cartItems as $cart) {
-            if (!empty($cart['menu_deal_id'])) {
-                $deal = MenuDeal::where('id',$cart['menu_deal_id'])->where('business_id',$business->id)->where('is_available',true)->with(['items.menuItem','items.variant'])->first();
-                if (!$deal || $deal->items->isEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+            if (! empty($cart['menu_deal_id'])) {
+                $deal = MenuDeal::where('id', $cart['menu_deal_id'])->where('business_id', $business->id)->where('is_available', true)->with(['items.menuItem', 'items.variant'])->first();
+                if (! $deal || $deal->items->isEmpty()) {
+                    throw new \InvalidArgumentException('CART_CHANGED');
+                }
                 foreach ($deal->items as $dealItem) {
                     $component = $dealItem->menuItem;
-                    if (!$component || (string) $component->business_id !== (string) $business->id || !$component->is_available || (int) $dealItem->quantity < 1) throw new \InvalidArgumentException('CART_CHANGED');
+                    if (! $component || (string) $component->business_id !== (string) $business->id || ! $component->is_available || (int) $dealItem->quantity < 1) {
+                        throw new \InvalidArgumentException('CART_CHANGED');
+                    }
                     $variants = $component->variants()->get();
                     if ($dealItem->variant_id) {
                         $variant = $dealItem->variant;
-                        if (!$variant || (string) $variant->item_id !== (string) $component->id || (string) $variant->business_id !== (string) $business->id) throw new \InvalidArgumentException('CART_CHANGED');
-                    } elseif ($variants->isNotEmpty()) throw new \InvalidArgumentException('CART_CHANGED');
+                        if (! $variant || (string) $variant->item_id !== (string) $component->id || (string) $variant->business_id !== (string) $business->id) {
+                            throw new \InvalidArgumentException('CART_CHANGED');
+                        }
+                    } elseif ($variants->isNotEmpty()) {
+                        throw new \InvalidArgumentException('CART_CHANGED');
+                    }
                 }
-                $price=(float)$deal->price; if (isset($cart['expected_unit_price']) && abs($price-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED');
-                $line=$price*(int)$cart['quantity']; $subtotal+=$line;
-                $items[]=['menu_item_id'=>null,'menu_deal_id'=>$deal->id,'item_name_snapshot'=>$deal->name,'unit_price'=>$price,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>null,'variant_price_adjustment'=>0,'add_ons_snapshot'=>null,'deal_snapshot'=>['id'=>$deal->id,'name'=>$deal->name,'price'=>$price,'items'=>$deal->items->map(fn($di)=>['item_name'=>$di->menuItem?->name,'quantity'=>(int)($di->quantity??1),'variant_name'=>$di->variant?->name,'special_instructions'=>$di->special_instructions])->values()->all()],'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line]; continue;
+                $price = (float) $deal->price;
+                if (isset($cart['expected_unit_price']) && abs($price - (float) $cart['expected_unit_price']) > .005) {
+                    throw new \InvalidArgumentException('CART_CHANGED');
+                }
+                $line = $price * (int) $cart['quantity'];
+                $subtotal += $line;
+                $items[] = ['menu_item_id' => null, 'menu_deal_id' => $deal->id, 'item_name_snapshot' => $deal->name, 'unit_price' => $price, 'quantity' => (int) $cart['quantity'], 'variant_name_snapshot' => null, 'variant_price_adjustment' => 0, 'add_ons_snapshot' => null, 'deal_snapshot' => ['id' => $deal->id, 'name' => $deal->name, 'price' => $price, 'items' => $deal->items->map(fn ($di) => ['item_name' => $di->menuItem?->name, 'quantity' => (int) ($di->quantity ?? 1), 'variant_name' => $di->variant?->name, 'special_instructions' => $di->special_instructions])->values()->all()], 'special_instructions' => $cart['special_instructions'] ?? null, 'line_total' => $line];
+
+                continue;
             }
-            $menu = MenuItem::where('id',$cart['menu_item_id'])->where('business_id',$business->id)->where('is_available',true)->first();
-            if (!$menu) throw new \InvalidArgumentException('CART_CHANGED'); $variants=$menu->variants()->get();
-            if ($variants->isNotEmpty() && empty($cart['variant_id'])) throw new \InvalidArgumentException('CART_CHANGED');
-            $price=(float)$menu->price; $variantName=null; $adjustment=0.0;
-            if (!empty($cart['variant_id'])) { $variant=$variants->firstWhere('id',$cart['variant_id']); if(!$variant) throw new \InvalidArgumentException('CART_CHANGED'); $variantName=$variant->name; $price=$variant->price_override !== null && (float)$variant->price_override>0 ? (float)$variant->price_override : $price; $adjustment=(float)($variant->price_adjustment??0); }
-            $ids=array_values($cart['add_on_ids']??[]); if(count($ids)!==count(array_unique($ids))) throw new \InvalidArgumentException('CART_CHANGED'); $addons=[]; $addonTotal=0.0;
-            if($ids){$rows=$menu->addOns()->whereIn('id',$ids)->get(); if($rows->count()!==count($ids)||$rows->contains(fn($a)=>!$a->is_available)) throw new \InvalidArgumentException('CART_CHANGED'); foreach($rows as $a){$addons[]=['id'=>$a->id,'name'=>$a->name,'price'=>(float)$a->price];$addonTotal+=(float)$a->price;}}
-            $effective=$price+$adjustment+$addonTotal; if(isset($cart['expected_unit_price'])&&abs($effective-(float)$cart['expected_unit_price'])>.005) throw new \InvalidArgumentException('CART_CHANGED'); $line=$effective*(int)$cart['quantity'];$subtotal+=$line;
-            $items[]=['menu_item_id'=>$menu->id,'menu_deal_id'=>null,'item_name_snapshot'=>$menu->name,'unit_price'=>$effective,'quantity'=>(int)$cart['quantity'],'variant_name_snapshot'=>$variantName,'variant_price_adjustment'=>$adjustment,'add_ons_snapshot'=>$addons?:null,'deal_snapshot'=>null,'special_instructions'=>$cart['special_instructions']??null,'line_total'=>$line];
-        } return [$items,$subtotal];
+            $menu = MenuItem::where('id', $cart['menu_item_id'])->where('business_id', $business->id)->where('is_available', true)->first();
+            if (! $menu) {
+                throw new \InvalidArgumentException('CART_CHANGED');
+            } $variants = $menu->variants()->get();
+            if ($variants->isNotEmpty() && empty($cart['variant_id'])) {
+                throw new \InvalidArgumentException('CART_CHANGED');
+            }
+            $price = (float) $menu->price;
+            $variantName = null;
+            $adjustment = 0.0;
+            if (! empty($cart['variant_id'])) {
+                $variant = $variants->firstWhere('id', $cart['variant_id']);
+                if (! $variant) {
+                    throw new \InvalidArgumentException('CART_CHANGED');
+                } $variantName = $variant->name;
+                $price = $variant->price_override !== null && (float) $variant->price_override > 0 ? (float) $variant->price_override : $price;
+                $adjustment = (float) ($variant->price_adjustment ?? 0);
+            }
+            $ids = array_values($cart['add_on_ids'] ?? []);
+            if (count($ids) !== count(array_unique($ids))) {
+                throw new \InvalidArgumentException('CART_CHANGED');
+            } $addons = [];
+            $addonTotal = 0.0;
+            if ($ids) {
+                $rows = $menu->addOns()->whereIn('id', $ids)->get();
+                if ($rows->count() !== count($ids) || $rows->contains(fn ($a) => ! $a->is_available)) {
+                    throw new \InvalidArgumentException('CART_CHANGED');
+                } foreach ($rows as $a) {
+                    $addons[] = ['id' => $a->id, 'name' => $a->name, 'price' => (float) $a->price];
+                    $addonTotal += (float) $a->price;
+                }
+            }
+            $effective = $price + $adjustment + $addonTotal;
+            if (isset($cart['expected_unit_price']) && abs($effective - (float) $cart['expected_unit_price']) > .005) {
+                throw new \InvalidArgumentException('CART_CHANGED');
+            } $line = $effective * (int) $cart['quantity'];
+            $subtotal += $line;
+            $items[] = ['menu_item_id' => $menu->id, 'menu_deal_id' => null, 'item_name_snapshot' => $menu->name, 'unit_price' => $effective, 'quantity' => (int) $cart['quantity'], 'variant_name_snapshot' => $variantName, 'variant_price_adjustment' => $adjustment, 'add_ons_snapshot' => $addons ?: null, 'deal_snapshot' => null, 'special_instructions' => $cart['special_instructions'] ?? null, 'line_total' => $line];
+        }
+
+return [$items, $subtotal];
     }
 
     /**
@@ -1066,6 +1199,7 @@ class StorefrontController extends Controller
             if ($currentPrimary) {
                 $this->domainProvisioningService->deactivate($currentPrimary);
             }
+
             return ApiResponse::success($this->storefrontDomainPayload($business, null, $request));
         }
 
@@ -1078,7 +1212,7 @@ class StorefrontController extends Controller
                 return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
             }
             throw $e;
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (QueryException $e) {
             if ((int) ($e->errorInfo[1] ?? 0) === 1062 || str_contains(strtolower($e->getMessage()), 'unique')) {
                 return ApiResponse::error('DOMAIN_ALREADY_IN_USE', 'This domain is already connected to another restaurant.', 409);
             }
@@ -1086,6 +1220,7 @@ class StorefrontController extends Controller
         }
 
         $diagnostics = $this->domainProvisioningService->diagnose($domain);
+
         return ApiResponse::success($this->storefrontDomainPayload($business, $domain, $request, $diagnostics));
     }
 
@@ -1132,9 +1267,9 @@ class StorefrontController extends Controller
         $defaultUrl = "{$scheme}://{$slug}.{$baseDomain}";
         $canonicalUrl = $this->storefrontUrlResolver->baseUrl($business);
         $configuredDomain = $domain?->hostname;
-        $dnsTarget = $domain?->dns_target ?: \App\Services\StorefrontDomainProvisioningService::resolveConfiguredTarget();
+        $dnsTarget = $domain?->dns_target ?: StorefrontDomainProvisioningService::resolveConfiguredTarget();
 
-        $status = !$configuredDomain ? 'not_configured' : ($domain->status ?: ($domain->is_active ? 'active' : 'pending_dns'));
+        $status = ! $configuredDomain ? 'not_configured' : ($domain->status ?: ($domain->is_active ? 'active' : 'pending_dns'));
         $metadata = $domain?->provider_metadata ?? [];
         $certValidationRecord = $diagnostics['certificate_validation_record'] ?? ($metadata['certificate_validation_record'] ?? null);
 
@@ -1506,7 +1641,7 @@ class StorefrontController extends Controller
         return $response;
     }
 
-    private function transformPublicTableSession(\App\Models\RestaurantTableSession $session, string $token): array
+    private function transformPublicTableSession(RestaurantTableSession $session, string $token): array
     {
         return [
             'id' => $session->id,
@@ -1536,7 +1671,7 @@ class StorefrontController extends Controller
         ];
     }
 
-    private function transformPublicTableServiceRequest(\App\Models\RestaurantTableServiceRequest $request): array
+    private function transformPublicTableServiceRequest(RestaurantTableServiceRequest $request): array
     {
         return ['id' => $request->id, 'type' => $request->type, 'status' => $request->status, 'reason' => $request->reason,
             'requestedAt' => $request->requested_at?->toIso8601String(), 'acknowledgedAt' => $request->acknowledged_at?->toIso8601String(),
