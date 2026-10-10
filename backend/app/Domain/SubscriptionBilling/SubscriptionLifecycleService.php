@@ -43,7 +43,10 @@ final class SubscriptionLifecycleService
                 $prepaid = SubscriptionInvoice::query()
                     ->where('subscription_id', $subscription->id)
                     ->where('period_start', $subscription->current_period_end)
+                    ->where('invoice_status', 'finalized')
+                    ->where('collection_status', 'paid')
                     ->where('outstanding_minor', 0)
+                    ->where('settled_minor', '>', 0)
                     ->get(['id', 'final_payable_minor']);
 
                 return $this->transition($subscription, 'cancelled', $at, $actorId, 'subscription_cancelled', [
@@ -140,6 +143,10 @@ final class SubscriptionLifecycleService
             $renewal = SubscriptionInvoice::query()
                 ->where('subscription_id', $subscription->id)
                 ->where('period_start', $subscription->current_period_end)
+                ->where('invoice_status', 'finalized')
+                ->where('collection_status', 'paid')
+                ->where('outstanding_minor', 0)
+                ->where('settled_minor', '>', 0)
                 ->orderBy('period_end')
                 ->first();
             if (! $renewal || (int) $renewal->outstanding_minor !== 0) {
@@ -170,7 +177,10 @@ final class SubscriptionLifecycleService
             $renewal = SubscriptionInvoice::query()
                 ->where('subscription_id', $subscription->id)
                 ->where('period_start', $coveredUntil)
+                ->where('invoice_status', 'finalized')
+                ->where('collection_status', 'paid')
                 ->where('outstanding_minor', 0)
+                ->where('settled_minor', '>', 0)
                 ->orderBy('period_end')
                 ->first();
             if ($renewal === null || $renewal->period_end->lessThanOrEqualTo($coveredUntil)) {
@@ -200,7 +210,10 @@ final class SubscriptionLifecycleService
             ->where('subscription_id', $subscription->id)
             ->where('period_start', $subscription->current_period_start)
             ->where('period_end', $subscription->current_period_end)
+            ->where('invoice_status', 'finalized')
+            ->where('collection_status', 'paid')
             ->where('outstanding_minor', 0)
+            ->where('settled_minor', '>', 0)
             ->exists();
     }
 
@@ -209,7 +222,10 @@ final class SubscriptionLifecycleService
         return SubscriptionInvoice::query()
             ->where('subscription_id', $subscription->id)
             ->where('period_start', $subscription->current_period_end)
+            ->where('invoice_status', 'finalized')
+            ->where('collection_status', 'paid')
             ->where('outstanding_minor', 0)
+            ->where('settled_minor', '>', 0)
             ->exists();
     }
 

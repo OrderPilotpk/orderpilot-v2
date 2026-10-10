@@ -148,7 +148,7 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
         $this->assertSame('trialing', $subscription->status);
         $this->assertSame(31, $subscription->billing_anchor_day);
         $this->assertSame('2026-02-14 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-02-28 00:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-28 01:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
 
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
         $this->assertLessThan(1299900, $invoice->amount_minor);
@@ -409,7 +409,7 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
             ->sole();
 
         $this->assertSame('2026-10-26 14:00:00', $replacementInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-11-26 00:00:00', $replacementInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-26 14:00:00', $replacementInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
         $this->assertSame(499900, $replacementInvoice->amount_minor);
         $this->assertSame(499900, $replacementInvoice->settled_minor);
         $this->assertSame(0, $replacementInvoice->outstanding_minor);
@@ -420,20 +420,20 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
         $freshSub = $sub->fresh();
         $this->assertSame(26, $freshSub->billing_anchor_day);
         $this->assertSame('2026-10-26 14:00:00', $freshSub->current_period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-11-26 00:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-26 14:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
 
         // 4. Access check: Oct 25 (gap) is still false, Oct 27 (paid term) is true
         $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $gapTime)['allowed']);
         $coveredTime = CarbonImmutable::parse('2026-10-27 10:00:00 Asia/Karachi');
         $this->assertTrue($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $coveredTime)['allowed']);
 
-        // 5. Subsequent renewal will be anchored to Nov 26
+        // 5. Subsequent renewal will be anchored to Nov 26 14:00:00
         $dueAt = CarbonImmutable::instance($freshSub->current_period_end);
         $expectedRenewalEnd = app(CalendarBillingAnchor::class)->nextBoundary($dueAt, 26, 'Asia/Karachi');
         $renewalInvoice = app(SubscriptionInvoiceService::class)->issueRenewal($freshSub, $dueAt->subDays(2), $expectedRenewalEnd, $admin->id);
 
-        $this->assertSame('2026-11-26 00:00:00', $renewalInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-12-26 00:00:00', $renewalInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-26 14:00:00', $renewalInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-26 14:00:00', $renewalInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
 
         // Audit trails check
         $this->assertTrue(SubscriptionAuditRecord::where('event_type', 'subscription_invoice_superseded')->exists());
@@ -860,18 +860,50 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
             ->sole();
 
         $this->assertSame('2026-11-28 14:00:00', $replacement->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-12-28 00:00:00', $replacement->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-28 14:00:00', $replacement->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
         $this->assertSame('paid', $replacement->collection_status);
 
         // Subscription reanchored to 28
         $freshSub = $sub->fresh();
         $this->assertSame(28, $freshSub->billing_anchor_day);
         $this->assertSame('2026-11-28 14:00:00', $freshSub->current_period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-12-28 00:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-28 14:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
 
         // Access restored for covered time (Nov 29)
         $this->assertTrue($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::parse('2026-11-29 10:00:00 Asia/Karachi'))['allowed']);
         \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_superseded_or_void_invoices_never_authorize_lifecycle_activation_advancement_or_access(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $business = $this->monthlyBusiness('negative-lifecycle', 'Asia/Karachi');
+        $version = $this->version($this->plan('NegPlan'), 499900);
+        $lifecycle = app(\App\Domain\SubscriptionBilling\SubscriptionLifecycleService::class);
+        $accessPolicy = app(BusinessServiceAccessPolicy::class);
+
+        // 1. Trial started Oct 10 -> ends Oct 24
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        // Simulate invoice being marked superseded (outstanding_minor = 0, but settled_minor = 0 and invoice_status = 'superseded')
+        $invoice->update([
+            'invoice_status' => 'superseded',
+            'collection_status' => 'superseded',
+            'outstanding_minor' => 0,
+            'settled_minor' => 0,
+        ]);
+
+        // At Oct 24 00:00:01: evaluate lifecycle
+        $at = CarbonImmutable::parse('2026-10-24 00:00:01 Asia/Karachi');
+        $evaluated = $lifecycle->evaluate($sub->id, $at);
+
+        // Must NOT transition to active; must enter grace_period / suspended because superseded invoice has zero paid settlement!
+        $this->assertNotSame('active', $evaluated->status);
+        $this->assertSame('grace_period', $evaluated->status);
+
+        // Access policy must strictly deny operational access
+        $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $at)['allowed']);
     }
 
     public function test_full_transaction_rollback_when_allocation_or_verification_fails(): void

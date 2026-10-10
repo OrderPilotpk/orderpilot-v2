@@ -17,25 +17,31 @@ final class CalendarBillingAnchor
         }
         $zone = new DateTimeZone($timezone);
         $local = CarbonImmutable::instance($after)->setTimezone($zone);
-        $candidate = $this->anchoredDate($local->year, $local->month, $anchorDay, $zone);
+        $hour = $local->hour;
+        $minute = $local->minute;
+        $second = $local->second;
+
+        $candidate = $this->anchoredDate($local->year, $local->month, $anchorDay, $zone, $hour, $minute, $second);
         if ($candidate->lessThanOrEqualTo($local)) {
             $month = $local->startOfMonth()->addMonth();
-            $candidate = $this->anchoredDate($month->year, $month->month, $anchorDay, $zone);
+            $candidate = $this->anchoredDate($month->year, $month->month, $anchorDay, $zone, $hour, $minute, $second);
         }
         return $candidate->utc();
     }
 
-    public function anchoredDate(int $year, int $month, int $anchorDay, DateTimeZone|string $timezone): CarbonImmutable
+    public function anchoredDate(int $year, int $month, int $anchorDay, DateTimeZone|string $timezone, int $hour = 0, int $minute = 0, int $second = 0): CarbonImmutable
     {
-        $first = CarbonImmutable::create($year, $month, 1, 0, 0, 0, $timezone);
-        return $first->setDay(min($anchorDay, $first->endOfMonth()->day));
+        $first = CarbonImmutable::create($year, $month, 1, $hour, $minute, $second, $timezone);
+        $targetDay = min($anchorDay, $first->endOfMonth()->day);
+        return $first->setDay($targetDay);
     }
 
     public function previousBoundary(CarbonInterface $boundary, int $anchorDay, string $timezone): CarbonImmutable
     {
-        $local = CarbonImmutable::instance($boundary)->setTimezone(new DateTimeZone($timezone));
+        $zone = new DateTimeZone($timezone);
+        $local = CarbonImmutable::instance($boundary)->setTimezone($zone);
         $previousMonth = $local->startOfMonth()->subMonth();
 
-        return $this->anchoredDate($previousMonth->year, $previousMonth->month, $anchorDay, $local->getTimezone())->utc();
+        return $this->anchoredDate($previousMonth->year, $previousMonth->month, $anchorDay, $zone, $local->hour, $local->minute, $local->second)->utc();
     }
 }
