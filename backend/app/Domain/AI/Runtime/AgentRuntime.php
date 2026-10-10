@@ -8,6 +8,7 @@ use App\Domain\AI\DTOs\AiMessagePart;
 use App\Domain\AI\Metering\AiProviderCallContext;
 use App\Domain\AI\Services\AiResponseQualityGuard;
 use App\Domain\AI\Services\AiResponseSanitizer;
+use App\Domain\AI\Services\CatalogFactualValidator;
 use App\Domain\AI\Services\CustomerLanguageResolver;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Services\SensitiveDataRedactor;
@@ -21,7 +22,8 @@ class AgentRuntime
         private readonly AiLlmClient $client,
         private readonly AiToolRegistry $toolRegistry,
         private readonly AiResponseQualityGuard $qualityGuard = new AiResponseQualityGuard(),
-        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver()
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver(),
+        private readonly CatalogFactualValidator $catalogValidator = new CatalogFactualValidator()
     ) {}
 
     /**
@@ -351,6 +353,11 @@ class AgentRuntime
             }
         }
 
+        $validationRes = $this->catalogValidator->validate($finalReply, $incomingText, $context, $toolTraces);
+        $finalReply = $validationRes['reply'];
+        $factualValidationStatus = $validationRes['status'];
+        $factualViolations = $validationRes['violations'];
+
         return [
             'reply' => trim($finalReply),
             'used_tools' => array_values(array_unique($usedTools)),
@@ -367,6 +374,8 @@ class AgentRuntime
             'quality_repair_succeeded' => $qualityRepairSucceeded,
             'quality_failure_reason' => $qualityFailureReason,
             'quality_degraded' => $handoffRequired || ($qualityFailureReason !== null),
+            'factual_validation_status' => $factualValidationStatus,
+            'factual_violations' => $factualViolations,
         ];
     }
 

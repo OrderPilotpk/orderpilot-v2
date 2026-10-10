@@ -21,6 +21,8 @@ use App\Models\BusinessAiBillingSetting;
 use App\Models\BusinessAiBudgetEntry;
 use App\Models\Conversation;
 use App\Models\Customer;
+use App\Models\MenuCategory;
+use App\Models\MenuItem;
 use App\Models\Message;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -1415,6 +1417,10 @@ class AiOutputQualityGateTest extends TestCase
     /** Phase 8: High-confidence menu request triggers Browse_Catalog and delivers menu without false handoff */
     public function test_high_confidence_menu_request_delivers_menu_without_false_handoff(): void
     {
+        $business = Business::create(['name' => 'Gate Biz', 'slug' => 'gate-biz', 'type' => 'restaurant', 'plan' => 'Pro', 'is_active' => true]);
+        $cat = MenuCategory::create(['business_id' => $business->id, 'name' => 'Burgers']);
+        MenuItem::create(['business_id' => $business->id, 'category_id' => $cat->id, 'name' => 'Zinger Burger', 'price' => 650, 'is_available' => true]);
+
         $input = "Apna menu dedou";
         $resolvedLang = $this->languageResolver->resolve($input);
         $this->assertEquals('roman_urdu', $resolvedLang);
@@ -1451,7 +1457,7 @@ class AiOutputQualityGateTest extends TestCase
             'System Instruction',
             [],
             $input,
-            ['target_language' => $resolvedLang, 'business_id' => 'b123'],
+            ['target_language' => $resolvedLang, 'business_id' => (string) $business->id],
             ['Browse_Catalog'],
             null
         );
@@ -1464,6 +1470,10 @@ class AiOutputQualityGateTest extends TestCase
     /** Phase 8: Language repair failure on catalog query preserves catalog reply without false handoff */
     public function test_catalog_browse_preserves_menu_when_language_repair_fails(): void
     {
+        $business = Business::create(['name' => 'Gate Biz 2', 'slug' => 'gate-biz-2', 'type' => 'restaurant', 'plan' => 'Pro', 'is_active' => true]);
+        $cat = MenuCategory::create(['business_id' => $business->id, 'name' => 'General']);
+        MenuItem::create(['business_id' => $business->id, 'category_id' => $cat->id, 'name' => 'Chicken Roll', 'price' => 250, 'is_available' => true]);
+
         $input = "Where is the menu?";
 
         $catalogTool = $this->createMock(AiToolInterface::class);
@@ -1497,7 +1507,7 @@ class AiOutputQualityGateTest extends TestCase
             'System Instruction',
             [],
             $input,
-            ['target_language' => 'roman_urdu', 'business_id' => 'b123'],
+            ['target_language' => 'roman_urdu', 'business_id' => (string) $business->id],
             ['Browse_Catalog'],
             null
         );

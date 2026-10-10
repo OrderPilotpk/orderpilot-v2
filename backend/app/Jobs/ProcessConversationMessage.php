@@ -757,6 +757,8 @@ class ProcessConversationMessage implements ShouldQueue
                         'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
                         'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
                         'quality_degraded' => ! empty($result['quality_degraded']) || ! empty($result['handoff_required']),
+                        'factual_validation_status' => $result['factual_validation_status'] ?? null,
+                        'factual_violations' => $result['factual_violations'] ?? [],
                     ],
                 ]);
 
