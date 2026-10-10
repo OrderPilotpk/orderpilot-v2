@@ -24,6 +24,7 @@ use App\Models\CommercialReceivingAccount;
 use App\Models\Plan;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPaymentProof;
 use App\Models\User;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -158,6 +159,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
         // Partially verify: half of final payable amount
         $partialAmount = intdiv($initial->final_payable_minor, 2);
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($partialAmount), $this->actor());
+        $this->attachProof($business, $payment);
         $this->payments()->verify($payment->id, [['invoice_id' => $initial->id, 'amount_minor' => $partialAmount]], $this->actor());
 
         $this->assertSame($initial->final_payable_minor - $partialAmount, $initial->fresh()->outstanding_minor);
@@ -352,6 +354,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
         $this->receivingAccount();
 
         $paymentA = $this->payments()->submit($businessA->id, $this->paymentAttributes(1000), $this->actor());
+        $this->attachProof($businessA, $paymentA);
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('CROSS_TENANT');
@@ -376,6 +379,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
             'submitted_by_type' => 'user',
             'submitted_by_id' => $this->actor(),
         ]);
+        $this->attachProof($business, $paymentUSD);
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage('CURRENCY_MISMATCH');
@@ -410,6 +414,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
         $this->receivingAccount();
 
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($initial->outstanding_minor), $this->actor());
+        $this->attachProof($business, $payment);
         $first = $this->payments()->verify($payment->id, [['invoice_id' => $initial->id, 'amount_minor' => $initial->outstanding_minor]], $this->actor());
         $second = $this->payments()->verify($payment->id, [['invoice_id' => $initial->id, 'amount_minor' => $initial->outstanding_minor]], $this->actor());
 
@@ -484,6 +489,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
         // 2. Partial payment verified does not grant access
         $partialAmount = intdiv($initial->final_payable_minor, 2);
         $partialPayment = $this->payments()->submit($business->id, $this->paymentAttributes($partialAmount), $this->actor());
+        $this->attachProof($business, $partialPayment);
         $this->payments()->verify($partialPayment->id, [['invoice_id' => $initial->id, 'amount_minor' => $partialAmount]], $this->actor());
         $this->assertGreaterThan(0, $initial->fresh()->outstanding_minor);
         $decision = $policy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $duringPaidPeriod);
@@ -685,6 +691,7 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
 
         // 2. Owner submits payment claim
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($initial->outstanding_minor), (string) $owner->id);
+        $this->attachProof($business, $payment);
         $this->assertSame(SubscriptionPayment::STATUS_PENDING, $payment->status);
 
         // Claim pending does not unlock access
@@ -833,8 +840,26 @@ class MonthlyPrepaidAccessEnforcementTest extends TestCase
     private function verify(Business $business, SubscriptionInvoice $invoice, int $amount): SubscriptionPayment
     {
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($amount), $this->actor());
+        $this->attachProof($business, $payment);
 
         return $this->payments()->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => $amount]], $this->actor());
+    }
+
+    private function attachProof(Business $business, SubscriptionPayment $payment): SubscriptionPaymentProof
+    {
+        return SubscriptionPaymentProof::create([
+            'subscription_payment_id' => $payment->id,
+            'business_id' => $business->id,
+            'storage_disk' => 'local',
+            'file_path' => 'private/test/'.$payment->id.'.pdf',
+            'original_name' => 'receipt.pdf',
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'sha256' => hash('sha256', $payment->id),
+            'uploaded_at' => now(),
+            'uploaded_by_type' => 'user',
+            'uploaded_by_id' => $payment->submitted_by_id,
+        ]);
     }
 
     private function actor(): string

@@ -24,13 +24,39 @@ final class BusinessServiceAccessPolicy
         $at = $at !== null ? CarbonImmutable::instance($at) : CarbonImmutable::now();
         $contract = $this->contracts->resolveForBusinessAt($business->id, $at);
 
-        // Contractless and PPO businesses retain their established behavior. They are
-        // never inferred to be Monthly from legacy trial/subscription columns.
-        if ($contract?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+        if (! in_array($capability, [self::CAPABILITY_NEW_MANAGED_ORDER, self::CAPABILITY_AI_AUTOMATION], true)) {
             return ['allowed' => true, 'reason_code' => null, 'safe_message' => null];
         }
 
-        if (! in_array($capability, [self::CAPABILITY_NEW_MANAGED_ORDER, self::CAPABILITY_AI_AUTOMATION], true)) {
+        if (! $business->is_active) {
+            return [
+                'allowed' => false,
+                'reason_code' => 'BUSINESS_SUSPENDED',
+                'safe_message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
+            ];
+        }
+
+        $metadata = $business->metadata ?? [];
+        if (is_string($metadata)) {
+            $metadata = json_decode($metadata, true) ?? [];
+        }
+        $isFinancialHold = ($metadata['operational_hold'] ?? null) === 'financial'
+            || ($metadata['suspension_type'] ?? null) === 'financial'
+            || ($metadata['financial_hold'] ?? false) === true;
+
+        if ($isFinancialHold) {
+            return [
+                'allowed' => false,
+                'reason_code' => $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION
+                    ? 'MONTHLY_PAYMENT_REQUIRED'
+                    : 'FINANCIAL_HOLD',
+                'safe_message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
+            ];
+        }
+
+        // Contractless and PPO businesses retain their established behavior. They are
+        // never inferred to be Monthly from legacy trial/subscription columns.
+        if ($contract?->billing_model !== BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
             return ['allowed' => true, 'reason_code' => null, 'safe_message' => null];
         }
 

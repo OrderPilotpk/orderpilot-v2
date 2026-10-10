@@ -51,6 +51,7 @@ final class SubscriptionPaymentService
                 return $payment->fresh('allocations');
             }
             if ($payment->status !== SubscriptionPayment::STATUS_PENDING) throw new LogicException('SUBSCRIPTION_PAYMENT_NOT_PENDING: Only pending payments can be verified.');
+            if (! $payment->proof()->exists()) throw new LogicException('SUBSCRIPTION_PAYMENT_PROOF_REQUIRED: Manual payment verification requires immutable payment proof evidence.');
             if ($normalized->sum('amount_minor') !== (int) $payment->amount_minor) throw new LogicException('SUBSCRIPTION_PAYMENT_ALLOCATION_TOTAL_MISMATCH: Allocations must equal payment amount.');
             $ids = $normalized->pluck('invoice_id')->sort()->values();
             $invoices = SubscriptionInvoice::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
