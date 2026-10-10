@@ -42,26 +42,26 @@ const DAYS_LIST = [
 ];
 
 const TIME_OPTIONS = [
-  '08:00 AM',
-  '09:00 AM',
-  '10:00 AM',
-  '11:00 AM',
-  '12:00 PM',
-  '01:00 PM',
-  '02:00 PM',
-  '03:00 PM',
-  '04:00 PM',
-  '05:00 PM',
-  '06:00 PM',
-  '07:00 PM',
-  '08:00 PM',
-  '09:00 PM',
-  '10:00 PM',
-  '11:00 PM',
-  '12:00 AM Midnight',
-  '01:00 AM',
-  '02:00 AM',
-  '03:00 AM',
+  { value: '08:00:00', label: '08:00 AM' },
+  { value: '09:00:00', label: '09:00 AM' },
+  { value: '10:00:00', label: '10:00 AM' },
+  { value: '11:00:00', label: '11:00 AM' },
+  { value: '12:00:00', label: '12:00 PM' },
+  { value: '13:00:00', label: '01:00 PM' },
+  { value: '14:00:00', label: '02:00 PM' },
+  { value: '15:00:00', label: '03:00 PM' },
+  { value: '16:00:00', label: '04:00 PM' },
+  { value: '17:00:00', label: '05:00 PM' },
+  { value: '18:00:00', label: '06:00 PM' },
+  { value: '19:00:00', label: '07:00 PM' },
+  { value: '20:00:00', label: '08:00 PM' },
+  { value: '21:00:00', label: '09:00 PM' },
+  { value: '22:00:00', label: '10:00 PM' },
+  { value: '23:00:00', label: '11:00 PM' },
+  { value: '00:00:00', label: '12:00 AM Midnight' },
+  { value: '01:00:00', label: '01:00 AM' },
+  { value: '02:00:00', label: '02:00 AM' },
+  { value: '03:00:00', label: '03:00 AM' },
 ];
 
 function usePasswordStrength(password: string) {
@@ -113,8 +113,8 @@ export function SignupPage() {
   // Step 1: Business Information Fields (Matching exact design)
   const [businessNameInput, setBusinessNameInput] = useState('');
   const [address, setAddress] = useState('');
-  const [openTime, setOpenTime] = useState('12:00 PM');
-  const [closeTime, setCloseTime] = useState('12:00 AM Midnight');
+  const [openTime, setOpenTime] = useState('12:00:00');
+  const [closeTime, setCloseTime] = useState('00:00:00');
   const [activeDays, setActiveDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 0]); // Mon-Sun by default
   const [timezone, setTimezone] = useState('Asia/Karachi');
   const [currency, setCurrency] = useState('PKR');
@@ -431,7 +431,7 @@ export function SignupPage() {
                         className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
                       >
                         {TIME_OPTIONS.map((t) => (
-                          <option key={t} value={t}>{t}</option>
+                          <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
                       </select>
                     </div>
@@ -444,7 +444,7 @@ export function SignupPage() {
                         className="w-full h-10 px-3 text-xs border border-brand-border rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-brand-primary/20 text-brand-navy font-medium"
                       >
                         {TIME_OPTIONS.map((t) => (
-                          <option key={t} value={t}>{t}</option>
+                          <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
                       </select>
                     </div>
