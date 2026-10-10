@@ -469,4 +469,167 @@ class AuthTest extends TestCase
         $this->assertCount(1, $businesses);
         $this->assertEquals($activeBiz->id, $businesses[0]['id']);
     }
+
+    public function test_signup_persists_canonical_untouched_defaults_and_returns_pending_approval(): void
+    {
+        $hours = array_map(fn ($day) => [
+            'day_of_week' => $day,
+            'open_time' => '12:00:00',
+            'close_time' => '00:00:00',
+            'is_closed' => false,
+        ], range(0, 6));
+
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Default Hours User',
+            'email' => 'defaults@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Default Hours Grill',
+            'hours' => $hours,
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $business = Business::where('name', 'Default Hours Grill')->firstOrFail();
+        $this->assertCount(7, $business->hours);
+
+        foreach (range(0, 6) as $day) {
+            $this->assertDatabaseHas('business_hours', [
+                'business_id' => $business->id,
+                'day_of_week' => $day,
+                'open_time' => '12:00:00',
+                'close_time' => '00:00:00',
+                'is_closed' => false,
+            ]);
+        }
+    }
+
+    public function test_signup_persists_changed_overnight_equal_and_closed_hours_correctly(): void
+    {
+        $hours = [
+            ['day_of_week' => 0, 'open_time' => '00:00:00', 'close_time' => '00:00:00', 'is_closed' => true],
+            ['day_of_week' => 1, 'open_time' => '08:00:00', 'close_time' => '22:00:00', 'is_closed' => false],
+            ['day_of_week' => 2, 'open_time' => '18:00:00', 'close_time' => '02:00:00', 'is_closed' => false],
+            ['day_of_week' => 3, 'open_time' => '12:00:00', 'close_time' => '20:00:00', 'is_closed' => false],
+            ['day_of_week' => 4, 'open_time' => '00:00:00', 'close_time' => '08:00:00', 'is_closed' => false],
+            ['day_of_week' => 5, 'open_time' => '00:00:00', 'close_time' => '00:00:00', 'is_closed' => false],
+            ['day_of_week' => 6, 'open_time' => '12:00:00', 'close_time' => '12:00:00', 'is_closed' => false],
+        ];
+
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Custom Hours User',
+            'email' => 'customhours@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Custom Hours Diner',
+            'hours' => $hours,
+        ]);
+
+        $response->assertStatus(201);
+
+        $business = Business::where('name', 'Custom Hours Diner')->firstOrFail();
+
+        // 1. Sunday closed
+        $sunHour = $business->hours()->where('day_of_week', 0)->firstOrFail();
+        $this->assertTrue((bool) $sunHour->is_closed);
+
+        $service = new \App\Services\BusinessOperatingHoursService();
+        $sunResolution = $service->resolve($business, \Carbon\Carbon::parse('2026-09-13 14:00:00', 'Asia/Karachi'));
+        $this->assertFalse($sunResolution['is_open']);
+        $this->assertTrue($sunResolution['is_closed_today']);
+
+        // 2. Monday 8 AM -> 10 PM
+        $this->assertDatabaseHas('business_hours', [
+            'business_id' => $business->id,
+            'day_of_week' => 1,
+            'open_time' => '08:00:00',
+            'close_time' => '22:00:00',
+        ]);
+
+        // 3. Tuesday overnight 6 PM -> 2 AM
+        $this->assertDatabaseHas('business_hours', [
+            'business_id' => $business->id,
+            'day_of_week' => 2,
+            'open_time' => '18:00:00',
+            'close_time' => '02:00:00',
+        ]);
+        $tueOvernightRes = $service->resolve($business, \Carbon\Carbon::parse('2026-09-16 01:00:00', 'Asia/Karachi'));
+        $this->assertTrue($tueOvernightRes['is_open']);
+
+        // 4. Midnight vs Noon distinguished
+        $wedHour = $business->hours()->where('day_of_week', 3)->firstOrFail();
+        $this->assertEquals('12:00:00', $wedHour->open_time);
+        $thuHour = $business->hours()->where('day_of_week', 4)->firstOrFail();
+        $this->assertEquals('00:00:00', $thuHour->open_time);
+
+        // 5. Equal opening/closing retains 24-hour operation semantics in resolver
+        $friResolution = $service->resolve($business, \Carbon\Carbon::parse('2026-09-18 04:00:00', 'Asia/Karachi'));
+        $this->assertTrue($friResolution['is_open']);
+    }
+
+    public function test_signup_rejects_invalid_time_strings_and_legacy_labels_with_422_and_zero_writes(): void
+    {
+        $invalidPayloads = [
+            'legacy_midnight' => [
+                ['day_of_week' => 1, 'open_time' => '12:00 PM', 'close_time' => '12:00 AM Midnight', 'is_closed' => false],
+            ],
+            'out_of_bounds_time' => [
+                ['day_of_week' => 1, 'open_time' => '25:99:00', 'close_time' => '10:00:00', 'is_closed' => false],
+            ],
+            'invalid_format' => [
+                ['day_of_week' => 1, 'open_time' => '8:00 AM', 'close_time' => '10:00 PM', 'is_closed' => false],
+            ],
+        ];
+
+        foreach ($invalidPayloads as $key => $hours) {
+            $email = "invalid_{$key}@example.com";
+            $response = $this->postJson('/api/v1/auth/signup', [
+                'name' => 'Invalid Time User',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+                'business_name' => "Invalid Time Biz {$key}",
+                'hours' => $hours,
+            ]);
+
+            $response->assertStatus(422);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+            $this->assertDatabaseMissing('businesses', ['name' => "Invalid Time Biz {$key}"]);
+        }
+    }
+
+    public function test_signup_rejects_duplicate_or_out_of_range_weekdays_with_422_and_zero_writes(): void
+    {
+        $invalidPayloads = [
+            'duplicate_day' => [
+                ['day_of_week' => 1, 'open_time' => '08:00:00', 'close_time' => '22:00:00', 'is_closed' => false],
+                ['day_of_week' => 1, 'open_time' => '09:00:00', 'close_time' => '23:00:00', 'is_closed' => false],
+            ],
+            'out_of_range_high' => [
+                ['day_of_week' => 7, 'open_time' => '08:00:00', 'close_time' => '22:00:00', 'is_closed' => false],
+            ],
+            'out_of_range_low' => [
+                ['day_of_week' => -1, 'open_time' => '08:00:00', 'close_time' => '22:00:00', 'is_closed' => false],
+            ],
+            'too_many_records' => array_map(fn ($i) => [
+                'day_of_week' => $i % 7,
+                'open_time' => '08:00:00',
+                'close_time' => '22:00:00',
+                'is_closed' => false,
+            ], range(0, 7)),
+        ];
+
+        foreach ($invalidPayloads as $key => $hours) {
+            $email = "invalid_day_{$key}@example.com";
+            $response = $this->postJson('/api/v1/auth/signup', [
+                'name' => 'Invalid Day User',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+                'business_name' => "Invalid Day Biz {$key}",
+                'hours' => $hours,
+            ]);
+
+            $response->assertStatus(422);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+            $this->assertDatabaseMissing('businesses', ['name' => "Invalid Day Biz {$key}"]);
+        }
+    }
 }
