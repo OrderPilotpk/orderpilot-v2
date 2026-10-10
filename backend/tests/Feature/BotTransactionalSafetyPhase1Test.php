@@ -2727,9 +2727,9 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         $grounder->persistWorkflowAddress(
             $this->conversation,
-            $cartCod,
             $savedAddress,
             DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            (string) $cartCod->id,
             (string) $msgAddrCod->id
         );
 
@@ -2781,9 +2781,9 @@ class BotTransactionalSafetyPhase1Test extends TestCase
 
         $grounder->persistWorkflowAddress(
             $this->conversation,
-            $cartJazz,
             $savedAddress,
             DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            (string) $cartJazz->id,
             (string) $msgAddrJazz->id
         );
 
