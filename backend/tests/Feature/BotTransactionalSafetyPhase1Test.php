@@ -2701,4 +2701,146 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertEquals((string) $preCartMsg->id, $stateActiveUnchanged['source_message_id'] ?? null);
         $this->assertEquals('Valid PreCart Street 300', $stateActiveUnchanged['address'] ?? null);
     }
+
+    /**
+     * Saved-Address Checkout Flow Regression Tests:
+     * 1. Full saved-address flow with COD: payment message ("COD") does not overwrite address source_message_id ("purana address use kar lo").
+     * 2. Full saved-address flow with JazzCash: payment message ("JazzCash") does not overwrite address source_message_id.
+     * 3. Explicit customer confirmation creates exactly one order with correct payment method and delivery address.
+     * 4. Invalid historical/cross-cart evidence remains rejected.
+     */
+    public function test_saved_address_checkout_flow_preserves_address_provenance_across_payment_methods(): void
+    {
+        $savedAddress = 'House 12, Block B, Latifabad';
+        $this->customer->update(['delivery_address' => $savedAddress]);
+        $this->customer->refresh();
+
+        $guard = app(OrderConfirmationGuard::class);
+        $grounder = app(DeliveryAddressGrounder::class);
+        $orderService = app(RestaurantOrderService::class);
+
+        // --- 1. COD Saved-Address Checkout Flow ---
+        $cartCod = $this->createActiveCartWithItem();
+
+        // Step A: Address selection message
+        $msgAddrCod = $this->createCustomerMessage('purana address use kar lo', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(10));
+
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            $cartCod,
+            $savedAddress,
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            (string) $msgAddrCod->id
+        );
+
+        // Step B: Payment selection message ("COD")
+        $msgPaymentCod = $this->createCustomerMessage('COD', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(5));
+
+        $paramsCod = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => $savedAddress,
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            'payment_method' => 'cod',
+            'delivery_address_source_message_id' => (string) $msgAddrCod->id,
+            'notes' => null,
+        ];
+
+        $snapshotCod = $guard->prepare($this->conversation, $cartCod, $paramsCod, (string) $msgPaymentCod->id);
+
+        $this->conversation->refresh();
+        $stateCod = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        // Critical Assertion: Payment message ("COD") MUST NOT overwrite the address selection message ID ("purana address use kar lo")
+        $this->assertEquals((string) $msgAddrCod->id, $stateCod['source_message_id'] ?? null, 'Payment selection message must not overwrite address source_message_id');
+        $this->assertNotEquals((string) $msgPaymentCod->id, $stateCod['source_message_id'] ?? null);
+
+        // Step C: Prompt issuance & explicit customer confirmation ("confirm order")
+        $this->issueCheckoutSummaryPrompt($this->conversation, $snapshotCod, now()->addSecond());
+        $msgConfirmCod = $this->createCustomerMessage('confirm order', $this->conversation, $this->business, 'inbound', 'customer', now()->addSeconds(2));
+
+        $authorizedCod = $guard->authorize($this->conversation, (string) $msgConfirmCod->id, $cartCod, $paramsCod);
+        $this->assertTrue($authorizedCod, 'COD order confirmation must be authorized');
+
+        $resCod = $orderService->createFromCart(
+            (string) $this->business->id,
+            (string) $this->conversation->id,
+            $paramsCod
+        );
+
+        $orderCod = RestaurantOrder::find($resCod['order_id'] ?? null);
+        $this->assertInstanceOf(RestaurantOrder::class, $orderCod);
+        $this->assertEquals('cod', $resCod['payment_method']);
+        $this->assertEquals($savedAddress, $resCod['delivery_address']);
+        $this->assertEquals(1, RestaurantOrder::count(), 'Exactly one order must be created for COD saved-address checkout');
+
+        // --- 2. JazzCash Saved-Address Checkout Flow ---
+        $cartJazz = $this->createActiveCartWithItem();
+
+        // Step A: Address selection message
+        $msgAddrJazz = $this->createCustomerMessage('purana address use kar lo', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(10));
+
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            $cartJazz,
+            $savedAddress,
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            (string) $msgAddrJazz->id
+        );
+
+        // Step B: Payment selection message ("JazzCash")
+        $msgPaymentJazz = $this->createCustomerMessage('JazzCash', $this->conversation, $this->business, 'inbound', 'customer', now()->subSeconds(5));
+
+        $paramsJazz = [
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => $savedAddress,
+            'delivery_address_source' => DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            'payment_method' => 'jazzcash',
+            'delivery_address_source_message_id' => (string) $msgAddrJazz->id,
+            'notes' => null,
+        ];
+
+        $snapshotJazz = $guard->prepare($this->conversation, $cartJazz, $paramsJazz, (string) $msgPaymentJazz->id);
+
+        $this->conversation->refresh();
+        $stateJazz = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        // Critical Assertion: Payment message ("JazzCash") MUST NOT overwrite the address selection message ID ("purana address use kar lo")
+        $this->assertEquals((string) $msgAddrJazz->id, $stateJazz['source_message_id'] ?? null, 'JazzCash payment selection message must not overwrite address source_message_id');
+        $this->assertNotEquals((string) $msgPaymentJazz->id, $stateJazz['source_message_id'] ?? null);
+
+        // Step C: Prompt issuance & explicit customer confirmation ("confirm order")
+        $this->issueCheckoutSummaryPrompt($this->conversation, $snapshotJazz, now()->addSecond());
+        $msgConfirmJazz = $this->createCustomerMessage('confirm order', $this->conversation, $this->business, 'inbound', 'customer', now()->addSeconds(2));
+
+        $authorizedJazz = $guard->authorize($this->conversation, (string) $msgConfirmJazz->id, $cartJazz, $paramsJazz);
+        $this->assertTrue($authorizedJazz, 'JazzCash order confirmation must be authorized');
+
+        $resJazz = $orderService->createFromCart(
+            (string) $this->business->id,
+            (string) $this->conversation->id,
+            $paramsJazz
+        );
+
+        $orderJazz = RestaurantOrder::find($resJazz['order_id'] ?? null);
+        $this->assertInstanceOf(RestaurantOrder::class, $orderJazz);
+        $this->assertEquals('jazzcash', $resJazz['payment_method']);
+        $this->assertEquals($savedAddress, $resJazz['delivery_address']);
+        $this->assertEquals(2, RestaurantOrder::count(), 'Exactly two orders created in total (one per cart)');
+
+        // --- 3. Invalid Historical / Cross-Cart Evidence Rejection ---
+        $cartInvalid = $this->createActiveCartWithItem();
+
+        // Attempting to verify with a message belonging to a different cart or conversation
+        $this->assertFalse(
+            $grounder->verifyProvenanceEvidence(
+                $this->conversation,
+                $cartInvalid,
+                $this->customer,
+                $savedAddress,
+                DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+                (string) $msgAddrCod->id // Belongs to $cartCod, not $cartInvalid
+            ),
+            'Cross-cart message evidence must be rejected'
+        );
+    }
 }

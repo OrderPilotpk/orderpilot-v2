@@ -1,5 +1,21 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo").
+- **Root Cause & Fix**:
+  1. `OrderConfirmationGuard::prepare()` previously initialized `$finalMsgId = $preparedFromMessageId;` (the payment selection message ID). When evaluating `$existingMsgId` (pointing to "purana address use kar lo"), `isAddressPresentInText` returned `false` because the message text did not contain the full address string. Because saved address selection (`isSavedAddressExplicitlyChosen`) was not checked for `$existingMsgId`, `$finalMsgId` remained set to `$preparedFromMessageId` ("JazzCash").
+  2. Fixed `OrderConfirmationGuard::prepare()` by evaluating `$existingMsgId` independently for both text matches (`isAddressPresentInText`) and explicit saved-address selections (`isSavedAddressExplicitlyChosen`).
+  3. Ensured `$preparedFromMessageId` is only assigned as address provenance if the payment message itself explicitly contains the address or explicitly selects a saved address. Unrelated payment selection messages ("JazzCash", "COD") are never used as address provenance.
+  4. Added regression test `test_saved_address_checkout_flow_preserves_address_provenance_across_payment_methods()` in `BotTransactionalSafetyPhase1Test.php` covering:
+     - Full saved-address checkout with COD where payment selection ("COD") does not overwrite address `source_message_id`.
+     - Full saved-address checkout with JazzCash where payment selection ("JazzCash") does not overwrite address `source_message_id`.
+     - Explicit final customer confirmation creating exactly one order per checkout flow with exact address and payment method.
+     - Rejection of invalid cross-cart/historical address evidence.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,490 passed (8,297 assertions), 0 failures.
+  - Focused feature test (`BotTransactionalSafetyPhase1Test.php`): 55 passed (234 assertions), 0 failures.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-CART-INIT-FIX-004 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Fix `RestaurantCartService::bindPreCartAddressToCart()` provenance boundary rules: do not transfer previous-cart provenance to a newly initialized cart, forbid reconstructing missing `source_message_id` from historical messages, and strictly require verified inbound `source_message_id` before binding pre-cart evidence.
 - **Root Cause & Fix**:

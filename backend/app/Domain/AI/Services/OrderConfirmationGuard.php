@@ -168,20 +168,34 @@ class OrderConfirmationGuard
             $existingMsgId = is_array($existingState) ? ($existingState['source_message_id'] ?? null) : null;
             $existingOrigSource = is_array($existingState) ? ($existingState['original_source'] ?? $existingState['source'] ?? null) : null;
 
-            $finalMsgId = $preparedFromMessageId;
+            $finalMsgId = null;
             $grounder = app(DeliveryAddressGrounder::class);
 
             if (! empty($existingMsgId)) {
                 $existingMsg = Message::find($existingMsgId);
-                if ($existingMsg && $grounder->isAddressPresentInText($deliveryAddress, (string) $existingMsg->content)) {
-                    $finalMsgId = (string) $existingMsgId;
+                if ($existingMsg) {
+                    $existingContent = (string) $existingMsg->content;
+                    $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $existingContent);
+                    $isSavedMatch = ($existingOrigSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED || $deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
+                        && $grounder->isSavedAddressExplicitlyChosen($existingContent);
+
+                    if ($isTextMatch || $isSavedMatch) {
+                        $finalMsgId = (string) $existingMsgId;
+                    }
                 }
             }
 
             if (empty($finalMsgId) && ! empty($preparedFromMessageId)) {
                 $prepMsg = Message::find($preparedFromMessageId);
-                if ($prepMsg && ($grounder->isAddressPresentInText($deliveryAddress, (string) $prepMsg->content) || $grounder->isSavedAddressExplicitlyChosen((string) $prepMsg->content))) {
-                    $finalMsgId = (string) $preparedFromMessageId;
+                if ($prepMsg) {
+                    $prepContent = (string) $prepMsg->content;
+                    $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $prepContent);
+                    $isSavedMatch = ($deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
+                        && $grounder->isSavedAddressExplicitlyChosen($prepContent);
+
+                    if ($isTextMatch || $isSavedMatch) {
+                        $finalMsgId = (string) $preparedFromMessageId;
+                    }
                 }
             }
 
@@ -193,7 +207,7 @@ class OrderConfirmationGuard
                 'address' => $deliveryAddress,
                 'source' => $deliveryAddressSource,
                 'original_source' => $existingOrigSource ?: $deliveryAddressSource,
-                'source_message_id' => $finalMsgId ?: $existingMsgId,
+                'source_message_id' => $finalMsgId,
                 'confirmed_at' => now()->toIso8601String(),
             ];
         }
