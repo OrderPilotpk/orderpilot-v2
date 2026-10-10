@@ -134,6 +134,25 @@
 - **Related review**: Other newly added Phase 6 commercial panels had no hooks declared below conditional returns.
 - **Validation [PASS]**: Phase 6 frontend tests 4 / 4; dashboard production build PASS. Live browser click-through was not available because the Computer Use environment exposed no browser window/tab.
 
+### [2026-10-10] Entry ID: ORDER-CONFIRMATION-BYPASS-P0 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Defect Description**: P0 security regression where order confirmation could be bypassed if a WhatsApp AI caller omitted provenance metadata or if `is_trusted` / `server_auth_context` inside `$params` was spoofed, allowing unconfirmed order creation without customer consent.
+- **Root Cause & Anti-Patterns**:
+  1. `RestaurantOrderService.php` checked `$isAiToolCall = is_array($pendingConfirmation) || !empty($params['delivery_address_source'])` instead of strictly enforcing `assertAuthorizedForOrder()` for all WhatsApp conversation orders (`$cart->conversation !== null`).
+  2. Caller-controlled `$params` allowed untrusted `is_trusted` or `server_auth_context` keys inside `$params`.
+  3. `verifyProvenanceEvidence` parameter order mismatch when called from `RestaurantOrderService.php` (#7 `$params['incoming_text']` vs `$serverAuthContext`).
+  4. `DeliveryAddressGrounder::persistWorkflowAddress` overwrote `source_message_id` and `source_text` during confirmation steps when current grounding fell back to `trusted_programmatic` / `workflow_preserved`.
+- **Authoritative Fix**:
+  1. Cleaned `$params` of `is_trusted`, `trusted_programmatic_context`, and `server_auth_context` at `createFromCart()` entry point.
+  2. Enforced `assertAuthorizedForOrder()` for all WhatsApp conversation orders (`$cart->conversation !== null`) unless authorized by verified `ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER`.
+  3. Corrected parameter order mapping in `verifyProvenanceEvidence` calls.
+  4. Preserved existing `source_message_id` and `source_text` in `persistWorkflowAddress` when re-grounding existing address.
+  5. Implemented `test_mandatory_security_negative_assertions_for_order_confirmation_bypass` covering all 9 mandatory P0 negative scenarios.
+- **Validation**:
+  - Target Feature Test Suites: 80 / 80 passed (100%) [SUCCESS].
+  - Full Backend Suite (`php artisan test`): 1,486 / 1,486 passed (100%) with 8,262 assertions [SUCCESS].
+  - Frontend Build (`npm run build`): PASS [SUCCESS].
+  - Branch Push: Committed and pushed to `integration/ai-runtime-phase1-staging` (`487b35a`).
+
 ### [2026-09-30] Entry ID: BILLING-LIVE-BROWSER-BLOCKER-001 | Component: @w-billing / @w-dashboard / @w-database
 - **Observed**: Local authenticated commercial screens showed generic load errors for Restaurant Billing & Usage, SuperAdmin Commercial Billing, and Business 360 Commercial Billing.
 - **Exact root cause**: Local `backend/database/database.sqlite` reported migrations 006, 007, and 008 as Pending; schema probe found zero commercial tables and no `businesses.commercial_billing_status` column. The read services therefore attempted to query absent commercial tables and returned 500-level failures.
