@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { toast } from 'sonner';
 import { workspaceApi } from '../api/workspace.api';
 import { SettingsPage } from '../features/settings/SettingsPage';
@@ -106,7 +106,11 @@ function renderWithProviders(component: React.ReactNode, initialEntries = ['/'])
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={initialEntries}>{component}</MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>
+        <Routes>
+          <Route path="/" element={component} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>
   );
 }
@@ -364,14 +368,11 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
 
-    it('8. Edit unsaved Profile description, save Payments, verify description remains in Profile form', async () => {
-      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+    it('8. Edit unsaved Profile description, switch to Payments, click real Save Payment Settings, verify Profile description remains unchanged', async () => {
+      (workspaceApi.updateWorkspace as any).mockImplementation(async (payload: any) => ({
         ...dummyWorkspace,
-        paymentSettings: {
-          ...dummyWorkspace.paymentSettings,
-          instructions: 'Updated payment instructions',
-        },
-      });
+        paymentSettings: payload.paymentSettings || dummyWorkspace.paymentSettings,
+      }));
 
       renderWithProviders(<SettingsPage />, ['/?tab=profile']);
 
@@ -379,27 +380,63 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         expect(screen.getByDisplayValue('Best burgers in town')).toBeDefined();
       });
 
-      // Edit description in Profile tab
+      // Edit description in Profile tab without saving
       const descInput = screen.getByDisplayValue('Best burgers in town');
       fireEvent.change(descInput, { target: { value: 'Unsaved Profile Description Edit' } });
-
-      // Verify description updated in form state
       expect(screen.getByDisplayValue('Unsaved Profile Description Edit')).toBeDefined();
 
-      // Trigger payment save API call (simulating saving payments tab)
-      await (workspaceApi.updateWorkspace as any)({
-        paymentSettings: { cod_enabled: true, default_payment_method: 'cod' },
+      // Switch to Payments tab
+      const paymentsTabTrigger = screen.getByRole('tab', { name: /Payments/i });
+      await act(async () => {
+        fireEvent.pointerDown(paymentsTabTrigger, { button: 0 });
+        fireEvent.keyDown(paymentsTabTrigger, { key: 'Enter', code: 'Enter' });
+        fireEvent.click(paymentsTabTrigger);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
       });
 
-      // Verify unsaved Profile description edit was preserved and NOT wiped out
-      expect(screen.getByDisplayValue('Unsaved Profile Description Edit')).toBeDefined();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save Payment Settings/i })).toBeDefined();
+      });
+
+      // Click actual Save Payment Settings button
+      const savePaymentsBtn = screen.getByRole('button', { name: /Save Payment Settings/i });
+      await act(async () => {
+        fireEvent.click(savePaymentsBtn);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          paymentSettings: expect.any(Object),
+        });
+      });
+
+      // Switch back to Business Profile tab
+      const profileTabTrigger = screen.getByRole('tab', { name: /Business Profile/i });
+      await act(async () => {
+        fireEvent.pointerDown(profileTabTrigger, { button: 0 });
+        fireEvent.keyDown(profileTabTrigger, { key: 'Enter', code: 'Enter' });
+        fireEvent.click(profileTabTrigger);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Unsaved Profile Description Edit')).toBeDefined();
+      });
     });
 
-    it('9. Edit unsaved AI preferences, save Profile, verify AI edits remain', async () => {
-      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+    it('9. Edit unsaved AI preferences, switch to Profile, click real Save Changes, verify unsaved AI edits remain', async () => {
+      (workspaceApi.updateWorkspace as any).mockImplementation(async (payload: any) => ({
         ...dummyWorkspace,
-        description: 'Saved Profile Description',
-      });
+        name: payload.name || dummyWorkspace.name,
+        description: payload.description !== undefined ? payload.description : dummyWorkspace.description,
+      }));
 
       renderWithProviders(<SettingsPage />, ['/?tab=ai']);
 
@@ -407,23 +444,92 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         expect(screen.getByDisplayValue('Hum thodi der mein jawab denge.')).toBeDefined();
       });
 
-      // Edit fallback message in AI tab
+      // Edit fallback message in AI tab without saving
       const fallbackInput = screen.getByDisplayValue('Hum thodi der mein jawab denge.');
       fireEvent.change(fallbackInput, { target: { value: 'Unsaved AI Fallback Edit' } });
-
       expect(screen.getByDisplayValue('Unsaved AI Fallback Edit')).toBeDefined();
 
-      // Trigger Profile save API call (simulating saving profile tab)
-      await (workspaceApi.updateWorkspace as any)({
-        name: 'Test Store',
-        description: 'Best burgers in town',
+      // Switch to Business Profile tab
+      const profileTabTrigger = screen.getByRole('tab', { name: /Business Profile/i });
+      await act(async () => {
+        fireEvent.pointerDown(profileTabTrigger, { button: 0 });
+        fireEvent.keyDown(profileTabTrigger, { key: 'Enter', code: 'Enter' });
+        fireEvent.click(profileTabTrigger);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
       });
 
-      // Verify unsaved AI edit remains in form
-      expect(screen.getByDisplayValue('Unsaved AI Fallback Edit')).toBeDefined();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save Changes/i })).toBeDefined();
+      });
+
+      // Click actual Save Changes button in Profile tab
+      const saveProfileBtn = screen.getByRole('button', { name: /Save Changes/i });
+      await act(async () => {
+        fireEvent.click(saveProfileBtn);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'Test Store' })
+        );
+      });
+
+      // Switch back to AI Preferences tab
+      const aiTabTrigger = screen.getByRole('tab', { name: /AI Preferences/i });
+      await act(async () => {
+        fireEvent.pointerDown(aiTabTrigger, { button: 0 });
+        fireEvent.keyDown(aiTabTrigger, { key: 'Enter', code: 'Enter' });
+        fireEvent.click(aiTabTrigger);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Unsaved AI Fallback Edit')).toBeDefined();
+      });
     });
 
-    it('10. Discard restores persisted values for dirty fields', async () => {
+    it('10. Save Profile when old cached settings exist: saved values do not temporarily revert to stale cached data', async () => {
+      const oldCachedWorkspace = {
+        ...dummyWorkspace,
+        description: 'Stale Old Description',
+      };
+      const newlySavedWorkspace = {
+        ...dummyWorkspace,
+        description: 'Brand New Updated Description',
+      };
+
+      (workspaceApi.getWorkspace as any).mockResolvedValue(oldCachedWorkspace);
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce(newlySavedWorkspace);
+
+      renderWithProviders(<SettingsPage />, ['/?tab=profile']);
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Stale Old Description')).toBeDefined();
+      });
+
+      const descInput = screen.getByDisplayValue('Stale Old Description');
+      fireEvent.change(descInput, { target: { value: 'Brand New Updated Description' } });
+
+      const saveBtn = screen.getByRole('button', { name: /Save Changes/i });
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalled();
+      });
+
+      // Form value remains 'Brand New Updated Description' and does NOT revert to 'Stale Old Description'
+      expect(screen.getByDisplayValue('Brand New Updated Description')).toBeDefined();
+      expect(screen.queryByDisplayValue('Stale Old Description')).toBeNull();
+    });
+
+    it('11. Discard restores persisted values for dirty fields', async () => {
       renderWithProviders(<SettingsPage />, ['/?tab=profile']);
 
       await waitFor(() => {

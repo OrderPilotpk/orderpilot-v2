@@ -65,8 +65,9 @@ import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
-  const requestedTab = searchParams.get('tab') || 'profile';
+  const requestedTab = selectedTab || searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
@@ -386,8 +387,9 @@ export function SettingsPage() {
     setLogoUploadError(null);
     try {
       const { logoUrl, workspace: updatedWorkspace } = await workspaceApi.uploadLogo(file);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updatedWorkspace);
       setWorkspace(updatedWorkspace);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       setLogoUploadSuccess(true);
       setTimeout(() => setLogoUploadSuccess(false), 2500);
     } catch (err: any) {
@@ -403,8 +405,9 @@ export function SettingsPage() {
     setLogoUploadError(null);
     try {
       const updated = await workspaceApi.updateWorkspace({ logoUrl: null });
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
-      queryClient.invalidateQueries({ queryKey: ['workspace-settings'] });
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       setLogoUploadSuccess(true);
       setTimeout(() => setLogoUploadSuccess(false), 2500);
     } catch (err: any) {
@@ -422,18 +425,19 @@ export function SettingsPage() {
   const justSavedSectionRef = useRef<'profile' | 'payments' | 'ai' | null>(null);
 
   const syncProfileState = useCallback((srcSettings: any, srcWorkspace: any) => {
-    setBusinessName(srcSettings?.name || srcWorkspace.name);
-    setPhone(srcSettings?.phone || srcWorkspace.phone || '');
-    setWhatsappPhone(srcSettings?.whatsappPhone || srcSettings?.phone || srcWorkspace.phone || '');
-    setEmail(srcSettings?.email || srcWorkspace.email || '');
-    setAddress(srcSettings?.address || srcWorkspace.address);
-    setArea(srcSettings?.area || srcWorkspace.area);
-    setCity(srcSettings?.city || srcWorkspace.city);
-    setDescription(srcSettings?.description || '');
-    setOpeningTime(srcSettings?.openingTime || '');
-    setClosingTime(srcSettings?.closingTime || '');
-    setDeliveryFee(srcSettings?.deliveryFee !== undefined ? srcSettings.deliveryFee : null);
-    setMinOrder(srcSettings?.minOrder !== undefined ? srcSettings.minOrder : null);
+    const src = srcSettings || srcWorkspace;
+    setBusinessName(src?.name || srcWorkspace.name);
+    setPhone(src?.phone || srcWorkspace.phone || '');
+    setWhatsappPhone(src?.whatsappPhone || src?.phone || srcWorkspace.phone || '');
+    setEmail(src?.email || srcWorkspace.email || '');
+    setAddress(src?.address || srcWorkspace.address);
+    setArea(src?.area || srcWorkspace.area);
+    setCity(src?.city || srcWorkspace.city);
+    setDescription(src?.description !== undefined ? src.description : (srcWorkspace.description || ''));
+    setOpeningTime(src?.openingTime !== undefined ? (src.openingTime || '') : (srcWorkspace.openingTime || ''));
+    setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
+    setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
+    setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
   }, []);
 
   const syncPaymentsState = useCallback((srcSettings: any, srcWorkspace: any) => {
@@ -512,23 +516,25 @@ export function SettingsPage() {
       return;
     }
 
-    if (settings) {
-      if (settings.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
+    const activeSrc = justSavedSectionRef.current ? currentWorkspace : (settings || currentWorkspace);
+
+    if (activeSrc) {
+      if (settings?.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
         setWorkspace({ logoUrl: settings.logoUrl });
       }
 
       if (!isProfileDirty || justSavedSectionRef.current === 'profile') {
-        syncProfileState(settings, currentWorkspace);
+        syncProfileState(activeSrc, currentWorkspace);
         setIsProfileDirty(false);
       }
 
       if (!isPaymentsDirty || justSavedSectionRef.current === 'payments') {
-        syncPaymentsState(settings, currentWorkspace);
+        syncPaymentsState(activeSrc, currentWorkspace);
         setIsPaymentsDirty(false);
       }
 
       if (!isAiDirty || justSavedSectionRef.current === 'ai') {
-        syncAiState(settings, currentWorkspace);
+        syncAiState(activeSrc, currentWorkspace);
         setIsAiDirty(false);
       }
 
@@ -597,10 +603,12 @@ export function SettingsPage() {
       minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
       hours: hoursPayload,
     };
+
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       justSavedSectionRef.current = 'profile';
       setIsProfileDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('Business profile updated successfully.');
@@ -655,6 +663,7 @@ export function SettingsPage() {
       const updated = await workspaceApi.updateWorkspace({ paymentSettings });
       justSavedSectionRef.current = 'payments';
       setIsPaymentsDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('Payment settings saved successfully.');
@@ -694,6 +703,7 @@ export function SettingsPage() {
       const updated = await workspaceApi.updateWorkspace(payload);
       justSavedSectionRef.current = 'ai';
       setIsAiDirty(false);
+      queryClient.setQueryData(['workspace-settings', currentWorkspace.id], updated);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('AI preferences updated successfully.');
@@ -767,7 +777,7 @@ export function SettingsPage() {
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(val) => setSearchParams({ tab: val })} className="w-full">
+      <Tabs value={activeTab} onValueChange={(val) => { setSelectedTab(val); setSearchParams({ tab: val }); }} className="w-full">
         <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>
