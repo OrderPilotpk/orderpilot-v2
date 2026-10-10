@@ -188,7 +188,49 @@ class WorkspaceService
             $updatedMeta['payment_methods'] = $data['payment_methods'];
         }
         if (array_key_exists('payment_settings', $data)) {
-            $updatedMeta['payment_settings'] = $data['payment_settings'];
+            $newPaymentSettings = $data['payment_settings'];
+            $existingPaymentSettings = $currentMeta['payment_settings'] ?? [];
+
+            if (is_array($newPaymentSettings)) {
+                if (! array_key_exists('default_payment_method', $newPaymentSettings) && array_key_exists('default_payment_method', $existingPaymentSettings)) {
+                    $newPaymentSettings['default_payment_method'] = $existingPaymentSettings['default_payment_method'];
+                }
+
+                $defaultMethod = $newPaymentSettings['default_payment_method'] ?? null;
+                if ($defaultMethod) {
+                    $isStillEnabled = false;
+                    if ($defaultMethod === 'cod' && ! empty($newPaymentSettings['cod_enabled'])) {
+                        $isStillEnabled = true;
+                    } elseif ($defaultMethod === 'jazzcash' && ! empty($newPaymentSettings['jazzcash']['enabled'])) {
+                        $title = trim((string) ($newPaymentSettings['jazzcash']['account_title'] ?? ''));
+                        $number = trim((string) ($newPaymentSettings['jazzcash']['account_number'] ?? ''));
+                        if (! empty($title) || ! empty($number)) {
+                            $isStillEnabled = true;
+                        }
+                    } elseif ($defaultMethod === 'easypaisa' && ! empty($newPaymentSettings['easypaisa']['enabled'])) {
+                        $title = trim((string) ($newPaymentSettings['easypaisa']['account_title'] ?? ''));
+                        $number = trim((string) ($newPaymentSettings['easypaisa']['account_number'] ?? ''));
+                        if (! empty($title) || ! empty($number)) {
+                            $isStillEnabled = true;
+                        }
+                    } elseif ($defaultMethod === 'bank_transfer' && ! empty($newPaymentSettings['bank_transfer']['enabled'])) {
+                        $bank = trim((string) ($newPaymentSettings['bank_transfer']['bank_name'] ?? ''));
+                        $number = trim((string) ($newPaymentSettings['bank_transfer']['account_number'] ?? ''));
+                        $iban = trim((string) ($newPaymentSettings['bank_transfer']['iban'] ?? ''));
+                        if (! empty($bank) && (! empty($number) || ! empty($iban))) {
+                            $isStillEnabled = true;
+                        }
+                    }
+
+                    if (! $isStillEnabled) {
+                        $newPaymentSettings['default_payment_method'] = null;
+                    }
+                }
+
+                $updatedMeta['payment_settings'] = array_merge($existingPaymentSettings, $newPaymentSettings);
+            } else {
+                $updatedMeta['payment_settings'] = $newPaymentSettings;
+            }
         }
         if (array_key_exists('ai_instructions', $data)) {
             $updatedMeta['ai_instructions'] = $data['ai_instructions'];

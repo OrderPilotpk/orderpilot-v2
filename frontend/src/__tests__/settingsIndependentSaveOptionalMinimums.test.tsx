@@ -1,167 +1,362 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { toast } from 'sonner';
 import { workspaceApi } from '../api/workspace.api';
-import { apiClient } from '../api/http';
+import { SettingsPage } from '../features/settings/SettingsPage';
+import { KnowledgePage } from '../features/knowledge/KnowledgePage';
+import { useWorkspaceStore } from '../store/workspace.store';
 
-vi.mock('../api/http', () => ({
-  apiClient: vi.fn(),
+vi.mock('sonner', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+  },
 }));
 
-describe('Settings Independent Save & Optional Minimum Order Contracts', () => {
+vi.mock('../api/workspace.api', () => ({
+  workspaceApi: {
+    getWorkspace: vi.fn(),
+    updateWorkspace: vi.fn(),
+    getTableOrderingSettings: vi.fn(),
+    getStorefrontDomain: vi.fn(),
+  },
+}));
+
+vi.mock('../hooks/useWhatsAppConnection', () => ({
+  useWhatsAppConnection: () => ({
+    connection: { features: { baileys_gateway: true, meta_cloud_api: true } },
+    connect: vi.fn(),
+    reconnect: vi.fn(),
+    disconnect: vi.fn(),
+    isConnecting: false,
+    isReconnecting: false,
+    isDisconnecting: false,
+    errorMessage: null,
+  }),
+}));
+
+vi.mock('../hooks/useMetaEmbeddedSignup', () => ({
+  useMetaEmbeddedSignup: () => ({
+    isConnecting: false,
+    error: null,
+    launchSignup: vi.fn(),
+    switchToBaileys: vi.fn(),
+    revokeMetaSession: vi.fn(),
+  }),
+}));
+
+vi.mock('../hooks/useKnowledge', () => ({
+  useKnowledge: () => ({
+    faqs: [],
+    createFAQ: vi.fn(),
+    updateFAQ: vi.fn(),
+    deleteFAQ: vi.fn(),
+    sources: [],
+    syncWebsite: vi.fn(),
+    isSyncingWebsite: false,
+    resyncSource: vi.fn(),
+    deleteSource: vi.fn(),
+    faqsError: null,
+    sourcesError: null,
+    isLoadingFaqs: false,
+    isLoadingSources: false,
+  }),
+}));
+
+const dummyWorkspace = {
+  id: 'biz_123',
+  name: 'Test Store',
+  slug: 'test-store',
+  vertical: 'restaurant',
+  phone: '+923001234567',
+  whatsappPhone: '+923001234567',
+  email: 'test@example.com',
+  address: 'Main Street',
+  city: 'Hyderabad',
+  area: 'Latifabad',
+  deliveryFee: 150,
+  minOrder: null,
+  deliveryZones: [],
+  paymentSettings: {
+    cod_enabled: true,
+    jazzcash: { enabled: false, account_title: '', account_number: '' },
+    easypaisa: { enabled: false, account_title: '', account_number: '' },
+    bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
+    receipt_required: false,
+    instructions: '',
+    default_payment_method: 'cod',
+  },
+};
+
+const dummyUser = {
+  id: 'usr_1',
+  name: 'Admin User',
+  email: 'admin@example.com',
+  role: 'owner',
+};
+
+function renderWithProviders(component: React.ReactNode, initialEntries = ['/']) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={initialEntries}>{component}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+describe('Settings & Delivery Zone Independent Save Component Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useWorkspaceStore.setState({
+      currentWorkspace: dummyWorkspace as any,
+      currentUser: dummyUser as any,
+      setWorkspace: vi.fn(),
+      setUser: vi.fn(),
+    });
+    (workspaceApi.getWorkspace as any).mockResolvedValue(dummyWorkspace);
+    (workspaceApi.getTableOrderingSettings as any).mockResolvedValue({
+      enabled: false,
+      tables: [],
+    });
+    (workspaceApi.getStorefrontDomain as any).mockResolvedValue({ domain: null });
   });
 
-  it('1. Business Profile save sends only Profile-owned fields and omit payments/AI', async () => {
-    (apiClient as any).mockResolvedValueOnce({
-      data: {
-        id: 'biz_1',
-        name: 'Updated Name',
-        phone: '+923001234567',
-        whatsapp_phone: '+923001234567',
-        email: 'test@example.com',
-        address: 'Main St',
-        city: 'Hyderabad',
-        area: 'Latifabad',
-        description: 'Bio',
-        delivery_fee: 150,
-        min_order: null,
-      },
-    });
-
-    const result = await workspaceApi.updateWorkspace({
-      name: 'Updated Name',
-      phone: '+923001234567',
-      whatsappPhone: '+923001234567',
-      email: 'test@example.com',
-      address: 'Main St',
-      city: 'Hyderabad',
-      area: 'Latifabad',
-      description: 'Bio',
-      deliveryFee: 150,
-      minOrder: null,
-    });
-
-    expect(apiClient).toHaveBeenCalledWith('/workspace', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        name: 'Updated Name',
-        phone: '+923001234567',
-        whatsapp_phone: '+923001234567',
-        email: 'test@example.com',
-        description: 'Bio',
-        address: 'Main St',
-        city: 'Hyderabad',
-        area: 'Latifabad',
-        delivery_fee: 150,
-        min_order: null,
-      }),
-    });
-
-    expect(result.name).toBe('Updated Name');
-    expect(result.minOrder).toBeNull();
+  afterEach(() => {
+    cleanup();
   });
 
-  it('2. Payments save sends only payment_settings and works when min_order is null', async () => {
-    (apiClient as any).mockResolvedValueOnce({
-      data: {
-        id: 'biz_1',
-        min_order: null,
-        payment_settings: {
-          cod_enabled: true,
-          jazzcash: { enabled: true, account_title: 'Title', account_number: '123' },
-          easypaisa: { enabled: false, account_title: '', account_number: '' },
-          bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
-          receipt_required: false,
-          instructions: 'Pay cash',
+  describe('Delivery Zone Modal Interactions (KnowledgePage)', () => {
+    it('1. Clear zone fee blocks submission and displays error', async () => {
+      renderWithProviders(<KnowledgePage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Add Delivery Zone & Rate')).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByPlaceholderText(/Qasimabad & Wadhu Wah/i), {
+        target: { value: 'Phase 1' },
+      });
+
+      const feeInput = screen.getByPlaceholderText('150') as HTMLInputElement;
+      fireEvent.change(feeInput, { target: { value: '' } });
+
+      const form = feeInput.closest('form')!;
+      fireEvent.submit(form);
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith('Delivery fee is required.');
+      });
+      expect(workspaceApi.updateWorkspace).not.toHaveBeenCalled();
+    });
+
+    it('2. Explicit fee 0 is accepted as valid free-delivery fee', async () => {
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+        deliveryZones: [{ id: 'z1', name: 'Free Zone', keywords: ['free'], fee: 0, min_order: null }],
+      });
+
+      renderWithProviders(<KnowledgePage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Add Delivery Zone & Rate')).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByPlaceholderText(/Qasimabad & Wadhu Wah/i), {
+        target: { value: 'Free Zone' },
+      });
+
+      const feeInput = screen.getByPlaceholderText('150');
+      fireEvent.change(feeInput, { target: { value: '0' } });
+
+      const form = feeInput.closest('form')!;
+      fireEvent.submit(form);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          deliveryZones: [
+            expect.objectContaining({
+              name: 'Free Zone',
+              fee: 0,
+              min_order: null,
+            }),
+          ],
+        });
+      });
+      expect(toast.success).toHaveBeenCalledWith('Delivery zone saved successfully.');
+    });
+
+    it('3. Fee 100 with blank min order submits fee=100 and min_order=null', async () => {
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+        deliveryZones: [{ id: 'z1', name: 'Gulberg', keywords: [], fee: 100, min_order: null }],
+      });
+
+      renderWithProviders(<KnowledgePage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Delivery Zones & Area Rates (0)')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Add Delivery Zone/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Add Delivery Zone & Rate')).toBeDefined();
+      });
+
+      fireEvent.change(screen.getByPlaceholderText(/Qasimabad & Wadhu Wah/i), {
+        target: { value: 'Gulberg' },
+      });
+
+      const feeInput = screen.getByPlaceholderText('150');
+      fireEvent.change(feeInput, { target: { value: '100' } });
+      fireEvent.change(screen.getByPlaceholderText(/700 \(Optional\)/i), { target: { value: '' } });
+
+      const form = feeInput.closest('form')!;
+      fireEvent.submit(form);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          deliveryZones: [
+            expect.objectContaining({
+              name: 'Gulberg',
+              fee: 100,
+              min_order: null,
+            }),
+          ],
+        });
+      });
+    });
+  });
+
+  describe('SettingsPage Payment & Profile Save Interactions', () => {
+    it('4. Save Payments with existing default COD: default remains COD if enabled', async () => {
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+      });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
+
+      await waitFor(() => {
+        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+      });
+
+      const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
+      fireEvent.click(saveButton);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          paymentSettings: expect.objectContaining({
+            cod_enabled: true,
+            default_payment_method: 'cod',
+          }),
+        });
+      });
+      expect(toast.success).toHaveBeenCalledWith('Payment settings saved successfully.');
+    });
+
+    it('5. Disable configured default: no stale default remains (default_payment_method is null)', async () => {
+      const disabledCodWorkspace = {
+        ...dummyWorkspace,
+        paymentSettings: {
+          ...dummyWorkspace.paymentSettings,
+          cod_enabled: false,
+          default_payment_method: 'cod', // configured default was cod, but cod_enabled is false
         },
-      },
+      };
+
+      useWorkspaceStore.setState({
+        currentWorkspace: disabledCodWorkspace as any,
+        currentUser: dummyUser as any,
+        setWorkspace: vi.fn(),
+        setUser: vi.fn(),
+      });
+      (workspaceApi.getWorkspace as any).mockResolvedValue(disabledCodWorkspace);
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...disabledCodWorkspace,
+        paymentSettings: {
+          ...disabledCodWorkspace.paymentSettings,
+          default_payment_method: null,
+        },
+      });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
+
+      await waitFor(() => {
+        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+      });
+
+      const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
+      fireEvent.click(saveButton);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          paymentSettings: expect.objectContaining({
+            cod_enabled: false,
+            default_payment_method: null,
+          }),
+        });
+      });
     });
 
-    const paymentSettings = {
-      cod_enabled: true,
-      jazzcash: { enabled: true, account_title: 'Title', account_number: '123' },
-      easypaisa: { enabled: false, account_title: '', account_number: '' },
-      bank_transfer: { enabled: false, bank_name: '', account_title: '', account_number: '', iban: '' },
-      receipt_required: false,
-      instructions: 'Pay cash',
-    };
+    it('6. Click Save Payments while Profile minimum is blank: only payment settings submitted', async () => {
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+      });
 
-    const result = await workspaceApi.updateWorkspace({ paymentSettings });
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
 
-    expect(apiClient).toHaveBeenCalledWith('/workspace', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        payment_settings: paymentSettings,
-      }),
+      await waitFor(() => {
+        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+      });
+
+      const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
+      fireEvent.click(saveButton);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith({
+          paymentSettings: expect.any(Object),
+        });
+      });
+
+      const callArgs = (workspaceApi.updateWorkspace as any).mock.calls[0][0];
+      expect(callArgs.minOrder).toBeUndefined();
+      expect(callArgs.name).toBeUndefined();
+      expect(callArgs.aiReplyStyle).toBeUndefined();
     });
 
-    expect(result.paymentSettings?.cod_enabled).toBe(true);
-  });
+    it('7. Success toast triggers only after API success; error toast triggers on failed API', async () => {
+      (workspaceApi.updateWorkspace as any).mockImplementationOnce(() => Promise.reject(new Error('Network error')));
 
-  it('3. AI Preferences save sends only AI-owned fields', async () => {
-    (apiClient as any).mockResolvedValueOnce({
-      data: {
-        id: 'biz_1',
-        ai_reply_style: 'friendly',
-        ai_response_length: 'short',
-        ai_languages: { english: true, urdu: false, romanUrdu: true, sindhi: true },
-        ai_active: true,
-        allow_human_takeover: true,
-        fallback_message: 'Please wait',
-      },
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
+
+      await waitFor(() => {
+        expect(screen.getByText('Cash on Delivery (COD)')).toBeDefined();
+      });
+
+      const saveButton = screen.getByRole('button', { name: /Save Payment Settings/i });
+      fireEvent.click(saveButton);
+
+      await waitFor(() => {
+        expect(toast.error).toHaveBeenCalledWith('Network error');
+      });
+      expect(toast.success).not.toHaveBeenCalled();
     });
-
-    const result = await workspaceApi.updateWorkspace({
-      aiReplyStyle: 'friendly',
-      aiResponseLength: 'short',
-      aiLanguages: { english: true, urdu: false, romanUrdu: true, sindhi: true },
-      aiActive: true,
-      allowHumanTakeover: true,
-      fallbackMessage: 'Please wait',
-    });
-
-    expect(apiClient).toHaveBeenCalledWith('/workspace', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        ai_reply_style: 'friendly',
-        ai_response_length: 'short',
-        ai_languages: { english: true, urdu: false, romanUrdu: true, sindhi: true },
-        ai_active: true,
-        allow_human_takeover: true,
-        fallback_message: 'Please wait',
-      }),
-    });
-
-    expect(result.aiReplyStyle).toBe('friendly');
-  });
-
-  it('4. Delivery Zone with blank minimum order sends min_order: null without converting to zero', async () => {
-    (apiClient as any).mockResolvedValueOnce({
-      data: {
-        id: 'biz_1',
-        delivery_zones: [
-          { id: 'zone_1', name: 'Qasimabad', keywords: ['qasimabad'], fee: 100, min_order: null },
-          { id: 'zone_2', name: 'Latifabad', keywords: ['latifabad'], fee: 0, min_order: 0 },
-        ],
-      },
-    });
-
-    const zones = [
-      { id: 'zone_1', name: 'Qasimabad', keywords: ['qasimabad'], fee: 100, min_order: null },
-      { id: 'zone_2', name: 'Latifabad', keywords: ['latifabad'], fee: 0, min_order: 0 },
-    ];
-
-    const result = await workspaceApi.updateWorkspace({ deliveryZones: zones });
-
-    expect(apiClient).toHaveBeenCalledWith('/workspace', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        delivery_zones: zones,
-      }),
-    });
-
-    expect(result.deliveryZones?.[0].min_order).toBeNull();
-    expect(result.deliveryZones?.[1].min_order).toBe(0);
-    expect(result.deliveryZones?.[1].fee).toBe(0);
   });
 });

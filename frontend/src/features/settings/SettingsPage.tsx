@@ -555,6 +555,14 @@ export function SettingsPage() {
     setIsSaving(true);
     setSaveError(null);
 
+    const existingDefault = settings?.paymentSettings?.default_payment_method ?? currentWorkspace?.paymentSettings?.default_payment_method ?? null;
+
+    let targetDefault = existingDefault;
+    if (targetDefault === 'cod' && !codEnabled) targetDefault = null;
+    if (targetDefault === 'jazzcash' && (!jazzCashEnabled || (!jazzCashTitle.trim() && !jazzCashNumber.trim()))) targetDefault = null;
+    if (targetDefault === 'easypaisa' && (!easyPaisaEnabled || (!easyPaisaTitle.trim() && !easyPaisaNumber.trim()))) targetDefault = null;
+    if (targetDefault === 'bank_transfer' && (!bankTransferEnabled || (!bankName.trim() || (!bankNumber.trim() && !bankIban.trim())))) targetDefault = null;
+
     const paymentSettings = {
       cod_enabled: codEnabled,
       jazzcash: {
@@ -576,6 +584,7 @@ export function SettingsPage() {
       },
       receipt_required: receiptRequired,
       instructions: paymentInstructions,
+      default_payment_method: targetDefault,
     };
 
     try {

@@ -61,6 +61,7 @@ class WorkspaceController extends Controller
             'payment_settings.bank_transfer.iban' => 'nullable|string|max:50',
             'payment_settings.receipt_required' => 'sometimes|boolean',
             'payment_settings.instructions' => 'nullable|string',
+            'payment_settings.default_payment_method' => 'nullable|string|in:cod,jazzcash,easypaisa,bank_transfer',
             'ai_instructions' => 'sometimes|nullable|string|max:2000',
             'delivery_zones' => 'sometimes|array|max:50',
             'delivery_zones.*.id' => 'sometimes|nullable|string|max:100',

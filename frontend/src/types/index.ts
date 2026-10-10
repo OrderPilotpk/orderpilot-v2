@@ -51,6 +51,7 @@ export interface PaymentSettings {
   bank_transfer: BankTransferSettings;
   receipt_required: boolean;
   instructions?: string | null;
+  default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
 }
 
 export interface BusinessHour {

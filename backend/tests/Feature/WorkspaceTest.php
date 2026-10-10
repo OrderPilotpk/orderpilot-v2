@@ -245,11 +245,12 @@ class WorkspaceTest extends TestCase
             'delivery_fee' => 'not_a_number',
         ])->assertStatus(422);
 
-        // 5. Payment-only PATCH succeeds while min_order is null
+        // 5. Payment-only PATCH succeeds while min_order is null and preserves/invalidates default_payment_method
         $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
             'min_order' => null,
         ])->assertOk();
 
+        // 5a. Set default_payment_method to 'cod'
         $resPayments = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
             'payment_settings' => [
                 'cod_enabled' => true,
@@ -258,11 +259,42 @@ class WorkspaceTest extends TestCase
                 'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
                 'receipt_required' => false,
                 'instructions' => 'Pay cash',
+                'default_payment_method' => 'cod',
             ],
         ]);
         $resPayments->assertOk()
             ->assertJsonPath('data.payment_settings.cod_enabled', true)
-            ->assertJsonPath('data.payment_settings.jazzcash.enabled', true);
+            ->assertJsonPath('data.payment_settings.default_payment_method', 'cod');
+
+        // 5b. Saving payment settings without specifying default_payment_method preserves existing default 'cod'
+        $resPaymentsPreserved = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'cod_enabled' => true,
+                'jazzcash' => ['enabled' => true, 'account_title' => 'Test', 'account_number' => '03001234567'],
+                'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
+                'receipt_required' => true,
+                'instructions' => 'Updated instructions',
+            ],
+        ]);
+        $resPaymentsPreserved->assertOk()
+            ->assertJsonPath('data.payment_settings.default_payment_method', 'cod')
+            ->assertJsonPath('data.payment_settings.receipt_required', true);
+
+        // 5c. Disabling 'cod' safely invalidates default_payment_method to null without selecting another method
+        $resPaymentsDisabled = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'cod_enabled' => false,
+                'jazzcash' => ['enabled' => true, 'account_title' => 'Test', 'account_number' => '03001234567'],
+                'easypaisa' => ['enabled' => false, 'account_title' => '', 'account_number' => ''],
+                'bank_transfer' => ['enabled' => false, 'bank_name' => '', 'account_title' => '', 'account_number' => '', 'iban' => ''],
+                'receipt_required' => false,
+                'instructions' => 'Updated instructions',
+            ],
+        ]);
+        $resPaymentsDisabled->assertOk()
+            ->assertJsonPath('data.payment_settings.cod_enabled', false)
+            ->assertJsonPath('data.payment_settings.default_payment_method', null);
 
         // 6. AI-only PATCH succeeds independently of Profile values
         $resAi = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
