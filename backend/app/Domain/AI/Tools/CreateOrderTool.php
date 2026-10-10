@@ -10,6 +10,7 @@ use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\SubscriptionBilling\MonthlySubscriptionAccessDeniedException;
 use App\Models\Business;
 use App\Models\Cart;
 use App\Models\RestaurantOrder;
@@ -332,6 +333,11 @@ class CreateOrderTool implements AiToolInterface
             return [
                 'error' => CommercialOrderRestrictedException::ERROR_CODE,
                 'message' => CommercialOrderRestrictedException::SAFE_MESSAGE,
+            ];
+        } catch (MonthlySubscriptionAccessDeniedException $e) {
+            return [
+                'error' => MonthlySubscriptionAccessDeniedException::ERROR_CODE,
+                'message' => MonthlySubscriptionAccessDeniedException::SAFE_MESSAGE,
             ];
         } catch (\Throwable $e) {
             return [

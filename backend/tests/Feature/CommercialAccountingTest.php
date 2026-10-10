@@ -352,6 +352,9 @@ class CommercialAccountingTest extends TestCase
 
     private function business(string $suffix): Business
     {
-        return Business::create(['name' => 'Accounting '.$suffix.' '.uniqid(), 'slug' => 'accounting-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $business = Business::create(['name' => 'Accounting '.$suffix.' '.uniqid(), 'slug' => 'accounting-'.$suffix.'-'.uniqid(), 'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR', 'is_active' => true, 'approval_status' => 'approved']);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 }

@@ -2,10 +2,24 @@
 
 namespace Tests;
 
+use App\Domain\Billing\BillingContractService;
+use App\Models\Business;
+use App\Models\BusinessBillingContract;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function provisionPayPerOrderContract(Business $business, ?CarbonInterface $effectiveFrom = null): void
+    {
+        app(BillingContractService::class)->create(
+            $business->id,
+            BusinessBillingContract::MODEL_PAY_PER_ORDER,
+            $effectiveFrom ?? now()->subYear(),
+            'Explicit PPO contract for commercial billing test fixture',
+        );
+    }
+
     public function createApplication()
     {
         $app = parent::createApplication();

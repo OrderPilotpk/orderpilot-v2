@@ -346,7 +346,7 @@ class CommercialPaymentLifecycleTest extends TestCase
 
     private function business(string $currency = 'PKR'): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Payment Lifecycle '.uniqid(),
             'slug' => 'payment-lifecycle-'.uniqid(),
             'type' => 'restaurant',
@@ -355,6 +355,9 @@ class CommercialPaymentLifecycleTest extends TestCase
             'is_active' => true,
             'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function finalizedStatement(Business $business, int $amountMinor): BusinessBillingStatement

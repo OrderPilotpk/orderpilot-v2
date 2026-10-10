@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Domain\SubscriptionBilling;
+
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
+use DateTimeZone;
+use InvalidArgumentException;
+
+/** Calendar-month boundaries in the business timezone, persisted as UTC instants. */
+final class CalendarBillingAnchor
+{
+    public function nextBoundary(CarbonInterface $after, int $anchorDay, string $timezone): CarbonImmutable
+    {
+        if ($anchorDay < 1 || $anchorDay > 31) {
+            throw new InvalidArgumentException('SUBSCRIPTION_ANCHOR_DAY_INVALID: Anchor day must be between 1 and 31.');
+        }
+        $zone = new DateTimeZone($timezone);
+        $local = CarbonImmutable::instance($after)->setTimezone($zone);
+        $candidate = $this->anchoredDate($local->year, $local->month, $anchorDay, $zone);
+        if ($candidate->lessThanOrEqualTo($local)) {
+            $month = $local->startOfMonth()->addMonth();
+            $candidate = $this->anchoredDate($month->year, $month->month, $anchorDay, $zone);
+        }
+        return $candidate->utc();
+    }
+
+    public function anchoredDate(int $year, int $month, int $anchorDay, DateTimeZone|string $timezone): CarbonImmutable
+    {
+        $first = CarbonImmutable::create($year, $month, 1, 0, 0, 0, $timezone);
+        return $first->setDay(min($anchorDay, $first->endOfMonth()->day));
+    }
+
+    public function previousBoundary(CarbonInterface $boundary, int $anchorDay, string $timezone): CarbonImmutable
+    {
+        $local = CarbonImmutable::instance($boundary)->setTimezone(new DateTimeZone($timezone));
+        $previousMonth = $local->startOfMonth()->subMonth();
+
+        return $this->anchoredDate($previousMonth->year, $previousMonth->month, $anchorDay, $local->getTimezone())->utc();
+    }
+}

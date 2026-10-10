@@ -18,6 +18,7 @@ use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
 use App\Domain\Restaurant\Services\RestaurantOrderService;
+use App\Domain\SubscriptionBilling\BusinessServiceAccessPolicy;
 use App\Events\ConversationUpdated;
 use App\Events\MessageCreated;
 use App\Models\AiRun;
@@ -88,6 +89,14 @@ class ProcessConversationMessage implements ShouldQueue
 
             if (! $conversation->business->isAiEnabled()) {
                 Log::info("Skipping AI: Business {$conversation->business_id} has AI disabled.");
+
+                return;
+            }
+
+            $accessPolicy = app(BusinessServiceAccessPolicy::class);
+            $accessDecision = $accessPolicy->decide($conversation->business, BusinessServiceAccessPolicy::CAPABILITY_AI_AUTOMATION);
+            if (! $accessDecision['allowed']) {
+                Log::info("Skipping AI: Business {$conversation->business_id} lacks monthly AI automation access ({$accessDecision['reason_code']}).");
 
                 return;
             }

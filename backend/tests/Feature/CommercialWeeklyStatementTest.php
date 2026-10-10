@@ -69,6 +69,143 @@ class CommercialWeeklyStatementTest extends TestCase
         $this->assertSame(1, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
     }
 
+    public function test_weekly_command_skips_new_statement_issuance_for_paused_businesses(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        $business = $this->business('Asia/Karachi');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+        $olderEntry = $this->chargedOrder($business, Carbon::parse('2026-09-24 12:00:00 UTC'), 'paused-older');
+        $entry = $this->chargedOrder($business, Carbon::parse('2026-10-01 12:00:00 UTC'), 'paused');
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $olderEntry->billing_status);
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $entry->billing_status);
+        $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+    }
+
+    public function test_reactivated_business_recovers_skipped_periods_oldest_first(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        $business = $this->business('Asia/Karachi');
+        $business->update(['commercial_billing_status' => 'paused']);
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+
+        foreach (['2026-09-09', '2026-09-16', '2026-09-23'] as $index => $localDate) {
+            $this->chargedOrder($business, Carbon::parse($localDate.' 12:00:00', 'Asia/Karachi')->utc(), 'recovery-'.$index);
+        }
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+        $business->update(['commercial_billing_status' => 'active']);
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+
+        $statements = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->orderBy('period_start')
+            ->get();
+        $this->assertCount(3, $statements);
+        $this->assertEquals([
+            Carbon::parse('2026-09-07 00:00:00', 'Asia/Karachi')->utc(),
+            Carbon::parse('2026-09-14 00:00:00', 'Asia/Karachi')->utc(),
+            Carbon::parse('2026-09-21 00:00:00', 'Asia/Karachi')->utc(),
+        ], $statements->pluck('period_start')->all());
+        $this->assertTrue(str_ends_with($statements[0]->statement_number, '-0001'));
+        $this->assertTrue(str_ends_with($statements[1]->statement_number, '-0002'));
+        $this->assertTrue(str_ends_with($statements[2]->statement_number, '-0003'));
+        $this->assertSame([1, 1, 1], $statements->pluck('billable_orders')->all());
+    }
+
+    public function test_default_recovery_is_bounded_and_idempotent_across_runs(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-18 12:00:00 UTC'));
+        $business = $this->business('UTC');
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+        $periodStarts = collect(['2026-09-28', '2026-10-05', '2026-10-12', '2026-10-19', '2026-10-26', '2026-11-02'])
+            ->map(fn (string $date): Carbon => Carbon::parse($date.' 00:00:00 UTC'));
+
+        foreach ($periodStarts as $index => $periodStart) {
+            $this->chargedOrder($business, $periodStart->copy()->addDay(), 'bounded-'.$index);
+        }
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+        $firstRunStatements = BusinessBillingStatement::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->orderBy('period_start')
+            ->get();
+        $this->assertCount(4, $firstRunStatements);
+        $this->assertEquals($periodStarts->take(4)->all(), $firstRunStatements->pluck('period_start')->all());
+        $this->assertSame(4, BusinessBillingStatementItem::withoutGlobalScopes()->where('business_id', $business->id)->count());
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+        $this->assertSame(6, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertSame(6, BusinessBillingStatementItem::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $feeTotal = (int) BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->sum('gross_fee_minor');
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+        $this->assertSame(6, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertSame(6, BusinessBillingStatementItem::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertSame($feeTotal, (int) BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->sum('gross_fee_minor'));
+    }
+
+    public function test_default_recovery_skips_empty_closed_weeks_and_current_open_week(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-07 12:00:00 UTC'));
+        $business = $this->business('Asia/Karachi');
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+        $currentEntry = $this->chargedOrder($business, Carbon::parse('2026-10-06 12:00:00', 'Asia/Karachi')->utc(), 'current-open-week');
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', ['--business' => $business->id]));
+
+        $this->assertSame(OrderBillingEntry::STATUS_CHARGED, $currentEntry->billing_status);
+        $this->assertSame(0, BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->count());
+        $this->assertFalse($currentEntry->statementItem()->exists());
+    }
+
+    public function test_explicit_period_remains_exact_and_does_not_recover_unrelated_backlog(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-21 12:00:00 UTC'));
+        $business = $this->business('UTC');
+        $this->pricing($business, Carbon::parse('2026-09-01 00:00:00 UTC'));
+        foreach (['2026-09-29', '2026-10-06', '2026-10-13'] as $index => $completedAt) {
+            $this->chargedOrder($business, Carbon::parse($completedAt.' 12:00:00 UTC'), 'exact-'.$index);
+        }
+
+        $this->assertSame(0, Artisan::call('commercial:generate-statements', [
+            '--business' => $business->id,
+            '--period' => '2026-10-05',
+        ]));
+
+        $statement = BusinessBillingStatement::withoutGlobalScopes()->where('business_id', $business->id)->sole();
+        $this->assertTrue($statement->period_start->equalTo(Carbon::parse('2026-10-05 00:00:00 UTC')));
+        $this->assertTrue($statement->period_end->equalTo(Carbon::parse('2026-10-12 00:00:00 UTC')));
+        $this->assertSame(1, $statement->billable_orders);
+        $this->assertSame(2, OrderBillingEntry::withoutGlobalScopes()
+            ->where('business_id', $business->id)
+            ->whereDoesntHave('statementItem')
+            ->count());
+    }
+
+    public function test_pausing_business_does_not_invalidate_existing_finalized_statement_or_outstanding_balance(): void
+    {
+        $business = $this->business('UTC');
+        $this->pricing($business, now()->subWeek());
+        $this->chargedOrder($business, now(), 'before-pause');
+        $statement = app(CommercialStatementService::class)->finalize(
+            app(CommercialStatementService::class)->generateDraft($business->id, now()->subHour(), now()->addHour()),
+            'admin-1',
+            'Finalize before pause',
+        );
+        $outstandingBeforePause = $statement->outstanding_minor;
+
+        $business->update(['commercial_billing_status' => 'paused']);
+
+        $freshStatement = $statement->fresh();
+        $this->assertSame(BusinessBillingStatement::STATUS_FINALIZED, $freshStatement->statement_status);
+        $this->assertSame($outstandingBeforePause, $freshStatement->outstanding_minor);
+        $this->assertNotNull($freshStatement->finalized_at);
+    }
+
     public function test_overlapping_finalization_fails_clearly_and_finalized_membership_remains_immutable(): void
     {
         $business = $this->business('UTC');
@@ -180,11 +317,14 @@ class CommercialWeeklyStatementTest extends TestCase
 
     private function business(string $timezone): Business
     {
-        return Business::create([
+        $business = Business::create([
             'name' => 'Weekly Billing '.uniqid(), 'slug' => 'weekly-billing-'.uniqid(),
             'type' => 'restaurant', 'phone' => '+923001234567', 'currency' => 'PKR',
             'timezone' => $timezone, 'is_active' => true, 'approval_status' => 'approved',
         ]);
+        $this->provisionPayPerOrderContract($business);
+
+        return $business;
     }
 
     private function pricing(Business $business, Carbon $effectiveFrom): void
