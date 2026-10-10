@@ -859,7 +859,7 @@ class BotLocalKnowledgeExecutionTest extends TestCase
         MenuItemAddOn::create(['business_id' => $business->id, 'item_id' => $biryani->id, 'menu_item_id' => $biryani->id, 'name' => 'Raita', 'price' => 50, 'is_available' => true]);
 
         $catalog = app(CatalogSearchService::class);
-        $this->assertSame([], $catalog->search((string) $business->id, 'biryni'));
+        $this->assertSame('Chicken Biryani', $catalog->search((string) $business->id, 'biryni')[0]['name']);
         $this->assertSame('Crispy Zinger Fillet', $catalog->search((string) $business->id, 'zinger filet')[0]['name']);
         $this->assertFalse($catalog->search((string) $business->id, 'Unavailable Kebab')[0]['is_available']);
         $this->assertSame('Chicken Biryani', $catalog->search((string) $business->id, 'biryani rice')[0]['name']);

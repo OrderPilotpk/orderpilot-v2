@@ -20,20 +20,30 @@ class CatalogSearchService
         $itemsQuery = MenuItem::where('business_id', $businessId)
             ->with(['category', 'variants', 'addOns']);
 
-        $query = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
-        if (! empty($query)) {
-            $words = array_filter(explode(' ', $query), fn ($w) => mb_strlen(trim($w)) >= 2);
-            $itemsQuery->where(function ($q) use ($query, $words) {
-                $q->where('name', 'like', "%{$query}%")
-                    ->orWhere('description', 'like', "%{$query}%")
-                    ->orWhere('aliases', 'like', "%{$query}%")
-                    ->orWhereHas('addOns', function ($aq) use ($query, $words) {
-                        $aq->where('name', 'like', "%{$query}%");
-                        foreach ($words as $w) {
+        $cleanQuery = trim(preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $query));
+        $normalizedTokens = [];
+        if (! empty($cleanQuery)) {
+            $rawWords = array_filter(explode(' ', mb_strtolower($cleanQuery)), fn ($w) => mb_strlen(trim($w)) >= 2);
+            foreach ($rawWords as $rw) {
+                $normalizedTokens[] = $rw;
+                $expanded = $this->expandTypoVariations($rw);
+                foreach ($expanded as $ex) {
+                    $normalizedTokens[] = $ex;
+                }
+            }
+            $normalizedTokens = array_values(array_unique($normalizedTokens));
+
+            $itemsQuery->where(function ($q) use ($cleanQuery, $normalizedTokens) {
+                $q->where('name', 'like', "%{$cleanQuery}%")
+                    ->orWhere('description', 'like', "%{$cleanQuery}%")
+                    ->orWhere('aliases', 'like', "%{$cleanQuery}%")
+                    ->orWhereHas('addOns', function ($aq) use ($cleanQuery, $normalizedTokens) {
+                        $aq->where('name', 'like', "%{$cleanQuery}%");
+                        foreach ($normalizedTokens as $w) {
                             $aq->orWhere('name', 'like', "%{$w}%");
                         }
                     });
-                foreach ($words as $w) {
+                foreach ($normalizedTokens as $w) {
                     $q->orWhere('name', 'like', "%{$w}%")
                         ->orWhere('aliases', 'like', "%{$w}%");
                 }
@@ -46,7 +56,39 @@ class CatalogSearchService
             });
         }
 
-        return $itemsQuery->limit($limit)->get()->map(function (MenuItem $item) {
+        $results = $itemsQuery->limit($limit)->get();
+
+        // If SQL search yielded 0 or very few results on a non-empty query, perform fuzzy candidate matching on business items
+        if ($results->count() < $limit && ! empty($cleanQuery)) {
+            $allItems = MenuItem::where('business_id', $businessId)
+                ->with(['category', 'variants', 'addOns'])
+                ->get();
+
+            $existingIds = $results->pluck('id')->all();
+            $fuzzyCandidates = [];
+
+            foreach ($allItems as $item) {
+                if (in_array($item->id, $existingIds, true)) {
+                    continue;
+                }
+
+                $score = $this->calculateItemMatchScore($item, $cleanQuery, $normalizedTokens);
+                if ($score >= 40) {
+                    $fuzzyCandidates[] = ['item' => $item, 'score' => $score];
+                }
+            }
+
+            usort($fuzzyCandidates, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+            foreach ($fuzzyCandidates as $fc) {
+                if ($results->count() >= $limit) {
+                    break;
+                }
+                $results->push($fc['item']);
+            }
+        }
+
+        return $results->map(function (MenuItem $item) {
             return [
                 'id' => (string) $item->id,
                 'name' => (string) $item->name,
@@ -73,6 +115,87 @@ class CatalogSearchService
                 ])->values()->all(),
             ];
         })->values()->all();
+    }
+
+    /**
+     * Expand common Roman Urdu and English transliterations/typos for catalog search.
+     *
+     * @return array<int, string>
+     */
+    public function expandTypoVariations(string $word): array
+    {
+        $map = [
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'fllet' => ['fillet'],
+            'chiken' => ['chicken'],
+            'chikn' => ['chicken'],
+            'tika' => ['tikka'],
+            'tikkah' => ['tikka'],
+            'piza' => ['pizza'],
+            'pizzza' => ['pizza'],
+            'burgr' => ['burger'],
+            'bargr' => ['burger'],
+            'karahi' => ['karai', 'krahi', 'kadai'],
+            'krahi' => ['karahi'],
+            'karai' => ['karahi'],
+            'kabab' => ['kebab', 'kabbab'],
+            'kebab' => ['kabab'],
+            'shawarma' => ['shwarma', 'shorma'],
+            'shwarma' => ['shawarma'],
+            'pratha' => ['paratha'],
+            'paratha' => ['pratha'],
+            'sandwich' => ['sandwitch'],
+            'zinger' => ['zingr'],
+            'zingr' => ['zinger'],
+            'crispy' => ['krispy', 'crisp'],
+            'krispy' => ['crispy'],
+            'margarita' => ['margaritta'],
+            'shake' => ['shek', 'sheik'],
+            'roll' => ['rol'],
+            'boti' => ['botti'],
+        ];
+
+        $lower = mb_strtolower(trim($word));
+        return $map[$lower] ?? [];
+    }
+
+    /**
+     * Compute a fuzzy matching score between a menu item and search query.
+     */
+    private function calculateItemMatchScore(MenuItem $item, string $query, array $tokens): float
+    {
+        $nameLower = mb_strtolower(trim($item->name));
+        $itemTokens = array_filter(preg_split('/\s+/', $nameLower), fn ($w) => mb_strlen($w) >= 2);
+        $aliases = array_map(fn ($a) => mb_strtolower(trim($a)), $item->aliases ?? []);
+
+        $score = 0.0;
+        foreach ($tokens as $token) {
+            if (str_contains($nameLower, $token)) {
+                $score += 30.0;
+                continue;
+            }
+            foreach ($aliases as $alias) {
+                if (str_contains($alias, $token)) {
+                    $score += 25.0;
+                    break;
+                }
+            }
+            foreach ($itemTokens as $it) {
+                $len = max(mb_strlen($token), mb_strlen($it));
+                if ($len >= 4 && levenshtein($token, $it) <= 1) {
+                    $score += 20.0;
+                    break;
+                } elseif ($len >= 6 && levenshtein($token, $it) <= 2) {
+                    $score += 15.0;
+                    break;
+                }
+            }
+        }
+
+        return $score;
     }
 
     /**

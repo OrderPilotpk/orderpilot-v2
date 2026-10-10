@@ -108,6 +108,7 @@ class AddToCartTool implements AiToolInterface
 
         $conversation = Conversation::find($conversationId);
         $customerText = $context['incoming_text'] ?? null;
+        $incomingMessageId = $context['incoming_message_id'] ?? null;
         $isTrustedProgrammatic = ! empty($context['trusted_programmatic_context']) && $context['trusted_programmatic_context'] === true;
 
         if ($customerText === null && ! $isTrustedProgrammatic) {
@@ -116,6 +117,21 @@ class AddToCartTool implements AiToolInterface
                 'error' => 'CUSTOMER_GROUNDING_CONTEXT_REQUIRED',
                 'message' => 'Customer text or explicit trusted programmatic context is required for transactional operations.',
             ];
+        }
+
+        // Persistent message-scoped idempotency check: prevent duplicate cart additions on webhook retries or parallel model tool calls
+        if ($conversation && ! empty($incomingMessageId)) {
+            $committed = $conversation->metadata['committed_cart_batches'] ?? [];
+            if (in_array((string) $incomingMessageId, $committed, true)) {
+                $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
+                $formatted = $this->cartService->formatForAi($cart);
+
+                return array_merge([
+                    'success' => true,
+                    'idempotent_replay' => true,
+                    'message' => 'Cart already updated for this message.',
+                ], $formatted);
+            }
         }
 
         $rawItemId = trim((string) ($args['item_id'] ?? ''));
@@ -128,6 +144,121 @@ class AddToCartTool implements AiToolInterface
         }
 
         if ($customerText !== null) {
+            // Check for multi-item order intent in customer text
+            $batchPlan = $this->grounder->parseMultiItemOrder($businessId, $customerText, $conversation);
+
+            if ($batchPlan['status'] === 'has_unavailable') {
+                $unItem = $batchPlan['unavailable_item'];
+                $unName = $unItem->name ?? 'Requested item';
+
+                return [
+                    'success' => false,
+                    'error' => 'ITEM_UNAVAILABLE',
+                    'message' => "Menu item '{$unName}' is currently sold out.",
+                ];
+            }
+
+            if ($batchPlan['status'] === 'has_ambiguous') {
+                $candidateItems = collect($batchPlan['candidate_items'] ?? [])->map(fn ($i) => [
+                    'id' => (string) $i->id,
+                    'name' => $i->name,
+                ])->values()->all();
+
+                if ($conversation) {
+                    $this->grounder->storePendingItemClarification($conversation, $batchPlan['candidate_items'] ?? [], $proposedQuantity);
+                }
+
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'ITEM_SELECTION_REQUIRED',
+                    'candidate_items' => $candidateItems,
+                    'message' => 'Multiple menu items match your request ('.collect($candidateItems)->pluck('name')->implode(', ').'). Please specify which item you prefer.',
+                ];
+            }
+
+            if ($batchPlan['status'] === 'has_variant_required') {
+                $vItem = $batchPlan['item'];
+                $vQty = $batchPlan['quantity'] ?? $proposedQuantity;
+                if ($conversation) {
+                    $this->grounder->storePendingVariantClarification($conversation, $vItem, $vQty, $instructions, $customerText);
+                }
+                $variantOptions = $vItem->variants->filter(fn ($v) => $v->is_available !== false)->map(fn ($v) => [
+                    'variant_id' => (string) $v->id,
+                    'name' => $v->name,
+                    'price' => (float) ($v->price_override ?? $vItem->price),
+                ])->values()->all();
+                $variantNames = $vItem->variants->pluck('name')->implode(', ');
+
+                return [
+                    'success' => false,
+                    'clarification_required' => true,
+                    'error' => 'VARIANT_SELECTION_REQUIRED',
+                    'message' => "'{$vItem->name}' has multiple sizes/variants ({$variantNames}). Please ask customer which variant they prefer before adding to cart. (Quantity: {$vQty}).",
+                    'menu_item_id' => (string) $vItem->id,
+                    'item_name' => (string) $vItem->name,
+                    'quantity' => $vQty,
+                    'available_variants' => $variantOptions,
+                ];
+            }
+
+            if ($batchPlan['status'] === 'all_resolved' && count($batchPlan['items']) > 1) {
+                // Atomic transactional execution of complete multi-item batch
+                try {
+                    $cart = DB::transaction(function () use ($businessId, $conversationId, $batchPlan, $incomingMessageId, $conversation, $instructions) {
+                        $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
+                        foreach ($batchPlan['items'] as $itemSpec) {
+                            if (! empty($itemSpec['is_deal'])) {
+                                $this->cartService->addDeal($cart, (string) $itemSpec['deal_id'], (int) $itemSpec['quantity']);
+                            } else {
+                                $this->cartService->addItem(
+                                    $cart,
+                                    (string) $itemSpec['item_id'],
+                                    (int) $itemSpec['quantity'],
+                                    $itemSpec['variant_id'] ?? null,
+                                    $itemSpec['add_on_ids'] ?? [],
+                                    $instructions
+                                );
+                            }
+                        }
+
+                        if ($conversation && ! empty($incomingMessageId)) {
+                            $metadata = $conversation->metadata ?? [];
+                            $committed = $metadata['committed_cart_batches'] ?? [];
+                            $committed[] = (string) $incomingMessageId;
+                            $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                            $conversation->metadata = $metadata;
+                            $conversation->save();
+                        }
+
+                        return $cart;
+                    });
+
+                    if ($conversation) {
+                        $this->grounder->clearPendingClarification($conversation);
+                    }
+
+                    $cart = $cart->fresh(['items.menuItem', 'items.variant']);
+                    $formatted = $this->cartService->formatForAi($cart);
+                    $addedSummary = collect($batchPlan['items'])->map(fn ($i) => "{$i['quantity']} {$i['name']}")->implode(', ');
+
+                    return array_merge([
+                        'success' => true,
+                        'items_added' => $batchPlan['items'],
+                        'added_item' => [
+                            'name' => $batchPlan['items'][0]['name'],
+                            'quantity' => $batchPlan['items'][0]['quantity'],
+                            'unit_price' => (float) $batchPlan['items'][0]['unit_price'],
+                        ],
+                        'message' => "{$addedSummary} note kar liye gaye hain! Total: {$formatted['total']} PKR.",
+                    ], $formatted);
+                } catch (\Throwable $e) {
+                    return [
+                        'error' => $e->getMessage(),
+                    ];
+                }
+            }
+
             $itemResolution = $this->grounder->resolveGroundedMenuItem(
                 $businessId,
                 $rawItemId ?: null,
@@ -637,6 +768,15 @@ class AddToCartTool implements AiToolInterface
             // Successfully added to cart - clear pending clarification if one was pending
             if ($conversation) {
                 $this->grounder->clearPendingClarification($conversation);
+
+                if (! empty($incomingMessageId)) {
+                    $metadata = $conversation->metadata ?? [];
+                    $committed = $metadata['committed_cart_batches'] ?? [];
+                    $committed[] = (string) $incomingMessageId;
+                    $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                    $conversation->metadata = $metadata;
+                    $conversation->save();
+                }
             }
 
             $newCartItem = $cart->items->first(function ($ci) use ($menuItem, $resolvedVariantId) {

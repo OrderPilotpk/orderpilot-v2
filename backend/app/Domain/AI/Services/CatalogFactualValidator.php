@@ -294,6 +294,7 @@ class CatalogFactualValidator
                     $authUnitPrice = isset($res['added_item']['unit_price']) ? (float) $res['added_item']['unit_price'] : (isset($res['price']) ? (float) $res['price'] : null);
                     $authTotal = isset($res['total']) ? (float) $res['total'] : null;
                     $authSubtotal = isset($res['subtotal']) ? (float) $res['subtotal'] : null;
+                    $authItemsAdded = ! empty($res['items_added']) && is_array($res['items_added']) ? $res['items_added'] : [];
 
                     $evidence = $this->buildEvidence($businessId, $toolTraces);
                     $repairedCartReply = $replyText;
@@ -306,10 +307,20 @@ class CatalogFactualValidator
                         $normCand = CatalogEvidence::normalizeName($dishCand);
                         $matchedItem = $evidence->findItem($dishCand);
                         $matchedDeal = $evidence->findDeal($dishCand);
-                        $matchesAdded = $authAddedItemName !== '' && (
+                        $matchesAdded = ($authAddedItemName !== '' && (
                             strcasecmp($dishCand, $authAddedItemName) === 0 ||
                             CatalogEvidence::normalizeName($authAddedItemName) === $normCand
-                        );
+                        ));
+
+                        if (! $matchesAdded && ! empty($authItemsAdded)) {
+                            foreach ($authItemsAdded as $addedSpec) {
+                                $addedName = (string) ($addedSpec['name'] ?? '');
+                                if ($addedName !== '' && (strcasecmp($dishCand, $addedName) === 0 || CatalogEvidence::normalizeName($addedName) === $normCand)) {
+                                    $matchesAdded = true;
+                                    break;
+                                }
+                            }
+                        }
 
                         $isKnownEntity = false;
                         if ($matchedItem || $matchedDeal || $matchesAdded) {
@@ -347,13 +358,17 @@ class CatalogFactualValidator
                         }
                     }
 
-                    if ($authAddedItemName !== '' && $unsupportedFound) {
+                    if (($authAddedItemName !== '' || ! empty($authItemsAdded)) && $unsupportedFound) {
                         $formattedTotalStr = $authTotal !== null ? number_format($authTotal, 0) : '';
+                        $addedDisplayStr = ! empty($authItemsAdded)
+                            ? collect($authItemsAdded)->map(fn ($i) => "{$i['quantity']} {$i['name']}")->implode(', ')
+                            : ($authAddedItemName.($authVariant !== '' ? " ({$authVariant})" : ''));
+
                         $safeCartSuccess = match (strtolower($targetLanguage)) {
-                            CustomerLanguageResolver::LANG_ENGLISH => "Added {$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " to your cart." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
-                            CustomerLanguageResolver::LANG_URDU => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " آپ کے کارٹ میں شامل کر دیا گیا۔" . ($formattedTotalStr !== '' ? " کارٹ کا کل بل: {$formattedTotalStr} روپے۔" : ''),
-                            CustomerLanguageResolver::LANG_SINDHI => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " توهان جي ڪارٽ ۾ شامل ڪيو ويو." . ($formattedTotalStr !== '' ? " ڪل بل: {$formattedTotalStr} رپيا." : ''),
-                            default => "{$authAddedItemName}" . ($authVariant !== '' ? " ({$authVariant})" : '') . " aap ke cart mein add kar diya gaya hai." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                            CustomerLanguageResolver::LANG_ENGLISH => "Added {$addedDisplayStr} to your cart." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                            CustomerLanguageResolver::LANG_URDU => "{$addedDisplayStr} آپ کے کارٹ میں شامل کر دیا گیا۔" . ($formattedTotalStr !== '' ? " کارٹ کا کل بل: {$formattedTotalStr} روپے۔" : ''),
+                            CustomerLanguageResolver::LANG_SINDHI => "{$addedDisplayStr} توهان جي ڪارٽ ۾ شامل ڪيو ويو." . ($formattedTotalStr !== '' ? " ڪل بل: {$formattedTotalStr} رپيا." : ''),
+                            default => "{$addedDisplayStr} aap ke cart mein add kar diya gaya hai." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
                         };
 
                         return [
@@ -363,6 +378,7 @@ class CatalogFactualValidator
                             'violations' => $cartViolations,
                             'evidence_summary' => [
                                 'added_item' => $authAddedItemName,
+                                'items_added' => $authItemsAdded,
                                 'variant' => $authVariant,
                                 'add_ons' => $authAddOns,
                                 'total' => $authTotal,
@@ -852,6 +868,7 @@ class CatalogFactualValidator
     private function extractCandidateDishes(string $text): array
     {
         $dishPatterns = [
+            '/(?:added|add)\s+([A-Za-z0-9\s]{3,35}?)\s+to\s+(?:your\s+)?cart/iu',
             '/(?:haan|ji|yes)?,?\s*([A-Za-z0-9\s]{3,35}?)\s*\b(?:PKR|Rs\.?)\s*\d+[\d,]*(?:\s*mein)?\s*(?:available|mil jaye|dastiyab|order|cart)/iu',
             '/(?:aap|you can|order|try|recommend|have|offer)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:try|order|PKR|\bRs\b|mein|for|available|add|cart|\.|\!|\,|$))/iu',
             '/(?:dish is|popular dish is|special dish is)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:for|at|PKR|\bRs\b|\.|\!|\,|$))/iu',
