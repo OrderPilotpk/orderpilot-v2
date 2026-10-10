@@ -22,11 +22,44 @@ class AuthController extends Controller
 
     public function signup(Request $request): JsonResponse
     {
+        $type = $request->input('business_type');
+        $isRestaurant = empty($type) || $type === 'restaurant';
+        $rawPhone = $request->input('phone');
+
+        if ($isRestaurant) {
+            $normalizedPhone = $this->normalizePakistaniPhone(is_string($rawPhone) ? $rawPhone : null);
+            if ($normalizedPhone === null) {
+                $request->merge(['phone' => is_string($rawPhone) ? trim($rawPhone) : null]);
+            } else {
+                $request->merge(['phone' => $normalizedPhone]);
+            }
+        } else {
+            if (! is_null($rawPhone) && trim((string) $rawPhone) !== '') {
+                $normalizedPhone = $this->normalizePakistaniPhone((string) $rawPhone);
+                if ($normalizedPhone === null) {
+                    $request->merge(['phone' => trim((string) $rawPhone)]);
+                } else {
+                    $request->merge(['phone' => $normalizedPhone]);
+                }
+            } else {
+                $request->merge(['phone' => null]);
+            }
+        }
+
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
-            'phone' => 'nullable|string|max:30|unique:users,phone',
+            'phone' => [
+                'nullable',
+                Rule::requiredIf(function () use ($request) {
+                    $type = $request->input('business_type');
+                    return empty($type) || $type === 'restaurant';
+                }),
+                'string',
+                'regex:/^\+923\d{9}$/',
+                Rule::unique('users', 'phone'),
+            ],
             'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
             'business_name' => [
                 Rule::requiredIf(function () use ($request) {
@@ -78,6 +111,8 @@ class AuthController extends Controller
         ], [
             'email.unique' => 'This email address is already registered. Please log in or use another email.',
             'phone.unique' => 'This WhatsApp phone number is already registered. Please log in or use another number.',
+            'phone.required' => 'The WhatsApp phone number field is required for restaurant registrations.',
+            'phone.regex' => 'Please enter a valid Pakistani WhatsApp mobile number (e.g. 0312 3456789).',
         ]);
 
         if (isset($validated['business_name']) && is_string($validated['business_name'])) {
@@ -395,5 +430,39 @@ class AuthController extends Controller
         }
 
         return ApiResponse::success(['message' => 'Password reset successfully. You can now log in with your new password.']);
+    }
+
+    private function normalizePakistaniPhone(?string $val): ?string
+    {
+        if (is_null($val)) {
+            return null;
+        }
+
+        $clean = preg_replace('/[\s\-]/', '', trim($val));
+        if ($clean === '') {
+            return null;
+        }
+
+        if (! preg_match('/^\+?\d+$/', $clean)) {
+            return null;
+        }
+
+        if (preg_match('/^\+923\d{9}$/', $clean)) {
+            return $clean;
+        }
+
+        if (preg_match('/^923\d{9}$/', $clean)) {
+            return '+' . $clean;
+        }
+
+        if (preg_match('/^03\d{9}$/', $clean)) {
+            return '+92' . substr($clean, 1);
+        }
+
+        if (preg_match('/^3\d{9}$/', $clean)) {
+            return '+92' . $clean;
+        }
+
+        return null;
     }
 }

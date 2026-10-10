@@ -24,10 +24,37 @@ export function validatePassword(password: string): string | null {
   return null;
 }
 
+export function normalizePakistaniPhone(val: string | null | undefined): string | null {
+  if (!val) return null;
+  const clean = val.trim().replace(/[\s\-]/g, '');
+  if (!clean) return null;
+
+  if (!/^\+?\d+$/.test(clean)) {
+    return null;
+  }
+
+  if (/^\+923\d{9}$/.test(clean)) {
+    return clean;
+  }
+  if (/^923\d{9}$/.test(clean)) {
+    return `+${clean}`;
+  }
+  if (/^03\d{9}$/.test(clean)) {
+    return `+92${clean.substring(1)}`;
+  }
+  if (/^3\d{9}$/.test(clean)) {
+    return `+92${clean}`;
+  }
+
+  return null;
+}
+
 export const signupSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   email: z.string().email('Please enter a valid email address'),
-  phone: z.string().min(10, 'Please enter a valid 10-11 digit phone number'),
+  phone: z.string().refine((val) => normalizePakistaniPhone(val) !== null, {
+    message: 'Please enter a valid Pakistani WhatsApp mobile number (e.g. 0312 3456789).',
+  }),
   password: passwordSchema,
   agreeTerms: z.literal(true, {
     errorMap: () => ({ message: 'You must agree to the Terms of Service' }),

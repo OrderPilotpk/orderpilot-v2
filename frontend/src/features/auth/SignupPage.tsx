@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, ArrowRight, ArrowLeft, Utensils, MapPin, Globe, DollarSign } from 'lucide-react';
-import { signupSchema, SignupFormData } from '../../lib/validations';
+import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Card } from '../../components/ui/card';
@@ -241,12 +241,10 @@ export function SignupPage() {
     }
 
     try {
-      let cleanPhone: string | undefined = undefined;
-      if (data.phone) {
-        let digits = data.phone.replace(/[^0-9]/g, '');
-        if (digits.startsWith('92')) digits = digits.substring(2);
-        if (digits.startsWith('0')) digits = digits.substring(1);
-        cleanPhone = digits ? `+92${digits}` : undefined;
+      const cleanPhone = normalizePakistaniPhone(data.phone);
+      if (!cleanPhone) {
+        setStep(1);
+        return;
       }
 
       // Build canonical business hours array for DB
