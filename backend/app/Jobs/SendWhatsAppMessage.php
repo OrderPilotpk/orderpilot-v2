@@ -55,7 +55,8 @@ class SendWhatsAppMessage implements ShouldQueue
         // 1. Recheck current conversation handling mode before sending queued AI messages
         if ($messageModel && $messageModel->sender_type === 'ai') {
             $conversation = \App\Models\Conversation::find($messageModel->conversation_id);
-            if ($conversation && ($conversation->handling_mode !== 'ai' || $conversation->isBlocked())) {
+            $isHandoffAck = ! empty($messageModel->metadata['is_handoff_acknowledgement']);
+            if ($conversation && ($conversation->isBlocked() || ($conversation->handling_mode !== 'ai' && ! $isHandoffAck))) {
                 Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id} because conversation {$conversation->id} is in '{$conversation->handling_mode}' mode or blocked.");
                 if (! in_array($messageModel->status, ['delivered', 'read'])) {
                     $messageModel->update([

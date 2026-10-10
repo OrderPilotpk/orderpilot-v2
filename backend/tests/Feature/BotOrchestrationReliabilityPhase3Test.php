@@ -116,6 +116,7 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
             'content' => 'hello',
             'status' => 'received',
             'message_type' => 'text',
+            'created_at' => now()->subSeconds(2),
         ]);
 
         $msg2 = Message::create([
@@ -126,6 +127,7 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
             'content' => '??',
             'status' => 'received',
             'message_type' => 'text',
+            'created_at' => now()->subSecond(),
         ]);
 
         $msg3 = Message::create([
@@ -136,6 +138,7 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
             'content' => 'bol',
             'status' => 'received',
             'message_type' => 'text',
+            'created_at' => now(),
         ]);
 
         $mockClient = $this->createMock(AiLlmClient::class);
@@ -522,9 +525,16 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
     }
 
     /**
-     * Scenario 10: Handoff required triggers handling_mode switch and alert deduplication.
+     * Scenario 10: Complete Handoff Lifecycle:
+     * - Switches handling_mode to human.
+     * - Exactly one staff system alert created (deduplicated).
+     * - Exactly one customer handoff acknowledgement queued.
+     * - SendWhatsAppMessage permits transport for specifically identified handoff acknowledgement.
+     * - Other non-handoff queued AI replies remain strictly suppressed.
+     * - Retry generates no duplicate customer acknowledgement.
+     * - Staff resume restores normal AI processing.
      */
-    public function test_scenario_10_handoff_switches_mode_and_deduplicates_system_alerts(): void
+    public function test_scenario_10_handoff_lifecycle_acknowledgement_and_suppression(): void
     {
         Queue::fake([SendWhatsAppMessage::class]);
 
@@ -536,51 +546,138 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
             'content' => 'I want to speak with a human manager',
             'status' => 'received',
             'message_type' => 'text',
+            'created_at' => now()->subMinutes(5),
         ]);
 
         $mockEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
         $mockEngine->method('respond')->willReturn([
             'success' => true,
-            'reply' => 'Main aap ki baat hamaray staff se karwa raha hoon.',
+            'reply' => 'Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi.',
             'handoff_required' => true,
             'used_tools' => [],
             'intent' => 'handoff',
             'confidence' => 1.0,
         ]);
 
-        // First handoff trigger
+        // 1. Process inbound message triggering handoff
         $job1 = new ProcessConversationMessage($this->conversation->id, $msg1->id);
         $job1->handle($mockEngine);
 
         $freshConv = $this->conversation->fresh();
-        $this->assertEquals('human', $freshConv->handling_mode, 'Handling mode must switch to human on handoff.');
+        $this->assertEquals('human', $freshConv->handling_mode, 'Handling mode must switch to human on authorized handoff.');
         $this->assertEquals('needs_attention', $freshConv->ai_status);
 
-        $alertCount1 = Message::where('conversation_id', $this->conversation->id)
+        // Exactly one staff system alert created
+        $alertCount = Message::where('conversation_id', $this->conversation->id)
             ->where('sender_type', 'system')
             ->where('metadata->is_system_alert', true)
             ->count();
-        $this->assertEquals(1, $alertCount1);
+        $this->assertEquals(1, $alertCount, 'Exactly one staff system alert must be created.');
 
-        // Subsequent message arrives within 15 mins triggering handoff again
-        $msg2 = Message::create([
+        // Exactly one customer handoff acknowledgement created
+        $customerAck = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')
+            ->where('sender_type', 'ai')
+            ->where('metadata->is_handoff_acknowledgement', true)
+            ->first();
+
+        $this->assertNotNull($customerAck, 'Customer handoff acknowledgement must be created.');
+        $this->assertEquals('queued', $customerAck->status);
+        $this->assertEquals((string) $msg1->id, $customerAck->metadata['source_message_id'] ?? null);
+
+        // 2. Verify SendWhatsAppMessage permits transport for this handoff acknowledgement
+        $mockGateway = $this->createMock(WhatsAppGateway::class);
+        $mockGateway->expects($this->once())
+            ->method('sendMessage')
+            ->willReturn(['success' => true, 'message_id' => 'wa-ack-sent-1']);
+
+        $sendAckJob = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $customerAck->content,
+            ['client_message_id' => $customerAck->client_message_id]
+        );
+        $sendAckJob->handle($mockGateway);
+
+        $this->assertEquals('sent', $customerAck->fresh()->status, 'Handoff acknowledgement must be permitted to send.');
+
+        // 3. Verify other regular queued AI replies are strictly suppressed while in human mode
+        $regularQueuedAi = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'client_message_id' => 'reg-queued-ai-1',
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Biryani is PKR 380',
+            'status' => 'queued',
+            'metadata' => ['is_handoff_acknowledgement' => false],
+        ]);
+
+        $mockGatewaySuppressed = $this->createMock(WhatsAppGateway::class);
+        $mockGatewaySuppressed->expects($this->never())->method('sendMessage');
+
+        $sendSuppressedJob = new SendWhatsAppMessage(
+            $this->business->id,
+            $this->customer->whatsapp_jid,
+            $regularQueuedAi->content,
+            ['client_message_id' => 'reg-queued-ai-1']
+        );
+        $sendSuppressedJob->handle($mockGatewaySuppressed);
+
+        $this->assertEquals('failed', $regularQueuedAi->fresh()->status);
+        $this->assertEquals('suppressed_human_takeover', $regularQueuedAi->fresh()->metadata['failure_reason'] ?? null);
+
+        // 4. Retry same inbound message: zero duplicate acknowledgement and zero duplicate alert
+        $jobRetry = new ProcessConversationMessage($this->conversation->id, $msg1->id);
+        $jobRetry->handle($mockEngine);
+
+        $ackCountAfterRetry = Message::where('conversation_id', $this->conversation->id)
+            ->where('metadata->is_handoff_acknowledgement', true)
+            ->count();
+        $this->assertEquals(1, $ackCountAfterRetry, 'Retry must not produce duplicate handoff acknowledgement.');
+
+        $alertCountAfterRetry = Message::where('conversation_id', $this->conversation->id)
+            ->where('sender_type', 'system')
+            ->where('metadata->is_system_alert', true)
+            ->count();
+        $this->assertEquals(1, $alertCountAfterRetry, 'Retry must not duplicate staff alert.');
+
+        // 5. Staff resumes AI -> next customer turn processes normally
+        Conversation::where('id', $this->conversation->id)->update([
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+
+        $msgResume = Message::create([
             'business_id' => $this->business->id,
             'conversation_id' => $this->conversation->id,
             'sender_type' => 'customer',
             'direction' => 'inbound',
-            'content' => 'anyone there?',
+            'content' => 'order status kya hai',
             'status' => 'received',
             'message_type' => 'text',
+            'created_at' => now(),
         ]);
 
-        $job2 = new ProcessConversationMessage($this->conversation->id, $msg2->id);
-        $job2->handle($mockEngine);
+        $mockResumeEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $mockResumeEngine->method('respond')->willReturn([
+            'success' => true,
+            'reply' => 'Aap ka koi active order nahi mila.',
+            'handoff_required' => false,
+            'used_tools' => [],
+            'intent' => 'order_status',
+            'confidence' => 1.0,
+        ]);
 
-        // System alert must NOT be duplicated
-        $alertCount2 = Message::where('conversation_id', $this->conversation->id)
-            ->where('sender_type', 'system')
-            ->where('metadata->is_system_alert', true)
-            ->count();
-        $this->assertEquals(1, $alertCount2, 'System alert must be deduplicated.');
+        $jobResume = new ProcessConversationMessage($this->conversation->id, $msgResume->id);
+        $jobResume->handle($mockResumeEngine);
+
+        $resumedReply = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')
+            ->where('metadata->source_message_id', (string) $msgResume->id)
+            ->first();
+
+        $this->assertNotNull($resumedReply, 'Resumed AI turn must dispatch normal reply.');
+        $this->assertEquals('queued', $resumedReply->status);
     }
 }

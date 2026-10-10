@@ -146,6 +146,7 @@ class ProcessConversationMessage implements ShouldQueue
 
             $alreadyAnswered = Message::where('conversation_id', $conversation->id)
                 ->where('direction', 'outbound')
+                ->whereIn('sender_type', ['ai', 'agent'])
                 ->where(function ($q) use ($message) {
                     $q->where('metadata->source_message_id', (string) $message->id)
                         ->orWhere('metadata->reply_to_message_id', (string) $message->id);
@@ -729,6 +730,30 @@ class ProcessConversationMessage implements ShouldQueue
                     event(new MessageCreated($systemAlertMsg));
                 }
                 event(new ConversationUpdated($conversation));
+
+                // On authorized handoff, create and dispatch exactly one safe customer acknowledgement
+                if ($allowTakeover) {
+                    $alreadyAcknowledged = Message::where('conversation_id', $conversation->id)
+                        ->where('direction', 'outbound')
+                        ->where('metadata->is_handoff_acknowledgement', true)
+                        ->where('metadata->source_message_id', (string) $message->id)
+                        ->exists();
+
+                    if (! $alreadyAcknowledged) {
+                        $ackText = ! empty($result['reply']) && trim((string) $result['reply']) !== ''
+                            ? trim((string) $result['reply'])
+                            : 'Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi. 🙏';
+
+                        $this->sendDeterministicReply($conversation, $ackText, [
+                            'is_handoff_acknowledgement' => true,
+                            'source_message_id' => (string) $message->id,
+                            'reply_to_message_id' => (string) $message->id,
+                            'intent' => 'human_handoff_acknowledgement',
+                        ]);
+                    }
+
+                    return;
+                }
             }
 
             // 9. Inspect tool traces for menu flyer media and checkout confirmation summary
@@ -1063,7 +1088,8 @@ class ProcessConversationMessage implements ShouldQueue
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void
     {
         $freshConversation = Conversation::find($conversation->id);
-        if (! $freshConversation || $freshConversation->isBlocked() || $freshConversation->handling_mode !== 'ai') {
+        $isHandoffAck = ! empty($metadata['is_handoff_acknowledgement']);
+        if (! $freshConversation || $freshConversation->isBlocked() || ($freshConversation->handling_mode !== 'ai' && ! $isHandoffAck)) {
             Log::info("ProcessConversationMessage: Outgoing deterministic AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' or was blocked.");
 
             return;
