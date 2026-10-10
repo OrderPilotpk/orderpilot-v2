@@ -632,4 +632,82 @@ class AuthTest extends TestCase
             $this->assertDatabaseMissing('businesses', ['name' => "Invalid Day Biz {$key}"]);
         }
     }
+
+    public function test_signup_rejects_missing_empty_whitespace_and_overlength_restaurant_business_name_with_422_and_zero_writes(): void
+    {
+        $invalidCases = [
+            'missing_name_explicit_type' => ['business_type' => 'restaurant'],
+            'missing_name_omitted_type' => [],
+            'empty_name' => ['business_name' => '', 'business_type' => 'restaurant'],
+            'whitespace_name' => ['business_name' => "   \t \n  ", 'business_type' => 'restaurant'],
+            'overlength_name' => ['business_name' => str_repeat('a', 256), 'business_type' => 'restaurant'],
+        ];
+
+        foreach ($invalidCases as $key => $extra) {
+            $email = "invalid_biz_{$key}@example.com";
+            $payload = array_merge([
+                'name' => 'Invalid Biz Owner',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+            ], $extra);
+
+            $response = $this->postJson('/api/v1/auth/signup', $payload);
+
+            $response->assertStatus(422);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+        }
+    }
+
+    public function test_signup_trims_and_persists_valid_restaurant_business_name_returning_201(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Wajid Khan',
+            'email' => 'wajid_restaurant@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => '   Urban Bites Latifabad   ',
+            'business_type' => 'restaurant',
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true)
+            ->assertJsonPath('data.business.name', 'Urban Bites Latifabad');
+
+        $this->assertDatabaseHas('businesses', [
+            'name' => 'Urban Bites Latifabad',
+            'type' => 'restaurant',
+            'approval_status' => 'pending',
+        ]);
+    }
+
+    public function test_signup_preserves_non_restaurant_optional_business_name_behavior(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Sara Ali',
+            'email' => 'sara_salon_opt@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'salon',
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $this->assertDatabaseHas('businesses', [
+            'name' => "Sara Ali's Business",
+            'type' => 'salon',
+        ]);
+    }
+
+    public function test_signup_rejects_unsupported_business_type_with_422_and_zero_writes(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Invalid Type Owner',
+            'email' => 'unsupported_type@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'unsupported_type_xyz',
+            'business_name' => 'Valid Name',
+        ]);
+
+        $response->assertStatus(422);
+        $this->assertDatabaseMissing('users', ['email' => 'unsupported_type@example.com']);
+    }
 }

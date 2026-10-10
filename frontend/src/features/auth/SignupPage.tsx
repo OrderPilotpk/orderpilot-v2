@@ -112,6 +112,7 @@ export function SignupPage() {
 
   // Step 1: Business Information Fields (Matching exact design)
   const [businessNameInput, setBusinessNameInput] = useState('');
+  const [businessNameError, setBusinessNameError] = useState<string | null>(null);
   const [address, setAddress] = useState('');
   const [openTime, setOpenTime] = useState('12:00:00');
   const [closeTime, setCloseTime] = useState('00:00:00');
@@ -166,6 +167,24 @@ export function SignupPage() {
   const { score, passed } = usePasswordStrength(passwordValue);
   const strengthMeta = STRENGTH_META[score];
 
+  const validateBusinessName = (val: string): string | null => {
+    const trimmed = val.trim();
+    if (!trimmed) {
+      return 'Business Name is required.';
+    }
+    if (trimmed.length > 255) {
+      return 'Business Name cannot exceed 255 characters.';
+    }
+    return null;
+  };
+
+  const handleBusinessNameChange = (val: string) => {
+    setBusinessNameInput(val);
+    if (businessNameError) {
+      setBusinessNameError(validateBusinessName(val));
+    }
+  };
+
   const toggleDay = (dayKey: number) => {
     if (activeDays.includes(dayKey)) {
       if (activeDays.length > 1) {
@@ -178,14 +197,25 @@ export function SignupPage() {
 
   const handleNextStep = async () => {
     setApiError(null);
+    const bizErr = validateBusinessName(businessNameInput);
+    setBusinessNameError(bizErr);
+
     const isValid = await trigger(['name', 'email', 'phone', 'password', 'agreeTerms']);
-    if (isValid) {
+    if (isValid && !bizErr) {
       setStep(2);
     }
   };
 
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
+    const finalBizName = businessNameInput.trim();
+    const bizErr = validateBusinessName(finalBizName);
+    if (bizErr) {
+      setBusinessNameError(bizErr);
+      setStep(1);
+      return;
+    }
+
     try {
       let cleanPhone: string | undefined = undefined;
       if (data.phone) {
@@ -194,8 +224,6 @@ export function SignupPage() {
         if (digits.startsWith('0')) digits = digits.substring(1);
         cleanPhone = digits ? `+92${digits}` : undefined;
       }
-
-      const finalBizName = businessNameInput.trim() || `${data.name.trim()}'s Restaurant`;
 
       // Build canonical business hours array for DB
       const hoursPayload = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
@@ -355,9 +383,12 @@ export function SignupPage() {
                     type="text"
                     placeholder="Urban Bites Hyderabad"
                     value={businessNameInput}
-                    onChange={(e) => setBusinessNameInput(e.target.value)}
+                    onChange={(e) => handleBusinessNameChange(e.target.value)}
                     required
                   />
+                  {businessNameError && (
+                    <p className="text-xs text-status-danger">{businessNameError}</p>
+                  )}
                 </div>
 
                 <div className="space-y-1 text-left">
