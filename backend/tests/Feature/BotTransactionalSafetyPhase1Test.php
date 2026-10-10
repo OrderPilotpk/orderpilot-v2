@@ -2522,4 +2522,81 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         );
         $this->assertTrue($isProvenSavedSelection, 'Explicit saved-address selection in current cart workflow must succeed');
     }
+
+    /**
+     * Regression test: A historical customer message created only 5 minutes before the cart
+     * MUST fail provenance verification without explicit current-cart binding.
+     */
+    public function test_historical_message_5_minutes_older_than_cart_fails_without_explicit_cart_binding(): void
+    {
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // 1. Create a historical message 5 minutes older than the cart
+        $recentHistMsg = $this->createCustomerMessage(
+            'Deliver to Recent Street 55, Block 8',
+            $this->conversation,
+            $this->business,
+            'inbound',
+            'customer',
+            now()->subMinutes(5)
+        );
+
+        // 2. Create a new active cart at current timestamp
+        $recentCart = Cart::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'conversation_id' => $this->conversation->id,
+            'status' => 'active',
+            'created_at' => now(),
+        ]);
+
+        // 3. Ensure metadata is not bound to this new cart
+        $this->conversation->update([
+            'metadata' => array_merge($this->conversation->metadata ?? [], [
+                'delivery_address_state' => null,
+            ]),
+        ]);
+
+        // 4. Verify provenance: must FAIL because message is not explicitly bound to current cart
+        $isProvenWithoutBinding = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $recentCart,
+            $this->customer,
+            'Recent Street 55, Block 8',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            null
+        );
+
+        $this->assertFalse(
+            $isProvenWithoutBinding,
+            'Historical message 5 minutes older than cart MUST fail without explicit current-cart binding'
+        );
+
+        // 5. Explicitly bind evidence to the current cart
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            'Recent Street 55, Block 8',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $recentCart->id,
+            (string) $recentHistMsg->id,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'Deliver to Recent Street 55, Block 8'
+        );
+        $this->conversation->refresh();
+
+        // 6. Verify provenance again: MUST succeed once explicitly bound
+        $isProvenWithBinding = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $recentCart,
+            $this->customer,
+            'Recent Street 55, Block 8',
+            DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
+            null
+        );
+
+        $this->assertTrue(
+            $isProvenWithBinding,
+            'Explicitly bound evidence for 5-minute-old message MUST succeed for current cart'
+        );
+    }
 }

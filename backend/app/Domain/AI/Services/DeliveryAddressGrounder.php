@@ -196,161 +196,119 @@ class DeliveryAddressGrounder
             return false;
         }
 
-        switch ($source) {
-            case self::SOURCE_CUSTOMER_TEXT:
-                $candidateMsg = null;
-
-                if (! empty($sourceMessageId)) {
-                    $msg = Message::find($sourceMessageId);
-                    if ($this->isValidInboundCustomerMessage($msg, $conversation, $cart)
-                        && $this->isAddressPresentInText($cleanAddress, (string) $msg->content)) {
-                        $candidateMsg = $msg;
-                    }
-                }
-
-                if (! $candidateMsg) {
-                    $state = $conversation->metadata['delivery_address_state'] ?? null;
-                    if (is_array($state)) {
-                        $stateCartId = (string) ($state['cart_id'] ?? '');
-                        $storedMsgId = $state['source_message_id'] ?? null;
-
-                        if (! empty($storedMsgId) && $storedMsgId !== $sourceMessageId) {
-                            if ($cart === null || $stateCartId === (string) $cart->id) {
-                                $msg = Message::find($storedMsgId);
-                                if ($this->isValidInboundCustomerMessage($msg, $conversation, $cart)
-                                    && $this->isAddressPresentInText($cleanAddress, (string) $msg->content)) {
-                                    $candidateMsg = $msg;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (! $candidateMsg) {
-                    $minCreatedAt = $cart?->created_at ? $cart->created_at->copy()->subMinutes(15) : now()->subHours(1);
-
-                    $candidateMsg = Message::where('business_id', $conversation->business_id)
-                        ->where('conversation_id', $conversation->id)
-                        ->where('direction', 'inbound')
-                        ->whereIn('sender_type', ['customer', 'client'])
-                        ->where('created_at', '>=', $minCreatedAt)
-                        ->latest('created_at')
-                        ->get()
-                        ->first(fn ($m) => $this->isAddressPresentInText($cleanAddress, (string) $m->content));
-                }
-
-                if (! $this->isValidInboundCustomerMessage($candidateMsg, $conversation, $cart)) {
-                    return false;
-                }
-
-                return $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content);
-
-            case self::SOURCE_SAVED_CONFIRMED:
-                $savedAddress = trim((string) ($customer?->delivery_address ?? $customer?->address ?? ''));
-                if ($savedAddress === '' || self::normalize($cleanAddress) !== self::normalize($savedAddress)) {
-                    return false;
-                }
-                $candidateMsg = null;
-
-                if (! empty($sourceMessageId)) {
-                    $msg = Message::find($sourceMessageId);
-                    if ($this->isValidInboundCustomerMessage($msg, $conversation, $cart)
-                        && $this->isSavedAddressExplicitlyChosen((string) $msg->content)) {
-                        $candidateMsg = $msg;
-                    }
-                }
-
-                if (! $candidateMsg) {
-                    $state = $conversation->metadata['delivery_address_state'] ?? null;
-                    if (is_array($state)) {
-                        $stateCartId = (string) ($state['cart_id'] ?? '');
-                        $storedMsgId = $state['source_message_id'] ?? null;
-
-                        if (! empty($storedMsgId) && $storedMsgId !== $sourceMessageId) {
-                            if ($cart === null || $stateCartId === (string) $cart->id) {
-                                $msg = Message::find($storedMsgId);
-                                if ($this->isValidInboundCustomerMessage($msg, $conversation, $cart)
-                                    && $this->isSavedAddressExplicitlyChosen((string) $msg->content)) {
-                                    $candidateMsg = $msg;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (! $candidateMsg) {
-                    $minCreatedAt = $cart?->created_at ? $cart->created_at->copy()->subMinutes(15) : now()->subHours(1);
-
-                    $candidateMsg = Message::where('business_id', $conversation->business_id)
-                        ->where('conversation_id', $conversation->id)
-                        ->where('direction', 'inbound')
-                        ->whereIn('sender_type', ['customer', 'client'])
-                        ->where('created_at', '>=', $minCreatedAt)
-                        ->latest('created_at')
-                        ->get()
-                        ->first(fn ($m) => $this->isSavedAddressExplicitlyChosen((string) $m->content));
-                }
-
-                if (! $this->isValidInboundCustomerMessage($candidateMsg, $conversation, $cart)) {
-                    return false;
-                }
-
-                return $this->isSavedAddressExplicitlyChosen((string) $candidateMsg->content);
-
-            case self::SOURCE_WORKFLOW_PRESERVED:
-                if ($cart === null) {
-                    return false;
-                }
-                $state = $conversation->metadata['delivery_address_state'] ?? null;
-                if (! is_array($state)) {
-                    return false;
-                }
-                if ((string) ($state['business_id'] ?? '') !== (string) $conversation->business_id ||
-                    (string) ($state['conversation_id'] ?? '') !== (string) $conversation->id ||
-                    (string) ($state['cart_id'] ?? '') !== (string) $cart->id) {
-                    return false;
-                }
-                if (self::normalize((string) ($state['address'] ?? '')) !== self::normalize($cleanAddress)) {
-                    return false;
-                }
-                $origSource = (string) ($state['original_source'] ?? $state['source'] ?? '');
-                if (empty($origSource) || $origSource === self::SOURCE_WORKFLOW_PRESERVED) {
-                    return false;
-                }
-
-                // Recursively verify original provenance evidence chain
-                return $this->verifyProvenanceEvidence(
-                    $conversation,
-                    $cart,
-                    $customer,
-                    $cleanAddress,
-                    $origSource,
-                    $state['source_message_id'] ?? null,
-                    $authContext,
-                    $incomingText
-                );
-
-            case self::SOURCE_TRUSTED_PROGRAMMATIC:
-                if (! $authContext instanceof ServerIssuedAuthorizationContext) {
-                    return false;
-                }
-
-                return $authContext->verify(
-                    (string) $conversation->business_id,
-                    (string) $conversation->id,
-                    ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
-                );
-
-            default:
+        // 1. Trusted Programmatic Context: Requires verified ServerIssuedAuthorizationContext
+        if ($source === self::SOURCE_TRUSTED_PROGRAMMATIC) {
+            if (! $authContext instanceof ServerIssuedAuthorizationContext) {
                 return false;
+            }
+
+            return $authContext->verify(
+                (string) $conversation->business_id,
+                (string) $conversation->id,
+                ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+            );
         }
+
+        // 2. For final AI delivery checkout, cart and stored delivery_address_state binding are strictly required
+        if ($cart === null) {
+            return false;
+        }
+
+        $state = $conversation->metadata['delivery_address_state'] ?? null;
+        if (empty($state) && ! empty($conversation->metadata['pending_order_confirmation']['delivery_address'])) {
+            $pending = $conversation->metadata['pending_order_confirmation'];
+            if (! empty($pending['business_id']) &&
+                ! empty($pending['conversation_id']) &&
+                ! empty($pending['cart_id']) &&
+                (string) $pending['business_id'] === (string) $conversation->business_id &&
+                (string) $pending['conversation_id'] === (string) $conversation->id &&
+                (string) $pending['cart_id'] === (string) $cart->id) {
+                $state = [
+                    'business_id' => (string) $conversation->business_id,
+                    'conversation_id' => (string) $conversation->id,
+                    'cart_id' => (string) $cart->id,
+                    'address' => $pending['delivery_address'],
+                    'source' => $pending['delivery_address_source'] ?? self::SOURCE_WORKFLOW_PRESERVED,
+                    'original_source' => $pending['delivery_address_source'] ?? null,
+                    'source_message_id' => $pending['prepared_from_message_id'] ?? null,
+                ];
+            }
+        }
+
+        if (! is_array($state)) {
+            return false;
+        }
+
+        $stateBusinessId = (string) ($state['business_id'] ?? '');
+        $stateConvId = (string) ($state['conversation_id'] ?? '');
+        $stateCartId = (string) ($state['cart_id'] ?? '');
+
+        // Strict exact scope checks: business_id, conversation_id, cart_id
+        if ($stateBusinessId !== (string) $conversation->business_id ||
+            $stateConvId !== (string) $conversation->id ||
+            $stateCartId !== (string) $cart->id) {
+            return false;
+        }
+
+        // Address match check
+        if (self::normalize((string) ($state['address'] ?? '')) !== self::normalize($cleanAddress)) {
+            return false;
+        }
+
+        // Identify the exact source message ID linked to this cart's delivery address state
+        $linkedMsgId = $sourceMessageId ?: ($state['source_message_id'] ?? null);
+        if (empty($linkedMsgId)) {
+            return false;
+        }
+
+        if (! empty($sourceMessageId) && ! empty($state['source_message_id']) && (string) $sourceMessageId !== (string) $state['source_message_id']) {
+            return false;
+        }
+
+        $effectiveSource = $source;
+        if ($source === self::SOURCE_WORKFLOW_PRESERVED) {
+            $effectiveSource = (string) ($state['original_source'] ?? $state['source'] ?? '');
+            if (empty($effectiveSource) || $effectiveSource === self::SOURCE_WORKFLOW_PRESERVED) {
+                return false;
+            }
+        }
+
+        // Fetch and strictly validate the linked inbound customer/client message
+        $msg = Message::find($linkedMsgId);
+        if (! $this->isValidInboundCustomerMessage($msg, $conversation)) {
+            return false;
+        }
+
+        // Verify message content genuinely supports delivery address or explicit saved-address selection
+        if ($effectiveSource === self::SOURCE_CUSTOMER_TEXT) {
+            return $this->isAddressPresentInText($cleanAddress, (string) $msg->content);
+        }
+
+        if ($effectiveSource === self::SOURCE_SAVED_CONFIRMED) {
+            $savedAddress = trim((string) ($customer?->delivery_address ?? $customer?->address ?? ''));
+            if ($savedAddress === '' || self::normalize($cleanAddress) !== self::normalize($savedAddress)) {
+                return false;
+            }
+
+            return $this->isSavedAddressExplicitlyChosen((string) $msg->content);
+        }
+
+        if ($effectiveSource === self::SOURCE_TRUSTED_PROGRAMMATIC) {
+            return ($authContext instanceof ServerIssuedAuthorizationContext) && $authContext->verify(
+                (string) $conversation->business_id,
+                (string) $conversation->id,
+                ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+            );
+        }
+
+        return false;
     }
 
     /**
      * Validate that a Message is a genuine persisted inbound message from the customer/client
-     * for the specific conversation and business, and belongs to the active cart workflow window.
+     * for the specific conversation and business.
      */
-    private function isValidInboundCustomerMessage(?Message $msg, Conversation $conversation, ?Cart $cart = null): bool
+    private function isValidInboundCustomerMessage(?Message $msg, Conversation $conversation): bool
     {
         if (! $msg) {
             return false;
@@ -365,18 +323,7 @@ class DeliveryAddressGrounder
             return false;
         }
 
-        if (! in_array($msg->sender_type, ['customer', 'client'], true)) {
-            return false;
-        }
-
-        if ($cart !== null && $cart->created_at !== null) {
-            $workflowMinTime = $cart->created_at->copy()->subMinutes(15);
-            if ($msg->created_at < $workflowMinTime) {
-                return false;
-            }
-        }
-
-        return true;
+        return in_array($msg->sender_type, ['customer', 'client'], true);
     }
 
     /**
@@ -432,20 +379,17 @@ class DeliveryAddressGrounder
         }
 
         if (empty($finalSourceMessageId) && in_array($source, [self::SOURCE_CUSTOMER_TEXT, self::SOURCE_SAVED_CONFIRMED], true)) {
-            $cart = Cart::find($cartId);
-            $minCreatedAt = $cart?->created_at ? $cart->created_at->copy()->subMinutes(15) : now()->subHours(1);
-
             $matchingMsg = Message::where('business_id', $conv->business_id)
                 ->where('conversation_id', $conv->id)
                 ->where('direction', 'inbound')
                 ->whereIn('sender_type', ['customer', 'client'])
-                ->where('created_at', '>=', $minCreatedAt)
                 ->latest('created_at')
                 ->get()
                 ->first(function ($m) use ($address, $source) {
                     if ($source === self::SOURCE_CUSTOMER_TEXT) {
                         return $this->isAddressPresentInText($address, (string) $m->content);
                     }
+
                     return $this->isSavedAddressExplicitlyChosen((string) $m->content);
                 });
 

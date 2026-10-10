@@ -162,6 +162,42 @@ class OrderConfirmationGuard
         $conv = $conversation->fresh() ?? $conversation;
         $metadata = $conv->metadata ?? [];
         $metadata['pending_order_confirmation'] = $snapshot;
+
+        if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress) && ! empty($deliveryAddressSource)) {
+            $existingState = $metadata['delivery_address_state'] ?? [];
+            $existingMsgId = is_array($existingState) ? ($existingState['source_message_id'] ?? null) : null;
+            $existingOrigSource = is_array($existingState) ? ($existingState['original_source'] ?? $existingState['source'] ?? null) : null;
+
+            $finalMsgId = $preparedFromMessageId;
+            $grounder = app(DeliveryAddressGrounder::class);
+
+            if (! empty($existingMsgId)) {
+                $existingMsg = Message::find($existingMsgId);
+                if ($existingMsg && $grounder->isAddressPresentInText($deliveryAddress, (string) $existingMsg->content)) {
+                    $finalMsgId = (string) $existingMsgId;
+                }
+            }
+
+            if (empty($finalMsgId) && ! empty($preparedFromMessageId)) {
+                $prepMsg = Message::find($preparedFromMessageId);
+                if ($prepMsg && ($grounder->isAddressPresentInText($deliveryAddress, (string) $prepMsg->content) || $grounder->isSavedAddressExplicitlyChosen((string) $prepMsg->content))) {
+                    $finalMsgId = (string) $preparedFromMessageId;
+                }
+            }
+
+            $metadata['delivery_address'] = $deliveryAddress;
+            $metadata['delivery_address_state'] = [
+                'business_id' => (string) $conversation->business_id,
+                'conversation_id' => (string) $conversation->id,
+                'cart_id' => (string) $cart->id,
+                'address' => $deliveryAddress,
+                'source' => $deliveryAddressSource,
+                'original_source' => $existingOrigSource ?: $deliveryAddressSource,
+                'source_message_id' => $finalMsgId ?: $existingMsgId,
+                'confirmed_at' => now()->toIso8601String(),
+            ];
+        }
+
         $conv->update(['metadata' => $metadata]);
         $conversation->metadata = $metadata;
 

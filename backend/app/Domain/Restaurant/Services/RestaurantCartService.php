@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\Restaurant\Exceptions\DealClarificationException;
 use App\Models\Business;
 use App\Models\Cart;
@@ -9,6 +10,7 @@ use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\DeliveryZoneService;
@@ -44,6 +46,7 @@ class RestaurantCartService
                 ->first();
 
             if ($cart) {
+                $this->bindPreCartAddressToCart($conversation, $cart);
                 return $this->recalculateTotals($cart);
             }
 
@@ -60,8 +63,92 @@ class RestaurantCartService
                 'version' => 1,
             ]);
 
+            $this->bindPreCartAddressToCart($conversation, $cart);
+
             return $this->recalculateTotals($cart);
         });
+    }
+
+    /**
+     * Preserves pre-cart delivery address intake by explicitly binding verified evidence to the active cart.
+     */
+    public function bindPreCartAddressToCart(Conversation $conversation, Cart $cart): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $state = $metadata['delivery_address_state'] ?? null;
+
+        if (! is_array($state) || empty($state['address']) || empty($state['source'])) {
+            return;
+        }
+
+        if ((string) ($state['cart_id'] ?? '') === (string) $cart->id) {
+            return;
+        }
+
+        $address = (string) $state['address'];
+        $source = (string) ($state['original_source'] ?? $state['source']);
+        $msgId = $state['source_message_id'] ?? null;
+
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        if (empty($msgId) && in_array($source, [DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT, DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED], true)) {
+            $matchingMsg = Message::where('business_id', $conversation->business_id)
+                ->where('conversation_id', $conversation->id)
+                ->where('direction', 'inbound')
+                ->whereIn('sender_type', ['customer', 'client'])
+                ->latest('created_at')
+                ->get()
+                ->first(function ($m) use ($address, $source, $grounder) {
+                    if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
+                        return $grounder->isAddressPresentInText($address, (string) $m->content);
+                    }
+
+                    return $grounder->isSavedAddressExplicitlyChosen((string) $m->content);
+                });
+
+            if ($matchingMsg) {
+                $msgId = (string) $matchingMsg->id;
+            }
+        }
+
+        if (empty($msgId)) {
+            return;
+        }
+
+        $msg = Message::find($msgId);
+        if (! $msg || (string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id ||
+            $msg->direction !== 'inbound' ||
+            ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+            return;
+        }
+
+        $isValidContent = false;
+        if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
+            $isValidContent = $grounder->isAddressPresentInText($address, (string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED) {
+            $savedAddress = trim((string) ($conversation->customer?->delivery_address ?? $conversation->customer?->address ?? ''));
+            $isValidContent = ($savedAddress !== '' && DeliveryAddressGrounder::normalize($address) === DeliveryAddressGrounder::normalize($savedAddress))
+                && $grounder->isSavedAddressExplicitlyChosen((string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC) {
+            $isValidContent = true;
+        }
+
+        if (! $isValidContent) {
+            return;
+        }
+
+        $state['business_id'] = (string) $conversation->business_id;
+        $state['conversation_id'] = (string) $conversation->id;
+        $state['cart_id'] = (string) $cart->id;
+        $state['source_message_id'] = (string) $msgId;
+        $state['original_source'] = $source;
+
+        $metadata['delivery_address_state'] = $state;
+        $metadata['delivery_address'] = $address;
+
+        $conversation->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
     }
 
     /**

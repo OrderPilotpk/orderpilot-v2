@@ -567,8 +567,11 @@ describe('FinanceSetup Component', () => {
 
     await renderComponent();
 
-    const rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
-    expect(rateInput.value).toBe('10.00');
+    let rateInput: HTMLInputElement = null!;
+    await vi.waitFor(() => {
+      rateInput = document.querySelector('#default-fee-rate') as HTMLInputElement;
+      expect(rateInput?.value).toBe('10.00');
+    });
 
     // Backend policy updates
     const updatedPolicyFromServer: CommercialPlatformPolicy = {
@@ -958,6 +961,9 @@ describe('FinanceSetup Component', () => {
       });
 
       await renderComponent();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')).toBeTruthy();
+      });
 
       const card1 = document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')!;
       const editBtn = [...card1.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1130,6 +1136,9 @@ describe('FinanceSetup Component', () => {
       });
 
       await renderComponent();
+      await vi.waitFor(() => {
+        expect(document.querySelector(`[data-testid="receiving-account-card-${walletAccount.id}"]`)).toBeTruthy();
+      });
 
       const card = document.querySelector(`[data-testid="receiving-account-card-${walletAccount.id}"]`)!;
       const editBtn = [...card.querySelectorAll('button')].find((b) => b.textContent?.includes('Edit'))!;
@@ -1265,6 +1274,9 @@ describe('FinanceSetup Component', () => {
       });
 
       await renderComponent();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')).toBeTruthy();
+      });
 
       const card1 = document.querySelector('[data-testid="receiving-account-card-rec-acc-1"]')!;
       const disableBtn = [...card1.querySelectorAll('button')].find((b) => b.textContent?.includes('Disable'))!;

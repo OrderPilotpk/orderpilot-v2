@@ -1,6 +1,23 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
-### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-WORKFLOW-BINDING-002 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-FINAL-ACCEPTANCE-FIX-003 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Final provenance acceptance fix: remove timestamp tolerance (15-minute backward allowance) and mandate exact cart-scoped inbound customer message authorization without fallback searching.
+- **Root Cause & Fix**:
+  1. Removed `subMinutes(15)` and `subHours(1)` timestamp tolerances and arbitrary message history fallback queries from `DeliveryAddressGrounder::verifyProvenanceEvidence()`.
+  2. Mandated that final AI delivery checkout require a persisted inbound customer/client message explicitly linked to the active cart's `delivery_address_state`.
+  3. Enforced exact matching on `business_id`, `conversation_id`, `cart_id`, `address`, and `source_message_id`.
+  4. Verified linked source message content genuinely supports the address (for `current_customer_text`) or explicit saved-address choice (for `saved_address_confirmed`).
+  5. Implemented `RestaurantCartService::bindPreCartAddressToCart()` to explicitly bind verified pre-cart address intake to newly initialized carts without timestamp tolerance.
+  6. Preserved `ServerIssuedAuthorizationContext` verification for trusted internal orders (`SOURCE_TRUSTED_PROGRAMMATIC`).
+  7. Updated `OrderConfirmationGuard::prepare` to preserve existing valid address `source_message_id` during checkout summary preparation.
+  8. Added regression test `test_historical_message_5_minutes_older_than_cart_fails_without_explicit_cart_binding` verifying an unbound 5-minute-old message fails while explicit current-cart binding succeeds.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,488 passed (8,274 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
 - **Task**: Eliminate arbitrary historical message substitution during delivery address provenance verification for order checkout.
 - **Root Cause & Fix**:
   1. `DeliveryAddressGrounder::verifyProvenanceEvidence()` previously performed a broad fallback query across the conversation's entire message history when no valid `source_message_id` was available, permitting unrelated past messages from previous carts to authorize delivery checkout.
