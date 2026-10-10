@@ -3,6 +3,7 @@
 namespace App\Domain\SubscriptionBilling;
 
 use App\Models\Business;
+use App\Models\BusinessSubscription;
 use App\Models\CommercialReceivingAccount;
 use App\Models\SubscriptionInvoice;
 use App\Models\SubscriptionPayment;
@@ -15,7 +16,12 @@ use LogicException;
 
 final class SubscriptionPaymentService
 {
-    public function __construct(private readonly SubscriptionAuditService $audit) {}
+    public function __construct(
+        private readonly SubscriptionAuditService $audit,
+        private readonly SubscriptionInvoiceService $invoices,
+        private readonly CalendarBillingAnchor $anchor,
+        private readonly \App\Domain\Billing\BillingContractResolver $contracts
+    ) {}
 
     /** @param array<string,mixed> $attributes */
     public function submit(string $businessId, array $attributes, string $actorId): SubscriptionPayment
@@ -47,8 +53,27 @@ final class SubscriptionPaymentService
             $payment = SubscriptionPayment::query()->lockForUpdate()->findOrFail($paymentId);
             if ($payment->status === SubscriptionPayment::STATUS_VERIFIED) {
                 $stored = $payment->allocations()->get(['subscription_invoice_id','amount_minor'])->map(fn ($a) => ['invoice_id'=>$a->subscription_invoice_id,'amount_minor'=>(int) $a->amount_minor]);
-                if ($this->canonical($normalized)->all() !== $this->canonical($stored)->all()) throw new LogicException('SUBSCRIPTION_PAYMENT_VERIFICATION_CONFLICT: Verified allocations differ from the original intent.');
-                return $payment->fresh('allocations');
+                if ($this->canonical($normalized)->all() === $this->canonical($stored)->all()) {
+                    return $payment->fresh('allocations');
+                }
+
+                // Check if stored allocations correspond to superseding replacement invoices of the requested invoices
+                $replacementInvoices = SubscriptionInvoice::query()
+                    ->whereIn('id', $stored->pluck('invoice_id'))
+                    ->get()
+                    ->keyBy('id');
+
+                $mappedStored = $stored->map(function ($s) use ($replacementInvoices) {
+                    $inv = $replacementInvoices->get($s['invoice_id']);
+                    $originalId = $inv?->plan_snapshot['supersedes_invoice_id'] ?? $s['invoice_id'];
+                    return ['invoice_id' => $originalId, 'amount_minor' => $s['amount_minor']];
+                });
+
+                if ($this->canonical($normalized)->all() === $this->canonical($mappedStored)->all()) {
+                    return $payment->fresh('allocations');
+                }
+
+                throw new LogicException('SUBSCRIPTION_PAYMENT_VERIFICATION_CONFLICT: Verified allocations differ from the original intent.');
             }
             if ($payment->status !== SubscriptionPayment::STATUS_PENDING) throw new LogicException('SUBSCRIPTION_PAYMENT_NOT_PENDING: Only pending payments can be verified.');
             if (! $payment->proof()->exists()) throw new LogicException('SUBSCRIPTION_PAYMENT_PROOF_REQUIRED: Manual payment verification requires immutable payment proof evidence.');
@@ -56,6 +81,64 @@ final class SubscriptionPaymentService
             $ids = $normalized->pluck('invoice_id')->sort()->values();
             $invoices = SubscriptionInvoice::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             if ($invoices->count() !== $ids->count()) throw new LogicException('SUBSCRIPTION_PAYMENT_INVOICE_INVALID: One or more invoices do not exist.');
+
+            $verifiedAt = \Carbon\CarbonImmutable::now();
+
+            // Check for late invoices under v2 full-month billing policy
+            $v2LateRequests = [];
+            foreach ($invoices as $inv) {
+                if ($inv->subscription_id) {
+                    $sub = BusinessSubscription::query()->find($inv->subscription_id);
+                    if ($sub) {
+                        try {
+                            $policyVersion = $this->invoices->resolvePolicyVersion($sub);
+                        } catch (LogicException) {
+                            $policyVersion = null;
+                        }
+                        if ($policyVersion === BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR) {
+                            $periodStart = \Carbon\CarbonImmutable::instance($inv->period_start);
+                            if ($verifiedAt->greaterThan($periodStart)) {
+                                $v2LateRequests[] = ['invoice' => $inv, 'subscription' => $sub, 'policyVersion' => $policyVersion];
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (! empty($v2LateRequests)) {
+                if (count($v2LateRequests) > 1 || $normalized->count() > 1) {
+                    throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Cannot reanchor across multiple invoices simultaneously.');
+                }
+
+                $targetInvoice = $v2LateRequests[0]['invoice'];
+                $subscription = $v2LateRequests[0]['subscription'];
+                $targetAllocation = (int) $normalized->firstWhere('invoice_id', $targetInvoice->id)['amount_minor'];
+
+                $this->assertSafeForLateReanchor($targetInvoice, $subscription, $payment, $targetAllocation, $verifiedAt);
+
+                $subscription = BusinessSubscription::query()->lockForUpdate()->findOrFail($targetInvoice->subscription_id);
+                $business = $subscription->business()->firstOrFail();
+                $timezone = $business->timezone ?: 'UTC';
+
+                $newPeriodStart = $verifiedAt;
+                $newAnchorDay = $newPeriodStart->setTimezone($timezone)->day;
+                $newPeriodEnd = $this->anchor->nextBoundary($newPeriodStart, $newAnchorDay, $timezone);
+
+                $policyVersion = $v2LateRequests[0]['policyVersion'];
+                $replacement = $this->invoices->supersedeForLateReanchor(
+                    $targetInvoice,
+                    $newPeriodStart,
+                    $newPeriodEnd,
+                    $actorId,
+                    $verifiedAt,
+                    $policyVersion
+                );
+
+                $normalized = collect([['invoice_id' => $replacement->id, 'amount_minor' => $targetAllocation]]);
+                $invoices = collect([$replacement->id => $replacement]);
+                $ids = collect([$replacement->id]);
+            }
+
             foreach ($ids as $id) {
                 $invoice = $invoices[$id]; $allocation = (int) $normalized->firstWhere('invoice_id', $id)['amount_minor'];
                 if ($invoice->business_id !== $payment->business_id) throw new LogicException('SUBSCRIPTION_PAYMENT_CROSS_TENANT_REFERENCE: Invoice belongs to another business.');
@@ -64,11 +147,58 @@ final class SubscriptionPaymentService
                 $this->recalculate($invoice); if ($allocation > (int) $invoice->fresh()->outstanding_minor) throw new LogicException('SUBSCRIPTION_PAYMENT_OVERALLOCATION: Allocation exceeds invoice outstanding balance.');
             }
             foreach ($normalized as $allocation) SubscriptionPaymentAllocation::create(['subscription_payment_id'=>$payment->id,'subscription_invoice_id'=>$allocation['invoice_id'],'business_id'=>$payment->business_id,'amount_minor'=>$allocation['amount_minor']]);
-            $payment->update(['status'=>SubscriptionPayment::STATUS_VERIFIED,'verified_at'=>now(),'verified_by_type'=>'user','verified_by_id'=>$actorId]);
+            $payment->update(['status'=>SubscriptionPayment::STATUS_VERIFIED,'verified_at'=>$verifiedAt,'verified_by_type'=>'user','verified_by_id'=>$actorId]);
             foreach ($invoices as $invoice) $this->recalculate($invoice);
             $this->audit->record($payment->business_id, null, 'subscription_payment_verified', $actorId, ['status'=>SubscriptionPayment::STATUS_PENDING], ['payment_id'=>$payment->id,'status'=>SubscriptionPayment::STATUS_VERIFIED,'allocations'=>$normalized->all()]);
             return $payment->fresh('allocations');
         });
+    }
+
+    private function assertSafeForLateReanchor(
+        SubscriptionInvoice $invoice,
+        BusinessSubscription $subscription,
+        SubscriptionPayment $payment,
+        int $allocationAmount,
+        \Carbon\CarbonImmutable $verifiedAt
+    ): void {
+        if ($invoice->invoice_status !== 'finalized') {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Target invoice is not finalized.');
+        }
+
+        if ((int) $invoice->settled_minor !== 0 || (int) $invoice->outstanding_minor !== (int) $invoice->final_payable_minor) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Invoice has existing allocations or partial settlement.');
+        }
+
+        if ($allocationAmount !== (int) $invoice->final_payable_minor) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Allocation amount does not cover the full invoice payable amount.');
+        }
+
+        if (in_array($subscription->status, ['cancelled', 'expired'], true)) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Subscription is cancelled or expired.');
+        }
+
+        $periodStart = \Carbon\CarbonImmutable::instance($invoice->period_start);
+        $hasLaterInvoice = SubscriptionInvoice::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('period_start', '>', $periodStart)
+            ->exists();
+        if ($hasLaterInvoice) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Later invoice already exists for this subscription.');
+        }
+
+        $hasOtherPending = SubscriptionPayment::query()
+            ->where('business_id', $payment->business_id)
+            ->where('id', '!=', $payment->id)
+            ->where('status', SubscriptionPayment::STATUS_PENDING)
+            ->exists();
+        if ($hasOtherPending) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Other pending payments create an ambiguous allocation.');
+        }
+
+        $contract = $this->contracts->resolveForBusinessAt($payment->business_id, $verifiedAt);
+        if ($contract?->billing_model !== \App\Models\BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION) {
+            throw new LogicException('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE: Active billing contract is not monthly subscription.');
+        }
     }
 
     public function reject(string $paymentId, string $reason, string $actorId): SubscriptionPayment { return $this->decide($paymentId, $reason, $actorId, false); }

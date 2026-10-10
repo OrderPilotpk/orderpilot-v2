@@ -161,12 +161,8 @@ final class SubscriptionLifecycleService
             return false;
         }
 
-        if ($this->isTrialGrace($subscription) && ! $this->initialInvoiceSettled($subscription)) {
-            return false;
-        }
-
         if ($at->lessThan($subscription->current_period_end)) {
-            return $this->isTrialGrace($subscription);
+            return $this->initialInvoiceSettled($subscription);
         }
 
         $coveredUntil = CarbonImmutable::instance($subscription->current_period_end);

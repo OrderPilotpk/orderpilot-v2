@@ -15,8 +15,20 @@ class SubscriptionInvoice extends Model
     protected static function booted(): void
     {
         static::updating(function (self $invoice): void {
-            if ($invoice->isDirty(['business_id', 'subscription_id', 'invoice_number', 'plan_version_id', 'period_start', 'period_end', 'amount_minor', 'adjustments_minor', 'final_payable_minor', 'currency', 'invoice_status', 'issued_at', 'due_at', 'finalized_at', 'plan_snapshot', 'receiving_accounts_snapshot'])) {
+            if ($invoice->isDirty(['business_id', 'subscription_id', 'invoice_number', 'plan_version_id', 'period_start', 'period_end', 'amount_minor', 'adjustments_minor', 'final_payable_minor', 'currency', 'issued_at', 'due_at', 'finalized_at', 'plan_snapshot', 'receiving_accounts_snapshot'])) {
                 throw new LogicException('SUBSCRIPTION_INVOICE_FINANCIAL_SNAPSHOT_IMMUTABLE: Finalized invoice identity, billing dates, pricing, and snapshots cannot be rewritten.');
+            }
+
+            if ($invoice->isDirty('invoice_status')) {
+                $from = $invoice->getOriginal('invoice_status');
+                $to = $invoice->invoice_status;
+                $settled = (int) $invoice->getOriginal('settled_minor');
+
+                if ($from === 'finalized' && in_array($to, ['superseded', 'voided'], true) && $settled === 0) {
+                    return;
+                }
+
+                throw new LogicException('SUBSCRIPTION_INVOICE_FINANCIAL_SNAPSHOT_IMMUTABLE: Finalized invoice status cannot be modified unless entirely unpaid and superseding.');
             }
         });
     }

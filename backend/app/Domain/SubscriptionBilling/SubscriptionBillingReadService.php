@@ -51,24 +51,18 @@ final class SubscriptionBillingReadService
             ->first();
         $balances = $this->outstandingByCurrency($business->id);
         $decision = $this->access->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $at);
-        $nextDueValue = SubscriptionInvoice::query()
-            ->where('business_id', $business->id)
-            ->where('invoice_status', 'finalized')
-            ->where('outstanding_minor', '>', 0)
-            ->orderBy('due_at')
-            ->orderBy('id')
-            ->value('due_at');
-        $nextDue = $nextDueValue ? CarbonImmutable::parse((string) $nextDueValue) : null;
-        $outstanding = $subscription === null
-            ? 0
-            : (int) ($balances->firstWhere('currency', strtoupper($subscription->currency))['outstanding_minor'] ?? 0);
         $isMonthly = $contract?->billing_model === BusinessBillingContract::MODEL_MONTHLY_SUBSCRIPTION;
+
+        $billingStatus = $this->resolveBillingStatus($business, $at);
+        $nextDue = $billingStatus->nextPaymentDueAt ? CarbonImmutable::parse($billingStatus->nextPaymentDueAt) : null;
+        $outstanding = $billingStatus->outstandingMinor;
 
         return [
             'billing_model' => $contract?->billing_model ?? 'unclassified',
             'subscription' => $subscription ? $this->subscription($subscription) : null,
+            'billing_status' => $billingStatus->toArray(),
             'next_payment_due_at' => $nextDue?->toIso8601String() ?? $subscription?->current_period_end?->toIso8601String(),
-            'currency' => $subscription?->currency,
+            'currency' => $subscription?->currency ?? 'PKR',
             'outstanding_minor' => $outstanding,
             'outstanding_balances' => $balances->values()->all(),
             'access' => [
@@ -81,6 +75,168 @@ final class SubscriptionBillingReadService
                 'reason_code' => ! $isMonthly ? 'MONTHLY_BILLING_NOT_ACTIVE' : ($outstanding > 0 ? null : 'NO_OUTSTANDING_SUBSCRIPTION_BALANCE'),
             ],
         ];
+    }
+
+    public function resolveBillingStatus(Business $business, ?CarbonImmutable $at = null): MonthlyBillingStatusDto
+    {
+        $at ??= CarbonImmutable::now();
+        $contract = $this->contracts->resolveForBusinessAt($business->id, $at);
+        $subscription = BusinessSubscription::query()
+            ->with(['planVersion.plan'])
+            ->where('business_id', $business->id)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+
+        $currency = $subscription?->currency ?? 'PKR';
+        $policyVersion = $subscription ? $this->resolvePolicyVersionSafe($subscription) : null;
+
+        $invoices = SubscriptionInvoice::query()
+            ->where('business_id', $business->id)
+            ->where('invoice_status', 'finalized')
+            ->orderBy('due_at')
+            ->orderBy('id')
+            ->get();
+
+        $pendingPayment = SubscriptionPayment::query()
+            ->where('business_id', $business->id)
+            ->where('status', SubscriptionPayment::STATUS_PENDING)
+            ->orderByDesc('submitted_at')
+            ->first();
+
+        $billedMinor = (int) $invoices->sum('final_payable_minor');
+        $collectedMinor = (int) $invoices->sum('settled_minor');
+        $outstandingMinor = (int) $invoices->sum('outstanding_minor');
+
+        $dueTodayInvoices = $invoices->filter(function (SubscriptionInvoice $inv) use ($at) {
+            return $inv->due_at !== null
+                && CarbonImmutable::instance($inv->due_at)->lessThanOrEqualTo($at)
+                && (int) $inv->outstanding_minor > 0;
+        });
+        $dueTodayMinor = (int) $dueTodayInvoices->sum('outstanding_minor');
+
+        $upcomingInvoices = $invoices->filter(function (SubscriptionInvoice $inv) use ($at) {
+            return $inv->due_at !== null
+                && CarbonImmutable::instance($inv->due_at)->greaterThan($at)
+                && (int) $inv->outstanding_minor > 0;
+        });
+        $upcomingMinor = (int) $upcomingInvoices->sum('outstanding_minor');
+
+        $decision = $this->access->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $at);
+        $isRestricted = ! $decision['allowed'];
+
+        $paidThroughAt = null;
+        if ($subscription?->current_period_end) {
+            $paidThroughAt = CarbonImmutable::instance($subscription->current_period_end)->toIso8601String();
+        }
+
+        $trialEndsAt = $subscription?->trial_ends_at
+            ? CarbonImmutable::instance($subscription->trial_ends_at)->toIso8601String()
+            : null;
+
+        $nextDueInvoice = $invoices->first(fn (SubscriptionInvoice $inv) => (int) $inv->outstanding_minor > 0);
+        $nextPaymentDueAt = $nextDueInvoice?->due_at
+            ? CarbonImmutable::instance($nextDueInvoice->due_at)->toIso8601String()
+            : $paidThroughAt;
+
+        $currentInvoice = $invoices->last(fn (SubscriptionInvoice $inv) => (int) $inv->outstanding_minor > 0)
+            ?? $invoices->last();
+
+        $state = MonthlyBillingStatusDto::STATE_FREE_TRIAL;
+        $stateLabel = 'Free trial';
+
+        $isTrialActive = $subscription?->trial_ends_at !== null
+            && CarbonImmutable::instance($subscription->trial_ends_at)->greaterThan($at)
+            && in_array($subscription->status, ['trialing', 'active'], true);
+
+        $timezone = $business->timezone ?: 'UTC';
+
+        if ($pendingPayment !== null) {
+            $state = MonthlyBillingStatusDto::STATE_AWAITING_VERIFICATION;
+            $stateLabel = 'Receipt submitted · awaiting verification';
+        } elseif ($isRestricted) {
+            $state = MonthlyBillingStatusDto::STATE_RESTRICTED;
+            $stateLabel = 'Subscription paused · submit payment';
+        } elseif ($collectedMinor > 0 && $outstandingMinor === 0 && $dueTodayMinor === 0 && $upcomingMinor === 0) {
+            $state = MonthlyBillingStatusDto::STATE_PAID;
+            $periodEndDate = $subscription?->current_period_end
+                ? CarbonImmutable::instance($subscription->current_period_end)->setTimezone($timezone)->format('d M Y')
+                : 'period end';
+            $stateLabel = "Paid through {$periodEndDate}";
+        } elseif ($isTrialActive) {
+            if ($upcomingMinor > 0) {
+                $state = MonthlyBillingStatusDto::STATE_UPCOMING;
+                $formattedAmount = number_format($upcomingMinor / 100);
+                $dueDate = CarbonImmutable::instance($upcomingInvoices->first()->due_at)->setTimezone($timezone)->format('d M');
+                $stateLabel = "Next payment: {$currency} {$formattedAmount} due {$dueDate}";
+            } else {
+                $state = MonthlyBillingStatusDto::STATE_FREE_TRIAL;
+                $trialDate = CarbonImmutable::instance($subscription->trial_ends_at)->setTimezone($timezone)->format('d M');
+                $stateLabel = "Free trial until {$trialDate} · Rs 0 due today";
+            }
+        } else {
+            if ($dueTodayMinor > 0) {
+                $overdueInvoice = $dueTodayInvoices->first(fn ($inv) => CarbonImmutable::instance($inv->due_at)->lessThan($at));
+                if ($overdueInvoice !== null) {
+                    $state = MonthlyBillingStatusDto::STATE_OVERDUE;
+                    $stateLabel = 'Payment overdue';
+                } else {
+                    $state = MonthlyBillingStatusDto::STATE_DUE;
+                    $stateLabel = 'Payment due today';
+                }
+            } elseif ($upcomingMinor > 0) {
+                $state = MonthlyBillingStatusDto::STATE_UPCOMING;
+                $formattedAmount = number_format($upcomingMinor / 100);
+                $dueDate = CarbonImmutable::instance($upcomingInvoices->first()->due_at)->setTimezone($timezone)->format('d M');
+                $stateLabel = "Next payment: {$currency} {$formattedAmount} due {$dueDate}";
+            } else {
+                $state = MonthlyBillingStatusDto::STATE_PAID;
+                $periodEndDate = $subscription?->current_period_end
+                    ? CarbonImmutable::instance($subscription->current_period_end)->setTimezone($timezone)->format('d M Y')
+                    : 'period end';
+                $stateLabel = "Paid through {$periodEndDate}";
+            }
+        }
+
+        $breakdown = [
+            'billed_minor' => $billedMinor,
+            'collected_minor' => $collectedMinor,
+            'outstanding_minor' => $outstandingMinor,
+            'due_today_minor' => $dueTodayMinor,
+            'upcoming_minor' => $upcomingMinor,
+        ];
+
+        return new MonthlyBillingStatusDto(
+            state: $state,
+            stateLabel: $stateLabel,
+            isRestricted: $isRestricted,
+            billedMinor: $billedMinor,
+            collectedMinor: $collectedMinor,
+            outstandingMinor: $outstandingMinor,
+            dueTodayMinor: $dueTodayMinor,
+            upcomingMinor: $upcomingMinor,
+            currency: $currency,
+            paidThroughAt: $paidThroughAt,
+            nextPaymentDueAt: $nextPaymentDueAt,
+            trialEndsAt: $trialEndsAt,
+            breakdown: $breakdown,
+            currentInvoice: $currentInvoice ? $this->invoice($currentInvoice) : null,
+            pendingPayment: $pendingPayment ? [
+                'id' => $pendingPayment->id,
+                'amount_minor' => (int) $pendingPayment->amount_minor,
+                'currency' => $pendingPayment->currency,
+                'payment_method' => $pendingPayment->payment_method,
+                'status' => $pendingPayment->status,
+                'submitted_at' => $pendingPayment->submitted_at?->toIso8601String(),
+            ] : null,
+            policyVersion: $policyVersion,
+        );
+    }
+
+    private function resolvePolicyVersionSafe(BusinessSubscription $subscription): string
+    {
+        return $subscription->plan_snapshot['policy_version']
+            ?? (string) config('subscription_billing.monthly_billing_policy_version', BusinessSubscriptionService::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
     }
 
     public function tenantInvoices(Business $business, array $filters): LengthAwarePaginator

@@ -144,32 +144,14 @@ final class BusinessServiceAccessPolicy
             return false;
         }
 
-        $invoices = SubscriptionInvoice::query()
+        return SubscriptionInvoice::query()
             ->where('business_id', $subscription->business_id)
             ->where('subscription_id', $subscription->id)
             ->where('invoice_status', 'finalized')
             ->where('currency', $subscription->currency)
             ->where('outstanding_minor', 0)
-            ->where('period_start', '>=', $paidStart)
-            ->orderBy('period_start')
-            ->get(['period_start', 'period_end']);
-
-        $cursor = $paidStart;
-        foreach ($invoices as $invoice) {
-            $periodStart = CarbonImmutable::instance($invoice->period_start);
-            $periodEnd = CarbonImmutable::instance($invoice->period_end);
-
-            if ($periodStart->notEqualTo($cursor) || $periodEnd->lessThanOrEqualTo($cursor)) {
-                break;
-            }
-
-            $cursor = $periodEnd;
-
-            if ($at->lessThan($cursor)) {
-                return true;
-            }
-        }
-
-        return false;
+            ->where('period_start', '<=', $at)
+            ->where('period_end', '>', $at)
+            ->exists();
     }
 }

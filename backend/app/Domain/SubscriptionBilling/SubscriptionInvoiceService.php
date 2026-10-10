@@ -95,6 +95,128 @@ final class SubscriptionInvoiceService
         return $this->issue($fresh, $dueAt, $periodEnd, $issuedAt, $dueAt, $actorId, prorateInitial: false, policyVersion: $policyVersion);
     }
 
+    public function supersedeForLateReanchor(
+        SubscriptionInvoice $original,
+        CarbonImmutable $newPeriodStart,
+        CarbonImmutable $newPeriodEnd,
+        string $actorId,
+        CarbonImmutable $verifiedAt,
+        string $policyVersion = self::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR
+    ): SubscriptionInvoice {
+        $originalId = $original->id;
+        $subscription = BusinessSubscription::query()->lockForUpdate()->findOrFail($original->subscription_id);
+        $freshOriginal = SubscriptionInvoice::query()->lockForUpdate()->findOrFail($originalId);
+
+        if ($freshOriginal->invoice_status !== 'finalized') {
+            throw new LogicException('SUBSCRIPTION_INVOICE_STATE_INVALID: Only finalized invoices can be superseded.');
+        }
+
+        if ((int) $freshOriginal->settled_minor !== 0) {
+            throw new LogicException('SUBSCRIPTION_INVOICE_SETTLED_CANNOT_SUPERSEDE: Invoices with settled funds cannot be superseded.');
+        }
+
+        $this->assertMonthlyCoverage($subscription->business_id, $newPeriodStart, $newPeriodEnd);
+
+        $version = $subscription->planVersion()->firstOrFail();
+        $business = $subscription->business()->firstOrFail();
+        $timezone = $business->timezone ?: 'UTC';
+        $newAnchorDay = $newPeriodStart->setTimezone($timezone)->day;
+
+        // 1. Supersede original invoice (zero out outstanding receivables)
+        $oldPayable = (int) $freshOriginal->final_payable_minor;
+        $freshOriginal->update([
+            'invoice_status' => 'superseded',
+            'outstanding_minor' => 0,
+            'collection_status' => 'superseded',
+        ]);
+
+        $this->audit->record($subscription->business_id, $subscription->id, 'subscription_invoice_superseded', $actorId, [
+            'invoice_status' => 'finalized',
+            'outstanding_minor' => $oldPayable,
+        ], [
+            'invoice_id' => $freshOriginal->id,
+            'invoice_status' => 'superseded',
+            'outstanding_minor' => 0,
+            'reason' => 'late_payment_reanchor',
+        ]);
+
+        // 2. Update subscription dates and anchor
+        $oldStart = $subscription->current_period_start ? CarbonImmutable::instance($subscription->current_period_start)->toIso8601String() : null;
+        $oldEnd = $subscription->current_period_end ? CarbonImmutable::instance($subscription->current_period_end)->toIso8601String() : null;
+        $oldAnchor = $subscription->billing_anchor_day;
+
+        $subscription->update([
+            'current_period_start' => $newPeriodStart,
+            'current_period_end' => $newPeriodEnd,
+            'billing_anchor_day' => $newAnchorDay,
+            'grace_ends_at' => null,
+        ]);
+
+        $this->audit->record($subscription->business_id, $subscription->id, 'subscription_reanchored_late_payment', $actorId, [
+            'current_period_start' => $oldStart,
+            'current_period_end' => $oldEnd,
+            'billing_anchor_day' => $oldAnchor,
+        ], [
+            'current_period_start' => $newPeriodStart->toIso8601String(),
+            'current_period_end' => $newPeriodEnd->toIso8601String(),
+            'billing_anchor_day' => $newAnchorDay,
+            'original_invoice_id' => $freshOriginal->id,
+        ]);
+
+        // 3. Issue replacement invoice
+        $amount = $version->price_minor;
+        $proration = [
+            'policy' => 'full_calendar_month',
+            'full_cycle_start' => $newPeriodStart->toIso8601String(),
+            'full_cycle_end' => $newPeriodEnd->toIso8601String(),
+            'entitled_seconds' => $newPeriodStart->diffInSeconds($newPeriodEnd),
+            'full_cycle_seconds' => $newPeriodStart->diffInSeconds($newPeriodEnd),
+        ];
+
+        $replacement = SubscriptionInvoice::create([
+            'business_id' => $subscription->business_id,
+            'subscription_id' => $subscription->id,
+            'invoice_number' => 'SUB-'.Str::upper(Str::random(20)),
+            'plan_version_id' => $version->id,
+            'period_start' => $newPeriodStart,
+            'period_end' => $newPeriodEnd,
+            'amount_minor' => $amount,
+            'adjustments_minor' => 0,
+            'final_payable_minor' => $amount,
+            'settled_minor' => 0,
+            'outstanding_minor' => $amount,
+            'currency' => $version->currency,
+            'invoice_status' => 'finalized',
+            'collection_status' => 'unpaid',
+            'issued_at' => $verifiedAt,
+            'due_at' => $verifiedAt,
+            'finalized_at' => $verifiedAt,
+            'plan_snapshot' => [
+                'plan_id' => $version->plan_id,
+                'version' => $version->version,
+                'price_minor' => $version->price_minor,
+                'currency' => $version->currency,
+                'staff_limit' => $version->staff_limit,
+                'features' => $version->features_snapshot,
+                'policy_version' => $policyVersion,
+                'proration' => $proration,
+                'supersedes_invoice_id' => $freshOriginal->id,
+            ],
+            'receiving_accounts_snapshot' => $this->receivingAccounts->getActiveSnapshot(),
+        ]);
+
+        $this->audit->record($subscription->business_id, $subscription->id, 'subscription_invoice_issued', $actorId, null, [
+            'invoice_id' => $replacement->id,
+            'period_start' => $newPeriodStart->toIso8601String(),
+            'period_end' => $newPeriodEnd->toIso8601String(),
+            'amount_minor' => $amount,
+            'policy_version' => $policyVersion,
+            'supersedes_invoice_id' => $freshOriginal->id,
+        ]);
+
+        return $replacement;
+    }
+
     public function resolvePolicyVersion(BusinessSubscription $subscription): string
     {
         $initialInvoice = $subscription->invoices()->oldest('period_start')->first();

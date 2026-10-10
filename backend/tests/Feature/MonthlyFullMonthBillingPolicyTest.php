@@ -348,6 +348,620 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
         }
     }
 
+    public function test_late_payment_reanchors_subscription_and_supersedes_unpaid_invoice(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('late-journey', 'Asia/Karachi');
+        $plan = $this->plan('BasicLate');
+        $version = $this->version($plan, 499900);
+
+        $startedAt = CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi');
+        $subService = app(BusinessSubscriptionService::class);
+        $sub = $subService->startTrial($business->id, $version->id, $startedAt);
+
+        $originalInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+        $this->assertSame('2026-10-24 00:00:00', $originalInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-24 00:00:00', $originalInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame(499900, $originalInvoice->outstanding_minor);
+
+        // Gap: Oct 24 arrives, invoice unpaid. Operational access is blocked.
+        $accessPolicy = app(BusinessServiceAccessPolicy::class);
+        $gapTime = CarbonImmutable::parse('2026-10-25 12:00:00 Asia/Karachi');
+        $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $gapTime)['allowed']);
+
+        // User submits payment on Oct 26
+        $verifiedAt = CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi');
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+            'external_reference' => 'TXN-LATE-123',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        // SuperAdmin verifies payment at verifiedAt time
+        \Carbon\Carbon::setTestNow($verifiedAt);
+        $verifiedPayment = $paymentService->verify($payment->id, [
+            ['invoice_id' => $originalInvoice->id, 'amount_minor' => 499900],
+        ], $admin->id);
+
+        $this->assertSame(SubscriptionPayment::STATUS_VERIFIED, $verifiedPayment->status);
+
+        // 1. Original invoice is now superseded with 0 outstanding balance
+        $freshOriginal = $originalInvoice->fresh();
+        $this->assertSame('superseded', $freshOriginal->invoice_status);
+        $this->assertSame('superseded', $freshOriginal->collection_status);
+        $this->assertSame(0, $freshOriginal->outstanding_minor);
+        $this->assertSame(0, $freshOriginal->settled_minor);
+        $this->assertSame(499900, $freshOriginal->amount_minor); // frozen original snapshot intact
+
+        // 2. Replacement invoice exists for Oct 26 - Nov 26 and is fully settled
+        $replacementInvoice = SubscriptionInvoice::query()
+            ->where('subscription_id', $sub->id)
+            ->where('invoice_status', 'finalized')
+            ->sole();
+
+        $this->assertSame('2026-10-26 14:00:00', $replacementInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-26 00:00:00', $replacementInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame(499900, $replacementInvoice->amount_minor);
+        $this->assertSame(499900, $replacementInvoice->settled_minor);
+        $this->assertSame(0, $replacementInvoice->outstanding_minor);
+        $this->assertSame('paid', $replacementInvoice->collection_status);
+        $this->assertSame($originalInvoice->id, $replacementInvoice->plan_snapshot['supersedes_invoice_id']);
+
+        // 3. Subscription reanchored to 26th
+        $freshSub = $sub->fresh();
+        $this->assertSame(26, $freshSub->billing_anchor_day);
+        $this->assertSame('2026-10-26 14:00:00', $freshSub->current_period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-26 00:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        // 4. Access check: Oct 25 (gap) is still false, Oct 27 (paid term) is true
+        $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $gapTime)['allowed']);
+        $coveredTime = CarbonImmutable::parse('2026-10-27 10:00:00 Asia/Karachi');
+        $this->assertTrue($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $coveredTime)['allowed']);
+
+        // 5. Subsequent renewal will be anchored to Nov 26
+        $dueAt = CarbonImmutable::instance($freshSub->current_period_end);
+        $expectedRenewalEnd = app(CalendarBillingAnchor::class)->nextBoundary($dueAt, 26, 'Asia/Karachi');
+        $renewalInvoice = app(SubscriptionInvoiceService::class)->issueRenewal($freshSub, $dueAt->subDays(2), $expectedRenewalEnd, $admin->id);
+
+        $this->assertSame('2026-11-26 00:00:00', $renewalInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-26 00:00:00', $renewalInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        // Audit trails check
+        $this->assertTrue(SubscriptionAuditRecord::where('event_type', 'subscription_invoice_superseded')->exists());
+        $this->assertTrue(SubscriptionAuditRecord::where('event_type', 'subscription_reanchored_late_payment')->exists());
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_on_time_payment_verified_before_due_preserves_original_period_boundaries(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('ontime-journey', 'Asia/Karachi');
+        $plan = $this->plan('BasicOnTime');
+        $version = $this->version($plan, 499900);
+
+        $startedAt = CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi');
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, $startedAt);
+
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        // User submits payment on Oct 20 (before Oct 24 trial end)
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        // Verification happens on Oct 20 (before period start)
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-20 12:00:00 Asia/Karachi'));
+        $paymentService->verify($payment->id, [
+            ['invoice_id' => $invoice->id, 'amount_minor' => 499900],
+        ], $admin->id);
+
+        // Original invoice is settled directly without supersession
+        $freshInvoice = $invoice->fresh();
+        $this->assertSame('finalized', $freshInvoice->invoice_status);
+        $this->assertSame('paid', $freshInvoice->collection_status);
+        $this->assertSame('2026-10-24 00:00:00', $freshInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-11-24 00:00:00', $freshInvoice->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        // Subscription anchor day remains 24
+        $this->assertSame(24, $sub->fresh()->billing_anchor_day);
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_unsafe_late_payment_throws_financial_exception_and_prevents_corrupt_reanchoring(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('partial-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('BasicPartial'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        // 1. Partial payment late payment: Rs 2,000 paid late on Oct 26
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 200000,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+        try {
+            $paymentService->verify($payment->id, [
+                ['invoice_id' => $invoice->id, 'amount_minor' => 200000],
+            ], $admin->id);
+            $this->fail('Partial late payment on v2 full-month subscription must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE', $e->getMessage());
+        }
+
+        // Invoice remains finalized and uncorrupted
+        $freshInvoice = $invoice->fresh();
+        $this->assertSame('finalized', $freshInvoice->invoice_status);
+        $this->assertSame('unpaid', $freshInvoice->collection_status);
+        $this->assertSame(0, $freshInvoice->settled_minor);
+        $this->assertSame(499900, $freshInvoice->outstanding_minor);
+
+        // Subscription anchor day remains 24
+        $this->assertSame(24, $sub->fresh()->billing_anchor_day);
+
+        // 2. Conflicting multiple pending payments throw financial exception
+        $payment2 = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+        $this->attachProof($business, $payment2->id, $user->id);
+
+        try {
+            $paymentService->verify($payment2->id, [
+                ['invoice_id' => $invoice->id, 'amount_minor' => 499900],
+            ], $admin->id);
+            $this->fail('Late payment with multiple pending claims must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('SUBSCRIPTION_PAYMENT_LATE_REANCHOR_UNSAFE', $e->getMessage());
+            $this->assertStringContainsString('Other pending payments create an ambiguous allocation', $e->getMessage());
+        }
+
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_duplicate_verification_is_idempotent_with_original_and_replacement_invoice_id(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('idempotent-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('BasicIdempotent'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $originalInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+        $paymentService->verify($payment->id, [['invoice_id' => $originalInvoice->id, 'amount_minor' => 499900]], $admin->id);
+
+        $replacementInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('invoice_status', 'finalized')->sole();
+
+        // 1. Replay using the REPLACEMENT invoice ID: succeeds idempotently
+        $verifiedWithReplacement = $paymentService->verify($payment->id, [['invoice_id' => $replacementInvoice->id, 'amount_minor' => 499900]], $admin->id);
+        $this->assertSame(SubscriptionPayment::STATUS_VERIFIED, $verifiedWithReplacement->status);
+
+        // 2. Replay using the ORIGINAL invoice ID (network retry of initial verification call): succeeds idempotently!
+        $verifiedWithOriginal = $paymentService->verify($payment->id, [['invoice_id' => $originalInvoice->id, 'amount_minor' => 499900]], $admin->id);
+        $this->assertSame(SubscriptionPayment::STATUS_VERIFIED, $verifiedWithOriginal->status);
+
+        // 3. Replay with conflict (wrong amount or wrong invoice) throws conflict exception
+        try {
+            $paymentService->verify($payment->id, [['invoice_id' => $originalInvoice->id, 'amount_minor' => 100000]], $admin->id);
+            $this->fail('Replay with conflicting intent must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('SUBSCRIPTION_PAYMENT_VERIFICATION_CONFLICT', $e->getMessage());
+        }
+
+        // Total invoices for subscription: exactly 2 (1 superseded, 1 replacement)
+        $this->assertSame(2, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_payment_reversal_reopens_balance_and_recalculates_access(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('reversal-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('BasicReversal'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+        $paymentService->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => 499900]], $admin->id);
+
+        $accessPolicy = app(BusinessServiceAccessPolicy::class);
+        $coveredTime = CarbonImmutable::parse('2026-10-27 10:00:00 Asia/Karachi');
+        $this->assertTrue($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $coveredTime)['allowed']);
+
+        // Reverse payment
+        $paymentService->reverse($payment->id, 'Bank chargeback / bounced cheque', $admin->id);
+
+        $replacementInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('invoice_status', 'finalized')->sole();
+        $this->assertSame(0, $replacementInvoice->settled_minor);
+        $this->assertSame(499900, $replacementInvoice->outstanding_minor);
+        $this->assertSame('unpaid', $replacementInvoice->collection_status);
+
+        // Access is immediately revoked
+        $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $coveredTime)['allowed']);
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_superseded_invoice_immutability_and_settled_supersede_prevention(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('immutability-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('BasicImmutable'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // 1. Modifying frozen amounts/dates on invoice throws
+        try {
+            $invoice->update(['amount_minor' => 100000]);
+            $this->fail('Modifying amount_minor must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('FINANCIAL_SNAPSHOT_IMMUTABLE', $e->getMessage());
+        }
+
+        // 2. Modifying invoice_status to arbitrary string throws
+        try {
+            $invoice->fresh()->update(['invoice_status' => 'cancelled']);
+            $this->fail('Modifying invoice_status to cancelled must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('FINANCIAL_SNAPSHOT_IMMUTABLE', $e->getMessage());
+        }
+
+        // 3. Settled invoice cannot be superseded
+        $freshInvoice = $invoice->fresh();
+        $freshInvoice->update(['settled_minor' => 100000, 'outstanding_minor' => 399900, 'collection_status' => 'partial']);
+        try {
+            app(SubscriptionInvoiceService::class)->supersedeForLateReanchor(
+                $freshInvoice->fresh(),
+                CarbonImmutable::parse('2026-10-26 14:00:00 UTC'),
+                CarbonImmutable::parse('2026-11-26 14:00:00 UTC'),
+                $admin->id,
+                CarbonImmutable::parse('2026-10-26 14:00:00 UTC')
+            );
+            $this->fail('Superseding settled invoice must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('SETTLED_CANNOT_SUPERSEDE', $e->getMessage());
+        }
+    }
+
+    public function test_v1_subscription_does_not_reanchor_on_late_payment(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V1_PRORATED_SIGNUP_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('v1-late-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('BasicV1Late'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => $invoice->final_payable_minor,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+        ], $user->id);
+
+        $this->attachProof($business, $payment->id, $user->id);
+
+        // Paid late on Oct 26
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+        $paymentService->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => $invoice->final_payable_minor]], $admin->id);
+
+        // For v1: Original invoice is settled as-is; no supersession or reanchoring
+        $freshInvoice = $invoice->fresh();
+        $this->assertSame('finalized', $freshInvoice->invoice_status);
+        $this->assertSame('paid', $freshInvoice->collection_status);
+        $this->assertSame(10, $sub->fresh()->billing_anchor_day); // v1 retains signup anchor day 10
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_d104_authoritative_billing_status_dto_across_all_lifecycle_states(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('dto-lifecycle', 'Asia/Karachi');
+        $plan = $this->plan('DTOPlan');
+        $version = $this->version($plan, 499900);
+
+        $readService = app(\App\Domain\SubscriptionBilling\SubscriptionBillingReadService::class);
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // State 1: FREE_TRIAL (Day 1: Oct 10, trial active, initial invoice issued for Oct 24 due date)
+        $trialStart = CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi');
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, $trialStart);
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        // During free trial on Day 5 (Oct 15):
+        // Note: the invoice is upcoming for Oct 24, so due_today is 0, upcoming is 499900
+        $tOct15 = CarbonImmutable::parse('2026-10-15 12:00:00 Asia/Karachi');
+        $statusOct15 = $readService->resolveBillingStatus($business, $tOct15);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_UPCOMING, $statusOct15->state);
+        $this->assertFalse($statusOct15->isRestricted);
+        $this->assertSame(0, $statusOct15->dueTodayMinor);
+        $this->assertSame(499900, $statusOct15->upcomingMinor);
+        $this->assertSame(499900, $statusOct15->outstandingMinor);
+        $this->assertSame(0, $statusOct15->collectedMinor);
+        $this->assertStringContainsString('Next payment: PKR 4,999 due 24 Oct', $statusOct15->stateLabel);
+
+        // State 2: AWAITING_VERIFICATION (Day 10: Oct 20, owner submits payment receipt)
+        $tOct20 = CarbonImmutable::parse('2026-10-20 12:00:00 Asia/Karachi');
+        $payment = $paymentService->submit($business->id, [
+            'amount_minor' => 499900,
+            'currency' => 'PKR',
+            'payment_method' => 'bank_transfer',
+            'external_reference' => 'TXN-DTO-1',
+        ], $user->id);
+        $this->attachProof($business, $payment->id, $user->id);
+
+        $statusOct20 = $readService->resolveBillingStatus($business, $tOct20);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_AWAITING_VERIFICATION, $statusOct20->state);
+        $this->assertSame(0, $statusOct20->collectedMinor); // Pending proof is NEVER counted as collected!
+        $this->assertSame(499900, $statusOct20->outstandingMinor);
+        $this->assertNotNull($statusOct20->pendingPayment);
+        $this->assertSame($payment->id, $statusOct20->pendingPayment['id']);
+
+        // State 3: PAID (Day 10: Oct 20, SuperAdmin confirms funds before trial end)
+        \Carbon\Carbon::setTestNow($tOct20);
+        $paymentService->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => 499900]], $admin->id);
+        \Carbon\Carbon::setTestNow(null);
+
+        // When verified before trial end: paid through Nov 24
+        $statusPaid = $readService->resolveBillingStatus($business, $tOct20);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_PAID, $statusPaid->state);
+        $this->assertSame(499900, $statusPaid->collectedMinor);
+        $this->assertSame(0, $statusPaid->outstandingMinor);
+        $this->assertSame(0, $statusPaid->dueTodayMinor);
+        $this->assertSame(0, $statusPaid->upcomingMinor);
+        $this->assertNull($statusPaid->pendingPayment);
+
+        // Active throughout paid period (Nov 10)
+        $tNov10 = CarbonImmutable::parse('2026-11-10 12:00:00 Asia/Karachi');
+        $statusNov10 = $readService->resolveBillingStatus($business, $tNov10);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_PAID, $statusNov10->state);
+        $this->assertFalse($statusNov10->isRestricted);
+
+        // State 4: RESTRICTED / OVERDUE after paid period expires without renewal settlement (Nov 25)
+        $tNov25 = CarbonImmutable::parse('2026-11-25 12:00:00 Asia/Karachi');
+        $statusNov25 = $readService->resolveBillingStatus($business, $tNov25);
+        $this->assertTrue($statusNov25->isRestricted);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_RESTRICTED, $statusNov25->state);
+
+        // State 5: Payment Reversal reopens outstanding balance and updates DTO immediately
+        \Carbon\Carbon::setTestNow($tOct20);
+        $paymentService->reverse($payment->id, 'Bounced payment', $admin->id);
+        \Carbon\Carbon::setTestNow(null);
+
+        $statusReversed = $readService->resolveBillingStatus($business, $tNov10);
+        $this->assertTrue($statusReversed->isRestricted);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_RESTRICTED, $statusReversed->state);
+        $this->assertSame(0, $statusReversed->collectedMinor);
+        $this->assertSame(499900, $statusReversed->outstandingMinor);
+        $this->assertSame(499900, $statusReversed->dueTodayMinor);
+
+        // State 6: Check tenantOverview endpoint returns enriched billing_status
+        $overview = $readService->tenantOverview($business, $tNov10);
+        $this->assertArrayHasKey('billing_status', $overview);
+        $this->assertSame(\App\Domain\SubscriptionBilling\MonthlyBillingStatusDto::STATE_RESTRICTED, $overview['billing_status']['state']);
+        $this->assertSame(499900, $overview['billing_status']['outstanding_minor']);
+    }
+
+    public function test_late_renewal_after_real_access_gap_reanchors_dates_and_renewal_schedule(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('late-renewal-gap', 'Asia/Karachi');
+        $version = $this->version($this->plan('RenewalPlan'), 499900);
+        $invoiceService = app(SubscriptionInvoiceService::class);
+        $paymentService = app(SubscriptionPaymentService::class);
+        $accessPolicy = app(BusinessServiceAccessPolicy::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // 1. Initial trial and payment settled on time (Oct 10 - Nov 24)
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $initInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+        $pay1 = $paymentService->submit($business->id, ['amount_minor' => 499900, 'currency' => 'PKR', 'payment_method' => 'bank_transfer'], $user->id);
+        $this->attachProof($business, $pay1->id, $user->id);
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-20 12:00:00 Asia/Karachi'));
+        $paymentService->verify($pay1->id, [['invoice_id' => $initInvoice->id, 'amount_minor' => 499900]], $admin->id);
+
+        // 2. Renewal scheduler issues renewal invoice 5 days before Nov 24
+        $dueAt = CarbonImmutable::parse('2026-11-24 00:00:00 Asia/Karachi');
+        $periodEnd = CarbonImmutable::parse('2026-12-24 00:00:00 Asia/Karachi');
+        $renewalInvoice = $invoiceService->issueRenewal($sub->fresh(), $dueAt->subDays(5), $periodEnd, $admin->id);
+        $this->assertSame('2026-11-24 00:00:00', $renewalInvoice->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame(499900, $renewalInvoice->outstanding_minor);
+
+        // 3. Gap: Nov 24 passes unpaid -> access is blocked on Nov 26
+        $gapTime = CarbonImmutable::parse('2026-11-26 12:00:00 Asia/Karachi');
+        $this->assertFalse($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, $gapTime)['allowed']);
+
+        // 4. Owner pays late on Nov 28 14:00:00
+        $pay2 = $paymentService->submit($business->id, ['amount_minor' => 499900, 'currency' => 'PKR', 'payment_method' => 'bank_transfer'], $user->id);
+        $this->attachProof($business, $pay2->id, $user->id);
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-11-28 14:00:00 Asia/Karachi'));
+        $paymentService->verify($pay2->id, [['invoice_id' => $renewalInvoice->id, 'amount_minor' => 499900]], $admin->id);
+
+        // 5. Original renewal invoice superseded; replacement issued for Nov 28 - Dec 28
+        $this->assertSame('superseded', $renewalInvoice->fresh()->invoice_status);
+        $this->assertSame(0, $renewalInvoice->fresh()->outstanding_minor);
+
+        $replacement = SubscriptionInvoice::query()
+            ->where('subscription_id', $sub->id)
+            ->where('invoice_status', 'finalized')
+            ->where('id', '!=', $initInvoice->id)
+            ->sole();
+
+        $this->assertSame('2026-11-28 14:00:00', $replacement->period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-28 00:00:00', $replacement->period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('paid', $replacement->collection_status);
+
+        // Subscription reanchored to 28
+        $freshSub = $sub->fresh();
+        $this->assertSame(28, $freshSub->billing_anchor_day);
+        $this->assertSame('2026-11-28 14:00:00', $freshSub->current_period_start->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-28 00:00:00', $freshSub->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        // Access restored for covered time (Nov 29)
+        $this->assertTrue($accessPolicy->decide($business, BusinessServiceAccessPolicy::CAPABILITY_NEW_MANAGED_ORDER, CarbonImmutable::parse('2026-11-29 10:00:00 Asia/Karachi'))['allowed']);
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_full_transaction_rollback_when_allocation_or_verification_fails(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('rollback-journey', 'Asia/Karachi');
+        $version = $this->version($this->plan('RollbackPlan'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $invoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        $paymentService = app(SubscriptionPaymentService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // Submit USD payment (mismatched with PKR invoice)
+        $payment = $paymentService->submit($business->id, ['amount_minor' => 499900, 'currency' => 'USD', 'payment_method' => 'bank_transfer'], $user->id);
+        $this->attachProof($business, $payment->id, $user->id);
+
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+
+        try {
+            $paymentService->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => 499900]], $admin->id);
+            $this->fail('Mismatched currency verification must fail');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('CURRENCY_MISMATCH', $e->getMessage());
+        }
+
+        // Entire transaction rolled back: original invoice is still finalized and unpaid, no replacement invoice created
+        $this->assertSame('finalized', $invoice->fresh()->invoice_status);
+        $this->assertSame('unpaid', $invoice->fresh()->collection_status);
+        $this->assertSame(499900, $invoice->fresh()->outstanding_minor);
+        $this->assertSame(1, SubscriptionInvoice::query()->where('subscription_id', $sub->id)->count());
+        $this->assertSame(24, $sub->fresh()->billing_anchor_day);
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_superseded_invoices_cannot_be_allocated_or_counted_in_receivables(): void
+    {
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $this->receivingAccount();
+
+        $business = $this->monthlyBusiness('guard-superseded', 'Asia/Karachi');
+        $version = $this->version($this->plan('GuardPlan'), 499900);
+        $sub = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-10-10 00:00:00 Asia/Karachi'));
+        $originalInvoice = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->sole();
+
+        $paymentService = app(SubscriptionPaymentService::class);
+        $readService = app(\App\Domain\SubscriptionBilling\SubscriptionBillingReadService::class);
+        $user = User::factory()->create();
+        $admin = User::factory()->create(['is_superadmin' => true]);
+
+        // Reanchor payment on Oct 26
+        $payment1 = $paymentService->submit($business->id, ['amount_minor' => 499900, 'currency' => 'PKR', 'payment_method' => 'bank_transfer'], $user->id);
+        $this->attachProof($business, $payment1->id, $user->id);
+        \Carbon\Carbon::setTestNow(CarbonImmutable::parse('2026-10-26 14:00:00 Asia/Karachi'));
+        $paymentService->verify($payment1->id, [['invoice_id' => $originalInvoice->id, 'amount_minor' => 499900]], $admin->id);
+
+        $freshOriginal = $originalInvoice->fresh();
+        $this->assertSame('superseded', $freshOriginal->invoice_status);
+        $this->assertSame(0, $freshOriginal->outstanding_minor);
+
+        // Attempting to verify a new payment pointing directly to the superseded invoice must fail
+        $payment2 = $paymentService->submit($business->id, ['amount_minor' => 499900, 'currency' => 'PKR', 'payment_method' => 'bank_transfer'], $user->id);
+        $this->attachProof($business, $payment2->id, $user->id);
+
+        try {
+            $paymentService->verify($payment2->id, [['invoice_id' => $originalInvoice->id, 'amount_minor' => 499900]], $admin->id);
+            $this->fail('Allocating to superseded invoice must throw LogicException');
+        } catch (LogicException $e) {
+            $this->assertTrue(
+                str_contains($e->getMessage(), 'Target invoice is not finalized') ||
+                str_contains($e->getMessage(), 'SUBSCRIPTION_PAYMENT_REQUIRES_FINALIZED')
+            );
+        }
+
+        // Admin overview receivables excludes superseded invoices
+        $overview = $readService->adminOverview();
+        $this->assertSame(0, $overview['unpaid_invoices']);
+        \Carbon\Carbon::setTestNow(null);
+    }
+
+    private function attachProof(Business $business, string $paymentId, string $userId): void
+    {
+        Storage::fake('private_proofs');
+        $file = UploadedFile::fake()->createWithContent('receipt.pdf', "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF");
+        app(SubscriptionPaymentProofService::class)->upload($business, $paymentId, $file, $userId);
+    }
+
     private function plan(string $name): Plan
     {
         return Plan::create([
