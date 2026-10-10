@@ -1,5 +1,23 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-WORKFLOW-BINDING-002 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Eliminate arbitrary historical message substitution during delivery address provenance verification for order checkout.
+- **Root Cause & Fix**:
+  1. `DeliveryAddressGrounder::verifyProvenanceEvidence()` previously performed a broad fallback query across the conversation's entire message history when no valid `source_message_id` was available, permitting unrelated past messages from previous carts to authorize delivery checkout.
+  2. Restricted candidate message resolution to the current cart workflow: enforced `cart_id` matching on `delivery_address_state` and bounded candidate message creation time to the active cart workflow window (`>= cart->created_at - 15 minutes`).
+  3. Preserved `source_message_id` when the customer first provides or explicitly selects an address during the current cart interaction.
+  4. Preserved explicit saved-address selection (`SOURCE_SAVED_CONFIRMED`) when chosen by the customer in the active cart workflow while rejecting unselected saved addresses.
+  5. Kept system-order authorization (`SOURCE_TRUSTED_PROGRAMMATIC`) isolated to authenticated `ServerIssuedAuthorizationContext` instances.
+  6. Added regression tests verifying: (A) historical-address reuse without current-cart selection is rejected, (B) unselected saved address is rejected, and (C) explicit saved-address selection during current cart workflow succeeds.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,487 passed (8,272 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI unit tests (`vitest`): 2 files / 36 tests passed (100%).
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-EVIDENCE-HARDENING-001 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Address security audit finding where `DeliveryAddressGrounder::verifyProvenanceEvidence()` permitted caller-supplied `$incomingText` or unverified metadata `source_text` to establish address provenance without a verified persisted inbound customer message.
 - **Root Cause & Fix**:

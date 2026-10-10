@@ -2468,5 +2468,58 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             null
         );
         $this->assertTrue($isProven7, 'Preserved workflow address with valid customer-message evidence must succeed');
+
+        // 8. Historical-address reuse without current-cart selection is rejected
+        $oldHistMsg = $this->createCustomerMessage('Deliver to Old Historical Street 99', $this->conversation, $this->business, 'inbound', 'customer', now()->subHours(2));
+        $newCart = Cart::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'conversation_id' => $this->conversation->id,
+            'status' => 'active',
+            'created_at' => now(),
+        ]);
+        $isProvenHistorical = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $newCart,
+            $this->customer,
+            'Old Historical Street 99',
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            null
+        );
+        $this->assertFalse($isProvenHistorical, 'Historical address from previous session without current-cart selection must be rejected');
+
+        // 9. Saved address without explicit selection in current-cart workflow is rejected
+        $this->customer->update(['delivery_address' => 'House 42, Block B, Qasimabad']);
+        $isProvenUnselectedSaved = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $newCart,
+            $this->customer,
+            'House 42, Block B, Qasimabad',
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            null
+        );
+        $this->assertFalse($isProvenUnselectedSaved, 'Saved address without explicit selection in current cart workflow must be rejected');
+
+        // 10. Explicit saved-address selection during current cart workflow succeeds
+        $selectSavedMsg = $this->createCustomerMessage('purana address use kar lo', $this->conversation, $this->business, 'inbound', 'customer', now());
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            'House 42, Block B, Qasimabad',
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            (string) $newCart->id,
+            (string) $selectSavedMsg->id,
+            DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+            'purana address use kar lo'
+        );
+        $this->conversation->refresh();
+        $isProvenSavedSelection = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $newCart,
+            $this->customer,
+            'House 42, Block B, Qasimabad',
+            DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
+            null
+        );
+        $this->assertTrue($isProvenSavedSelection, 'Explicit saved-address selection in current cart workflow must succeed');
     }
 }
