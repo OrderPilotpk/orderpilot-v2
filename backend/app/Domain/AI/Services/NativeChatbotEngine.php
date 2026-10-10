@@ -36,7 +36,8 @@ class NativeChatbotEngine implements ChatbotEngine
         private readonly CustomerChoiceGrounder $grounder = new CustomerChoiceGrounder,
         private readonly SystemPromptComposer $promptComposer = new SystemPromptComposer,
         private readonly ConversationSessionManager $sessionManager = new ConversationSessionManager,
-        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver)
+        private readonly BusinessAiRuntimePolicyResolver $runtimePolicy = new BusinessAiRuntimePolicyResolver(new AiPricingVersionResolver),
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver
     ) {}
 
     public function respond(Conversation $conversation, Message $incomingMessage, array $options = []): array
@@ -85,7 +86,6 @@ class NativeChatbotEngine implements ChatbotEngine
 
         // Derive greeting state deterministically from conversation metadata / lifecycle
         $alreadyGreeted = $this->grounder->isAlreadyGreeted($conversation);
-        $alreadyGreetedText = $alreadyGreeted ? 'true' : 'false';
 
         // 2. Dialogue History (up to 10 previous messages belonging strictly to CURRENT session)
         $sessionStart = $this->sessionManager->getSessionStartedAt($conversation);
@@ -109,6 +109,29 @@ class NativeChatbotEngine implements ChatbotEngine
             ->values()
             ->all();
 
+        // Determine input modality from canonical message state (never from natural language text)
+        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
+        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
+        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
+            ?? $incomingMessage->metadata['media_path']
+            ?? $incomingMessage->metadata['file_path']
+            ?? null;
+
+        $isVoice = $incomingMessage->message_type === 'audio'
+            || ! empty($audioBase64)
+            || (! empty($voiceFilePath) && file_exists($voiceFilePath));
+
+        $inputModality = $isVoice ? 'voice' : 'text';
+
+        // Resolve target response language strictly from current incoming customer text message.
+        // DO NOT run language resolver on voice placeholder text (e.g. 🎤 [Voice Note / Audio Message]).
+        $aiLangs = $business->metadata['ai_languages'] ?? null;
+        $targetLanguage = $options['target_language']
+            ?? ($isVoice ? null : $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs));
+        if ($targetLanguage !== null) {
+            $options['target_language'] = $targetLanguage;
+        }
+
         // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer
         $systemInstruction = $this->promptComposer->compose(
             $business,
@@ -119,18 +142,11 @@ class NativeChatbotEngine implements ChatbotEngine
             $options
         );
 
-        $audioBase64 = $incomingMessage->metadata['audio_base64'] ?? null;
-        $audioMimeType = $incomingMessage->metadata['audio_mime_type'] ?? 'audio/ogg';
-        $voiceFilePath = $incomingMessage->metadata['voice_file_path']
-            ?? $incomingMessage->metadata['media_path']
-            ?? $incomingMessage->metadata['file_path']
-            ?? null;
-
         if (empty($audioBase64) && ! empty($voiceFilePath) && file_exists($voiceFilePath) && $business->hasFeature('voice_ordering')) {
             try {
                 $audioBase64 = base64_encode(file_get_contents($voiceFilePath));
             } catch (\Throwable $e) {
-                Log::warn('Failed to read voice file contents for AI runtime: '.$e->getMessage());
+                Log::warning('Failed to read voice file contents for AI runtime: '.$e->getMessage());
             }
         }
 
@@ -145,8 +161,10 @@ class NativeChatbotEngine implements ChatbotEngine
             'incoming_message_id' => (string) $incomingMessage->id,
             'audio_base64' => $audioBase64,
             'audio_mime_type' => $audioMimeType,
+            'input_modality' => $inputModality,
             'diagnostic_read_only' => $isDiagnosticReadOnly,
             'trusted_programmatic_context' => ! empty($options['trusted_programmatic_context']) && $options['trusted_programmatic_context'] === true,
+            'target_language' => $targetLanguage,
         ];
 
         $startTime = microtime(true);
@@ -161,13 +179,25 @@ class NativeChatbotEngine implements ChatbotEngine
 
         try {
             $runtimeSelection = $this->runtimePolicy->resolve($business);
+            $meteringContext = new AiProviderCallContext(
+                $businessId,
+                (string) $aiRun->id,
+                (string) $conversation->id,
+                $runtimeSelection->providerMode,
+                null,
+                null,
+                $runtimeSelection->requestedModel,
+                $runtimeSelection->transitionalVoiceModel,
+                $inputModality
+            );
+
             $result = $this->runtime->run(
                 $systemInstruction,
                 $recentMessages,
                 (string) $incomingMessage->content,
                 $context,
                 $allowedTools,
-                new AiProviderCallContext($businessId, (string) $aiRun->id, (string) $conversation->id, $runtimeSelection->providerMode, null, null, $runtimeSelection->requestedModel)
+                $meteringContext
             );
 
             $latencyMs = (int) ((microtime(true) - $startTime) * 1000);
@@ -231,9 +261,15 @@ class NativeChatbotEngine implements ChatbotEngine
                 'intent' => $result['intent'] ?? null,
                 'confidence' => $result['confidence'] ?? null,
                 'used_tools' => $result['used_tools'] ?? [],
-                'provider' => $result['provider'] ?? 'Gemini',
-                'model' => $result['model'] ?? 'gemini-2.0-flash',
+                'provider' => $result['provider'] ?? 'unknown',
+                'model' => $result['model'] ?? 'unknown',
                 'tool_traces' => $result['tool_traces'] ?? [],
+                'target_language' => $result['target_language'] ?? $targetLanguage,
+                'question_echo_removed' => (bool) ($result['question_echo_removed'] ?? false),
+                'quality_repair_attempted' => (bool) ($result['quality_repair_attempted'] ?? false),
+                'quality_repair_succeeded' => (bool) ($result['quality_repair_succeeded'] ?? false),
+                'quality_failure_reason' => $result['quality_failure_reason'] ?? null,
+                'quality_degraded' => (bool) ($result['quality_degraded'] ?? false),
             ];
 
         } catch (\Throwable $e) {

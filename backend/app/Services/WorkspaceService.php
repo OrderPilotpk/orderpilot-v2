@@ -115,7 +115,7 @@ class WorkspaceService
             'delivery_zones' => $profile['delivery_zones'],
             'ai_reply_style' => $metadata['ai_reply_style'] ?? 'friendly',
             'ai_response_length' => $metadata['ai_response_length'] ?? 'balanced',
-            'ai_languages' => $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true],
+            'ai_languages' => $metadata['ai_languages'] ?? ['english' => true, 'urdu' => false, 'romanUrdu' => true, 'sindhi' => true],
             'ai_active' => $aiRequestedActive,
             'ai_requested_active' => $aiRequestedActive,
             'ai_entitled' => $aiEntitled,

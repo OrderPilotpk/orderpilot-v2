@@ -147,18 +147,22 @@ class AddDealToCartTool implements AiToolInterface
             // Trusted programmatic direct execution
             $deal = null;
             if (! empty($rawDealId)) {
-                $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])->find($rawDealId)
-                    ?? MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])
+                if (\Illuminate\Support\Str::isUuid($rawDealId)) {
+                    $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])->find($rawDealId);
+                }
+                if (! $deal) {
+                    $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])
                         ->where(function ($q) use ($rawDealId) {
                             $q->where('name', 'like', "%{$rawDealId}%")
                                 ->orWhere('description', 'like', "%{$rawDealId}%")
                                 ->orWhere('ai_aliases', 'like', "%{$rawDealId}%");
                         })->first();
+                }
             }
 
             if (! $deal && $conversation) {
                 $peek = $this->grounder->peekPendingClarification($conversation);
-                if ($peek && in_array($peek['type'] ?? '', ['deal_selection', 'deal_option_selection']) && ! empty($peek['deal_id'])) {
+                if ($peek && in_array($peek['type'] ?? '', ['deal_selection', 'deal_option_selection']) && ! empty($peek['deal_id']) && \Illuminate\Support\Str::isUuid($peek['deal_id'])) {
                     $deal = MenuDeal::where('business_id', $businessId)->with(['items.menuItem.variants'])->find($peek['deal_id']);
                 }
             }

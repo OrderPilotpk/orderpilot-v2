@@ -2,10 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Domain\AI\Clients\GeminiEmbeddingClient;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
 use App\Domain\AI\Profiles\AiProfileResolver;
 use App\Domain\AI\Profiles\RestaurantAiProfile;
 use App\Domain\AI\Services\ConversationStateSnapshotService;
 use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
+use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\BusinessInfoTool;
 use App\Domain\AI\Tools\CreateOrderTool;
 use App\Domain\AI\Tools\SetDeliveryAddressTool;
@@ -21,6 +24,7 @@ use App\Models\KnowledgeChunk;
 use App\Models\KnowledgeSource;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Models\User;
 use App\Services\BusinessPaymentMethodService;
@@ -433,15 +437,17 @@ class AdversarialArchitectureHardeningTest extends TestCase
         $vectorService = app(VectorSearchService::class);
         $provider = $vectorService->getEmbeddingProvider((string) $this->business->id);
         $model = $vectorService->getEmbeddingModel((string) $this->business->id);
+        $dimension = $vectorService->getEmbeddingDimension((string) $this->business->id);
 
         // Gen A active chunk
         $chunkA = KnowledgeChunk::create([
             'source_id' => $source->id,
             'business_id' => $this->business->id,
             'content' => 'Active Generation A: Free refund within 24 hours.',
-            'embedding' => array_fill(0, 768, 0.05),
+            'embedding' => array_fill(0, $dimension, 0.05),
             'embedding_provider' => $provider,
             'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'generation_id' => 'gen_A',
         ]);
 
@@ -450,13 +456,15 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'source_id' => $source->id,
             'business_id' => $this->business->id,
             'content' => 'Staging Generation B: Incomplete draft.',
-            'embedding' => array_fill(0, 768, 0.05),
+            'embedding' => array_fill(0, $dimension, 0.05),
             'embedding_provider' => $provider,
             'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'generation_id' => 'gen_B',
         ]);
 
-        $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, null, 0.0);
+        $queryResult = new AiEmbeddingResult(array_fill(0, $dimension, 0.05), $provider, $model, $dimension);
+        $results = $vectorService->search((string) $this->business->id, 'refund policy', 5, $queryResult, 0.0);
 
         // Assert Gen A is returned and Gen B is excluded
         $contents = array_column($results, 'content');
@@ -688,6 +696,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => (string) $this->business->id,
             'customer_id' => (string) $customer->id,
             'conversation_id' => (string) $conversation->id,
+            'incoming_text' => 'House 42, Street 7, Gulberg III, Lahore',
         ]);
 
         $customerFresh = $customer->fresh();
@@ -739,9 +748,9 @@ class AdversarialArchitectureHardeningTest extends TestCase
         // Force offline mode / no key to trigger local fallback
         Config::set('services.gemini.api_key', null);
 
-        $result = $vectorService->generateEmbeddingResult('Test knowledge sentence for embedding.');
-        $this->assertEquals('local_semantic', $result['provider']);
-        $this->assertEquals('semantic_ngram_768', $result['model']);
+        $result = app(GeminiEmbeddingClient::class)->embedResult('Test knowledge sentence for embedding.');
+        $this->assertEquals('gemini', $result['provider']);
+        $this->assertEquals('gemini-embedding-001', $result['model']);
         $this->assertCount(768, $result['vector']);
     }
 
@@ -875,29 +884,87 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'incoming_message_id' => 'msg-conf-999',
         ];
 
-        // First attempt
+        // Step 1: Initial checkout attempt prepares final order confirmation snapshot
+        $prepMsg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'content' => 'Model Town, Lahore, pay COD',
+            'created_at' => now()->subSeconds(2),
+        ]);
         $res1 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Model Town, Lahore',
             'payment_method' => 'cod',
-        ], $context);
+        ], array_merge($context, [
+            'incoming_text' => 'Model Town, Lahore, pay COD',
+            'incoming_message_id' => (string) $prepMsg->id,
+        ]));
 
-        $this->assertTrue($res1['success'] ?? false, 'First order creation attempt must succeed: '.($res1['error'] ?? ''));
-        $orderId1 = $res1['order_id'];
-
-        // Second attempt with exact same conversation + message context (retry)
+        $this->assertEquals('FINAL_CONFIRMATION_REQUIRED', $res1['error'] ?? null);
+        $this->assertTrue($res1['confirmation_required'] ?? false);
+        $summaryMsg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'message_type' => 'text',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $res1['snapshot_id'],
+            ],
+            'created_at' => now(),
+        ]);
+        app(OrderConfirmationGuard::class)->markPromptIssued(
+            $conversation,
+            (string) $summaryMsg->id,
+            (string) $res1['snapshot_id']
+        );
+        $confirmMsg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'message_type' => 'text',
+            'content' => 'ha confirm kar do',
+            'created_at' => now()->addSecond(),
+        ]);
+        $msgId = (string) $confirmMsg->id;
         $res2 = $tool->execute([
             'cart_id' => (string) $cart->id,
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Model Town, Lahore',
             'payment_method' => 'cod',
-        ], $context);
+        ], array_merge($context, [
+            'incoming_text' => 'ha confirm kar do',
+            'incoming_message_id' => $msgId,
+        ]));
 
-        $this->assertTrue($res2['success'] ?? false);
-        $orderId2 = $res2['order_id'];
+        $this->assertTrue($res2['success'] ?? false, 'Confirmed order creation attempt must succeed: '.($res2['error'] ?? ''));
+        $orderId1 = $res2['order_id'];
+        $this->assertEquals(1, RestaurantOrder::where('business_id', $this->business->id)->count());
+
+        // Step 3: Retried attempt with exact same confirmation message context (retry)
+        $res3 = $tool->execute([
+            'cart_id' => (string) $cart->id,
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Model Town, Lahore',
+            'payment_method' => 'cod',
+        ], array_merge($context, [
+            'incoming_text' => 'ha confirm kar do',
+            'incoming_message_id' => $msgId,
+        ]));
+
+        $this->assertTrue($res3['success'] ?? false);
+        $orderId2 = $res3['order_id'];
 
         $this->assertEquals($orderId1, $orderId2, 'Retry of same inbound confirmation must return identical order without creating a duplicate');
+        $this->assertTrue($res3['is_replay'] ?? false);
         $this->assertEquals(1, RestaurantOrder::where('business_id', $this->business->id)->count(), 'Exactly one order record must exist in DB');
 
         Carbon::setTestNow();
@@ -909,6 +976,8 @@ class AdversarialArchitectureHardeningTest extends TestCase
     public function test_ai_cannot_bypass_closed_hours_using_override_operating_hours_parameter(): void
     {
         $meta = $this->business->metadata ?? [];
+        $meta['opening_time'] = '10:00';
+        $meta['closing_time'] = '22:00';
         $meta['payment_settings'] = [
             'cod_enabled' => true,
             'default_payment_method' => 'cod',
@@ -948,6 +1017,7 @@ class AdversarialArchitectureHardeningTest extends TestCase
             'business_id' => (string) $this->business->id,
             'customer_id' => (string) $customer->id,
             'conversation_id' => (string) $conversation->id,
+            'incoming_text' => 'Gulberg, Lahore, pay COD',
         ]);
 
         $this->assertArrayHasKey('error', $res);

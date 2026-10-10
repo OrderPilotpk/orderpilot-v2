@@ -2,6 +2,7 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\Restaurant\Exceptions\DealClarificationException;
 use App\Models\Business;
 use App\Models\Cart;
@@ -9,6 +10,7 @@ use App\Models\CartItem;
 use App\Models\Conversation;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\Message;
 use App\Models\RestaurantOrder;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\DeliveryZoneService;
@@ -44,6 +46,7 @@ class RestaurantCartService
                 ->first();
 
             if ($cart) {
+                $this->bindPreCartAddressToCart($conversation, $cart);
                 return $this->recalculateTotals($cart);
             }
 
@@ -60,8 +63,83 @@ class RestaurantCartService
                 'version' => 1,
             ]);
 
+            $this->bindPreCartAddressToCart($conversation, $cart);
+
             return $this->recalculateTotals($cart);
         });
+    }
+
+    /**
+     * Preserves legitimate pre-cart delivery address intake by explicitly binding verified pre-cart evidence to the active cart.
+     * Prevents transferring provenance already bound to a different cart and forbids historical message searching.
+     */
+    public function bindPreCartAddressToCart(Conversation $conversation, Cart $cart): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        $state = $metadata['delivery_address_state'] ?? null;
+
+        if (! is_array($state) || empty($state['address']) || empty($state['source'])) {
+            return;
+        }
+
+        $existingCartId = (string) ($state['cart_id'] ?? '');
+
+        // 1. If already bound to this active cart, nothing to do
+        if ($existingCartId === (string) $cart->id) {
+            return;
+        }
+
+        // 2. Do not transfer provenance already bound to a different/previous cart
+        if ($existingCartId !== '') {
+            return;
+        }
+
+        // 3. Require the original verified inbound source_message_id before binding pre-cart evidence.
+        // Do not search historical messages to reconstruct missing provenance.
+        $msgId = $state['source_message_id'] ?? null;
+        if (empty($msgId)) {
+            return;
+        }
+
+        $address = (string) $state['address'];
+        $source = (string) ($state['original_source'] ?? $state['source']);
+
+        $msg = Message::find($msgId);
+        if (! $msg || (string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id ||
+            $msg->direction !== 'inbound' ||
+            ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+            return;
+        }
+
+        $grounder = app(DeliveryAddressGrounder::class);
+        $isValidContent = false;
+        if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
+            $isValidContent = $grounder->isAddressPresentInText($address, (string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED) {
+            $savedAddress = trim((string) ($conversation->customer?->delivery_address ?? $conversation->customer?->address ?? ''));
+            $isValidContent = ($savedAddress !== '' && DeliveryAddressGrounder::normalize($address) === DeliveryAddressGrounder::normalize($savedAddress))
+                && $grounder->isSavedAddressExplicitlyChosen((string) $msg->content);
+        } elseif ($source === DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC) {
+            $isValidContent = true;
+        }
+
+        if (! $isValidContent) {
+            return;
+        }
+
+        // Explicitly bind verified pre-cart evidence to the new cart
+        $state['business_id'] = (string) $conversation->business_id;
+        $state['conversation_id'] = (string) $conversation->id;
+        $state['cart_id'] = (string) $cart->id;
+        $state['source_message_id'] = (string) $msgId;
+        $state['original_source'] = $source;
+
+        $metadata['delivery_address_state'] = $state;
+        $metadata['delivery_address'] = $address;
+
+        $conversation->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
     }
 
     /**
@@ -105,10 +183,13 @@ class RestaurantCartService
             throw new \InvalidArgumentException('Quantity must be at least 1.');
         }
 
-        /** @var MenuItem $menuItem */
-        $menuItem = MenuItem::where('business_id', $cart->business_id)
-            ->with(['variants', 'addOns'])
-            ->find($menuItemId);
+        /** @var MenuItem|null $menuItem */
+        $menuItem = null;
+        if (\Illuminate\Support\Str::isUuid($menuItemId)) {
+            $menuItem = MenuItem::where('business_id', $cart->business_id)
+                ->with(['variants', 'addOns'])
+                ->find($menuItemId);
+        }
 
         if (! $menuItem) {
             throw new \InvalidArgumentException('Menu item not found in this restaurant.');
@@ -318,7 +399,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -336,9 +417,12 @@ class RestaurantCartService
         }
 
         /** @var MenuDeal|null $deal */
-        $deal = MenuDeal::where('business_id', $cart->business_id)
-            ->with(['items.menuItem.variants'])
-            ->find($dealId);
+        $deal = null;
+        if (\Illuminate\Support\Str::isUuid($dealId)) {
+            $deal = MenuDeal::where('business_id', $cart->business_id)
+                ->with(['items.menuItem.variants'])
+                ->find($dealId);
+        }
 
         if (! $deal) {
             // Try matching by name or alias
@@ -489,7 +573,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -715,7 +799,7 @@ class RestaurantCartService
             }
         });
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -744,7 +828,7 @@ class RestaurantCartService
             ]);
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
@@ -758,13 +842,13 @@ class RestaurantCartService
             $item->delete();
         }
 
-        return $this->recalculateTotals($cart);
+        return $this->recalculateTotals($cart, null, true);
     }
 
     /**
      * Recalculate cart totals, checking area-based delivery zones for exact fee calculation.
      */
-    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null): Cart
+    public function recalculateTotals(Cart $cart, ?string $specifiedArea = null, bool $incrementVersion = false): Cart
     {
         $cart->load(['items', 'business', 'customer', 'conversation.customer']);
 
@@ -783,11 +867,21 @@ class RestaurantCartService
         $feeForTotal = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
         $total = max(0.00, round($subtotal + $feeForTotal - (float) $cart->discount, 2));
 
+        $newSubtotal = $subtotal;
+        $newDeliveryFee = $resolvedFee !== null ? (float) $resolvedFee : 0.00;
+        $newTotal = $total;
+
+        $hasMaterialChange = (round((float) $cart->subtotal, 2) !== round($newSubtotal, 2))
+            || (round((float) $cart->delivery_fee, 2) !== round($newDeliveryFee, 2))
+            || (round((float) $cart->total, 2) !== round($newTotal, 2));
+
+        $newVersion = ($incrementVersion || $hasMaterialChange) ? ((int) $cart->version + 1) : (int) $cart->version;
+
         $cart->update([
-            'subtotal' => $subtotal,
-            'delivery_fee' => $resolvedFee !== null ? $resolvedFee : 0.00,
-            'total' => $total,
-            'version' => $cart->version + 1,
+            'subtotal' => $newSubtotal,
+            'delivery_fee' => $newDeliveryFee,
+            'total' => $newTotal,
+            'version' => $newVersion,
         ]);
 
         return $cart->fresh(['items.menuItem', 'items.variant', 'business']);

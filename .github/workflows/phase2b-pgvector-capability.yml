@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/knowledge-phase2b-retrieval
+      - feat/ai-bedrock-titan-embeddings
 
 jobs:
   pgvector-capability:

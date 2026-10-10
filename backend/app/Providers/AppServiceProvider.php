@@ -61,6 +61,16 @@ class AppServiceProvider extends ServiceProvider
         );
 
         $this->app->bind(
+            \App\Domain\AI\Contracts\AiLlmClient::class,
+            \App\Domain\AI\Clients\ModeAwareAiLlmClient::class
+        );
+
+        $this->app->bind(
+            \App\Domain\AI\Contracts\AiEmbeddingClient::class,
+            \App\Domain\AI\Clients\ModeAwareAiEmbeddingClient::class
+        );
+
+        $this->app->bind(
             KnowledgeIndexer::class,
             NativeKnowledgeIndexer::class
         );

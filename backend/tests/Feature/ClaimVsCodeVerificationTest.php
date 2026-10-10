@@ -7,6 +7,7 @@ use App\Domain\AI\Services\EffectiveCapabilitiesResolver;
 use App\Domain\AI\Services\NativeChatbotEngine;
 use App\Domain\AI\Tools\AiToolRegistry;
 use App\Domain\AI\Tools\CreateOrderTool;
+use App\Domain\AI\DTOs\AiEmbeddingResult;
 use App\Domain\Knowledge\Services\NativeKnowledgeIndexer;
 use App\Domain\Knowledge\Services\VectorSearchService;
 use App\Domain\Restaurant\Services\RestaurantCartService;
@@ -193,41 +194,49 @@ class ClaimVsCodeVerificationTest extends TestCase
             'current_generation_id' => 'gen-A',
         ]);
 
-        $embA = $vectorService->generateEmbedding('Generation A: Pizza is freshly baked in brick oven.');
+        $dimension = $vectorService->getEmbeddingDimension($biz->id);
+        $provider = $vectorService->getEmbeddingProvider($biz->id);
+        $model = $vectorService->getEmbeddingModel($biz->id);
+
+        $embA = array_fill(0, $dimension, 0.1);
 
         // Generation A active chunks
         KnowledgeChunk::create([
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-A',
-            'embedding_provider' => $vectorService->getEmbeddingProvider($biz->id),
-            'embedding_model' => $vectorService->getEmbeddingModel($biz->id),
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'content' => 'Generation A: Pizza is freshly baked in brick oven.',
             'chunk_index' => 0,
             'embedding' => $embA,
         ]);
 
         // 1. Query should find Generation A
-        $results = $vectorService->search($biz->id, 'brick oven');
+        $queryResultA = new AiEmbeddingResult($embA, $provider, $model, $dimension);
+        $results = $vectorService->search($biz->id, 'brick oven', 5, $queryResultA);
         $this->assertCount(1, $results);
         $this->assertStringContainsString('Generation A', $results[0]['content']);
 
         // 2. Generation B starts indexing but fails halfway (source marked processing)
         $source->update(['status' => 'processing']);
-        $embB = $vectorService->generateEmbedding('Generation B: Corrupted partial text.');
+        $embB = array_fill(0, $dimension, 0.2);
         KnowledgeChunk::create([
             'business_id' => $biz->id,
             'source_id' => $source->id,
             'generation_id' => 'gen-B-failed',
-            'embedding_provider' => $vectorService->getEmbeddingProvider($biz->id),
-            'embedding_model' => $vectorService->getEmbeddingModel($biz->id),
+            'embedding_provider' => $provider,
+            'embedding_model' => $model,
+            'embedding_dimension' => $dimension,
             'content' => 'Generation B: Corrupted partial text.',
             'chunk_index' => 0,
             'embedding' => $embB,
         ]);
 
         // Partial B chunk must NEVER be returned because source current_generation_id is still gen-A
-        $resultsB = $vectorService->search($biz->id, 'Corrupted partial text');
+        $queryResultB = new AiEmbeddingResult($embB, $provider, $model, $dimension);
+        $resultsB = $vectorService->search($biz->id, 'Corrupted partial text', 5, $queryResultB);
         $this->assertNotContains('Generation B: Corrupted partial text.', array_column($resultsB, 'content'));
 
         // 3. Native re-index succeeds with Generation C

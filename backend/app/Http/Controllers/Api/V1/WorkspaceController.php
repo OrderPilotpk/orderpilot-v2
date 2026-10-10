@@ -72,6 +72,11 @@ class WorkspaceController extends Controller
             'ai_reply_style' => 'sometimes|string|in:professional,friendly,casual,enthusiastic',
             'ai_response_length' => 'sometimes|string|in:short,balanced',
             'ai_languages' => 'sometimes|array',
+            'ai_languages.english' => 'sometimes|boolean',
+            'ai_languages.urdu' => 'sometimes|boolean',
+            'ai_languages.romanUrdu' => 'sometimes|boolean',
+            'ai_languages.roman_urdu' => 'sometimes|boolean',
+            'ai_languages.sindhi' => 'sometimes|boolean',
             'ai_active' => 'sometimes|boolean',
             'allow_human_takeover' => 'sometimes|boolean',
             'fallback_message' => 'sometimes|nullable|string',
@@ -82,6 +87,52 @@ class WorkspaceController extends Controller
             'hours.*.close_time' => 'required_with:hours|string',
             'hours.*.is_closed' => 'required_with:hours|boolean',
         ]);
+
+        if ($request->has('ai_languages')) {
+            $langs = $request->input('ai_languages');
+            if (! is_array($langs)) {
+                return ApiResponse::error('VALIDATION_ERROR', 'ai_languages must be an array.', 422);
+            }
+
+            // Detect conflicting values for romanUrdu and roman_urdu
+            if (array_key_exists('romanUrdu', $langs) && array_key_exists('roman_urdu', $langs)) {
+                $val1 = filter_var($langs['romanUrdu'], FILTER_VALIDATE_BOOLEAN);
+                $val2 = filter_var($langs['roman_urdu'], FILTER_VALIDATE_BOOLEAN);
+                if ($val1 !== $val2) {
+                    return ApiResponse::error('VALIDATION_ERROR', 'Conflicting values for romanUrdu and roman_urdu.', 422);
+                }
+            }
+
+            // Check raw input for unsupported keys before canonicalization
+            $rawAllowedKeys = ['english', 'urdu', 'romanUrdu', 'roman_urdu', 'sindhi'];
+            foreach (array_keys($langs) as $key) {
+                if (! in_array($key, $rawAllowedKeys, true)) {
+                    return ApiResponse::error('VALIDATION_ERROR', "Unsupported language key '{$key}'.", 422);
+                }
+            }
+
+            // Canonicalize keys to standard 'romanUrdu'
+            $canonicalLangs = [];
+            foreach ($langs as $k => $v) {
+                $keyStr = (string) $k;
+                $normKey = strtolower($keyStr) === 'roman_urdu' ? 'romanUrdu' : $keyStr;
+                $canonicalLangs[$normKey] = filter_var($v, FILTER_VALIDATE_BOOLEAN);
+            }
+
+            $hasOneEnabled = false;
+            foreach ($canonicalLangs as $enabled) {
+                if ($enabled === true) {
+                    $hasOneEnabled = true;
+                    break;
+                }
+            }
+
+            if (! $hasOneEnabled) {
+                return ApiResponse::error('VALIDATION_ERROR', 'At least one communication language must be enabled.', 422);
+            }
+
+            $validated['ai_languages'] = $canonicalLangs;
+        }
 
         $business = CurrentBusinessResolver::get();
 

@@ -2,6 +2,9 @@
 
 namespace App\Domain\Restaurant\Services;
 
+use App\Domain\AI\Services\DeliveryAddressGrounder;
+use App\Domain\AI\Services\OrderConfirmationGuard;
+use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
 use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialSourceNormalizer;
 use App\Models\Business;
@@ -28,7 +31,9 @@ class RestaurantOrderService
         private readonly BusinessPaymentMethodService $paymentMethodService = new BusinessPaymentMethodService,
         private readonly BusinessOperatingHoursService $operatingHoursService = new BusinessOperatingHoursService,
         private readonly BusinessProfileService $profileService = new BusinessProfileService,
-        private readonly CommercialOrderIntakeGuard $intakeGuard = new CommercialOrderIntakeGuard
+        private readonly CommercialOrderIntakeGuard $intakeGuard = new CommercialOrderIntakeGuard,
+        private readonly OrderConfirmationGuard $confirmationGuard = new OrderConfirmationGuard,
+        private readonly DeliveryAddressGrounder $addressGrounder = new DeliveryAddressGrounder
     ) {}
 
     /**
@@ -38,8 +43,19 @@ class RestaurantOrderService
         string $businessId,
         string $conversationId,
         array $params = [],
-        ?string $idempotencyKey = null
+        ?string $idempotencyKey = null,
+        ?ServerIssuedAuthorizationContext $serverAuthContext = null
     ): array {
+        // Remove caller-controlled trust authorization derived directly from order parameter arrays
+        unset($params['trusted_programmatic_context'], $params['is_trusted'], $params['server_auth_context']);
+
+        // Verify server authorization boundary
+        $hasVerifiedSystemAuth = ($serverAuthContext !== null)
+            && $serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
+        $hasVerifiedAddressAuth = ($serverAuthContext !== null)
+            && ($serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE)
+                || $serverAuthContext->verify($businessId, $conversationId, ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER));
+
         // 1. Check Idempotency Key first
         if (! empty($idempotencyKey)) {
             $existingOrder = RestaurantOrder::where('business_id', $businessId)
@@ -52,7 +68,7 @@ class RestaurantOrderService
             }
         }
 
-        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey) {
+        return DB::transaction(function () use ($businessId, $conversationId, $params, $idempotencyKey, $serverAuthContext, $hasVerifiedSystemAuth, $hasVerifiedAddressAuth) {
             $business = Business::with('hours')->lockForUpdate()->findOrFail($businessId);
 
             // Re-check idempotency key under locked transaction to avoid race conditions
@@ -89,32 +105,99 @@ class RestaurantOrderService
                 throw new InvalidArgumentException('No active cart found for this conversation.');
             }
 
-            // 3. Save customer address if supplied and recalculate totals with delivery location
             $cart->loadMissing(['customer', 'business', 'conversation']);
-            $deliveryAddress = $params['delivery_address']
-                ?? ($cart->conversation?->metadata['delivery_address'] ?? null)
-                ?? $cart->customer?->delivery_address
-                ?? $cart->customer?->address;
+            $conversation = $cart->conversation?->fresh() ?? $cart->conversation;
 
-            $deliveryArea = $params['area']
-                ?? ($cart->conversation?->metadata['area'] ?? null)
-                ?? $cart->customer?->delivery_area
-                ?? $cart->customer?->area;
+            // Determine if this is a WhatsApp AI order subject to Phase 1 Order Confirmation Guard
+            $isWhatsAppAiOrder = ($conversation !== null) && ! $hasVerifiedSystemAuth;
 
+            // Server-enforced Order Confirmation Guard Check for ALL WhatsApp AI orders
+            if ($isWhatsAppAiOrder) {
+                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
+            }
+
+            // 3. Resolve Fulfillment & Grounded Delivery Address
             $fulfillmentType = $params['fulfillment_type'] ?? 'delivery';
             if (! in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
                 throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
             }
 
-            if ($fulfillmentType === 'delivery' && empty($deliveryAddress) && empty($deliveryArea)) {
-                throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid delivery address or area is required for delivery orders.');
-            }
+            $deliveryAddress = null;
+            $deliveryArea = null;
 
-            if ($fulfillmentType === 'pickup' && empty($deliveryAddress)) {
+            if ($fulfillmentType === 'delivery') {
+                $deliveryAddress = $params['delivery_address'] ?? null;
+                $addressSource = $params['delivery_address_source'] ?? null;
+
+                if (empty($deliveryAddress)) {
+                    throw new InvalidArgumentException('DELIVERY_ADDRESS_REQUIRED: A valid delivery address is required for delivery orders.');
+                }
+
+                if (empty($addressSource)) {
+                    $pending = $conversation?->metadata['pending_order_confirmation'] ?? null;
+                    if ($hasVerifiedAddressAuth) {
+                        $addressSource = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
+                    } elseif (is_array($pending) && ! empty($pending['delivery_address_source'])) {
+                        $addressSource = $pending['delivery_address_source'];
+                    } elseif (is_array($conversation?->metadata['delivery_address_state'] ?? null) && ! empty($conversation->metadata['delivery_address_state']['source'])) {
+                        $addressSource = $conversation->metadata['delivery_address_state']['source'];
+                    } elseif (! empty($params['incoming_text']) && $conversation) {
+                        $grounding = app(DeliveryAddressGrounder::class)->ground($conversation, $cart->customer, $deliveryAddress, $params['incoming_text'], null, $cart);
+                        if ($grounding['grounded']) {
+                            $addressSource = $grounding['source'];
+                        }
+                    }
+                }
+
+                $allowedSources = [
+                    DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
+                    DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED,
+                ];
+
+                if ($hasVerifiedAddressAuth) {
+                    $allowedSources[] = DeliveryAddressGrounder::SOURCE_TRUSTED_PROGRAMMATIC;
+                }
+
+                if (empty($addressSource) || ! in_array($addressSource, $allowedSources, true)) {
+                    throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: A valid non-null delivery address source is required for WhatsApp AI delivery orders.');
+                }
+
+                if ($isWhatsAppAiOrder) {
+                    $workflowAddressState = $conversation->metadata['delivery_address_state'] ?? null;
+                    $storedAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
+                    $sourceMessageId = is_array($workflowAddressState) ? ($workflowAddressState['source_message_id'] ?? null) : null;
+
+                    if ($addressSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED && (empty($storedAddress) || $storedAddress !== $deliveryAddress)) {
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_MISMATCH: Delivery address does not match stored grounded evidence.');
+                    }
+
+                    // Require authoritative stored evidence for all delivery provenance types
+                    $isProven = $this->addressGrounder->verifyProvenanceEvidence(
+                        $conversation,
+                        $cart,
+                        $cart->customer,
+                        $deliveryAddress,
+                        $addressSource,
+                        $sourceMessageId,
+                        $serverAuthContext,
+                        $params['incoming_text'] ?? null
+                    );
+
+                    if (! $isProven) {
+                        throw new InvalidArgumentException('DELIVERY_ADDRESS_PROVENANCE_REQUIRED: Delivery address evidence could not be verified for WhatsApp AI delivery order.');
+                    }
+                }
+
+                $deliveryArea = $params['area']
+                    ?? ($conversation?->metadata['area'] ?? null)
+                    ?? $cart->customer?->delivery_area;
+            } else {
                 $deliveryAddress = 'Pickup / Counter';
+                $deliveryArea = 'Pickup / Counter';
             }
 
-            if (! empty($params['delivery_address']) && $cart->customer) {
+            if (! empty($params['delivery_address']) && $cart->customer && $fulfillmentType === 'delivery') {
                 $cart->customer->update([
                     'delivery_address' => $params['delivery_address'],
                     'delivery_area' => $params['area'] ?? $cart->customer->delivery_area,
@@ -131,7 +214,7 @@ class RestaurantOrderService
                 throw new InvalidArgumentException('Cannot create an order with an empty cart.');
             }
 
-            // 4. Validate Minimum Order Amount (Zone-specific and global) & Delivery Pricing Configuration
+            // 4. Validate Minimum Order Amount & Delivery Pricing under lock
             $deliveryQuote = (new DeliveryZoneService)->quote($business, $deliveryAddress ?: $deliveryArea);
             if ($fulfillmentType === 'delivery') {
                 if ($deliveryQuote['fee'] === null) {
@@ -156,6 +239,12 @@ class RestaurantOrderService
                 $deliveryArea = 'Pickup / Counter';
             }
 
+            // Server-enforced Order Confirmation Guard Check under lock (after canonical monetary recalculation)
+            if ($isWhatsAppAiOrder) {
+                $conversation = $cart->conversation->fresh() ?? $cart->conversation;
+                $this->confirmationGuard->assertAuthorizedForOrder($conversation, $cart, $params);
+            }
+
             $profile = $this->profileService->resolve($business);
             if ($profile['min_order'] !== null && (float) $cart->subtotal < (float) $profile['min_order']) {
                 $required = (float) $profile['min_order'];
@@ -164,7 +253,7 @@ class RestaurantOrderService
                 throw new InvalidArgumentException("MINIMUM_ORDER_NOT_MET: Minimum order amount of PKR {$required} not met. Current subtotal is PKR {$current} (PKR {$diff} short).");
             }
 
-            // 5. Validate all items remain available
+            // 5. Validate item availability
             foreach ($cart->items as $cartItem) {
                 if ($cartItem->menu_deal_id) {
                     if (! $cartItem->deal || ! $cartItem->deal->is_available) {
@@ -177,10 +266,10 @@ class RestaurantOrderService
                 }
             }
 
-            // 6. Generate human-readable Order Number atomically
+            // 6. Generate Order Number
             $orderNumber = $this->generateOrderNumber($businessId);
 
-            // 7. Validate payment method authoritatively via domain service
+            // 7. Validate payment method
             $rawMethod = $params['payment_method'] ?? null;
             $paymentValidation = $this->paymentMethodService->validateForOrder($business, $rawMethod);
             $paymentMethod = $paymentValidation['method'];
@@ -189,7 +278,6 @@ class RestaurantOrderService
             $isManualOnline = in_array($paymentMethod, ['jazzcash', 'easypaisa', 'bank_transfer'], true);
             $isAwaitingReceipt = $isManualOnline && $receiptRequired;
 
-            // Every new order starts in 'new' status. Operator actions later move new -> confirmed.
             $orderStatus = 'new';
             $paymentStatus = $isAwaitingReceipt ? 'awaiting_receipt' : 'pending';
 
@@ -236,7 +324,7 @@ class RestaurantOrderService
                 throw $e;
             }
 
-            // 8. Snapshot Cart Items to Order Items
+            // 8. Snapshot Cart Items
             foreach ($cart->items as $cartItem) {
                 $order->items()->create([
                     'menu_item_id' => $cartItem->menu_item_id,
@@ -253,8 +341,11 @@ class RestaurantOrderService
                 ]);
             }
 
-            // 9. Convert active Cart
+            // 9. Convert active Cart & Consume Confirmation Guard State
             $cart->update(['status' => 'converted']);
+            if ($cart->conversation) {
+                $this->confirmationGuard->clear($cart->conversation);
+            }
 
             // 10. Recalculate Customer Metrics
             if ($order->customer_id) {
@@ -267,7 +358,6 @@ class RestaurantOrderService
 
     /**
      * Create an order directly from the Dashboard (Manual Order).
-     * Server-side authoritative pricing: ignores client delivery_fee and discount.
      */
     public function createManualOrder(string $businessId, array $data, ?OrderAuthorizationContext $authContext = null): RestaurantOrder
     {
@@ -289,7 +379,7 @@ class RestaurantOrderService
 
             $context = $authContext ?? OrderAuthorizationContext::unauthorized();
 
-            // 1. Operating Hours & Privileged Override Check
+            // 1. Operating Hours Check
             $hours = $this->operatingHoursService->resolve($business);
             $acceptsWhenClosed = ! empty($business->metadata['accept_orders_when_closed']);
             $overrideRequested = ! empty($data['override_operating_hours']);
@@ -332,7 +422,7 @@ class RestaurantOrderService
                 $customerId = $customer->id;
             }
 
-            // 3. Resolve Items and authoritatively calculate Subtotal
+            // 3. Resolve Items
             $itemsInput = $data['items'] ?? [];
             if (empty($itemsInput) || ! is_array($itemsInput)) {
                 throw new InvalidArgumentException('Order must contain at least one item.');
@@ -362,7 +452,6 @@ class RestaurantOrderService
                         }
                     }
 
-                    // Compute Add-ons
                     $addOnsSnapshot = [];
                     $addOnsTotal = 0.00;
                     if (! empty($itemInput['add_on_ids']) && is_array($itemInput['add_on_ids'])) {
@@ -419,7 +508,7 @@ class RestaurantOrderService
                 throw new InvalidArgumentException('Order must contain at least one item.');
             }
 
-            // 4. Resolve Delivery Location & Server-Side Delivery Fee
+            // 4. Resolve Delivery Location
             $fulfillmentType = $data['fulfillment_type'] ?? 'delivery';
             if (! in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
                 throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
@@ -452,7 +541,7 @@ class RestaurantOrderService
                 $deliveryArea = 'Pickup / Counter';
             }
 
-            // 5. Privileged Authorized Discount Check (Never trust client-supplied actor, requires server authorization)
+            // 5. Authorized Discount Check
             $discount = 0.00;
             $discountAuditNote = null;
             $authorizedDiscount = $data['authorized_discount'] ?? null;
@@ -547,7 +636,7 @@ class RestaurantOrderService
     }
 
     /**
-     * Generate an atomic human-readable Order Number (e.g. OP-0019) preventing race conditions.
+     * Generate an atomic human-readable Order Number (e.g. OP-0019).
      */
     public function generateOrderNumber(string $businessId): string
     {

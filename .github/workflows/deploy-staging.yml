@@ -28,6 +28,7 @@ on:
   push:
     branches:
       - develop
+      - feat/ai-bedrock-managed-runtime
     paths:
       - 'backend/**'
       - 'infra/aws/ecs/backend-api-task-definition.json'

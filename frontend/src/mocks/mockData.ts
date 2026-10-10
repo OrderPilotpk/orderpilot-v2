@@ -720,7 +720,7 @@ export const mockSettings: BusinessSettings = {
   minOrderAmount: 500,
   aiReplyStyle: 'friendly',
   aiResponseLength: 'balanced',
-  aiLanguages: { english: true, urdu: false, romanUrdu: true },
+  aiLanguages: { english: true, urdu: false, romanUrdu: true, sindhi: true },
   aiActive: true,
   fallbackMessage: 'Hamara staff member abhi aapse rabta karega. Please thora sa wait farmayein.',
 };

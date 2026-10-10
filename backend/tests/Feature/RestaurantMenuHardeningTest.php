@@ -794,12 +794,13 @@ class RestaurantMenuHardeningTest extends TestCase
 
         // Create order via RestaurantOrderService
         $orderService = app(RestaurantOrderService::class);
+        $sysAuth = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue((string)$this->businessA->id, (string)$conversation->id, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
         $orderData = $orderService->createFromCart($this->businessA->id, $conversation->id, [
             'fulfillment_type' => 'delivery',
             'customer_name' => 'Order Customer',
             'customer_phone' => '+923004445566',
             'delivery_address' => 'House 12, Street 3',
-        ]);
+        ], null, $sysAuth);
 
         $order = RestaurantOrder::find($orderData['order_id'] ?? $orderData['id']);
         $this->assertNotNull($order);
@@ -980,6 +981,16 @@ class RestaurantMenuHardeningTest extends TestCase
         ]);
 
         // 3. AI CreateOrderTool execution converts cart to order preserving stable identity snapshot
+        $msgInit = \App\Models\Message::create([
+            'business_id' => $this->businessA->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'delivery to House 123, Street 4 cod',
+            'status' => 'received',
+        ]);
+
+        // 3. AI CreateOrderTool execution converts cart to order preserving stable identity snapshot
         $createOrderTool = app(CreateOrderTool::class);
         $toolResult = $createOrderTool->execute([
             'fulfillment_type' => 'delivery',
@@ -988,8 +999,50 @@ class RestaurantMenuHardeningTest extends TestCase
         ], [
             'business_id' => $this->businessA->id,
             'conversation_id' => $conversation->id,
-            'incoming_text' => 'delivery to House 123, Street 4 cod',
-            'is_trusted' => true,
+            'incoming_text' => $msgInit->content,
+            'incoming_message_id' => (string) $msgInit->id,
+        ]);
+
+        $snapshotId = $toolResult['snapshot_id'];
+
+        $issuedAt = now();
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->businessA->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'metadata' => ['checkout_summary_snapshot_id' => $snapshotId],
+            'created_at' => $issuedAt,
+        ]);
+
+        app(\App\Domain\AI\Services\OrderConfirmationGuard::class)->markPromptIssued(
+            $conversation,
+            (string) $promptMsg->id,
+            $snapshotId,
+            $issuedAt
+        );
+
+        $msgConfirm = \App\Models\Message::create([
+            'business_id' => $this->businessA->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => $issuedAt->copy()->addSeconds(2),
+        ]);
+
+        $toolResult = $createOrderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'House 123, Street 4',
+            'payment_method' => 'cod',
+        ], [
+            'business_id' => $this->businessA->id,
+            'conversation_id' => $conversation->id,
+            'incoming_text' => $msgConfirm->content,
+            'incoming_message_id' => (string) $msgConfirm->id,
         ]);
 
         $this->assertNull($toolResult['error'] ?? null, 'Tool failed: '.json_encode($toolResult));

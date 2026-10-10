@@ -47,6 +47,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         $this->indexer = app(NativeKnowledgeIndexer::class);
         $this->vectorSearch = app(VectorSearchService::class);
@@ -185,8 +186,9 @@ class RagResidualHardeningAndConflictTest extends TestCase
             'source_id' => $source->id,
             'generation_id' => $genN,
             'content' => 'Wedding catering requires a minimum of 50 guests.',
-            'embedding_provider' => 'local_semantic',
-            'embedding_model' => 'semantic_ngram_768',
+            'embedding_provider' => 'bedrock',
+            'embedding_model' => 'amazon.titan-embed-text-v2:0',
+            'embedding_dimension' => 1024,
             'chunk_index' => 0,
             'embedding' => $this->vectorSearch->generateEmbedding('Wedding catering requires a minimum of 50 guests.'),
         ]);
@@ -609,7 +611,7 @@ class RagResidualHardeningAndConflictTest extends TestCase
             function (array $output) {
                 $fee = $output['area_delivery_fee'] ?? 100.00;
 
-                return "Delivery charges for Latifabad are PKR {$fee}.";
+                return "Latifabad ke liye delivery charges PKR {$fee} hain.";
             }
         );
 

@@ -66,6 +66,21 @@ import { getVerticalConfig } from '../../verticals/registry';
 import { getCustomerContextAdapter } from '../../verticals/adapters/customerContextAdapter';
 import { ChatMessage, Conversation, ConversationFilter, MessageStatus } from '../../types';
 
+const resolveMediaUrl = (url?: string | null): string => {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  const apiBase = (import.meta as any).env?.VITE_API_URL || '';
+  const origin = apiBase.startsWith('http') ? new URL(apiBase).origin : '';
+  const token = localStorage.getItem('orderpilot_token');
+  const fullUrl = `${origin}${url.startsWith('/') ? url : `/${url}`}`;
+  if (token && !fullUrl.includes('token=')) {
+    return `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+  }
+  return fullUrl;
+};
+
 function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
   switch (status) {
     case 'queued':
@@ -1666,8 +1681,12 @@ export function WhatsAppInbox() {
                               <span>Voice Note Recording</span>
                             </div>
                             {msg.mediaUrl ? (
-                              <audio controls className="w-full h-8 rounded-lg outline-none">
-                                <source src={msg.mediaUrl} type="audio/ogg" />
+                              <audio
+                                controls
+                                preload="metadata"
+                                src={resolveMediaUrl(msg.mediaUrl)}
+                                className="w-full h-8 rounded-lg outline-none"
+                              >
                                 Your browser does not support audio playback.
                               </audio>
                             ) : (

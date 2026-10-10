@@ -26,4 +26,16 @@ abstract class TestCase extends BaseTestCase
 
         return $app;
     }
+
+    /**
+     * Bind AiLlmClient to GeminiLlmClient for non-provider-routing feature tests
+     * that utilize Http::fake(['generativelanguage.googleapis.com/*']) fixtures.
+     */
+    protected function bindDeterministicGeminiRuntimeForNonProviderTest(): void
+    {
+        $this->app->bind(
+            \App\Domain\AI\Contracts\AiLlmClient::class,
+            \App\Domain\AI\Clients\GeminiLlmClient::class
+        );
+    }
 }

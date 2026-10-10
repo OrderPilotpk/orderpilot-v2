@@ -1,0 +1,837 @@
+<?php
+
+namespace App\Domain\AI\Services;
+
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\Conversation;
+use App\Models\Message;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+class OrderConfirmationGuard
+{
+    public const STATE_AWAITING = 'awaiting_final_confirmation';
+
+    public const STATE_AUTHORIZED = 'authorized';
+
+    /**
+     * Affirmative phrases for explicit confirmation (strictly exact or anchored matches).
+     */
+    private const CONFIRMATION_ALLOWLIST = [
+        'ok',
+        'okay',
+        'yes',
+        'haan',
+        'han',
+        'ji',
+        'jee',
+        'theek hai',
+        'confirm',
+        'confirm order',
+        'place order',
+        'order confirm kar dein',
+        'order confirm kar do',
+        'order confirm kardo',
+        'order confirm krdo',
+        'confirm kar do',
+        'confirm kardo',
+        'confirm krdo',
+        'order place kar do',
+        'order place kardo',
+        'order place krdo',
+        'place kardo',
+        'place krdo',
+        'proceed',
+        'yep',
+        'yeah',
+        'sure',
+        'done',
+        'ha',
+        'haa',
+        'hnn',
+        'kar do',
+        'kardo',
+        'krdo',
+        'sahi hai',
+    ];
+
+    /**
+     * Negative phrases for explicit cancellation / rejection.
+     */
+    private const REJECTION_ALLOWLIST = [
+        'no',
+        'nahi',
+        'nhi',
+        'na',
+        'nah',
+        'cancel',
+        'cancel order',
+        "don't place",
+        'dont place',
+        'change it',
+        'mat karo',
+        'reh ne do',
+        'rehne do',
+        'nahi chahiye',
+        'cancel kar do',
+        'cancel kardo',
+        'stop',
+    ];
+
+    /**
+     * Calculate canonical line-item fingerprint of a cart.
+     * Incorporates item IDs, deal IDs, variants, quantities, add-ons, and special instructions.
+     */
+    public function calculateCartFingerprint(Cart $cart): string
+    {
+        $cart->loadMissing('items');
+        $items = $cart->items->map(function (CartItem $item) {
+            $addOns = is_array($item->add_ons_snapshot) ? $item->add_ons_snapshot : [];
+            ksort($addOns);
+
+            return [
+                'menu_item_id' => (string) ($item->menu_item_id ?? ''),
+                'menu_deal_id' => (string) ($item->menu_deal_id ?? ''),
+                'variant_id' => (string) ($item->variant_id ?? ''),
+                'quantity' => (int) $item->quantity,
+                'add_ons' => $addOns,
+                'special_instructions' => trim((string) ($item->special_instructions ?? '')),
+                'line_total' => (float) $item->line_total,
+            ];
+        })->sortBy(function ($item) {
+            return $item['menu_item_id'].':'.$item['menu_deal_id'].':'.$item['variant_id'].':'.$item['quantity'].':'.$item['special_instructions'].':'.json_encode($item['add_ons']);
+        })->values()->all();
+
+        return hash('sha256', json_encode($items, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * Prepare an explicit awaiting-final-confirmation state snapshot in conversation metadata.
+     */
+    public function prepare(Conversation $conversation, Cart $cart, array $params, ?string $preparedFromMessageId = null): array
+    {
+        $subtotal = round((float) ($params['subtotal'] ?? $cart->subtotal), 2);
+        $fulfillmentType = (string) ($params['fulfillment_type'] ?? 'delivery');
+        $deliveryFee = $fulfillmentType === 'pickup'
+            ? 0.00
+            : round((float) ($params['delivery_fee'] ?? $cart->delivery_fee), 2);
+        $discount = round((float) ($params['discount'] ?? $cart->discount), 2);
+        $total = $fulfillmentType === 'pickup'
+            ? max(0.00, round($subtotal - $discount, 2))
+            : round((float) ($params['total'] ?? $cart->total), 2);
+
+        $deliveryAddress = $fulfillmentType === 'pickup' ? 'Pickup / Counter' : ($params['delivery_address'] ?? null);
+        $deliveryAddressSource = $fulfillmentType === 'pickup' ? null : ($params['delivery_address_source'] ?? null);
+        $paymentMethod = (string) ($params['payment_method'] ?? 'cod');
+        $notes = $params['notes'] ?? null;
+
+        $snapshotId = 'snap_'.(string) Str::uuid();
+
+        $snapshot = [
+            'state' => self::STATE_AWAITING,
+            'snapshot_id' => $snapshotId,
+            'confirmation_token' => Str::random(32),
+            'business_id' => (string) $conversation->business_id,
+            'conversation_id' => (string) $conversation->id,
+            'cart_id' => (string) $cart->id,
+            'cart_version' => (int) ($cart->version ?? 1),
+            'cart_fingerprint' => $this->calculateCartFingerprint($cart),
+            'subtotal' => $subtotal,
+            'delivery_fee' => $deliveryFee,
+            'discount' => $discount,
+            'total' => $total,
+            'fulfillment_type' => $fulfillmentType,
+            'delivery_address' => $deliveryAddress,
+            'delivery_address_source' => $deliveryAddressSource,
+            'payment_method' => $paymentMethod,
+            'notes' => $notes,
+            'prepared_from_message_id' => $preparedFromMessageId,
+            'created_at' => now()->toIso8601String(),
+            'prompt_issued' => false,
+            'prompt_issued_at' => null,
+            'prompt_message_id' => null,
+            'prompt_snapshot_id' => null,
+            'prompt_issuance_failed' => false,
+            'authorized' => false,
+            'confirmed_by_message_id' => null,
+            'confirmed_at' => null,
+        ];
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $snapshot;
+
+        if ($fulfillmentType === 'delivery' && ! empty($deliveryAddress) && ! empty($deliveryAddressSource)) {
+            $existingState = $metadata['delivery_address_state'] ?? [];
+            $existingMsgId = is_array($existingState) ? ($existingState['source_message_id'] ?? null) : null;
+            $existingOrigSource = is_array($existingState) ? ($existingState['original_source'] ?? $existingState['source'] ?? null) : null;
+
+            $finalMsgId = null;
+            $grounder = app(DeliveryAddressGrounder::class);
+
+            if (! empty($existingMsgId)) {
+                $existingMsg = Message::find($existingMsgId);
+                if ($existingMsg) {
+                    $existingContent = (string) $existingMsg->content;
+                    $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $existingContent);
+                    $isSavedMatch = ($existingOrigSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED || $deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
+                        && $grounder->isSavedAddressExplicitlyChosen($existingContent);
+
+                    if ($isTextMatch || $isSavedMatch) {
+                        $finalMsgId = (string) $existingMsgId;
+                    }
+                }
+            }
+
+            if (empty($finalMsgId) && ! empty($preparedFromMessageId)) {
+                $prepMsg = Message::find($preparedFromMessageId);
+                if ($prepMsg) {
+                    $prepContent = (string) $prepMsg->content;
+                    $isTextMatch = $grounder->isAddressPresentInText($deliveryAddress, $prepContent);
+                    $isSavedMatch = ($deliveryAddressSource === DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED)
+                        && $grounder->isSavedAddressExplicitlyChosen($prepContent);
+
+                    if ($isTextMatch || $isSavedMatch) {
+                        $finalMsgId = (string) $preparedFromMessageId;
+                    }
+                }
+            }
+
+            $metadata['delivery_address'] = $deliveryAddress;
+            $metadata['delivery_address_state'] = [
+                'business_id' => (string) $conversation->business_id,
+                'conversation_id' => (string) $conversation->id,
+                'cart_id' => (string) $cart->id,
+                'address' => $deliveryAddress,
+                'source' => $deliveryAddressSource,
+                'original_source' => $existingOrigSource ?: $deliveryAddressSource,
+                'source_message_id' => $finalMsgId,
+                'confirmed_at' => now()->toIso8601String(),
+            ];
+        }
+
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return $snapshot;
+    }
+
+    /**
+     * Mark confirmation summary prompt as successfully queued/sent to the customer.
+     * Binds strictly to active awaiting snapshot identifier and verified outbound message.
+     */
+    public function markPromptIssued(
+        Conversation $conversation,
+        string $outboundMessageId,
+        string $snapshotId,
+        ?Carbon $issuedAt = null
+    ): array {
+        $pending = $this->getPending($conversation);
+        if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
+            throw new InvalidArgumentException('No awaiting confirmation snapshot found to mark prompt issued.');
+        }
+
+        $activeSnapshotId = $pending['snapshot_id'] ?? null;
+        if (empty($activeSnapshotId)) {
+            throw new InvalidArgumentException('Active confirmation snapshot is missing a required snapshot identifier.');
+        }
+
+        if (empty($snapshotId) || $snapshotId !== $activeSnapshotId) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Snapshot identifier does not match active awaiting snapshot.');
+        }
+
+        if (empty($outboundMessageId)) {
+            throw new InvalidArgumentException('Outbound checkout summary message ID is required to mark prompt issued.');
+        }
+
+        $msg = Message::find($outboundMessageId);
+        if (! $msg) {
+            throw new InvalidArgumentException('Referenced prompt message not found.');
+        }
+
+        if ((string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id) {
+            throw new InvalidArgumentException('Prompt message belongs to another conversation.');
+        }
+
+        if ($msg->direction !== 'outbound') {
+            throw new InvalidArgumentException('Prompt message must be an outbound message.');
+        }
+
+        if (! in_array($msg->status, ['sent', 'queued', 'delivered'], true)) {
+            throw new InvalidArgumentException("Prompt message has unissued or failed status: {$msg->status}.");
+        }
+
+        // Verify outbound message metadata is linked to the active snapshot (boolean alone is rejected)
+        $msgSnapId = $msg->metadata['checkout_summary_snapshot_id'] ?? null;
+        if (empty($msgSnapId) || $msgSnapId !== $activeSnapshotId) {
+            throw new InvalidArgumentException('UNVERIFIED_PROMPT_MESSAGE: Outbound message metadata is not linked to the active checkout snapshot.');
+        }
+
+        $issuedTime = ($issuedAt ?? now())->toIso8601String();
+        $pending['prompt_issued'] = true;
+        $pending['prompt_issued_at'] = $issuedTime;
+        $pending['prompt_message_id'] = (string) $msg->id;
+        $pending['prompt_snapshot_id'] = $activeSnapshotId;
+        $pending['prompt_issuance_failed'] = false;
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $pending;
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return $pending;
+    }
+
+    /**
+     * Mark confirmation summary prompt issuance as failed (fail-closed guard).
+     */
+    public function markPromptIssuanceFailed(
+        Conversation $conversation,
+        ?string $outboundMessageId = null,
+        ?string $snapshotId = null,
+        ?string $reason = null
+    ): array {
+        $pending = $this->getPending($conversation);
+        if (! $pending) {
+            return [];
+        }
+
+        $activeSnapshotId = $pending['snapshot_id'] ?? null;
+        if ($snapshotId !== null && $activeSnapshotId !== null && $snapshotId !== $activeSnapshotId) {
+            return $pending;
+        }
+
+        $pending['prompt_issued'] = false;
+        $pending['prompt_issued_at'] = null;
+        $pending['prompt_message_id'] = $outboundMessageId;
+        $pending['prompt_snapshot_id'] = null;
+        $pending['prompt_issuance_failed'] = true;
+        $pending['prompt_failure_reason'] = $reason;
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $pending;
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return $pending;
+    }
+
+    /**
+     * Validate whether a message is a legitimate inbound customer message.
+     * Excludes staff, AI, system, or outbound messages consistently.
+     */
+    public function isValidCustomerMessage(Message $message, Conversation $conversation): bool
+    {
+        if ((string) $message->business_id !== (string) $conversation->business_id ||
+            (string) $message->conversation_id !== (string) $conversation->id) {
+            return false;
+        }
+
+        if ($message->direction !== 'inbound') {
+            return false;
+        }
+
+        return in_array($message->sender_type, ['customer', 'client'], true);
+    }
+
+    /**
+     * Get active pending order confirmation snapshot from conversation metadata.
+     */
+    public function getPending(Conversation $conversation): ?array
+    {
+        $conv = $conversation->fresh() ?? $conversation;
+        $pending = $conv->metadata['pending_order_confirmation'] ?? null;
+        if (! is_array($pending) || empty($pending['state'])) {
+            return null;
+        }
+
+        $conversation->metadata = $conv->metadata;
+
+        return $pending;
+    }
+
+    /**
+     * Check if text is an explicit affirmative confirmation under normalized allowlist rules.
+     */
+    public function isExplicitConfirmation(string $text): bool
+    {
+        $normalized = $this->normalizeText($text);
+        if ($normalized === '') {
+            return false;
+        }
+
+        // Exact match
+        if (in_array($normalized, self::CONFIRMATION_ALLOWLIST, true)) {
+            return true;
+        }
+
+        // Anchored matching for short phrases like "yes confirm" or "ji place order" or "haan confirm"
+        foreach (self::CONFIRMATION_ALLOWLIST as $allowed) {
+            if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+|yes\s+)?'.preg_quote($allowed, '/').'(?:\s+please|\s+shukriya|\s+thanks)?$/iu', $normalized)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if text is an explicit rejection or cancellation request.
+     */
+    public function isExplicitRejection(string $text): bool
+    {
+        $normalized = $this->normalizeText($text);
+        if ($normalized === '') {
+            return false;
+        }
+
+        if (in_array($normalized, self::REJECTION_ALLOWLIST, true)) {
+            return true;
+        }
+
+        foreach (self::REJECTION_ALLOWLIST as $rejected) {
+            if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+)?'.preg_quote($rejected, '/').'(?:\s+please|\s+shukriya)?$/iu', $normalized)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Authorize a pending confirmation if valid, issued, and proven by an actual inbound customer message.
+     */
+    public function authorize(
+        Conversation $conversation,
+        ?string $confirmedByMessageId,
+        Cart $cart,
+        array $currentParams = []
+    ): bool {
+        $pending = $this->getPending($conversation);
+        if (! $pending || ($pending['state'] ?? '') !== self::STATE_AWAITING) {
+            return false;
+        }
+
+        // Fail closed: confirmation cannot succeed before customer-facing summary is issued
+        if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
+            return false;
+        }
+
+        if (! empty($pending['snapshot_id']) && (empty($pending['prompt_snapshot_id']) || $pending['prompt_snapshot_id'] !== $pending['snapshot_id'])) {
+            return false;
+        }
+
+        if (empty($confirmedByMessageId)) {
+            return false;
+        }
+
+        // 1. Retrieve actual message from database
+        $message = Message::find($confirmedByMessageId);
+        if (! $message) {
+            return false;
+        }
+
+        // 2. Validate legitimate inbound customer message
+        if (! $this->isValidCustomerMessage($message, $conversation)) {
+            return false;
+        }
+
+        // 3. Cannot be the preparation message
+        if (! empty($pending['prepared_from_message_id']) && (string) $message->id === (string) $pending['prepared_from_message_id']) {
+            return false;
+        }
+
+        // 4. Strict message ordering (accounting for DB timestamp precision without backward tolerances)
+        $messageCreatedAt = Carbon::parse($message->created_at);
+
+        if (! empty($pending['prepared_from_message_id'])) {
+            $prepMessage = Message::find($pending['prepared_from_message_id']);
+            if ($prepMessage) {
+                $prepCreatedAt = Carbon::parse($prepMessage->created_at);
+                if ($messageCreatedAt->lte($prepCreatedAt)) {
+                    return false;
+                }
+            }
+        }
+
+        $preparedAt = Carbon::parse($pending['created_at']);
+        if ($messageCreatedAt->lte($preparedAt)) {
+            return false;
+        }
+
+        $promptIssuedAt = Carbon::parse($pending['prompt_issued_at']);
+        if ($messageCreatedAt->lte($promptIssuedAt)) {
+            return false;
+        }
+
+        if (! empty($pending['prompt_message_id'])) {
+            $promptMsg = Message::find($pending['prompt_message_id']);
+            if ($promptMsg) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                    return false;
+                }
+                if ((string) $message->id === (string) $promptMsg->id) {
+                    return false;
+                }
+                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                    return false;
+                }
+            }
+        }
+
+        // 5. Verify affirmative content
+        if (! $this->isExplicitConfirmation((string) $message->content)) {
+            return false;
+        }
+
+        // 6. Complete checkout parameter comparison (MANDATORY: reject empty / partial params)
+        if (empty($currentParams)) {
+            return false;
+        }
+
+        $requiredKeys = ['fulfillment_type', 'payment_method', 'notes'];
+        foreach ($requiredKeys as $rk) {
+            if (! array_key_exists($rk, $currentParams)) {
+                return false;
+            }
+        }
+
+        $fulfillment = (string) $currentParams['fulfillment_type'];
+        if ($fulfillment !== (string) ($pending['fulfillment_type'] ?? '')) {
+            return false;
+        }
+
+        if ((string) $currentParams['payment_method'] !== (string) ($pending['payment_method'] ?? '')) {
+            return false;
+        }
+
+        // Notes comparison with null/empty normalization
+        $normCurrentNotes = trim((string) ($currentParams['notes'] ?? ''));
+        $normPendingNotes = trim((string) ($pending['notes'] ?? ''));
+        if ($normCurrentNotes !== $normPendingNotes) {
+            return false;
+        }
+
+        // Fulfillment-specific comparison
+        if ($fulfillment === 'delivery') {
+            if (! array_key_exists('delivery_address', $currentParams) || ! array_key_exists('delivery_address_source', $currentParams)) {
+                return false;
+            }
+
+            $currentAddr = trim((string) $currentParams['delivery_address']);
+            $pendingAddr = trim((string) ($pending['delivery_address'] ?? ''));
+            if ($currentAddr === '' || $this->normalizeText($currentAddr) !== $this->normalizeText($pendingAddr)) {
+                return false;
+            }
+
+            $currentSource = $currentParams['delivery_address_source'];
+            $pendingSource = $pending['delivery_address_source'] ?? null;
+            if (empty($currentSource) || empty($pendingSource)) {
+                return false;
+            }
+
+            if ($currentSource === $pendingSource) {
+                // Exact source match
+            } elseif ($currentSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
+                // Verified workflow address matching original evidence
+                $storedState = $conversation->metadata['delivery_address_state'] ?? null;
+                $origSource = is_array($storedState) ? ($storedState['original_source'] ?? $storedState['source'] ?? null) : null;
+                if (empty($origSource) || $origSource !== $pendingSource) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else {
+            // Pickup: consistently represent absence of delivery provenance
+            $currentSource = $currentParams['delivery_address_source'] ?? null;
+            if ($currentSource !== null && $currentSource !== 'pickup') {
+                return false;
+            }
+        }
+
+        // 7. Identity & Version checks
+        if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
+            (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
+            return false;
+        }
+
+        if ((string) ($pending['cart_id'] ?? '') !== (string) $cart->id) {
+            return false;
+        }
+
+        if ((int) ($pending['cart_version'] ?? 1) !== (int) ($cart->version ?? 1)) {
+            return false;
+        }
+
+        if (($pending['cart_fingerprint'] ?? '') !== $this->calculateCartFingerprint($cart)) {
+            return false;
+        }
+
+        // 8. Authoritative monetary totals check
+        if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
+            round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
+            return false;
+        }
+
+        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : round((float) $cart->delivery_fee, 2);
+        if (round((float) ($pending['delivery_fee'] ?? 0.00), 2) !== $expectedDeliveryFee) {
+            return false;
+        }
+
+        $expectedTotal = ($pending['fulfillment_type'] === 'pickup')
+            ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
+            : round((float) $cart->total, 2);
+        if (round((float) ($pending['total'] ?? 0.00), 2) !== $expectedTotal) {
+            return false;
+        }
+
+        $pending['state'] = self::STATE_AUTHORIZED;
+        $pending['authorized'] = true;
+        $pending['confirmed_by_message_id'] = (string) $message->id;
+        $pending['confirmed_at'] = now()->toIso8601String();
+
+        $conv = $conversation->fresh() ?? $conversation;
+        $metadata = $conv->metadata ?? [];
+        $metadata['pending_order_confirmation'] = $pending;
+        $conv->update(['metadata' => $metadata]);
+        $conversation->metadata = $metadata;
+
+        return true;
+    }
+
+    /**
+     * Defense-in-depth assertion before RestaurantOrder creation.
+     */
+    public function assertAuthorizedForOrder(Conversation $conversation, Cart $cart, array $params = []): array
+    {
+        $pending = $this->getPending($conversation);
+
+        if (! $pending) {
+            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Order placement requires explicit final customer confirmation.');
+        }
+
+        if ((string) ($pending['business_id'] ?? '') !== (string) $conversation->business_id ||
+            (string) ($pending['conversation_id'] ?? '') !== (string) $conversation->id) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Business or conversation identity mismatch.');
+        }
+
+        if ((string) ($pending['cart_id'] ?? '') !== (string) $cart->id) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cart identity changed since final confirmation was prepared.');
+        }
+
+        if ((int) ($pending['cart_version'] ?? 1) !== (int) ($cart->version ?? 1)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cart contents or quantities changed since final confirmation was prepared.');
+        }
+
+        if (($pending['cart_fingerprint'] ?? '') !== $this->calculateCartFingerprint($cart)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Cart line items, variants, add-ons, or instructions changed since final confirmation was prepared.');
+        }
+
+        if (empty($pending['prompt_issued']) || empty($pending['prompt_issued_at']) || ! empty($pending['prompt_issuance_failed'])) {
+            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer-facing confirmation summary has not been issued yet.');
+        }
+
+        if (! empty($pending['snapshot_id']) && (empty($pending['prompt_snapshot_id']) || $pending['prompt_snapshot_id'] !== $pending['snapshot_id'])) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Summary prompt was not issued for the active checkout snapshot.');
+        }
+
+        if (($pending['state'] ?? '') !== self::STATE_AUTHORIZED || empty($pending['authorized'])) {
+            throw new InvalidArgumentException('FINAL_CONFIRMATION_REQUIRED: Customer final confirmation has not been authorized yet.');
+        }
+
+        // Mandatory parameters comparison
+        $requiredKeys = ['fulfillment_type', 'payment_method', 'notes'];
+        foreach ($requiredKeys as $rk) {
+            if (! array_key_exists($rk, $params)) {
+                throw new InvalidArgumentException("STALE_FINAL_CONFIRMATION: Required checkout parameter '{$rk}' missing.");
+            }
+        }
+
+        if ($params['fulfillment_type'] !== $pending['fulfillment_type']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Fulfillment type changed.');
+        }
+
+        if ($params['payment_method'] !== $pending['payment_method']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Payment method changed.');
+        }
+
+        // Notes comparison with null/empty normalization
+        $normParamsNotes = trim((string) ($params['notes'] ?? ''));
+        $normPendingNotes = trim((string) ($pending['notes'] ?? ''));
+        if ($normParamsNotes !== $normPendingNotes) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Customer notes changed since final confirmation was prepared.');
+        }
+
+        if ($pending['fulfillment_type'] === 'delivery') {
+            if (! array_key_exists('delivery_address', $params) || $this->normalizeText((string) $params['delivery_address']) !== $this->normalizeText((string) $pending['delivery_address'])) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address changed or missing.');
+            }
+
+            if (! array_key_exists('delivery_address_source', $params)) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source missing.');
+            }
+
+            $currentSource = $params['delivery_address_source'];
+            $pendingSource = $pending['delivery_address_source'] ?? null;
+            $sourceMatches = ($currentSource === $pendingSource);
+            if (! $sourceMatches && $currentSource === DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED) {
+                $storedState = $conversation->metadata['delivery_address_state'] ?? null;
+                $origSource = is_array($storedState) ? ($storedState['original_source'] ?? $storedState['source'] ?? null) : null;
+                $sourceMatches = (! empty($origSource) && $origSource === $pendingSource);
+            }
+
+            if (! $sourceMatches) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source changed or missing.');
+            }
+        } else {
+            // Pickup: consistently represent absence of delivery provenance
+            $currentSource = $params['delivery_address_source'] ?? null;
+            if ($currentSource !== null && $currentSource !== 'pickup') {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Delivery address source must be absent for pickup orders.');
+            }
+        }
+
+        if (round((float) $cart->subtotal, 2) !== round((float) $pending['subtotal'], 2) ||
+            round((float) $cart->discount, 2) !== round((float) $pending['discount'], 2)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative cart totals do not match confirmed summary.');
+        }
+
+        $expectedDeliveryFee = ($pending['fulfillment_type'] === 'pickup') ? 0.00 : round((float) $cart->delivery_fee, 2);
+        if (round((float) ($pending['delivery_fee'] ?? 0.00), 2) !== $expectedDeliveryFee) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative delivery fee does not match confirmed summary.');
+        }
+
+        $expectedTotal = ($pending['fulfillment_type'] === 'pickup')
+            ? max(0.00, round((float) $cart->subtotal - (float) $cart->discount, 2))
+            : round((float) $cart->total, 2);
+        if (round((float) ($pending['total'] ?? 0.00), 2) !== $expectedTotal) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Authoritative total does not match confirmed summary.');
+        }
+
+        // Verify confirmed message record
+        $msgId = $pending['confirmed_by_message_id'] ?? null;
+        if (empty($msgId)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Missing confirmation message reference.');
+        }
+
+        $message = Message::find($msgId);
+        if (! $message) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Referenced confirmation message not found.');
+        }
+
+        if (! $this->isValidCustomerMessage($message, $conversation)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message is not a legitimate inbound customer message.');
+        }
+
+        if (! empty($pending['prepared_from_message_id']) && (string) $message->id === (string) $pending['prepared_from_message_id']) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the preparation message.');
+        }
+
+        $messageCreatedAt = Carbon::parse($message->created_at);
+
+        if (! empty($pending['prepared_from_message_id'])) {
+            $prepMessage = Message::find($pending['prepared_from_message_id']);
+            if ($prepMessage && $messageCreatedAt->lte(Carbon::parse($prepMessage->created_at))) {
+                throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout preparation message.');
+            }
+        }
+
+        if ($messageCreatedAt->lte(Carbon::parse($pending['created_at']))) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before checkout snapshot was prepared.');
+        }
+
+        if ($messageCreatedAt->lte(Carbon::parse($pending['prompt_issued_at']))) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before summary prompt was issued.');
+        }
+
+        if (! empty($pending['prompt_message_id'])) {
+            $promptMsg = Message::find($pending['prompt_message_id']);
+            if ($promptMsg) {
+                if (! in_array($promptMsg->status, ['sent', 'queued', 'delivered'], true)) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation prompt message was not successfully queued or sent.');
+                }
+                if ((string) $message->id === (string) $promptMsg->id) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message cannot be the prompt message.');
+                }
+                if ($messageCreatedAt->lte(Carbon::parse($promptMsg->created_at))) {
+                    throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message was created before prompt message.');
+                }
+            }
+        }
+
+        if (! $this->isExplicitConfirmation((string) $message->content)) {
+            throw new InvalidArgumentException('STALE_FINAL_CONFIRMATION: Confirmation message does not contain affirmative consent.');
+        }
+
+        return $pending;
+    }
+
+    /**
+     * Consume / clear pending confirmation state after order creation or explicit rejection.
+     */
+    public function clear(Conversation $conversation): void
+    {
+        $metadata = $conversation->metadata ?? [];
+        unset($metadata['pending_order_confirmation']);
+        $conversation->update(['metadata' => $metadata]);
+    }
+
+    /**
+     * Safely format confirmation required response array for tool returns / LLM (without token).
+     */
+    public function formatConfirmationRequiredResponse(array $pending): array
+    {
+        return [
+            'success' => false,
+            'error' => 'FINAL_CONFIRMATION_REQUIRED',
+            'confirmation_required' => true,
+            'snapshot_id' => $pending['snapshot_id'] ?? null,
+            'subtotal' => (float) ($pending['subtotal'] ?? 0),
+            'delivery_fee' => (float) ($pending['delivery_fee'] ?? 0),
+            'discount' => (float) ($pending['discount'] ?? 0),
+            'total' => (float) ($pending['total'] ?? 0),
+            'fulfillment_type' => $pending['fulfillment_type'] ?? 'delivery',
+            'delivery_address' => $pending['delivery_address'] ?? null,
+            'delivery_address_source' => $pending['delivery_address_source'] ?? null,
+            'payment_method' => $pending['payment_method'] ?? 'cod',
+            'message' => 'FINAL CONFIRMATION REQUIRED: Please show the customer their complete order summary (subtotal, delivery fee, payment method, delivery address if applicable, total) and ask for explicit confirmation (e.g. "Kya main aap ka order confirm kar doon?") before calling Create_Order.',
+        ];
+    }
+
+    /**
+     * Sanitize snapshot for exposure in outbound message metadata or API responses.
+     * Guarantees confirmation_token and internal authorization secrets are NEVER exposed.
+     */
+    public function sanitizeSnapshotForExposure(array $snapshot): array
+    {
+        return [
+            'state' => $snapshot['state'] ?? self::STATE_AWAITING,
+            'cart_id' => $snapshot['cart_id'] ?? null,
+            'cart_version' => $snapshot['cart_version'] ?? null,
+            'subtotal' => (float) ($snapshot['subtotal'] ?? 0),
+            'delivery_fee' => (float) ($snapshot['delivery_fee'] ?? 0),
+            'discount' => (float) ($snapshot['discount'] ?? 0),
+            'total' => (float) ($snapshot['total'] ?? 0),
+            'fulfillment_type' => $snapshot['fulfillment_type'] ?? 'delivery',
+            'delivery_address' => $snapshot['delivery_address'] ?? null,
+            'delivery_address_source' => $snapshot['delivery_address_source'] ?? null,
+            'payment_method' => $snapshot['payment_method'] ?? 'cod',
+            'notes' => $snapshot['notes'] ?? null,
+            'created_at' => $snapshot['created_at'] ?? null,
+        ];
+    }
+
+    private function normalizeText(string $text): string
+    {
+        $text = mb_strtolower(trim($text));
+        $text = preg_replace('/[^\p{L}\p{N}\s]+/u', ' ', $text);
+
+        return trim(preg_replace('/\s+/', ' ', $text));
+    }
+}

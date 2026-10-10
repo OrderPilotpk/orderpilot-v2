@@ -806,11 +806,12 @@ class RestaurantTransactionTruthTest extends TestCase
         $cartService->addItem($cart, $burger->id, 2);
 
         $orderService = app(RestaurantOrderService::class);
+        $sysAuth = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue((string)$this->business->id, (string)$this->conversation->id, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
         $orderData = $orderService->createFromCart($this->business->id, $this->conversation->id, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Latifabad Unit 7, house 45',
             'payment_method' => 'cod',
-        ]);
+        ], null, $sysAuth);
 
         $this->assertEquals('Latifabad (Units 1-12)', $orderData['delivery_area']);
         $this->assertEquals(100, (int)$orderData['delivery_fee']);
@@ -835,11 +836,12 @@ class RestaurantTransactionTruthTest extends TestCase
         $cartService->addItem($cart, $burger->id, 2);
 
         $orderService = app(RestaurantOrderService::class);
+        $sysAuth = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue((string)$this->business->id, (string)$this->conversation->id, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
         $orderData = $orderService->createFromCart($this->business->id, $this->conversation->id, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Latifabad Unit 7, house 45',
             'payment_method' => 'cod',
-        ]);
+        ], null, $sysAuth);
 
         $this->assertEquals('Latifabad (Units 1-12)', $orderData['delivery_area']);
         $this->assertEquals(100, (int)$orderData['delivery_fee']);
@@ -1147,11 +1149,12 @@ class RestaurantTransactionTruthTest extends TestCase
         $this->assertEquals(5390.00, (float)$cart->subtotal);
 
         // Finalize order with Latifabad delivery address and Cash on Delivery
+        $sysAuth = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue((string)$this->business->id, (string)$this->conversation->id, \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER);
         $orderData = $orderService->createFromCart($this->business->id, $this->conversation->id, [
             'fulfillment_type' => 'delivery',
             'delivery_address' => 'Latifabad Unit 7, house 45, Hyderabad',
             'payment_method' => 'cod',
-        ]);
+        ], null, $sysAuth);
 
         $this->assertEquals('Latifabad (Units 1-12)', $orderData['delivery_area']);
         $this->assertEquals(5390.00, (float)$orderData['subtotal']);

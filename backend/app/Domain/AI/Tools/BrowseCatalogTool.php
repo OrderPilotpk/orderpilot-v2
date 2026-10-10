@@ -17,7 +17,7 @@ class BrowseCatalogTool implements AiToolInterface
 
     public function getDescription(): string
     {
-        return 'Browse the restaurant menu and available categories/items when the customer asks for the menu, what is available, or general offerings (e.g. "menu dikhao", "menu me kya hai", "what do you have"). Do not use for specific search terms.';
+        return 'Browse the restaurant menu, catalog, or available offerings when the customer asks for the menu, what is available, deals, or general offerings in any language or phrasing (e.g. "menu", "deals", "kya hai", "show catalog"). Do not use for specific item search terms.';
     }
 
     public function getParameters(): array

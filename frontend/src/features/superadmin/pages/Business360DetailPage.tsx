@@ -226,7 +226,9 @@ export function Business360DetailPage() {
         role: u.role || 'Member',
         status: u.status || 'active',
         joinedAt: u.joinedAt || '—',
+        lastActiveAt: u.lastLoginAt || 'Not available',
         lastLoginAt: u.lastLoginAt ?? null,
+        activityCount: u.activityCount ?? 0,
       }));
     }
     return [];

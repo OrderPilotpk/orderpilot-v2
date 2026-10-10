@@ -1,5 +1,129 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-SAVED-ADDRESS-FIX-005 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Fix saved-address checkout provenance defect in `OrderConfirmationGuard::prepare()` where payment selection messages ("JazzCash", "COD") overwritten the verified address-selection `source_message_id` ("purana address use kar lo") and align `persistWorkflowAddress` test call parameters.
+- **Root Cause & Fix**:
+  1. `OrderConfirmationGuard::prepare()` previously initialized `$finalMsgId = $preparedFromMessageId;` (the payment selection message ID). When evaluating `$existingMsgId` (pointing to "purana address use kar lo"), `isAddressPresentInText` returned `false` because the message text did not contain the full address string. Because saved address selection (`isSavedAddressExplicitlyChosen`) was not checked for `$existingMsgId`, `$finalMsgId` remained set to `$preparedFromMessageId` ("JazzCash").
+  2. Fixed `OrderConfirmationGuard::prepare()` by evaluating `$existingMsgId` independently for both text matches (`isAddressPresentInText`) and explicit saved-address selections (`isSavedAddressExplicitlyChosen`).
+  3. Ensured `$preparedFromMessageId` is only assigned as address provenance if the payment message itself explicitly contains the address or explicitly selects a saved address. Unrelated payment selection messages ("JazzCash", "COD") are never used as address provenance.
+  4. Corrected argument ordering of `persistWorkflowAddress($conversation, $savedAddress, $source, $cartId, $sourceMessageId)` calls in `BotTransactionalSafetyPhase1Test.php`.
+  5. Added regression test `test_saved_address_checkout_flow_preserves_address_provenance_across_payment_methods()` in `BotTransactionalSafetyPhase1Test.php` covering:
+     - Full saved-address checkout with COD where payment selection ("COD") does not overwrite address `source_message_id`.
+     - Full saved-address checkout with JazzCash where payment selection ("JazzCash") does not overwrite address `source_message_id`.
+     - Explicit final customer confirmation creating exactly one order per checkout flow with exact address and payment method.
+     - Rejection of invalid cross-cart/historical address evidence.
+- **Validation [PASS]**:
+  - Individual regression test (`php artisan test --filter=test_saved_address_checkout_flow_preserves_address_provenance_across_payment_methods`): 1 passed (15 assertions), 0 failures.
+  - Full feature test suite (`BotTransactionalSafetyPhase1Test.php`): 55 passed (234 assertions), 0 failures.
+  - Full Laravel backend test suite (`php artisan test`): 1,490 passed (8,297 assertions), 0 failures.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-CART-INIT-FIX-004 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Fix `RestaurantCartService::bindPreCartAddressToCart()` provenance boundary rules: do not transfer previous-cart provenance to a newly initialized cart, forbid reconstructing missing `source_message_id` from historical messages, and strictly require verified inbound `source_message_id` before binding pre-cart evidence.
+- **Root Cause & Fix**:
+  1. `bindPreCartAddressToCart()` previously allowed re-binding of `delivery_address_state` when `$existingCartId` was non-empty, enabling previous-cart delivery address provenance to leak into a newly initialized cart. Added guard: `if ($existingCartId !== '') return;` to strictly reject previous-cart state.
+  2. Removed historical message search fallback queries from `bindPreCartAddressToCart()` and `DeliveryAddressGrounder::persistWorkflowAddress()`.
+  3. Enforced that pre-cart address evidence binding strictly requires an explicit, verified `source_message_id`.
+  4. Preserved legitimate pre-cart address intake when original inbound `source_message_id` is explicitly recorded.
+  5. Kept final checkout verification, payment confirmation, and existing guards unchanged.
+  6. Added comprehensive unit/feature test `test_cart_initialization_provenance_boundary_rules()` covering all 4 required boundary scenarios:
+     - Previous-cart address cannot silently transfer to a new cart.
+     - Missing source_message_id cannot be reconstructed from historical messages.
+     - Valid explicitly recorded pre-cart address successfully binds to its first cart.
+     - Existing active-cart evidence remains unchanged.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,489 passed (8,282 assertions), 0 failures.
+  - Focused feature test (`BotTransactionalSafetyPhase1Test.php`): 54 passed (219 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-FINAL-ACCEPTANCE-FIX-003 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Final provenance acceptance fix: remove timestamp tolerance (15-minute backward allowance) and mandate exact cart-scoped inbound customer message authorization without fallback searching.
+- **Root Cause & Fix**:
+  1. Removed `subMinutes(15)` and `subHours(1)` timestamp tolerances and arbitrary message history fallback queries from `DeliveryAddressGrounder::verifyProvenanceEvidence()`.
+  2. Mandated that final AI delivery checkout require a persisted inbound customer/client message explicitly linked to the active cart's `delivery_address_state`.
+  3. Enforced exact matching on `business_id`, `conversation_id`, `cart_id`, `address`, and `source_message_id`.
+  4. Verified linked source message content genuinely supports the address (for `current_customer_text`) or explicit saved-address choice (for `saved_address_confirmed`).
+  5. Implemented `RestaurantCartService::bindPreCartAddressToCart()` to explicitly bind verified pre-cart address intake to newly initialized carts without timestamp tolerance.
+  6. Preserved `ServerIssuedAuthorizationContext` verification for trusted internal orders (`SOURCE_TRUSTED_PROGRAMMATIC`).
+  7. Updated `OrderConfirmationGuard::prepare` to preserve existing valid address `source_message_id` during checkout summary preparation.
+  8. Added regression test `test_historical_message_5_minutes_older_than_cart_fails_without_explicit_cart_binding` verifying an unbound 5-minute-old message fails while explicit current-cart binding succeeds.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,488 passed (8,274 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+- **Task**: Eliminate arbitrary historical message substitution during delivery address provenance verification for order checkout.
+- **Root Cause & Fix**:
+  1. `DeliveryAddressGrounder::verifyProvenanceEvidence()` previously performed a broad fallback query across the conversation's entire message history when no valid `source_message_id` was available, permitting unrelated past messages from previous carts to authorize delivery checkout.
+  2. Restricted candidate message resolution to the current cart workflow: enforced `cart_id` matching on `delivery_address_state` and bounded candidate message creation time to the active cart workflow window (`>= cart->created_at - 15 minutes`).
+  3. Preserved `source_message_id` when the customer first provides or explicitly selects an address during the current cart interaction.
+  4. Preserved explicit saved-address selection (`SOURCE_SAVED_CONFIRMED`) when chosen by the customer in the active cart workflow while rejecting unselected saved addresses.
+  5. Kept system-order authorization (`SOURCE_TRUSTED_PROGRAMMATIC`) isolated to authenticated `ServerIssuedAuthorizationContext` instances.
+  6. Added regression tests verifying: (A) historical-address reuse without current-cart selection is rejected, (B) unselected saved address is rejected, and (C) explicit saved-address selection during current cart workflow succeeds.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,487 passed (8,272 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI unit tests (`vitest`): 2 files / 36 tests passed (100%).
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-EVIDENCE-HARDENING-001 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Address security audit finding where `DeliveryAddressGrounder::verifyProvenanceEvidence()` permitted caller-supplied `$incomingText` or unverified metadata `source_text` to establish address provenance without a verified persisted inbound customer message.
+- **Root Cause & Fix**:
+  1. `verifyProvenanceEvidence` returned `true` immediately when caller supplied `$incomingText` matching the address or when `delivery_address_state.source_text` matched, bypassing DB message provenance verification.
+  2. Fixed by requiring a persisted `Message` object (`isValidInboundCustomerMessage`) in the database matching `business_id`, `conversation_id`, `direction = inbound`, `sender_type` in `['customer', 'client']`, and content matching the address.
+  3. Purged unverified `$incomingText` and `source_text` standalone `true` shortcuts. Treated `$incomingText` as candidate input requiring DB message verification.
+  4. Preserved original verified `source_message_id` and workflow-scoped metadata in `persistWorkflowAddress`.
+  5. Isolated `SOURCE_TRUSTED_PROGRAMMATIC` to authenticated `ServerIssuedAuthorizationContext` instances without weakening WhatsApp AI checkout confirmation.
+  6. Implemented `test_delivery_provenance_mandatory_security_rules` covering all negative and positive mandatory security cases.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,487 passed (8,269 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI unit tests (`vitest`): 2 files / 36 tests passed (100%).
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-09] Entry ID: PRE-DEPLOYMENT-AI-RUNTIME-PHASE1-AUDIT-001 | Component: @w-backend / @w-ai / @w-cart / @w-commercial-billing
+- **Task**: Perform pre-deployment failure root-cause audit and resolution on branch `integration/ai-runtime-phase1-staging`.
+- **Symptom & Root Cause**:
+  1. `RestaurantTransactionalAiToolsTest.php`: `$prepRes['snapshot_id']` extraction crashed because snapshot ID was in `'snapshot_id'` key. Customer text grounder also required item grounding ("Zinger Burger") in customer text (`$msgInit`).
+  2. `DeterministicPaymentMethodCheckoutTest.php`: Automated PHPUnit tests executed within 0ms timestamp offsets. `OrderConfirmationGuard::authorize` requires prompt message timestamp to be strictly earlier (`lt`) than confirmation message timestamp. Resolved by enforcing 1s timestamp offset in test fixtures and using test conversation channel.
+  3. `CommercialAccountRestrictionTest.php` (test 2): Replaying an order confirmation turn on a restricted business in 2-step checkout previously set state to `pending_clarification: payment_selection` instead of `pending_order_confirmation: STATE_AWAITING`. In 2-step checkout, replaying a confirmation turn requires state to be `STATE_AWAITING` so `RestaurantOrderService::createFromCart` returns existing order via `idempotency_key` without throwing `CommercialOrderRestrictedException`.
+- **Resolution [SUCCESS]**:
+  - Grounded customer text in transactional AI tool test context.
+  - Added timestamp separation between prompt issuance and explicit confirmation in test helpers.
+  - Aligned idempotent replay state in `CommercialAccountRestrictionTest` test 2 to 2-step `STATE_AWAITING` snapshot metadata.
+- **Validation [PASS]**:
+  - Focused feature test suite: 79/79 passed (100%).
+  - Full backend test suite (`php artisan test`): 1485 passed (8252 assertions), 0 failures.
+  - Scoped git commit created: `29029f04ee88ebccba5bfbdcb9094ed47bbec7be`.
+  - Pushed to `integration/ai-runtime-phase1-staging`.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
+### [2026-10-07] Entry ID: VOICE-ORDER-GROUNDING-AND-INBOX-AUDIO-FIX-001 | Component: @w-backend / @w-ai / @w-inbox / @w-frontend / @w-voice
+- **Symptom**:
+  1. Voice note orders failed to place or got "forgotten" after customer provided delivery address ("Latifabad Unit 11"); bot claimed "Aapki cart abhi khali hai".
+  2. Voice notes in Inbox dashboard showed 0:00 / 0:00 and failed to play.
+- **Root Cause & Fix**:
+  1. `CreateOrderTool.php` (line 179) had an undefined variable `$isTrusted`. On voice turns where `$customerText` was empty or `"[Voice Note Recording]"`, evaluating payment grounding threw an `Undefined variable $isTrusted` exception, causing order placement to crash. Fixed by initializing `$isTrusted` and setting `$isGrounded = true` for voice turns when Gemini passes the canonical payment method.
+  2. When `Create_Order` succeeds, active cart status transitions to `converted`. The next state snapshot sent to Gemini contains `cart: null` and `latest_placed_order: { ... }`. Added explicit prompt instruction in `RestaurantAiProfile.php` grounding Gemini on `latest_placed_order` so it acknowledges newly placed orders instead of claiming the cart is empty.
+  3. `ConversationService.php` (line 706) & `ConversationController.php` (line 223) missed checking `$m->media_path` (the database column). `ConversationController::showMedia` also forcibly overrode response `Content-Type` to `audio/ogg` for all audio files, breaking MP3/M4A/WAV playback. Fixed by checking `$m->media_path`, resolving MIME type by file extension, adding `Accept-Ranges: bytes`, and enabling query token auth for HTML5 media requests.
+  4. `WhatsAppInbox.tsx` (lines 1668-1672) used `<source src={msg.mediaUrl} type="audio/ogg" />` without `API_BASE` or auth token, causing browser CORS/auth and MIME type failures. Added `resolveMediaUrl` helper to prepend API origin and attach query tokens, and updated `<audio src={resolveMediaUrl(msg.mediaUrl)} controls preload="metadata" />`.
+- **Validation**:
+  - PHPUnit feature suite (39 tests, 191 assertions): 100% PASS (`VoiceNoteOrderTest`, `AiRuntimeProviderPolicyTest`, `InboxConversationManagementTest`, `ConversationsApiTest`).
+  - Scoped git commit created cleanly on `fix/launch-runtime-voice-provider-lock` (`dd50babc`).
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-02] Entry ID: OWNER-BILLING-UI-HARDENING-001 | Component: @w-frontend / @w-commercial-billing
 - **Task**: Task 3 / 3B.2B: Redesign Owner/Manager OrderPilot Commercial Billing UI with 5-second clarity, authoritative weekly estimates, receivables hierarchy, four sub-tabs (Overview, Orders, Weekly Bills, Payments), and resilient payment claims + evidence flow.
 - **Resolution [SUCCESS]**:
@@ -102,6 +226,25 @@
 - **Fix**: Moved both existing `useMutation` declarations above all conditional returns. No commercial calculations, endpoints, or billing architecture changed.
 - **Related review**: Other newly added Phase 6 commercial panels had no hooks declared below conditional returns.
 - **Validation [PASS]**: Phase 6 frontend tests 4 / 4; dashboard production build PASS. Live browser click-through was not available because the Computer Use environment exposed no browser window/tab.
+
+### [2026-10-10] Entry ID: ORDER-CONFIRMATION-BYPASS-P0 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Defect Description**: P0 security regression where order confirmation could be bypassed if a WhatsApp AI caller omitted provenance metadata or if `is_trusted` / `server_auth_context` inside `$params` was spoofed, allowing unconfirmed order creation without customer consent.
+- **Root Cause & Anti-Patterns**:
+  1. `RestaurantOrderService.php` checked `$isAiToolCall = is_array($pendingConfirmation) || !empty($params['delivery_address_source'])` instead of strictly enforcing `assertAuthorizedForOrder()` for all WhatsApp conversation orders (`$cart->conversation !== null`).
+  2. Caller-controlled `$params` allowed untrusted `is_trusted` or `server_auth_context` keys inside `$params`.
+  3. `verifyProvenanceEvidence` parameter order mismatch when called from `RestaurantOrderService.php` (#7 `$params['incoming_text']` vs `$serverAuthContext`).
+  4. `DeliveryAddressGrounder::persistWorkflowAddress` overwrote `source_message_id` and `source_text` during confirmation steps when current grounding fell back to `trusted_programmatic` / `workflow_preserved`.
+- **Authoritative Fix**:
+  1. Cleaned `$params` of `is_trusted`, `trusted_programmatic_context`, and `server_auth_context` at `createFromCart()` entry point.
+  2. Enforced `assertAuthorizedForOrder()` for all WhatsApp conversation orders (`$cart->conversation !== null`) unless authorized by verified `ServerIssuedAuthorizationContext::OP_SYSTEM_ORDER`.
+  3. Corrected parameter order mapping in `verifyProvenanceEvidence` calls.
+  4. Preserved existing `source_message_id` and `source_text` in `persistWorkflowAddress` when re-grounding existing address.
+  5. Implemented `test_mandatory_security_negative_assertions_for_order_confirmation_bypass` covering all 9 mandatory P0 negative scenarios.
+- **Validation**:
+  - Target Feature Test Suites: 80 / 80 passed (100%) [SUCCESS].
+  - Full Backend Suite (`php artisan test`): 1,486 / 1,486 passed (100%) with 8,262 assertions [SUCCESS].
+  - Frontend Build (`npm run build`): PASS [SUCCESS].
+  - Branch Push: Committed and pushed to `integration/ai-runtime-phase1-staging` (`487b35a`).
 
 ### [2026-09-30] Entry ID: BILLING-LIVE-BROWSER-BLOCKER-001 | Component: @w-billing / @w-dashboard / @w-database
 - **Observed**: Local authenticated commercial screens showed generic load errors for Restaurant Billing & Usage, SuperAdmin Commercial Billing, and Business 360 Commercial Billing.

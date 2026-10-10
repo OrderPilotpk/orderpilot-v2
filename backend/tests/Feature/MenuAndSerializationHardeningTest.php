@@ -39,6 +39,7 @@ class MenuAndSerializationHardeningTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->bindDeterministicGeminiRuntimeForNonProviderTest();
 
         Event::fake([
             MessageCreated::class,

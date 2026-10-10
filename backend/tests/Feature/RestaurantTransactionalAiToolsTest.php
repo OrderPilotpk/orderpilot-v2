@@ -314,11 +314,27 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_create_order_from_cart_creates_order_and_converts_cart(): void
     {
+        $authContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue(
+            (string) $this->restaurantA->id,
+            (string) $this->convA1->id,
+            \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+        );
+
+        $msgInit = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 Zinger Burger Street 5, Phase 2, Qasimabad cod pe',
+            'status' => 'received',
+        ]);
+
         $context = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
-            'incoming_message_id' => 'msg_init_order_1',
-            'trusted_programmatic_context' => true,
+            'incoming_message_id' => (string) $msgInit->id,
+            'server_auth_context' => $authContext,
+            'incoming_text' => $msgInit->content,
         ];
 
         // Add 1 Zinger
@@ -327,12 +343,64 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'quantity' => 1,
         ], $context);
 
+        $prepRes = $this->createOrderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Street 5, Phase 2, Qasimabad',
+            'payment_method' => 'cod',
+            'notes' => 'Call before arriving',
+        ], $context);
+
+        $snapshotId = $prepRes['snapshot_id'];
+
+        $guard = app(\App\Domain\AI\Services\OrderConfirmationGuard::class);
+        $this->convA1->refresh();
+        $pending = $guard->getPending($this->convA1);
+        $pending['created_at'] = now()->subSeconds(10)->toIso8601String();
+        $this->convA1->update(['metadata' => array_merge($this->convA1->metadata ?? [], ['pending_order_confirmation' => $pending])]);
+
+        $promptIssuedAt = now()->subSeconds(2);
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'created_at' => $promptIssuedAt,
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshotId,
+            ],
+        ]);
+
+        $guard->markPromptIssued(
+            $this->convA1,
+            (string) $promptMsg->id,
+            $snapshotId,
+            $promptIssuedAt
+        );
+
+        $msgConfirm = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        $contextConfirm = array_merge($context, [
+            'incoming_message_id' => (string) $msgConfirm->id,
+            'incoming_text' => $msgConfirm->content,
+        ]);
+
         // Place order
         $orderRes = $this->createOrderTool->execute([
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
             'notes' => 'Call before arriving',
-        ], $context);
+        ], $contextConfirm);
 
         $this->assertArrayNotHasKey('error', $orderRes);
         $this->assertEquals('new', $orderRes['status']);
@@ -347,7 +415,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $this->assertStringStartsWith('OP-', $orderNumber);
 
         // Verify Cart converted
-        $cart = Cart::where('conversation_id', $this->convA1->id)->first();
+        $cart = Cart::where('conversation_id', $this->convA1->id)->where('business_id', $this->restaurantA->id)->latest()->first();
         $this->assertEquals('converted', $cart->status);
 
         // Verify Customer order stats for new/unsettled order remain 0 until completed
@@ -358,11 +426,27 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
     public function test_create_order_idempotency_prevents_duplicate_orders(): void
     {
+        $authContext = \App\Domain\AI\Services\ServerIssuedAuthorizationContext::issue(
+            (string) $this->restaurantA->id,
+            (string) $this->convA1->id,
+            \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
+        );
+
+        $msgInit = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 Zinger Burger Street 5, Phase 2, Qasimabad cod pe',
+            'status' => 'received',
+        ]);
+
         $context = [
             'business_id' => $this->restaurantA->id,
             'conversation_id' => $this->convA1->id,
-            'incoming_message_id' => 'msg_same_idempotency_key',
-            'trusted_programmatic_context' => true,
+            'incoming_message_id' => (string) $msgInit->id,
+            'server_auth_context' => $authContext,
+            'incoming_text' => $msgInit->content,
         ];
 
         // Add item
@@ -371,11 +455,62 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'quantity' => 1,
         ], $context);
 
+        $prepRes = $this->createOrderTool->execute([
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Street 5, Phase 2, Qasimabad',
+            'payment_method' => 'cod',
+        ], $context);
+
+        $snapshotId = $prepRes['snapshot_id'];
+
+        $guard = app(\App\Domain\AI\Services\OrderConfirmationGuard::class);
+        $this->convA1->refresh();
+        $pending = $guard->getPending($this->convA1);
+        $pending['created_at'] = now()->subSeconds(10)->toIso8601String();
+        $this->convA1->update(['metadata' => array_merge($this->convA1->metadata ?? [], ['pending_order_confirmation' => $pending])]);
+
+        $promptIssuedAt = now()->subSeconds(2);
+        $promptMsg = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'outbound',
+            'sender_type' => 'system',
+            'content' => 'Order summary prompt',
+            'status' => 'sent',
+            'created_at' => $promptIssuedAt,
+            'metadata' => [
+                'is_checkout_summary' => true,
+                'checkout_summary_snapshot_id' => $snapshotId,
+            ],
+        ]);
+
+        $guard->markPromptIssued(
+            $this->convA1,
+            (string) $promptMsg->id,
+            $snapshotId,
+            $promptIssuedAt
+        );
+
+        $msgConfirm = \App\Models\Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $this->convA1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'ji order confirm kar do',
+            'status' => 'received',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        $contextConfirm = array_merge($context, [
+            'incoming_message_id' => (string) $msgConfirm->id,
+            'incoming_text' => $msgConfirm->content,
+        ]);
+
         // First call
         $firstCall = $this->createOrderTool->execute([
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
-        ], $context);
+        ], $contextConfirm);
 
         $this->assertArrayNotHasKey('error', $firstCall);
         $this->assertFalse($firstCall['is_replay']);
@@ -385,7 +520,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $secondCall = $this->createOrderTool->execute([
             'delivery_address' => 'Street 5, Phase 2, Qasimabad',
             'payment_method' => 'cod',
-        ], $context);
+        ], $contextConfirm);
 
         $this->assertTrue($secondCall['is_replay']);
         $this->assertEquals($firstOrderNumber, $secondCall['order_number']);

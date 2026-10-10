@@ -35,16 +35,17 @@ class ConversationStateSnapshotService
         $conversation->loadMissing('customer');
         $customer = $conversation->customer;
 
-        // 1. Delivery location state from customer model & conversation metadata
-        $savedAddress = $customer?->delivery_address
-            ?? $customer?->address
-            ?? ($conversation->metadata['delivery_address'] ?? null);
+        // 1. Delivery location state: persistent saved address vs active grounded workflow address
+        $persistentSavedAddress = $customer?->delivery_address ?? $customer?->address;
+        $workflowAddressState = $conversation->metadata['delivery_address_state'] ?? null;
+        $groundedActiveAddress = is_array($workflowAddressState) ? ($workflowAddressState['address'] ?? null) : null;
+        $groundedActiveSource = is_array($workflowAddressState) ? ($workflowAddressState['source'] ?? null) : null;
 
         $savedArea = $customer?->delivery_area
             ?? $customer?->area
             ?? ($conversation->metadata['area'] ?? null);
 
-        $hasSavedAddress = ! empty($savedAddress);
+        $hasSavedAddress = ! empty($persistentSavedAddress);
 
         // 2. Active Cart State
         $cart = Cart::where('business_id', $business->id)
@@ -127,12 +128,39 @@ class ConversationStateSnapshotService
         $enabledFulfillmentTypes = $this->grounder->getEnabledFulfillmentTypes($business);
         $savedFulfillment = $conversation->metadata['fulfillment_type'] ?? null;
 
+        // 7. Safe Checkout Confirmation State (WITHOUT secret token)
+        $pendingConfirmation = $conversation->metadata['pending_order_confirmation'] ?? null;
+        $checkoutConfirmation = null;
+        if (is_array($pendingConfirmation) && ! empty($pendingConfirmation['state'])) {
+            $checkoutConfirmation = [
+                'state' => (string) $pendingConfirmation['state'],
+                'confirmation_required' => $pendingConfirmation['state'] === OrderConfirmationGuard::STATE_AWAITING,
+                'cart_id' => $pendingConfirmation['cart_id'] ?? null,
+                'cart_version' => $pendingConfirmation['cart_version'] ?? null,
+                'subtotal' => (float) ($pendingConfirmation['subtotal'] ?? 0),
+                'delivery_fee' => (float) ($pendingConfirmation['delivery_fee'] ?? 0),
+                'discount' => (float) ($pendingConfirmation['discount'] ?? 0),
+                'total' => (float) ($pendingConfirmation['total'] ?? 0),
+                'fulfillment_type' => $pendingConfirmation['fulfillment_type'] ?? null,
+                'payment_method' => $pendingConfirmation['payment_method'] ?? null,
+                'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? null,
+            ];
+        } else {
+            $checkoutConfirmation = [
+                'state' => 'none',
+                'confirmation_required' => false,
+            ];
+        }
+
         return [
             'conversation_id' => (string) $conversation->id,
             'customer_id' => $customer ? (string) $customer->id : null,
             'customer_name' => $customer?->name ?? 'Customer',
             'customer_phone' => $customer?->phone ?? null,
-            'saved_delivery_address' => $savedAddress,
+            'persistent_saved_address' => $persistentSavedAddress,
+            'grounded_active_address' => $groundedActiveAddress,
+            'grounded_active_address_source' => $groundedActiveSource,
+            'saved_delivery_address' => $persistentSavedAddress ?: $groundedActiveAddress,
             'saved_delivery_area' => $savedArea,
             'has_saved_delivery_address' => $hasSavedAddress,
             'active_cart' => $cartState,
@@ -144,6 +172,7 @@ class ConversationStateSnapshotService
                 'already_greeted' => $alreadyGreeted,
             ],
             'pending_clarification' => $pendingClarification,
+            'checkout_confirmation' => $checkoutConfirmation,
             'fulfillment_state' => [
                 'enabled_types' => $enabledFulfillmentTypes,
                 'saved_fulfillment' => $savedFulfillment,

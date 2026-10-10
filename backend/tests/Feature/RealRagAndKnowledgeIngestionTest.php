@@ -122,7 +122,7 @@ class RealRagAndKnowledgeIngestionTest extends TestCase
         $this->assertNotNull($chunk);
         $this->assertEquals($this->restaurantA->id, $chunk->business_id);
         $this->assertIsArray($chunk->embedding);
-        $this->assertCount(768, $chunk->embedding);
+        $this->assertCount(1024, $chunk->embedding);
     }
 
     public function test_native_knowledge_indexer_persists_chunks_and_metadata(): void
