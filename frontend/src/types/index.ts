@@ -76,6 +76,9 @@ export interface Workspace {
   timezone: string;
   logoUrl?: string | null;
   prepTimeMinutes?: number;
+  deliveryEnabled?: boolean;
+  takeawayEnabled?: boolean;
+  dineInEnabled?: boolean;
   deliveryFee?: number | null;
   minOrder?: number | null;
   email?: string | null;

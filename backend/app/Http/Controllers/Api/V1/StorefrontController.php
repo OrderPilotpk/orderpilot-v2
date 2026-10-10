@@ -126,7 +126,7 @@ class StorefrontController extends Controller
             'paymentMethods' => $payments['methods'],
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
-            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false),
+            'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
         ];
 
         // 2. Categories with active item counts
@@ -335,6 +335,11 @@ class StorefrontController extends Controller
         }
 
         // 3. Check table ordering is enabled and enforce current server settings
+        $meta = $business->metadata ?? [];
+        $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
+        if (! $dineInEnabled) {
+            return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
+        }
         $tableOrdering = $this->tableOrderingSettings($business);
         if (! $this->tableOrderingAvailability->isEntitled($business)) {
             return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);

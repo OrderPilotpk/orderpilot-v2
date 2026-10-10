@@ -338,6 +338,12 @@ export function SettingsPage() {
   const [closingTime, setClosingTime] = useState(settings?.closingTime || currentWorkspace.closingTime || '');
   const [deliveryFee, setDeliveryFee] = useState(settings?.deliveryFee ?? currentWorkspace.deliveryFee ?? null);
   const [minOrder, setMinOrder] = useState(settings?.minOrder ?? currentWorkspace.minOrder ?? null);
+  const [prepTimeMinutes, setPrepTimeMinutes] = useState<number>(settings?.prepTimeMinutes ?? currentWorkspace.prepTimeMinutes ?? 20);
+  const [deliveryEnabled, setDeliveryEnabled] = useState<boolean>(settings?.deliveryEnabled ?? currentWorkspace.deliveryEnabled ?? true);
+  const [takeawayEnabled, setTakeawayEnabled] = useState<boolean>(settings?.takeawayEnabled ?? currentWorkspace.takeawayEnabled ?? true);
+  const [dineInEnabled, setDineInEnabled] = useState<boolean>(settings?.dineInEnabled ?? currentWorkspace.dineInEnabled ?? true);
+  const [timezone, setTimezone] = useState<string>(settings?.timezone || currentWorkspace.timezone || 'Asia/Karachi');
+  const [currency, setCurrency] = useState<string>(settings?.currency || currentWorkspace.currency || 'PKR');
 
   // Payment Settings Form states
   const [codEnabled, setCodEnabled] = useState(settings?.paymentSettings?.cod_enabled ?? currentWorkspace.paymentSettings?.cod_enabled ?? false);
@@ -437,6 +443,12 @@ export function SettingsPage() {
     setClosingTime(src?.closingTime !== undefined ? (src.closingTime || '') : (srcWorkspace.closingTime || ''));
     setDeliveryFee(src?.deliveryFee !== undefined ? src.deliveryFee : (srcWorkspace.deliveryFee ?? null));
     setMinOrder(src?.minOrder !== undefined ? src.minOrder : (srcWorkspace.minOrder ?? null));
+    setPrepTimeMinutes(src?.prepTimeMinutes !== undefined ? Number(src.prepTimeMinutes) : (srcWorkspace.prepTimeMinutes ?? 20));
+    setDeliveryEnabled(src?.deliveryEnabled !== undefined ? Boolean(src.deliveryEnabled) : (srcWorkspace.deliveryEnabled ?? true));
+    setTakeawayEnabled(src?.takeawayEnabled !== undefined ? Boolean(src.takeawayEnabled) : (srcWorkspace.takeawayEnabled ?? true));
+    setDineInEnabled(src?.dineInEnabled !== undefined ? Boolean(src.dineInEnabled) : (srcWorkspace.dineInEnabled ?? true));
+    setTimezone(src?.timezone || srcWorkspace.timezone || 'Asia/Karachi');
+    setCurrency(src?.currency || srcWorkspace.currency || 'PKR');
   }, []);
 
   const syncPaymentsState = useCallback((srcSettings: any, srcWorkspace: any) => {
@@ -578,16 +590,9 @@ export function SettingsPage() {
     setIsSaving(true);
     setSaveError(null);
 
-    const hoursPayload = (openingTime && closingTime)
-      ? Array.from({ length: 7 }, (_, day) => ({
-          day_of_week: day,
-          open_time: openingTime.length === 5 ? `${openingTime}:00` : openingTime,
-          close_time: closingTime.length === 5 ? `${closingTime}:00` : closingTime,
-          is_closed: false,
-        }))
-      : undefined;
+    const isOwner = String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin);
 
-    const payload = {
+    const payload: Record<string, any> = {
       name: businessName,
       phone,
       whatsappPhone,
@@ -600,8 +605,16 @@ export function SettingsPage() {
       closingTime: closingTime || null,
       deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
       minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
-      hours: hoursPayload,
+      prepTimeMinutes: Number(prepTimeMinutes),
+      deliveryEnabled,
+      takeawayEnabled,
+      dineInEnabled,
     };
+
+    if (isOwner) {
+      payload.currency = currency;
+      payload.timezone = timezone;
+    }
 
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
@@ -1051,6 +1064,125 @@ export function SettingsPage() {
                   onChange={(e) => { setMinOrder(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Average Preparation Time
+                </label>
+                <select
+                  value={prepTimeMinutes}
+                  onChange={(e) => { setPrepTimeMinutes(Number(e.target.value)); setIsProfileDirty(true); }}
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none"
+                >
+                  {Array.from(new Set([15, 20, 30, 45, Number(prepTimeMinutes)])).sort((a, b) => a - b).map((mins) => (
+                    <option key={mins} value={mins}>
+                      {mins} minutes
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Timezone
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
+                <select
+                  value={timezone}
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
+                  onChange={(e) => { setTimezone(e.target.value); setIsProfileDirty(true); }}
+                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
+                >
+                  {Array.from(new Set(['Asia/Karachi', 'Asia/Dubai', 'UTC', timezone])).map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+                {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                  <span className="text-[11px] text-slate-400 block mt-1">
+                    Only business owners can change timezone settings.
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Currency
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
+                <select
+                  value={currency}
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
+                  onChange={(e) => { setCurrency(e.target.value); setIsProfileDirty(true); }}
+                  className={`w-full h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs outline-none ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
+                >
+                  {Array.from(new Set(['PKR', 'AED', 'USD', currency])).map((cur) => (
+                    <option key={cur} value={cur}>
+                      {cur}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-slate-400 block mt-1">
+                  Note: Changing currency updates display formatting only. Existing prices and amounts are not automatically converted.
+                </span>
+              </div>
+
+              <div className="space-y-2.5 sm:col-span-2 pt-2 border-t border-slate-100">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Fulfillment Service Channels
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Delivery</span>
+                      <span className="text-[11px] text-slate-500 block">Accept delivery orders</span>
+                    </div>
+                    <Switch
+                      checked={deliveryEnabled}
+                      onCheckedChange={(checked) => { setDeliveryEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Takeaway</span>
+                      <span className="text-[11px] text-slate-500 block">Accept pickup orders</span>
+                    </div>
+                    <Switch
+                      checked={takeawayEnabled}
+                      onCheckedChange={(checked) => { setTakeawayEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-xs">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900 block">Dine-In</span>
+                      <span className="text-[11px] text-slate-500 block">Accept table orders</span>
+                    </div>
+                    <Switch
+                      checked={dineInEnabled}
+                      onCheckedChange={(checked) => { setDineInEnabled(checked); setIsProfileDirty(true); }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 

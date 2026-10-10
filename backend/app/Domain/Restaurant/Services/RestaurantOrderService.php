@@ -122,6 +122,8 @@ class RestaurantOrderService
                 throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
             }
 
+            $this->assertFulfillmentChannelEnabled($business, $fulfillmentType);
+
             $deliveryAddress = null;
             $deliveryArea = null;
 
@@ -513,6 +515,7 @@ class RestaurantOrderService
             if (! in_array($fulfillmentType, ['delivery', 'pickup', 'dine_in'], true)) {
                 throw new InvalidArgumentException("INVALID_FULFILLMENT_TYPE: Fulfillment type must be one of 'delivery', 'pickup', 'dine_in'.");
             }
+            $this->assertFulfillmentChannelEnabled($business, $fulfillmentType);
             $deliveryAddress = $data['delivery_address'] ?? null;
             $deliveryArea = $data['area'] ?? null;
 
@@ -720,5 +723,29 @@ class RestaurantOrderService
                 ? "Order {$order->order_number} has been placed in pending state. Payment method is {$order->payment_method}. Provide account details to customer and instruct: 'Payment ke baad receipt/screenshot bhej dein. Payment verify hone ke baad order confirm hoga.' Do NOT say the order is confirmed."
                 : "Order {$order->order_number} has been placed with Cash on Delivery. Total bill is {$order->total} PKR. State that order has been received.",
         ];
+    }
+
+    private function assertFulfillmentChannelEnabled(Business $business, string $fulfillmentType): void
+    {
+        $metadata = $business->metadata ?? [];
+
+        if ($fulfillmentType === 'delivery') {
+            $enabled = array_key_exists('delivery_enabled', $metadata) ? (bool) $metadata['delivery_enabled'] : true;
+            if (! $enabled) {
+                throw new InvalidArgumentException('FULFILLMENT_CHANNEL_DISABLED: Delivery is currently disabled for this restaurant.');
+            }
+        } elseif (in_array($fulfillmentType, ['pickup', 'takeaway'], true)) {
+            $enabled = array_key_exists('takeaway_enabled', $metadata)
+                ? (bool) $metadata['takeaway_enabled']
+                : (array_key_exists('pickup_enabled', $metadata) ? (bool) $metadata['pickup_enabled'] : true);
+            if (! $enabled) {
+                throw new InvalidArgumentException('FULFILLMENT_CHANNEL_DISABLED: Takeaway is currently disabled for this restaurant.');
+            }
+        } elseif ($fulfillmentType === 'dine_in') {
+            $enabled = array_key_exists('dine_in_enabled', $metadata) ? (bool) $metadata['dine_in_enabled'] : true;
+            if (! $enabled) {
+                throw new InvalidArgumentException('FULFILLMENT_CHANNEL_DISABLED: Dine-in is currently disabled for this restaurant.');
+            }
+        }
     }
 }
