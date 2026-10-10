@@ -2106,21 +2106,20 @@ class SuperAdminController extends Controller
     public function plans(): JsonResponse
     {
         $dbPlans = Plan::where('is_active', true)->get();
-        if ($dbPlans->isEmpty()) {
-            (new PlanSeeder)->run();
-            $dbPlans = Plan::where('is_active', true)->get();
-        }
 
-        $businesses = Business::with(['activeSubscription.plan', 'users'])->get();
+        $businesses = Business::with(['activeSubscription.plan', 'monthlySubscriptions.planVersion.plan', 'users'])->get();
 
         $plansList = $dbPlans->map(function ($p) use ($businesses) {
             $activeCount = $businesses->filter(function ($b) use ($p) {
                 if ($b->activeSubscription && $b->activeSubscription->plan_id === $p->id) {
                     return true;
                 }
-                $metaPlan = $b->metadata['plan'] ?? 'Pro';
+                $monthlySub = $b->monthlySubscriptions->whereIn('status', \App\Models\BusinessSubscription::NON_TERMINAL_STATUSES)->first();
+                if ($monthlySub && $monthlySub->plan_id === $p->id) {
+                    return true;
+                }
 
-                return strtolower($metaPlan) === strtolower($p->name);
+                return false;
             })->count();
 
             return [
@@ -2141,22 +2140,61 @@ class SuperAdminController extends Controller
 
         $subscriptions = $businesses->map(function ($b) {
             $sub = $b->activeSubscription;
-            $planName = $sub?->plan?->name ?? ($b->metadata['plan'] ?? 'Pro');
-            $amount = (float) ($sub?->plan?->price_monthly ?? $sub?->amount ?? ($planName === 'Starter' ? 4999 : ($planName === 'Business' ? 24999 : 12999)));
+            $monthlySub = $b->monthlySubscriptions->whereIn('status', \App\Models\BusinessSubscription::NON_TERMINAL_STATUSES)->sortByDesc('created_at')->first();
+
             $orderCount = RestaurantOrder::where('business_id', $b->id)->count();
             $totalRevenue = (float) RestaurantOrder::where('business_id', $b->id)->where('status', '!=', 'cancelled')->sum('total');
 
+            if ($sub) {
+                return [
+                    'id' => $sub->id,
+                    'businessId' => (string) $b->id,
+                    'businessName' => $b->name,
+                    'planName' => $sub->plan?->name,
+                    'planId' => $sub->plan_id,
+                    'billingCycle' => $sub->billing_cycle ?? 'monthly',
+                    'status' => $sub->status,
+                    'amount' => (float) ($sub->plan?->price_monthly ?? $sub->amount),
+                    'currency' => $sub->currency ?? 'PKR',
+                    'nextBillingDate' => $sub->current_period_ends_at?->format('M d, Y'),
+                    'joinedAt' => $b->created_at ? $b->created_at->format('M d, Y') : 'Recent',
+                    'ordersCount' => $orderCount,
+                    'totalRevenue' => $totalRevenue,
+                ];
+            }
+
+            if ($monthlySub) {
+                $version = $monthlySub->planVersion;
+                $plan = $version?->plan;
+
+                return [
+                    'id' => $monthlySub->id,
+                    'businessId' => (string) $b->id,
+                    'businessName' => $b->name,
+                    'planName' => $plan?->name,
+                    'planId' => $monthlySub->plan_id,
+                    'billingCycle' => 'monthly',
+                    'status' => $monthlySub->status,
+                    'amount' => $version ? (float) ($version->price_minor / 100) : 0.0,
+                    'currency' => $monthlySub->currency ?? 'PKR',
+                    'nextBillingDate' => $monthlySub->current_period_end?->format('M d, Y'),
+                    'joinedAt' => $b->created_at ? $b->created_at->format('M d, Y') : 'Recent',
+                    'ordersCount' => $orderCount,
+                    'totalRevenue' => $totalRevenue,
+                ];
+            }
+
             return [
-                'id' => $sub?->id ?? ('sub-'.$b->id),
+                'id' => null,
                 'businessId' => (string) $b->id,
                 'businessName' => $b->name,
-                'planName' => $planName,
-                'planId' => $sub?->plan_id ?? ('plan-'.strtolower($planName)),
-                'billingCycle' => $sub?->billing_cycle ?? 'monthly',
-                'status' => $sub?->status ?? ($b->is_active ? 'active' : 'suspended'),
-                'amount' => $amount,
-                'currency' => $sub?->currency ?? 'PKR',
-                'nextBillingDate' => $sub?->current_period_ends_at?->format('M d, Y') ?? now()->addDays(15)->format('M d, Y'),
+                'planName' => null,
+                'planId' => null,
+                'billingCycle' => null,
+                'status' => $b->is_active ? 'unsubscribed' : 'suspended',
+                'amount' => 0.0,
+                'currency' => $b->currency ?? 'PKR',
+                'nextBillingDate' => null,
                 'joinedAt' => $b->created_at ? $b->created_at->format('M d, Y') : 'Recent',
                 'ordersCount' => $orderCount,
                 'totalRevenue' => $totalRevenue,

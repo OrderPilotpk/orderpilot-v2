@@ -55,10 +55,10 @@ final class BusinessSubscriptionService
 
             if ($policy === self::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR) {
                 $anchorDay = $localTrialEnds->day;
-                $periodEnd = $this->anchor->nextBoundary($trialEnds, $anchorDay, $timezone);
+                $periodEnd = $this->anchor->nextBoundary($trialEnds, $anchorDay, $timezone, true);
             } else {
                 $anchorDay = $localStart->day;
-                $periodEnd = $this->anchor->nextBoundary($trialEnds, $anchorDay, $timezone);
+                $periodEnd = $this->anchor->nextBoundary($trialEnds, $anchorDay, $timezone, false);
             }
 
             $subscription = BusinessSubscription::create([

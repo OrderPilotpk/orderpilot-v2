@@ -275,7 +275,7 @@ final class SubscriptionInvoiceService
                 $amount = $version->price_minor;
                 if ($prorateInitial) {
                     $business = $sub->business()->firstOrFail();
-                    $fullStart = $this->anchor->previousBoundary($periodEnd, (int) $sub->billing_anchor_day, $business->timezone ?: 'UTC');
+                    $fullStart = $this->anchor->previousBoundary($periodEnd, (int) $sub->billing_anchor_day, $business->timezone ?: 'UTC', false);
                     $fullSeconds = $fullStart->diffInSeconds($periodEnd);
                     $entitledSeconds = $periodStart->diffInSeconds($periodEnd);
                     if ($fullSeconds <= 0 || $entitledSeconds <= 0 || $entitledSeconds > $fullSeconds) {

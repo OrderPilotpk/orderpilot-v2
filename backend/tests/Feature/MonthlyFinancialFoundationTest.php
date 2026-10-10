@@ -130,7 +130,7 @@ class MonthlyFinancialFoundationTest extends TestCase
         $subscription = app(BusinessSubscriptionService::class)->startTrial($business->id, $version->id, CarbonImmutable::parse('2026-01-30 20:00 UTC'));
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
         $this->assertSame('2026-02-14 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-02-28 01:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-28 00:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
         $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->period_start->toIso8601String());
         $this->assertSame($subscription->trial_ends_at->toIso8601String(), $invoice->due_at->toIso8601String());
         $this->assertLessThan($invoice->plan_snapshot['price_minor'], $invoice->amount_minor);

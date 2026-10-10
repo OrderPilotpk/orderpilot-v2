@@ -148,7 +148,7 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
         $this->assertSame('trialing', $subscription->status);
         $this->assertSame(31, $subscription->billing_anchor_day);
         $this->assertSame('2026-02-14 01:00:00', $subscription->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
-        $this->assertSame('2026-02-28 01:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-02-28 00:00:00', $subscription->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
 
         $invoice = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->sole();
         $this->assertLessThan(1299900, $invoice->amount_minor);
@@ -985,6 +985,70 @@ class MonthlyFullMonthBillingPolicyTest extends TestCase
         $overview = $readService->adminOverview();
         $this->assertSame(0, $overview['unpaid_invoices']);
         \Carbon\Carbon::setTestNow(null);
+    }
+
+    public function test_legacy_v1_non_midnight_signup_anchors_to_local_midnight_while_v2_preserves_time(): void
+    {
+        $plan = $this->plan('ComparePlan');
+        $version = $this->version($plan, 499900);
+        $service = app(BusinessSubscriptionService::class);
+
+        // 1. V1 Policy: non-midnight signup (March 10 14:30:00 PKT)
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V1_PRORATED_SIGNUP_ANCHOR]);
+        $b1 = $this->monthlyBusiness('legacy-v1-compare', 'Asia/Karachi');
+        $sub1 = $service->startTrial($b1->id, $version->id, CarbonImmutable::parse('2026-03-10 14:30:00 Asia/Karachi'));
+
+        // V1 trial ends exactly 14 days later at 14:30:00 PKT
+        $this->assertSame('2026-03-24 14:30:00', $sub1->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        // V1 anchor day is signup day (10)
+        $this->assertSame(10, $sub1->billing_anchor_day);
+        // V1 period end anchors to local MIDNIGHT (00:00:00 PKT)
+        $this->assertSame('2026-04-10 00:00:00', $sub1->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        $inv1 = SubscriptionInvoice::query()->where('subscription_id', $sub1->id)->sole();
+        // V1 invoice is prorated
+        $this->assertLessThan(499900, $inv1->amount_minor);
+        $this->assertSame('anchored_cycle_seconds_half_up', $inv1->plan_snapshot['proration']['policy']);
+
+        // 2. V2 Policy: non-midnight signup (March 10 14:30:00 PKT)
+        config(['subscription_billing.policy_version' => BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR]);
+        $b2 = $this->monthlyBusiness('v2-compare', 'Asia/Karachi');
+        $sub2 = $service->startTrial($b2->id, $version->id, CarbonImmutable::parse('2026-03-10 14:30:00 Asia/Karachi'));
+
+        // V2 trial ends at 14:30:00 PKT
+        $this->assertSame('2026-03-24 14:30:00', $sub2->trial_ends_at->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+        // V2 anchor day is trial end day (24)
+        $this->assertSame(24, $sub2->billing_anchor_day);
+        // V2 period end preserves full-month time of day (14:30:00 PKT)
+        $this->assertSame('2026-04-24 14:30:00', $sub2->current_period_end->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'));
+
+        $inv2 = SubscriptionInvoice::query()->where('subscription_id', $sub2->id)->sole();
+        // V2 invoice is exact full price
+        $this->assertSame(499900, $inv2->amount_minor);
+        $this->assertSame('full_calendar_month', $inv2->plan_snapshot['proration']['policy']);
+    }
+
+    public function test_v2_dst_boundary_and_month_end_anchor_preservation(): void
+    {
+        $anchor = app(CalendarBillingAnchor::class);
+
+        // Test DST boundary transition in America/New_York (Spring forward March 2026, Fall back Nov 2026)
+        $tz = 'America/New_York';
+        $start = CarbonImmutable::parse('2026-02-15 14:00:00 America/New_York');
+        $boundaryMarch = $anchor->nextBoundary($start, 15, $tz, true);
+        $this->assertSame('2026-03-15 14:00:00', $boundaryMarch->setTimezone($tz)->format('Y-m-d H:i:s'));
+
+        $boundaryApril = $anchor->nextBoundary($boundaryMarch, 15, $tz, true);
+        $this->assertSame('2026-04-15 14:00:00', $boundaryApril->setTimezone($tz)->format('Y-m-d H:i:s'));
+
+        // Test month-end clipping across leap and non-leap years
+        $jan31 = CarbonImmutable::parse('2026-01-31 15:45:00 UTC');
+        $febEnd = $anchor->nextBoundary($jan31, 31, 'UTC', true);
+        $this->assertSame('2026-02-28 15:45:00', $febEnd->format('Y-m-d H:i:s'));
+
+        // Subsequent anchor returns to 31st in March without cumulative loss
+        $marchEnd = $anchor->nextBoundary($febEnd, 31, 'UTC', true);
+        $this->assertSame('2026-03-31 15:45:00', $marchEnd->format('Y-m-d H:i:s'));
     }
 
     private function attachProof(Business $business, string $paymentId, string $userId): void
