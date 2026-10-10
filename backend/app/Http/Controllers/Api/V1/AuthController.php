@@ -26,7 +26,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
-            'business_type' => 'nullable|string|max:50',
+            'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
             'business_name' => [
                 Rule::requiredIf(function () use ($request) {
                     $type = $request->input('business_type');

@@ -696,4 +696,18 @@ class AuthTest extends TestCase
             'type' => 'salon',
         ]);
     }
+
+    public function test_signup_rejects_unsupported_business_type_with_422_and_zero_writes(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Invalid Type Owner',
+            'email' => 'unsupported_type@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'unsupported_type_xyz',
+            'business_name' => 'Valid Name',
+        ]);
+
+        $response->assertStatus(422);
+        $this->assertDatabaseMissing('users', ['email' => 'unsupported_type@example.com']);
+    }
 }
