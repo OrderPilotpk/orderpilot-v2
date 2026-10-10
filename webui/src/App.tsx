@@ -572,6 +572,19 @@ function StoreApp() {
     }
   }, [isDineInMode, fulfillmentMode])
 
+  // Auto-switch fulfillment mode if selected channel is disabled but other is enabled
+  useEffect(() => {
+    if (isDineInMode || !storeCatalog) return
+    const deliveryEnabled = storeCatalog.restaurant.deliveryEnabled ?? true
+    const takeawayEnabled = storeCatalog.restaurant.takeawayEnabled ?? true
+
+    if (fulfillmentMode === "delivery" && !deliveryEnabled && takeawayEnabled) {
+      setFulfillmentMode("pickup")
+    } else if (fulfillmentMode === "pickup" && !takeawayEnabled && deliveryEnabled) {
+      setFulfillmentMode("delivery")
+    }
+  }, [isDineInMode, storeCatalog, fulfillmentMode])
+
   useEffect(() => {
     let isMounted = true
 
@@ -817,6 +830,17 @@ function StoreApp() {
         navigate(`/order/${result.id}/track`)
       }
     } catch (err: unknown) {
+      if (err instanceof StorefrontApiError && (err.code === "DELIVERY_DISABLED" || err.code === "TAKEAWAY_DISABLED")) {
+        try {
+          const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
+          setStoreCatalog(refreshedCatalog)
+          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+        } catch {
+          // ignore error
+        }
+        alert(err.message || "The selected service channel is currently disabled for this restaurant.")
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
@@ -1104,6 +1128,11 @@ function StoreApp() {
               isDineIn={isDineInMode}
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
+              isWebOrderingDisabled={!isDineInMode && (
+                (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
+                (fulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||
+                (fulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
+              )}
               fulfillmentMode={isDineInMode ? "dine_in" : fulfillmentMode}
               items={checkoutItems}
               onMobileTabChange={(tab) => {

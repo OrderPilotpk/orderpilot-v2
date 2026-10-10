@@ -101,6 +101,76 @@ class StorefrontWebOrderingTest extends TestCase
         $this->assertSame(0, RestaurantOrder::where('business_id', $this->business->id)->count());
     }
 
+    public function test_storefront_menu_exposes_channel_availability_flags(): void
+    {
+        $this->business->update([
+            'metadata' => array_merge($this->business->metadata ?? [], [
+                'delivery_enabled' => false,
+                'takeaway_enabled' => true,
+            ]),
+        ]);
+
+        $this->getJson('/api/v1/storefront/latifabad-kitchen/menu')
+            ->assertOk()
+            ->assertJsonPath('data.restaurant.deliveryEnabled', false)
+            ->assertJsonPath('data.restaurant.takeawayEnabled', true);
+    }
+
+    public function test_disabled_delivery_rejects_new_orders_with_403(): void
+    {
+        $this->business->update([
+            'metadata' => array_merge($this->business->metadata ?? [], [
+                'delivery_enabled' => false,
+            ]),
+        ]);
+
+        $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'disabled-delivery'])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'DELIVERY_DISABLED');
+    }
+
+    public function test_disabled_takeaway_rejects_new_orders_with_403(): void
+    {
+        $this->business->update([
+            'metadata' => array_merge($this->business->metadata ?? [], [
+                'takeaway_enabled' => false,
+            ]),
+        ]);
+
+        $this->place(['fulfillment_type' => 'pickup', 'idempotency_key' => 'disabled-pickup'])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'TAKEAWAY_DISABLED');
+    }
+
+    public function test_reenabling_channel_permits_successful_order_and_idempotency_remains_intact(): void
+    {
+        // 1. Create order when delivery is enabled
+        $created = $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'pre-disable'])->assertCreated();
+
+        // 2. Disable delivery channel
+        $this->business->update([
+            'metadata' => array_merge($this->business->metadata ?? [], ['delivery_enabled' => false]),
+        ]);
+
+        // 3. New delivery order attempt is rejected with 403
+        $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'new-post-disable'])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'DELIVERY_DISABLED');
+
+        // 4. Idempotent retry for previously created order returns 200 with existing order data
+        $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'pre-disable'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $created->json('data.id'));
+
+        // 5. Re-enabling delivery permits new successful orders
+        $this->business->update([
+            'metadata' => array_merge($this->business->metadata ?? [], ['delivery_enabled' => true]),
+        ]);
+
+        $this->place(['fulfillment_type' => 'delivery', 'idempotency_key' => 'new-post-reenable'])
+            ->assertCreated();
+    }
+
     private function place(array $overrides = []): \Illuminate\Testing\TestResponse
     {
         $payload = array_merge(['fulfillment_type' => 'delivery', 'customer_name' => 'Ayesha', 'customer_phone' => '+923001234567', 'delivery_address' => 'Unmatched neighbourhood', 'payment_method' => 'cod', 'items' => [['menu_item_id' => $this->item->id, 'quantity' => 1, 'expected_unit_price' => 1760]]], $overrides);

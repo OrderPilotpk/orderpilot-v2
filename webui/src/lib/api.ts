@@ -14,6 +14,8 @@ export type StorefrontCatalog = {
     deliveryFee: number
     minOrder: number
     tableOrderingEnabled: boolean
+    deliveryEnabled?: boolean
+    takeawayEnabled?: boolean
     paymentMethods?: Array<{
       code: string
       name: string

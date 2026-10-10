@@ -127,6 +127,10 @@ class StorefrontController extends Controller
             'paymentInstructions' => $payments['instructions'],
             'bankDetails' => $bankDetails,
             'tableOrderingEnabled' => (bool) ($tableOrdering['enabled'] ?? false) && (array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true),
+            'deliveryEnabled' => array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true,
+            'takeawayEnabled' => array_key_exists('takeaway_enabled', $meta)
+                ? (bool) $meta['takeaway_enabled']
+                : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true),
         ];
 
         // 2. Categories with active item counts
@@ -928,6 +932,20 @@ class StorefrontController extends Controller
                 if (!empty($data['idempotency_key']) && ($existing = RestaurantOrder::where('business_id',$business->id)->where('idempotency_key',$data['idempotency_key'])->with('items')->first())) {
                     $retry = true; $token = $existing->encrypted_tracking_token ? Crypt::decryptString($existing->encrypted_tracking_token) : null; return $existing;
                 }
+                $meta = $business->metadata ?? [];
+                if ($data['fulfillment_type'] === 'delivery') {
+                    $enabled = array_key_exists('delivery_enabled', $meta) ? (bool) $meta['delivery_enabled'] : true;
+                    if (! $enabled) {
+                        throw new \InvalidArgumentException('DELIVERY_DISABLED');
+                    }
+                } elseif (in_array($data['fulfillment_type'], ['pickup', 'takeaway'], true)) {
+                    $enabled = array_key_exists('takeaway_enabled', $meta)
+                        ? (bool) $meta['takeaway_enabled']
+                        : (array_key_exists('pickup_enabled', $meta) ? (bool) $meta['pickup_enabled'] : true);
+                    if (! $enabled) {
+                        throw new \InvalidArgumentException('TAKEAWAY_DISABLED');
+                    }
+                }
                 app(CommercialOrderIntakeGuard::class)->assertIntakeAllowed($business, 'web');
                 $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
                 if ($data['fulfillment_type'] === 'delivery') {
@@ -946,7 +964,15 @@ class StorefrontController extends Controller
                 CustomerMetricsService::recalculate($customer); return $order;
             });
         } catch (CommercialOrderRestrictedException $e) { return ApiResponse::error(CommercialOrderRestrictedException::ERROR_CODE, CommercialOrderRestrictedException::SAFE_MESSAGE, 403); }
-        catch (\InvalidArgumentException $e) { return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409); }
+        catch (\InvalidArgumentException $e) {
+            if ($e->getMessage() === 'DELIVERY_DISABLED') {
+                return ApiResponse::error('DELIVERY_DISABLED', 'Delivery ordering is currently disabled for this restaurant.', 403);
+            }
+            if ($e->getMessage() === 'TAKEAWAY_DISABLED') {
+                return ApiResponse::error('TAKEAWAY_DISABLED', 'Takeaway ordering is currently disabled for this restaurant.', 403);
+            }
+            return ApiResponse::error($e->getMessage() === 'MINIMUM_ORDER' ? 'MINIMUM_ORDER' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'DELIVERY_UNAVAILABLE' : 'CART_CHANGED'), $e->getMessage() === 'MINIMUM_ORDER' ? 'Minimum order amount has not been met.' : ($e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 'Delivery pricing is not configured for this restaurant.' : self::CART_CHANGED_MESSAGE), $e->getMessage() === 'DELIVERY_UNAVAILABLE' ? 422 : 409);
+        }
         $order->load('items'); return ApiResponse::success($this->transformPublicOrder($order, $token), [], $retry ? 200 : 201);
     }
 

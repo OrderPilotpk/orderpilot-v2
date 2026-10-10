@@ -32,6 +32,8 @@ type RestaurantSummary = {
   phone: string
   rating: number
   isOpen: boolean
+  deliveryEnabled?: boolean
+  takeawayEnabled?: boolean
 }
 
 type MenuCategory = {
@@ -190,6 +192,7 @@ function ProductCard({
 }
 
 function CartSummary({
+  restaurant,
   cartItems,
   currencyLabel,
   tax,
@@ -202,6 +205,7 @@ function CartSummary({
   tableNumber,
 }: Pick<
   CustomerMenuPageProps,
+  | "restaurant"
   | "cartItems"
   | "currencyLabel"
   | "tax"
@@ -223,6 +227,10 @@ function CartSummary({
   )
   const total = subtotal + (tax ?? 0)
 
+  const deliveryEnabled = restaurant.deliveryEnabled ?? true
+  const takeawayEnabled = restaurant.takeawayEnabled ?? true
+  const isBothChannelsDisabled = !isDineInActive && !deliveryEnabled && !takeawayEnabled
+
   return (
     <Card className="gap-0 overflow-hidden rounded-xl border border-[#d9e4d6] bg-white py-0 shadow-md">
       <div className="border-b border-[#d9e4d6] bg-[#e5f1e5] p-5">
@@ -236,24 +244,33 @@ function CartSummary({
               Serving at table
             </span>
           </div>
+        ) : isBothChannelsDisabled ? (
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs font-medium text-amber-800 text-center">
+            Online delivery and pickup ordering is currently unavailable for this restaurant.
+          </div>
         ) : (
           <div className=" grid grid-cols-2 gap-1 rounded-lg bg-[#ebf7eb] p-1">
-            {(["delivery", "pickup"] as const).map((modeOption) => (
-              <Button
-                className={cn(
-                  "h-9 rounded-md border text-sm shadow-none",
-                  mode === modeOption
-                    ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
-                    : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
-                )}
-                key={modeOption}
-                onClick={() => onFulfillmentModeChange?.(modeOption)}
-                type="button"
-                variant="ghost"
-              >
-                {modeOption === "delivery" ? "Delivery" : "Pick-up"}
-              </Button>
-            ))}
+            {(["delivery", "pickup"] as const).map((modeOption) => {
+              const isDisabled = (modeOption === "delivery" && !deliveryEnabled) || (modeOption === "pickup" && !takeawayEnabled)
+              return (
+                <Button
+                  className={cn(
+                    "h-9 rounded-md border text-sm shadow-none",
+                    mode === modeOption && !isDisabled
+                      ? "border-[#196E19] bg-white text-[#196E19] hover:bg-white"
+                      : "border-transparent bg-transparent text-[#59635a] hover:bg-[#e0ebe0]",
+                    isDisabled && "opacity-50 cursor-not-allowed pointer-events-none text-slate-400"
+                  )}
+                  disabled={isDisabled}
+                  key={modeOption}
+                  onClick={() => !isDisabled && onFulfillmentModeChange?.(modeOption)}
+                  type="button"
+                  variant="ghost"
+                >
+                  {modeOption === "delivery" ? (deliveryEnabled ? "Delivery" : "Delivery Disabled") : (takeawayEnabled ? "Pick-up" : "Pick-up Disabled")}
+                </Button>
+              )
+            })}
           </div>
         )}
       </div>
@@ -365,7 +382,7 @@ function CartSummary({
 
         <Button
           className="h-12 w-full rounded-lg text-base font-semibold"
-          disabled={!items.length}
+          disabled={!items.length || isBothChannelsDisabled}
           onClick={onCheckout}
           type="button"
         >
@@ -733,6 +750,7 @@ export function CustomerMenuPage({
           <aside className="hidden lg:col-span-4 lg:block">
             <div className="sticky top-6">
               <CartSummary
+                restaurant={restaurant}
                 cartItems={cartItems}
                 currencyLabel={currencyLabel}
                 fulfillmentMode={fulfillmentMode}

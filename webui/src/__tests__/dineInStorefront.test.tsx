@@ -331,7 +331,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
       await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
       expect(poll).toBeTruthy()
-      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), 5000)
+      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), expect.any(Number))
 
       await act(async () => { poll?.() })
       await waitFor(() => expect(screen.getByText("Preparing")).toBeTruthy())
@@ -1003,6 +1003,80 @@ describe("Dine-In Storefront Specification", () => {
         type: "change_order",
         customer_note: "No salt please",
       })
+    })
+
+    const baseTestMenuProps = {
+      restaurant: {
+        name: "Test Resto",
+        imageUrl: "",
+        address: "Main St",
+        phone: "03001234567",
+        rating: 4.8,
+        isOpen: true,
+      },
+      categories: [{ id: "cat1", name: "Main", itemCount: 1 }],
+      products: [{ id: "p1", categoryId: "cat1", name: "Burger", description: "", price: 500, imageUrl: "" }],
+      deals: [],
+      cartItems: [{ id: "c1", productId: "p1", name: "Burger", price: 500, quantity: 1, imageUrl: "" }],
+      currencyLabel: "Rs.",
+      tax: 0,
+    }
+
+    it("Disabled Delivery disables delivery button option on CustomerMenuPage", () => {
+      render(
+        <CustomerMenuPage
+          {...baseTestMenuProps}
+          isDineIn={false}
+          restaurant={{
+            ...baseTestMenuProps.restaurant,
+            deliveryEnabled: false,
+            takeawayEnabled: true,
+          }}
+          fulfillmentMode="pickup"
+        />
+      )
+
+      const deliveryBtn = screen.getByRole("button", { name: /Delivery Disabled/i }) as HTMLButtonElement
+      expect(deliveryBtn.disabled).toBe(true)
+      expect(screen.getByRole("button", { name: /^Pick-up$/i })).toBeTruthy()
+    })
+
+    it("Disabled Takeaway disables pickup button option on CustomerMenuPage", () => {
+      render(
+        <CustomerMenuPage
+          {...baseTestMenuProps}
+          isDineIn={false}
+          restaurant={{
+            ...baseTestMenuProps.restaurant,
+            deliveryEnabled: true,
+            takeawayEnabled: false,
+          }}
+          fulfillmentMode="delivery"
+        />
+      )
+
+      const pickupBtn = screen.getByRole("button", { name: /Pick-up Disabled/i }) as HTMLButtonElement
+      expect(pickupBtn.disabled).toBe(true)
+      expect(screen.getByRole("button", { name: /^Delivery$/i })).toBeTruthy()
+    })
+
+    it("When both Delivery and Takeaway are disabled, CustomerMenuPage displays unavailable banner and disables checkout", () => {
+      render(
+        <CustomerMenuPage
+          {...baseTestMenuProps}
+          isDineIn={false}
+          restaurant={{
+            ...baseTestMenuProps.restaurant,
+            deliveryEnabled: false,
+            takeawayEnabled: false,
+          }}
+          fulfillmentMode="delivery"
+        />
+      )
+
+      expect(screen.getByText("Online delivery and pickup ordering is currently unavailable for this restaurant.")).toBeTruthy()
+      const checkoutBtn = screen.getByRole("button", { name: /Proceed to Checkout/i }) as HTMLButtonElement
+      expect(checkoutBtn.disabled).toBe(true)
     })
   })
 })

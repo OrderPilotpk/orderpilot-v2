@@ -579,5 +579,112 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
         expect(screen.getByRole('button', { name: /Save Changes/i })).toBeDefined();
       });
     });
+
+    it('13. Manager changes preparation time and clicks Settings Save button: update succeeds without owner-only fields', async () => {
+      const managerUser = {
+        id: 'usr_2',
+        name: 'Manager User',
+        email: 'manager@example.com',
+        role: 'manager',
+      };
+
+      useWorkspaceStore.setState({
+        currentWorkspace: dummyWorkspace as any,
+        currentUser: managerUser as any,
+        setWorkspace: vi.fn(),
+        setUser: vi.fn(),
+      });
+
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+        prepTimeMinutes: 45,
+      });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=profile']);
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save Changes/i })).toBeDefined();
+      });
+
+      const prepSelect = screen.getByDisplayValue(/minutes/i) || screen.getByRole('combobox', { name: /preparation/i });
+      fireEvent.change(prepSelect, { target: { value: '45' } });
+
+      const saveBtn = screen.getByRole('button', { name: /Save Changes/i });
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith(
+          expect.objectContaining({
+            prepTimeMinutes: 45,
+          })
+        );
+      });
+
+      const sentPayload = (workspaceApi.updateWorkspace as any).mock.calls[0][0];
+      expect(sentPayload.name).toBeUndefined();
+      expect(sentPayload.currency).toBeUndefined();
+      expect(sentPayload.timezone).toBeUndefined();
+      expect(toast.success).toHaveBeenCalledWith('Business profile updated successfully.');
+    });
+
+    it('14. Manager cannot edit owner-only fields (business name, currency, timezone inputs are disabled)', async () => {
+      const managerUser = {
+        id: 'usr_2',
+        name: 'Manager User',
+        email: 'manager@example.com',
+        role: 'manager',
+      };
+
+      useWorkspaceStore.setState({
+        currentWorkspace: dummyWorkspace as any,
+        currentUser: managerUser as any,
+        setWorkspace: vi.fn(),
+        setUser: vi.fn(),
+      });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=profile']);
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Test Store')).toBeDefined();
+      });
+
+      const nameInput = screen.getByDisplayValue('Test Store') as HTMLInputElement;
+      expect(nameInput.disabled).toBe(true);
+
+      const tzSelect = screen.getByDisplayValue('Asia/Karachi') as HTMLSelectElement;
+      expect(tzSelect.disabled).toBe(true);
+    });
+
+    it('15. Owner can update business name, currency and timezone', async () => {
+      (workspaceApi.updateWorkspace as any).mockResolvedValueOnce({
+        ...dummyWorkspace,
+        name: 'Updated Store Name',
+        currency: 'USD',
+        timezone: 'Asia/Dubai',
+      });
+
+      renderWithProviders(<SettingsPage />, ['/?tab=profile']);
+
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Test Store')).toBeDefined();
+      });
+
+      const nameInput = screen.getByDisplayValue('Test Store') as HTMLInputElement;
+      expect(nameInput.disabled).toBe(false);
+      fireEvent.change(nameInput, { target: { value: 'Updated Store Name' } });
+
+      const saveBtn = screen.getByRole('button', { name: /Save Changes/i });
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => {
+        expect(workspaceApi.updateWorkspace).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'Updated Store Name',
+            currency: 'PKR',
+            timezone: 'Asia/Karachi',
+          })
+        );
+      });
+    });
   });
 });

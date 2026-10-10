@@ -593,7 +593,6 @@ export function SettingsPage() {
     const isOwner = String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin);
 
     const payload: Record<string, any> = {
-      name: businessName,
       phone,
       whatsappPhone,
       email,
@@ -612,6 +611,7 @@ export function SettingsPage() {
     };
 
     if (isOwner) {
+      payload.name = businessName;
       payload.currency = currency;
       payload.timezone = timezone;
     }
@@ -911,13 +911,23 @@ export function SettingsPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                  Business Name
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Business Name
+                  </label>
+                  {!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin)) && (
+                    <span title="Owner permissions required"><Lock className="w-3 h-3 text-slate-400" /></span>
+                  )}
+                </div>
                 <Input
                   value={businessName}
+                  disabled={!(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))}
                   onChange={(e) => { setBusinessName(e.target.value); setIsProfileDirty(true); }}
-                  className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
+                  className={`h-11 px-3.5 rounded-xl border border-slate-200 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs ${
+                    !(String(currentUser?.role || '').toLowerCase() === 'owner' || Boolean(currentUser?.is_superadmin))
+                      ? 'bg-slate-50 text-slate-500 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
                 />
               </div>
 
