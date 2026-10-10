@@ -65,9 +65,8 @@ import { StorefrontCustomDomainSection } from './StorefrontCustomDomainSection';
 
 export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [selectedTab, setSelectedTab] = useState<string | null>(null);
   const { currentWorkspace, setWorkspace, currentUser, setUser } = useWorkspaceStore();
-  const requestedTab = selectedTab || searchParams.get('tab') || 'profile';
+  const requestedTab = searchParams.get('tab') || 'profile';
   const canViewCommercialBilling = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const canManageKitchenDisplays = ['owner', 'manager'].includes(String(currentUser?.role || '').toLowerCase());
   const activeTab = requestedTab === 'usage_api' || requestedTab === 'billing' || (requestedTab === 'billing_usage' && !canViewCommercialBilling) ? 'profile' : requestedTab;
@@ -777,7 +776,15 @@ export function SettingsPage() {
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(val) => { setSelectedTab(val); setSearchParams({ tab: val }); }} className="w-full">
+      <Tabs
+        value={activeTab}
+        onValueChange={(val) => {
+          const next = new URLSearchParams(searchParams);
+          next.set('tab', val);
+          setSearchParams(next);
+        }}
+        className="w-full"
+      >
         <TabsList className="bg-slate-100/90 p-1 rounded-xl inline-flex gap-1 border border-slate-200/60 max-w-full overflow-x-auto">
           <TabsTrigger value="profile">Business Profile</TabsTrigger>
           <TabsTrigger value="table_ordering">Table QR Ordering</TabsTrigger>

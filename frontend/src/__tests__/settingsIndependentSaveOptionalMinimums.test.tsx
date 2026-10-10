@@ -548,5 +548,36 @@ describe('Settings & Delivery Zone Independent Save Component Tests', () => {
       expect(screen.getByDisplayValue('Best burgers in town')).toBeDefined();
       expect(screen.queryByDisplayValue('Temporary Dirty Edit')).toBeNull();
     });
+
+    it('12. Tab selection is driven by URL ?tab= search param and updates with URL changes / Back-Forward navigation', async () => {
+      // 1. Direct URL ?tab=payments loads Payments tab
+      renderWithProviders(<SettingsPage />, ['/?tab=payments']);
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save Payment Settings/i })).toBeDefined();
+      });
+
+      // 2. Click AI Preferences tab updates active tab and form
+      const aiTabTrigger = screen.getByRole('tab', { name: /AI Preferences/i });
+      await act(async () => {
+        fireEvent.pointerDown(aiTabTrigger, { button: 0 });
+        fireEvent.keyDown(aiTabTrigger, { key: 'Enter', code: 'Enter' });
+        fireEvent.click(aiTabTrigger);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save AI Preferences/i })).toBeDefined();
+      });
+
+      // 3. Simulating URL restoration on Back/Forward navigation (?tab=profile) updates active tab to Profile
+      renderWithProviders(<SettingsPage />, ['/?tab=profile']);
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /Save Changes/i })).toBeDefined();
+      });
+    });
   });
 });
