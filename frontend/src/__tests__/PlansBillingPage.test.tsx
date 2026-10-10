@@ -460,17 +460,23 @@ describe('PlansBillingPage — Modern Monthly Plans Management UI', () => {
 
   it('Create Version: submits valid snapshot, price_minor, effective date and reason', async () => {
     api.createVersion.mockResolvedValueOnce({
-      id: 'ver-3',
-      version: 3,
-      price_minor: 899900,
-      currency: 'PKR',
-      staff_limit: 8,
-      features: { ai_bot: true, order_placement: true },
-      effective_from: '2026-11-01T00:00:00Z',
-      effective_until: null,
-      reason: 'Q4 Pricing Adjustment',
-      created_by: 'admin-1',
-      created_at: '2026-10-10T00:00:00Z',
+      ...mockDetail,
+      versions: [
+        {
+          id: 'ver-3',
+          version: 3,
+          price_minor: 899900,
+          currency: 'PKR',
+          staff_limit: 8,
+          features: { ai_bot: true, order_placement: true },
+          effective_from: '2026-11-01T00:00:00Z',
+          effective_until: null,
+          reason: 'Q4 Pricing Adjustment',
+          created_by: 'admin-1',
+          created_at: '2026-10-10T00:00:00Z',
+        },
+        ...mockDetail.versions,
+      ],
     });
 
     await renderPage();
