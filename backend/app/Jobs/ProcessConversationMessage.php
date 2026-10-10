@@ -87,19 +87,73 @@ class ProcessConversationMessage implements ShouldQueue
             }
 
             if (! $conversation->business->isAiEnabled()) {
-                Log::info("Skipping AI: Business {$conversation->business_id} has AI disabled.");
+                Log::warning("ProcessConversationMessage: Business {$conversation->business_id} has AI disabled/unconfigured. Setting needs_attention and sending fallback.");
+                $conversation->update(['ai_status' => 'needs_attention']);
+
+                $existingAlert = Message::where('conversation_id', $conversation->id)
+                    ->where('sender_type', 'system')
+                    ->where('metadata->is_system_alert', true)
+                    ->where('created_at', '>=', now()->subMinutes(15))
+                    ->exists();
+
+                if (! $existingAlert) {
+                    $systemAlertMsg = Message::create([
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'client_message_id' => (string) Str::uuid(),
+                        'direction' => 'outbound',
+                        'sender_type' => 'system',
+                        'content' => '⚠️ SYSTEM ALERT: AI is disabled or unconfigured for this business. Action required by store owner!',
+                        'status' => 'sent',
+                        'metadata' => [
+                            'sender_name' => 'System Alert',
+                            'is_system_alert' => true,
+                            'error_type' => 'ai_disabled',
+                            'source_message_id' => (string) $message->id,
+                        ],
+                    ]);
+                    event(new MessageCreated($systemAlertMsg));
+                }
+                event(new ConversationUpdated($conversation));
+
+                $this->sendDeterministicReply($conversation, 'Maazrat, hamara automated system is waqt unavailable hai. Hamari team jald aap se rabta karegi. 🙏', [
+                    'error_type' => 'ai_disabled',
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
+                ]);
 
                 return;
             }
 
-            // 3. Prevent duplicate AI run for this message
+            // 3. Stale turn check: if a newer inbound customer message already exists, suppress older turn
+            $hasNewerInbound = Message::where('conversation_id', $conversation->id)
+                ->where('direction', 'inbound')
+                ->where('sender_type', 'customer')
+                ->where('created_at', '>', $message->created_at)
+                ->exists();
+
+            if ($hasNewerInbound) {
+                Log::info("ProcessConversationMessage: Suppressing stale turn for older message {$message->id} as newer inbound customer message exists.");
+
+                return;
+            }
+
+            // 4. Prevent duplicate AI run or duplicate reply for this message
             $existingRun = AiRun::where('conversation_id', $conversation->id)
                 ->where('message_id', $message->id)
                 ->where('status', 'completed')
                 ->first();
 
-            if ($existingRun) {
-                Log::info("Duplicate AI run skipped for message: {$message->id}");
+            $alreadyAnswered = Message::where('conversation_id', $conversation->id)
+                ->where('direction', 'outbound')
+                ->where(function ($q) use ($message) {
+                    $q->where('metadata->source_message_id', (string) $message->id)
+                        ->orWhere('metadata->reply_to_message_id', (string) $message->id);
+                })
+                ->exists();
+
+            if ($existingRun || $alreadyAnswered) {
+                Log::info("Duplicate AI run/reply skipped for message: {$message->id}");
 
                 return;
             }
@@ -570,19 +624,14 @@ class ProcessConversationMessage implements ShouldQueue
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
-                if (in_array(($result['error_code'] ?? null), [
+                $errorCode = $result['error_code'] ?? null;
+                $isConfigHalt = in_array($errorCode, [
                     BusinessApiCredentialRequiredException::ERROR_CODE,
                     BusinessApiRuntimeNotEnabledException::ERROR_CODE,
                     'billing_configuration_required',
                     AiMeteringUnavailableException::ERROR_CODE,
                     AiProviderAttemptFinalizationException::ERROR_CODE,
-                ], true)) {
-                    Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable.");
-                    $conversation->update(['ai_status' => 'needs_attention']);
-                    event(new ConversationUpdated($conversation));
-
-                    return;
-                }
+                ], true);
 
                 $errorMsg = SensitiveDataRedactor::redact((string) ($result['error'] ?? 'unknown_error'));
                 $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
@@ -590,7 +639,9 @@ class ProcessConversationMessage implements ShouldQueue
                                 str_contains(strtolower($errorMsg), 'resource_exhausted') ||
                                 str_contains(strtolower($errorMsg), 'rate limit');
 
-                if ($isQuotaError) {
+                if ($isConfigHalt) {
+                    Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable ({$errorCode}).");
+                } elseif ($isQuotaError) {
                     Log::critical("CRITICAL: GEMINI API QUOTA EXCEEDED [Business ID: {$conversation->business_id}] [Conversation ID: {$conversation->id}]: {$errorMsg}");
                 } else {
                     Log::error("AI response failed for conversation {$conversation->id}: {$errorMsg}");
@@ -598,32 +649,48 @@ class ProcessConversationMessage implements ShouldQueue
 
                 $conversation->update(['ai_status' => 'needs_attention']);
 
-                $alertText = '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!';
-                $systemAlertMsg = Message::create([
-                    'business_id' => $conversation->business_id,
-                    'conversation_id' => $conversation->id,
-                    'client_message_id' => (string) Str::uuid(),
-                    'direction' => 'outbound',
-                    'sender_type' => 'system',
-                    'content' => $alertText,
-                    'status' => 'sent',
-                    'metadata' => [
-                        'sender_name' => 'System Alert',
-                        'is_system_alert' => true,
-                        'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
-                        'raw_error' => $errorMsg,
-                    ],
-                ]);
-                event(new MessageCreated($systemAlertMsg));
+                // Deduplicate system alert: only create if no alert exists within recent 15 minutes
+                $existingAlert = Message::where('conversation_id', $conversation->id)
+                    ->where('sender_type', 'system')
+                    ->where('metadata->is_system_alert', true)
+                    ->where('created_at', '>=', now()->subMinutes(15))
+                    ->exists();
+
+                if (! $existingAlert) {
+                    $alertText = $isConfigHalt
+                        ? '⚠️ SYSTEM ALERT: AI configuration or metering unavailable ('.($errorCode ?? 'configuration_required').'). Action required by store owner!'
+                        : '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!';
+
+                    $systemAlertMsg = Message::create([
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'client_message_id' => (string) Str::uuid(),
+                        'direction' => 'outbound',
+                        'sender_type' => 'system',
+                        'content' => $alertText,
+                        'status' => 'sent',
+                        'metadata' => [
+                            'sender_name' => 'System Alert',
+                            'is_system_alert' => true,
+                            'error_type' => $isConfigHalt ? ($errorCode ?? 'configuration_required') : ($isQuotaError ? 'quota_exceeded' : 'ai_failure'),
+                            'raw_error' => $errorMsg,
+                            'source_message_id' => (string) $message->id,
+                        ],
+                    ]);
+                    event(new MessageCreated($systemAlertMsg));
+                }
                 event(new ConversationUpdated($conversation));
 
-                $fallbackReply = $isQuotaError
-                    ? '⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏'
-                    : 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏';
+                $fallbackReply = $isConfigHalt
+                    ? 'Maazrat, hamara automated system is waqt unavailable hai. Hamari team jald aap se rabta karegi. 🙏'
+                    : ($isQuotaError
+                        ? '⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏'
+                        : 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏');
 
                 $this->sendDeterministicReply($conversation, $fallbackReply, [
-                    'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
-                    'raw_error' => $errorMsg,
+                    'error_type' => $isConfigHalt ? ($errorCode ?? 'configuration_required') : ($isQuotaError ? 'quota_exceeded' : 'ai_failure'),
+                    'source_message_id' => (string) $message->id,
+                    'reply_to_message_id' => (string) $message->id,
                 ]);
 
                 return;
@@ -631,21 +698,36 @@ class ProcessConversationMessage implements ShouldQueue
 
             // 8. Handle Human Takeover / Attention
             if (! empty($result['handoff_required'])) {
-                $conversation->update(['ai_status' => 'needs_attention']);
-                $systemAlertMsg = Message::create([
-                    'business_id' => $conversation->business_id,
-                    'conversation_id' => $conversation->id,
-                    'client_message_id' => (string) Str::uuid(),
-                    'direction' => 'outbound',
-                    'sender_type' => 'system',
-                    'content' => '⚠️ SYSTEM ALERT: AI requested human takeover for this chat.',
-                    'status' => 'sent',
-                    'metadata' => [
-                        'sender_name' => 'System Alert',
-                        'is_system_alert' => true,
-                    ],
-                ]);
-                event(new MessageCreated($systemAlertMsg));
+                $allowTakeover = (bool) ($conversation->business?->metadata['allow_human_takeover'] ?? true);
+                $convUpdates = ['ai_status' => 'needs_attention'];
+                if ($allowTakeover) {
+                    $convUpdates['handling_mode'] = 'human';
+                }
+                $conversation->update($convUpdates);
+
+                $existingHandoffAlert = Message::where('conversation_id', $conversation->id)
+                    ->where('sender_type', 'system')
+                    ->where('metadata->is_system_alert', true)
+                    ->where('created_at', '>=', now()->subMinutes(15))
+                    ->exists();
+
+                if (! $existingHandoffAlert) {
+                    $systemAlertMsg = Message::create([
+                        'business_id' => $conversation->business_id,
+                        'conversation_id' => $conversation->id,
+                        'client_message_id' => (string) Str::uuid(),
+                        'direction' => 'outbound',
+                        'sender_type' => 'system',
+                        'content' => '⚠️ SYSTEM ALERT: AI requested human takeover for this chat.',
+                        'status' => 'sent',
+                        'metadata' => [
+                            'sender_name' => 'System Alert',
+                            'is_system_alert' => true,
+                            'source_message_id' => (string) $message->id,
+                        ],
+                    ]);
+                    event(new MessageCreated($systemAlertMsg));
+                }
                 event(new ConversationUpdated($conversation));
             }
 
@@ -747,6 +829,8 @@ class ProcessConversationMessage implements ShouldQueue
                     'content' => $replyText,
                     'status' => $conversation->isTest() ? 'sent' : 'queued',
                     'metadata' => [
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
                         'request_id' => $result['request_id'] ?? null,
                         'intent' => $result['intent'] ?? null,
                         'confidence' => $result['confidence'] ?? null,
@@ -789,11 +873,21 @@ class ProcessConversationMessage implements ShouldQueue
                             );
                         } catch (\Throwable $e) {
                             Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
-                            $aiMessage->update(['status' => 'failed']);
+                            $aiMessage->update([
+                                'status' => 'failed',
+                                'metadata' => array_merge($aiMessage->metadata ?? [], [
+                                    'failure_reason' => 'dispatch_exception',
+                                ]),
+                            ]);
                         }
                     } else {
                         Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; message cannot be dispatched.");
-                        $aiMessage->update(['status' => 'failed']);
+                        $aiMessage->update([
+                            'status' => 'failed',
+                            'metadata' => array_merge($aiMessage->metadata ?? [], [
+                                'failure_reason' => 'missing_recipient_target',
+                            ]),
+                        ]);
                     }
                 }
             }
@@ -968,6 +1062,13 @@ class ProcessConversationMessage implements ShouldQueue
 
     private function sendDeterministicReply(Conversation $conversation, string $replyText, array $metadata = []): void
     {
+        $freshConversation = Conversation::find($conversation->id);
+        if (! $freshConversation || $freshConversation->isBlocked() || $freshConversation->handling_mode !== 'ai') {
+            Log::info("ProcessConversationMessage: Outgoing deterministic AI response suppressed because conversation {$conversation->id} switched to '{$freshConversation?->handling_mode}' or was blocked.");
+
+            return;
+        }
+
         $clientMessageId = (string) Str::uuid();
         $aiMessage = Message::create([
             'business_id' => $conversation->business_id,
@@ -994,10 +1095,24 @@ class ProcessConversationMessage implements ShouldQueue
                 ?: ($conversation->customer?->whatsapp_jid && str_contains($conversation->customer->whatsapp_jid, '@') ? $conversation->customer->whatsapp_jid : null)
                 ?: ($conversation->customer?->phone ? (preg_replace('/\D/', '', $conversation->customer->phone).'@s.whatsapp.net') : null);
 
-            if ($target) {
-                SendWhatsAppMessage::dispatch($conversation->business_id, (string) $target, $replyText, [
-                    'client_message_id' => $clientMessageId,
-                    'to_jid' => (string) $target,
+            if (! empty($target)) {
+                try {
+                    SendWhatsAppMessage::dispatch($conversation->business_id, (string) $target, $replyText, [
+                        'client_message_id' => $clientMessageId,
+                        'to_jid' => (string) $target,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error("ProcessConversationMessage: WhatsApp dispatch failed for conversation {$conversation->id}: {$e->getMessage()}");
+                    $aiMessage->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($metadata, ['failure_reason' => 'dispatch_exception']),
+                    ]);
+                }
+            } else {
+                Log::warning("ProcessConversationMessage: No recipient target found for conversation {$conversation->id}; deterministic message cannot be dispatched.");
+                $aiMessage->update([
+                    'status' => 'failed',
+                    'metadata' => array_merge($metadata, ['failure_reason' => 'missing_recipient_target']),
                 ]);
             }
         }

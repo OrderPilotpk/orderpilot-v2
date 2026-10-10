@@ -52,12 +52,37 @@ class SendWhatsAppMessage implements ShouldQueue
                 ->first();
         }
 
+        // 1. Recheck current conversation handling mode before sending queued AI messages
+        if ($messageModel && $messageModel->sender_type === 'ai') {
+            $conversation = \App\Models\Conversation::find($messageModel->conversation_id);
+            if ($conversation && ($conversation->handling_mode !== 'ai' || $conversation->isBlocked())) {
+                Log::info("SendWhatsAppMessage: Suppressing queued AI message {$messageModel->id} because conversation {$conversation->id} is in '{$conversation->handling_mode}' mode or blocked.");
+                if (! in_array($messageModel->status, ['delivered', 'read'])) {
+                    $messageModel->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($messageModel->metadata ?? [], [
+                            'failure_reason' => 'suppressed_human_takeover',
+                            'suppressed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
+                }
+
+                return;
+            }
+        }
+
         $business = Business::find($this->businessId);
         $transportFeature = ($connection && $connection->isMetaCloud()) ? 'meta_cloud_api' : 'baileys_gateway';
         if ($business && ! $business->hasFeature($transportFeature)) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} does not have {$transportFeature} feature enabled");
             if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
-                $messageModel->update(['status' => 'failed']);
+                $messageModel->update([
+                    'status' => 'failed',
+                    'metadata' => array_merge($messageModel->metadata ?? [], [
+                        'failure_reason' => 'transport_feature_disabled',
+                        'failed_at' => now()->toIso8601String(),
+                    ]),
+                ]);
             }
 
             return;
@@ -67,7 +92,13 @@ class SendWhatsAppMessage implements ShouldQueue
         if (! $isConnected) {
             Log::warning("Cannot send WhatsApp message: Business {$this->businessId} connection is not connected");
             if ($messageModel && ! in_array($messageModel->status, ['delivered', 'read'])) {
-                $messageModel->update(['status' => 'failed']);
+                $messageModel->update([
+                    'status' => 'failed',
+                    'metadata' => array_merge($messageModel->metadata ?? [], [
+                        'failure_reason' => 'whatsapp_disconnected',
+                        'failed_at' => now()->toIso8601String(),
+                    ]),
+                ]);
             }
 
             return;
@@ -86,7 +117,14 @@ class SendWhatsAppMessage implements ShouldQueue
                 $messageModel->update($updates);
             } else {
                 if (! in_array($messageModel->status, ['delivered', 'read'])) {
-                    $messageModel->update(['status' => 'failed']);
+                    $messageModel->update([
+                        'status' => 'failed',
+                        'metadata' => array_merge($messageModel->metadata ?? [], [
+                            'failure_reason' => 'gateway_send_failed',
+                            'gateway_error' => $result['error'] ?? 'unknown_gateway_error',
+                            'failed_at' => now()->toIso8601String(),
+                        ]),
+                    ]);
                 }
             }
         }
