@@ -419,6 +419,7 @@ class SubscriptionLifecycleTest extends TestCase
     private function verify(Business $business, SubscriptionInvoice $invoice, int $amount): SubscriptionPayment
     {
         $payment = $this->payments()->submit($business->id, $this->paymentAttributes($amount), $this->actor());
+        $this->proof($business, $payment);
 
         return $this->payments()->verify($payment->id, [['invoice_id' => $invoice->id, 'amount_minor' => $amount]], $this->actor());
     }

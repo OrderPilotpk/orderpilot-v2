@@ -16,13 +16,29 @@ use LogicException;
 
 final class SubscriptionInvoiceService
 {
-    public function __construct(private readonly CommercialReceivingAccountService $receivingAccounts, private readonly SubscriptionAuditService $audit, private readonly CalendarBillingAnchor $anchor, private readonly BillingContractResolver $contracts) {}
+    public const POLICY_V1_PRORATED_SIGNUP_ANCHOR = BusinessSubscriptionService::POLICY_V1_PRORATED_SIGNUP_ANCHOR;
+    public const POLICY_V2_FULL_MONTH_TRIAL_ANCHOR = BusinessSubscriptionService::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR;
 
-    public function issueInitial(BusinessSubscription $subscription, CarbonInterface $issuedAt, ?string $actorId = null): SubscriptionInvoice
-    {
+    public function __construct(
+        private readonly CommercialReceivingAccountService $receivingAccounts,
+        private readonly SubscriptionAuditService $audit,
+        private readonly CalendarBillingAnchor $anchor,
+        private readonly BillingContractResolver $contracts
+    ) {}
+
+    public function issueInitial(
+        BusinessSubscription $subscription,
+        CarbonInterface $issuedAt,
+        ?string $actorId = null,
+        ?string $policyVersion = null
+    ): SubscriptionInvoice {
         $periodStart = CarbonImmutable::instance($subscription->current_period_start);
         $periodEnd = CarbonImmutable::instance($subscription->current_period_end);
-        $existing = SubscriptionInvoice::query()->where('subscription_id', $subscription->id)->where('period_start', $periodStart)->where('period_end', $periodEnd)->first();
+        $existing = SubscriptionInvoice::query()
+            ->where('subscription_id', $subscription->id)
+            ->where('period_start', $periodStart)
+            ->where('period_end', $periodEnd)
+            ->first();
         if ($existing !== null) {
             return $existing;
         }
@@ -30,11 +46,27 @@ final class SubscriptionInvoiceService
         // A first invoice cannot bridge a gap or PPO cutover from trial start into its paid period.
         $this->assertMonthlyCoverage($subscription->business_id, CarbonImmutable::instance($subscription->trial_started_at), $periodEnd);
 
-        return $this->issue($subscription, $periodStart, $periodEnd, CarbonImmutable::instance($issuedAt), CarbonImmutable::instance($subscription->trial_ends_at), $actorId, prorateInitial: true);
+        $policy = $policyVersion ?: (string) config('subscription_billing.policy_version', self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
+        $prorateInitial = ($policy === self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
+
+        return $this->issue(
+            $subscription,
+            $periodStart,
+            $periodEnd,
+            CarbonImmutable::instance($issuedAt),
+            CarbonImmutable::instance($subscription->trial_ends_at),
+            $actorId,
+            prorateInitial: $prorateInitial,
+            policyVersion: $policy
+        );
     }
 
-    public function issueRenewal(BusinessSubscription $subscription, CarbonInterface $issuedAt, CarbonInterface $periodEnd, ?string $actorId = null): SubscriptionInvoice
-    {
+    public function issueRenewal(
+        BusinessSubscription $subscription,
+        CarbonInterface $issuedAt,
+        CarbonInterface $periodEnd,
+        ?string $actorId = null
+    ): SubscriptionInvoice {
         $issuedAt = CarbonImmutable::instance($issuedAt);
         $fresh = BusinessSubscription::query()->findOrFail($subscription->id);
         $dueAt = CarbonImmutable::instance($fresh->current_period_end);
@@ -58,13 +90,56 @@ final class SubscriptionInvoiceService
         }
         $this->assertMonthlyCoverage($fresh->business_id, $dueAt, $periodEnd);
 
-        return $this->issue($fresh, $dueAt, $periodEnd, $issuedAt, $dueAt, $actorId);
+        $policyVersion = $this->resolvePolicyVersion($fresh);
+
+        return $this->issue($fresh, $dueAt, $periodEnd, $issuedAt, $dueAt, $actorId, prorateInitial: false, policyVersion: $policyVersion);
     }
 
-    private function issue(BusinessSubscription $subscription, CarbonImmutable $periodStart, CarbonImmutable $periodEnd, CarbonImmutable $issuedAt, CarbonImmutable $dueAt, ?string $actorId, bool $prorateInitial = false): SubscriptionInvoice
+    public function resolvePolicyVersion(BusinessSubscription $subscription): string
     {
+        $initialInvoice = $subscription->invoices()->oldest('period_start')->first();
+        if ($initialInvoice === null) {
+            return (string) config('subscription_billing.policy_version', self::POLICY_V1_PRORATED_SIGNUP_ANCHOR);
+        }
+
+        $snapshot = $initialInvoice->plan_snapshot;
+        if (is_string($snapshot)) {
+            $snapshot = json_decode($snapshot, true) ?? [];
+        }
+
+        $policyVersion = $snapshot['policy_version'] ?? null;
+        if (is_string($policyVersion) && $policyVersion !== '') {
+            if (! in_array($policyVersion, [self::POLICY_V1_PRORATED_SIGNUP_ANCHOR, self::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR], true)) {
+                throw new LogicException("SUBSCRIPTION_BILLING_POLICY_UNKNOWN: Unrecognized historical billing policy [{$policyVersion}].");
+            }
+
+            return $policyVersion;
+        }
+
+        $prorationPolicy = $snapshot['proration']['policy'] ?? null;
+        if ($prorationPolicy === 'anchored_cycle_seconds_half_up') {
+            return self::POLICY_V1_PRORATED_SIGNUP_ANCHOR;
+        }
+
+        if ($prorationPolicy === 'full_calendar_month') {
+            return self::POLICY_V2_FULL_MONTH_TRIAL_ANCHOR;
+        }
+
+        throw new LogicException("SUBSCRIPTION_BILLING_POLICY_AMBIGUOUS: Unable to determine historical billing policy for subscription {$subscription->id}.");
+    }
+
+    private function issue(
+        BusinessSubscription $subscription,
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        CarbonImmutable $issuedAt,
+        CarbonImmutable $dueAt,
+        ?string $actorId,
+        bool $prorateInitial = false,
+        string $policyVersion = self::POLICY_V1_PRORATED_SIGNUP_ANCHOR
+    ): SubscriptionInvoice {
         try {
-            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial): SubscriptionInvoice {
+            return DB::transaction(function () use ($subscription, $periodStart, $periodEnd, $issuedAt, $dueAt, $actorId, $prorateInitial, $policyVersion): SubscriptionInvoice {
                 $sub = BusinessSubscription::query()->lockForUpdate()->findOrFail($subscription->id);
                 $existing = SubscriptionInvoice::query()->where('subscription_id', $sub->id)->where('period_start', $periodStart)->first();
                 if ($existing && $existing->period_end->notEqualTo($periodEnd)) {
@@ -85,10 +160,59 @@ final class SubscriptionInvoiceService
                         throw new LogicException('SUBSCRIPTION_INITIAL_PERIOD_INVALID: Initial invoice period is not a valid anchored partial cycle.');
                     }
                     $amount = intdiv(($version->price_minor * $entitledSeconds) + intdiv($fullSeconds, 2), $fullSeconds);
-                    $proration = ['policy' => 'anchored_cycle_seconds_half_up', 'full_cycle_start' => $fullStart->toIso8601String(), 'full_cycle_end' => $periodEnd->toIso8601String(), 'entitled_seconds' => $entitledSeconds, 'full_cycle_seconds' => $fullSeconds];
+                    $proration = [
+                        'policy' => 'anchored_cycle_seconds_half_up',
+                        'full_cycle_start' => $fullStart->toIso8601String(),
+                        'full_cycle_end' => $periodEnd->toIso8601String(),
+                        'entitled_seconds' => $entitledSeconds,
+                        'full_cycle_seconds' => $fullSeconds,
+                    ];
+                } else {
+                    $proration = [
+                        'policy' => 'full_calendar_month',
+                        'full_cycle_start' => $periodStart->toIso8601String(),
+                        'full_cycle_end' => $periodEnd->toIso8601String(),
+                        'entitled_seconds' => $periodStart->diffInSeconds($periodEnd),
+                        'full_cycle_seconds' => $periodStart->diffInSeconds($periodEnd),
+                    ];
                 }
-                $invoice = SubscriptionInvoice::create(['business_id' => $sub->business_id, 'subscription_id' => $sub->id, 'invoice_number' => 'SUB-'.Str::upper(Str::random(20)), 'plan_version_id' => $version->id, 'period_start' => $periodStart, 'period_end' => $periodEnd, 'amount_minor' => $amount, 'adjustments_minor' => 0, 'final_payable_minor' => $amount, 'settled_minor' => 0, 'outstanding_minor' => $amount, 'currency' => $version->currency, 'invoice_status' => 'finalized', 'collection_status' => 'unpaid', 'issued_at' => $issuedAt, 'due_at' => $dueAt, 'finalized_at' => $issuedAt, 'plan_snapshot' => ['plan_id' => $version->plan_id, 'version' => $version->version, 'price_minor' => $version->price_minor, 'currency' => $version->currency, 'staff_limit' => $version->staff_limit, 'features' => $version->features_snapshot, 'proration' => $proration], 'receiving_accounts_snapshot' => $this->receivingAccounts->getActiveSnapshot()]);
-                $this->audit->record($sub->business_id, $sub->id, 'subscription_invoice_issued', $actorId, null, ['invoice_id' => $invoice->id, 'period_start' => $periodStart->toIso8601String(), 'period_end' => $periodEnd->toIso8601String(), 'amount_minor' => $amount]);
+                $invoice = SubscriptionInvoice::create([
+                    'business_id' => $sub->business_id,
+                    'subscription_id' => $sub->id,
+                    'invoice_number' => 'SUB-'.Str::upper(Str::random(20)),
+                    'plan_version_id' => $version->id,
+                    'period_start' => $periodStart,
+                    'period_end' => $periodEnd,
+                    'amount_minor' => $amount,
+                    'adjustments_minor' => 0,
+                    'final_payable_minor' => $amount,
+                    'settled_minor' => 0,
+                    'outstanding_minor' => $amount,
+                    'currency' => $version->currency,
+                    'invoice_status' => 'finalized',
+                    'collection_status' => 'unpaid',
+                    'issued_at' => $issuedAt,
+                    'due_at' => $dueAt,
+                    'finalized_at' => $issuedAt,
+                    'plan_snapshot' => [
+                        'plan_id' => $version->plan_id,
+                        'version' => $version->version,
+                        'price_minor' => $version->price_minor,
+                        'currency' => $version->currency,
+                        'staff_limit' => $version->staff_limit,
+                        'features' => $version->features_snapshot,
+                        'policy_version' => $policyVersion,
+                        'proration' => $proration,
+                    ],
+                    'receiving_accounts_snapshot' => $this->receivingAccounts->getActiveSnapshot(),
+                ]);
+                $this->audit->record($sub->business_id, $sub->id, 'subscription_invoice_issued', $actorId, null, [
+                    'invoice_id' => $invoice->id,
+                    'period_start' => $periodStart->toIso8601String(),
+                    'period_end' => $periodEnd->toIso8601String(),
+                    'amount_minor' => $amount,
+                    'policy_version' => $policyVersion,
+                ]);
 
                 return $invoice;
             });
