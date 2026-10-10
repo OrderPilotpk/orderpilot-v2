@@ -378,29 +378,6 @@ class DeliveryAddressGrounder
             $origSource = $origSource ?: $source;
         }
 
-        if (empty($finalSourceMessageId) && in_array($source, [self::SOURCE_CUSTOMER_TEXT, self::SOURCE_SAVED_CONFIRMED], true)) {
-            $matchingMsg = Message::where('business_id', $conv->business_id)
-                ->where('conversation_id', $conv->id)
-                ->where('direction', 'inbound')
-                ->whereIn('sender_type', ['customer', 'client'])
-                ->latest('created_at')
-                ->get()
-                ->first(function ($m) use ($address, $source) {
-                    if ($source === self::SOURCE_CUSTOMER_TEXT) {
-                        return $this->isAddressPresentInText($address, (string) $m->content);
-                    }
-
-                    return $this->isSavedAddressExplicitlyChosen((string) $m->content);
-                });
-
-            if ($matchingMsg) {
-                $finalSourceMessageId = (string) $matchingMsg->id;
-                if (empty($finalSourceText)) {
-                    $finalSourceText = (string) $matchingMsg->content;
-                }
-            }
-        }
-
         $metadata['delivery_address'] = $address;
         $metadata['delivery_address_state'] = [
             'business_id' => (string) $conv->business_id,

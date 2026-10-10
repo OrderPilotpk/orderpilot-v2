@@ -2599,4 +2599,106 @@ class BotTransactionalSafetyPhase1Test extends TestCase
             'Explicitly bound evidence for 5-minute-old message MUST succeed for current cart'
         );
     }
+
+    /**
+     * Cart Initialization Provenance Boundary Tests:
+     * 1. Previous-cart address cannot silently transfer to a new cart.
+     * 2. Missing source_message_id cannot be reconstructed from historical messages.
+     * 3. Valid explicitly recorded pre-cart address successfully binds to its first cart.
+     * 4. Existing active-cart evidence remains unchanged.
+     */
+    public function test_cart_initialization_provenance_boundary_rules(): void
+    {
+        $cartService = app(RestaurantCartService::class);
+        $grounder = app(DeliveryAddressGrounder::class);
+
+        // 1. Previous-cart address cannot silently transfer to a new cart
+        $oldMsg = $this->createCustomerMessage('Deliver to Old Cart Street 100', $this->conversation, $this->business, 'inbound', 'customer');
+        $oldCart = Cart::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'conversation_id' => $this->conversation->id,
+            'status' => 'converted',
+        ]);
+        $this->conversation->update([
+            'metadata' => [
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => (string) $oldCart->id,
+                    'address' => 'Old Cart Street 100',
+                    'source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'original_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'source_message_id' => (string) $oldMsg->id,
+                ],
+            ],
+        ]);
+
+        $newCart = $cartService->getOrCreateCart((string) $this->business->id, (string) $this->conversation->id);
+        $this->conversation->refresh();
+        $stateAfterNewCart = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        $this->assertEquals((string) $oldCart->id, $stateAfterNewCart['cart_id'] ?? null, 'Previous-cart address must not be transferred to a new cart');
+        $this->assertFalse(
+            $grounder->verifyProvenanceEvidence($this->conversation, $newCart, $this->customer, 'Old Cart Street 100', DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT, null),
+            'Previous-cart address evidence must fail verification for a new cart'
+        );
+
+        // 2. Missing source_message_id cannot be reconstructed from historical messages
+        $histMsg = $this->createCustomerMessage('Deliver to Unreconstructed Street 200', $this->conversation, $this->business, 'inbound', 'customer');
+        $this->conversation->update([
+            'metadata' => [
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => null,
+                    'address' => 'Unreconstructed Street 200',
+                    'source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'original_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'source_message_id' => null,
+                ],
+            ],
+        ]);
+
+        $cartService->bindPreCartAddressToCart($this->conversation, $newCart);
+        $this->conversation->refresh();
+        $stateNoMsg = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        $this->assertNull($stateNoMsg['cart_id'] ?? null, 'Missing source_message_id must not be bound or reconstructed from historical messages');
+
+        // 3. Valid explicitly recorded pre-cart address successfully binds to its first cart
+        $preCartMsg = $this->createCustomerMessage('Deliver to Valid PreCart Street 300', $this->conversation, $this->business, 'inbound', 'customer');
+        $this->conversation->update([
+            'metadata' => [
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => null,
+                    'address' => 'Valid PreCart Street 300',
+                    'source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'original_source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'source_message_id' => (string) $preCartMsg->id,
+                ],
+            ],
+        ]);
+
+        $cartService->bindPreCartAddressToCart($this->conversation, $newCart);
+        $this->conversation->refresh();
+        $stateBound = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        $this->assertEquals((string) $newCart->id, $stateBound['cart_id'] ?? null, 'Valid pre-cart address with explicit source_message_id must bind to its first cart');
+        $this->assertTrue(
+            $grounder->verifyProvenanceEvidence($this->conversation, $newCart, $this->customer, 'Valid PreCart Street 300', DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED, null),
+            'Explicitly bound pre-cart address evidence must succeed for its first cart'
+        );
+
+        // 4. Existing active-cart evidence remains unchanged
+        $cartService->bindPreCartAddressToCart($this->conversation, $newCart);
+        $this->conversation->refresh();
+        $stateActiveUnchanged = $this->conversation->metadata['delivery_address_state'] ?? [];
+
+        $this->assertEquals((string) $newCart->id, $stateActiveUnchanged['cart_id'] ?? null);
+        $this->assertEquals((string) $preCartMsg->id, $stateActiveUnchanged['source_message_id'] ?? null);
+        $this->assertEquals('Valid PreCart Street 300', $stateActiveUnchanged['address'] ?? null);
+    }
 }

@@ -1,5 +1,27 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-CART-INIT-FIX-004 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Fix `RestaurantCartService::bindPreCartAddressToCart()` provenance boundary rules: do not transfer previous-cart provenance to a newly initialized cart, forbid reconstructing missing `source_message_id` from historical messages, and strictly require verified inbound `source_message_id` before binding pre-cart evidence.
+- **Root Cause & Fix**:
+  1. `bindPreCartAddressToCart()` previously allowed re-binding of `delivery_address_state` when `$existingCartId` was non-empty, enabling previous-cart delivery address provenance to leak into a newly initialized cart. Added guard: `if ($existingCartId !== '') return;` to strictly reject previous-cart state.
+  2. Removed historical message search fallback queries from `bindPreCartAddressToCart()` and `DeliveryAddressGrounder::persistWorkflowAddress()`.
+  3. Enforced that pre-cart address evidence binding strictly requires an explicit, verified `source_message_id`.
+  4. Preserved legitimate pre-cart address intake when original inbound `source_message_id` is explicitly recorded.
+  5. Kept final checkout verification, payment confirmation, and existing guards unchanged.
+  6. Added comprehensive unit/feature test `test_cart_initialization_provenance_boundary_rules()` covering all 4 required boundary scenarios:
+     - Previous-cart address cannot silently transfer to a new cart.
+     - Missing source_message_id cannot be reconstructed from historical messages.
+     - Valid explicitly recorded pre-cart address successfully binds to its first cart.
+     - Existing active-cart evidence remains unchanged.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,489 passed (8,282 assertions), 0 failures.
+  - Focused feature test (`BotTransactionalSafetyPhase1Test.php`): 54 passed (219 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-FINAL-ACCEPTANCE-FIX-003 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
 - **Task**: Final provenance acceptance fix: remove timestamp tolerance (15-minute backward allowance) and mandate exact cart-scoped inbound customer message authorization without fallback searching.
 - **Root Cause & Fix**:

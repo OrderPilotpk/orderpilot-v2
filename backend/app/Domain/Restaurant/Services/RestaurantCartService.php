@@ -70,7 +70,8 @@ class RestaurantCartService
     }
 
     /**
-     * Preserves pre-cart delivery address intake by explicitly binding verified evidence to the active cart.
+     * Preserves legitimate pre-cart delivery address intake by explicitly binding verified pre-cart evidence to the active cart.
+     * Prevents transferring provenance already bound to a different cart and forbids historical message searching.
      */
     public function bindPreCartAddressToCart(Conversation $conversation, Cart $cart): void
     {
@@ -81,39 +82,27 @@ class RestaurantCartService
             return;
         }
 
-        if ((string) ($state['cart_id'] ?? '') === (string) $cart->id) {
+        $existingCartId = (string) ($state['cart_id'] ?? '');
+
+        // 1. If already bound to this active cart, nothing to do
+        if ($existingCartId === (string) $cart->id) {
+            return;
+        }
+
+        // 2. Do not transfer provenance already bound to a different/previous cart
+        if ($existingCartId !== '') {
+            return;
+        }
+
+        // 3. Require the original verified inbound source_message_id before binding pre-cart evidence.
+        // Do not search historical messages to reconstruct missing provenance.
+        $msgId = $state['source_message_id'] ?? null;
+        if (empty($msgId)) {
             return;
         }
 
         $address = (string) $state['address'];
         $source = (string) ($state['original_source'] ?? $state['source']);
-        $msgId = $state['source_message_id'] ?? null;
-
-        $grounder = app(DeliveryAddressGrounder::class);
-
-        if (empty($msgId) && in_array($source, [DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT, DeliveryAddressGrounder::SOURCE_SAVED_CONFIRMED], true)) {
-            $matchingMsg = Message::where('business_id', $conversation->business_id)
-                ->where('conversation_id', $conversation->id)
-                ->where('direction', 'inbound')
-                ->whereIn('sender_type', ['customer', 'client'])
-                ->latest('created_at')
-                ->get()
-                ->first(function ($m) use ($address, $source, $grounder) {
-                    if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
-                        return $grounder->isAddressPresentInText($address, (string) $m->content);
-                    }
-
-                    return $grounder->isSavedAddressExplicitlyChosen((string) $m->content);
-                });
-
-            if ($matchingMsg) {
-                $msgId = (string) $matchingMsg->id;
-            }
-        }
-
-        if (empty($msgId)) {
-            return;
-        }
 
         $msg = Message::find($msgId);
         if (! $msg || (string) $msg->business_id !== (string) $conversation->business_id ||
@@ -123,6 +112,7 @@ class RestaurantCartService
             return;
         }
 
+        $grounder = app(DeliveryAddressGrounder::class);
         $isValidContent = false;
         if ($source === DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT) {
             $isValidContent = $grounder->isAddressPresentInText($address, (string) $msg->content);
@@ -138,6 +128,7 @@ class RestaurantCartService
             return;
         }
 
+        // Explicitly bind verified pre-cart evidence to the new cart
         $state['business_id'] = (string) $conversation->business_id;
         $state['conversation_id'] = (string) $conversation->id;
         $state['cart_id'] = (string) $cart->id;
