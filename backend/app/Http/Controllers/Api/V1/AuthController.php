@@ -26,6 +26,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
+            'phone' => 'nullable|string|max:30|unique:users,phone',
             'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
             'business_name' => [
                 Rule::requiredIf(function () use ($request) {
@@ -54,6 +55,7 @@ class AuthController extends Controller
             'takeaway' => 'nullable|boolean',
             'dine_in' => 'nullable|boolean',
             'address' => [
+                'nullable',
                 Rule::requiredIf(function () use ($request) {
                     $type = $request->input('business_type');
                     return empty($type) || $type === 'restaurant';

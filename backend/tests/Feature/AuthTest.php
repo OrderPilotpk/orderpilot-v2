@@ -590,10 +590,14 @@ class AuthTest extends TestCase
                 'email' => $email,
                 'password' => 'SecretPass123!',
                 'business_name' => "Invalid Time Biz {$key}",
+                'address' => 'Plot 55, Latifabad Unit 6, Hyderabad',
                 'hours' => $hours,
             ]);
 
             $response->assertStatus(422);
+            $details = $response->json('error.details') ?? [];
+            $hasHoursError = collect($details)->keys()->contains(fn ($k) => str_contains($k, 'hours'));
+            $this->assertTrue($hasHoursError, "Expected validation errors to contain a key related to 'hours' for payload key {$key}");
             $this->assertDatabaseMissing('users', ['email' => $email]);
             $this->assertDatabaseMissing('businesses', ['name' => "Invalid Time Biz {$key}"]);
         }
@@ -627,10 +631,14 @@ class AuthTest extends TestCase
                 'email' => $email,
                 'password' => 'SecretPass123!',
                 'business_name' => "Invalid Day Biz {$key}",
+                'address' => 'Plot 55, Latifabad Unit 6, Hyderabad',
                 'hours' => $hours,
             ]);
 
             $response->assertStatus(422);
+            $details = $response->json('error.details') ?? [];
+            $hasHoursError = collect($details)->keys()->contains(fn ($k) => str_contains($k, 'hours'));
+            $this->assertTrue($hasHoursError, "Expected validation errors to contain a key related to 'hours' for payload key {$key}");
             $this->assertDatabaseMissing('users', ['email' => $email]);
             $this->assertDatabaseMissing('businesses', ['name' => "Invalid Day Biz {$key}"]);
         }
@@ -760,5 +768,46 @@ class AuthTest extends TestCase
 
         $business = Business::where('name', 'Padded Address Grill')->firstOrFail();
         $this->assertEquals('Unit 7 Latifabad, Hyderabad', $business->metadata['address'] ?? null);
+    }
+
+    public function test_signup_persists_supplied_phone_number_to_user_and_business(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Tariq Mahmood',
+            'email' => 'tariq_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Tariq Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Saddar, Hyderabad',
+            'phone' => '+923009998877',
+        ]);
+
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('users', [
+            'email' => 'tariq_phone@example.com',
+            'phone' => '+923009998877',
+        ]);
+        $this->assertDatabaseHas('businesses', [
+            'name' => 'Tariq Cafe',
+            'phone' => '+923009998877',
+        ]);
+    }
+
+    public function test_signup_accepts_explicit_null_address_for_non_restaurant_business_types(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Non Restaurant Owner',
+            'email' => 'non_rest_null_addr@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Null Addr Clinic',
+            'business_type' => 'clinic',
+            'address' => null,
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $business = Business::where('name', 'Null Addr Clinic')->firstOrFail();
+        $this->assertNull($business->metadata['address'] ?? null);
     }
 }
