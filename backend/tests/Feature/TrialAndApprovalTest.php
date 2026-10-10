@@ -26,6 +26,7 @@ class TrialAndApprovalTest extends TestCase
             'phone' => '+923001112233',
             'business_name' => 'Pending Cafe',
             'business_type' => 'restaurant',
+            'address' => 'Plot 20, Main Autobhan, Latifabad, Hyderabad',
             'requested_plan' => 'trial',
         ]);
 
@@ -56,13 +57,16 @@ class TrialAndApprovalTest extends TestCase
         ]);
 
         // Signup pending business
-        $this->postJson('/api/v1/auth/signup', [
+        $signupRes = $this->postJson('/api/v1/auth/signup', [
             'name' => 'Trial User',
             'email' => 'trialuser@test.com',
             'password' => 'Password123!',
             'business_name' => 'Trial Grill',
             'business_type' => 'restaurant',
+            'address' => 'Plot 22, Saddar, Hyderabad',
+            'phone' => '+923001112244',
         ]);
+        $signupRes->assertStatus(201);
 
         $business = Business::where('name', 'Trial Grill')->first();
 
@@ -96,13 +100,16 @@ class TrialAndApprovalTest extends TestCase
         $superAdmin = User::factory()->create(['is_superadmin' => true]);
 
         // Signup & approve business
-        $this->postJson('/api/v1/auth/signup', [
+        $signupRes = $this->postJson('/api/v1/auth/signup', [
             'name' => 'Expired User',
             'email' => 'expired@test.com',
             'password' => 'Password123!',
             'business_name' => 'Expired Diner',
             'business_type' => 'restaurant',
+            'address' => 'Plot 24, Qasimabad, Hyderabad',
+            'phone' => '+923001112255',
         ]);
+        $signupRes->assertStatus(201);
 
         $business = Business::where('name', 'Expired Diner')->first();
         $this->actingAs($superAdmin)->postJson("/api/v1/superadmin/businesses/{$business->id}/approve");
