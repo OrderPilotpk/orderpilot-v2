@@ -2407,7 +2407,7 @@ class CustomerChoiceGrounder
 
             $compositeScore = ($queryCoverage * 60.0) + ($itemCoverage * 25.0) + ($totalTokenScore * 10.0);
 
-            if ($compositeScore >= 45.0) {
+            if ($compositeScore >= 45.0 && ($queryCoverage >= 0.60 || count($queryTokens) === 1)) {
                 $scoredCandidates[] = [
                     'item' => $item,
                     'score' => $compositeScore,
@@ -2592,6 +2592,8 @@ class CustomerChoiceGrounder
         $hasVariantRequired = false;
         $variantRequiredItem = null;
         $variantRequiredQty = 1;
+        $hasUnmatched = false;
+        $unmatchedSegments = [];
         $resolvedItems = [];
 
         foreach ($segments as $segment) {
@@ -2732,6 +2734,8 @@ class CustomerChoiceGrounder
                 continue;
             }
 
+            $hasUnmatched = true;
+            $unmatchedSegments[] = $segment;
             $parsedSegments[] = [
                 'span' => $segment,
                 'status' => 'unmatched',
@@ -2762,6 +2766,15 @@ class CustomerChoiceGrounder
                 'status' => 'has_variant_required',
                 'item' => $variantRequiredItem,
                 'quantity' => $variantRequiredQty,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasUnmatched) {
+            return [
+                'status' => 'has_unmatched',
+                'unmatched_segments' => $unmatchedSegments,
                 'segments' => $parsedSegments,
                 'items' => [],
             ];

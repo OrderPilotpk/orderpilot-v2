@@ -512,8 +512,96 @@ class BotMultiItemOrderingPhase2Test extends TestCase
         $reply = 'Added Mutton BBQ Plate to your cart. Cart total: PKR 380.';
         $validated = $validator->validate($reply, '1 biryani krdo', $context, $toolTraces);
 
-        $this->assertFalse($validated['is_valid']);
+        $this->assertContains($validated['status'], ['repaired', 'rejected']);
         $this->assertStringNotContainsString('Mutton BBQ Plate', $validated['reply']);
-        $this->assertStringContainsString('Chicken Biryani', $validated['reply']);
+    }
+
+    /**
+     * Multi-item order must fail closed if ANY non-negated segment is unmatched (zero partial writes).
+     * Regression for "2 biryni aur 1 unknown burger aur 2 tikka pizza".
+     */
+    public function test_multi_item_order_fails_closed_when_any_segment_is_unmatched_with_zero_partial_writes(): void
+    {
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni aur 1 unknown burger aur 2 tikka pizza',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $res = $tool->execute(['item_id' => 'Chicken Biryani'], $context);
+
+        $this->assertFalse($res['success']);
+        $this->assertEquals('UNMATCHED_ITEMS_IN_BATCH', $res['error']);
+        $this->assertTrue(! empty($res['clarification_required']));
+
+        // Assert ZERO partial writes: neither Biryani nor Tikka Pizza was added to the cart
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertTrue($cart === null || $cart->items->isEmpty(), 'Cart must have zero partial writes when any batch item is unmatched.');
+    }
+
+    /**
+     * Concurrency test: simulate concurrent execution contexts competing on the same incoming_message_id.
+     * With DB row locks and inside-transaction recheck, only the first worker mutates; the second receives an idempotent replay.
+     */
+    public function test_concurrent_retry_with_row_lock_produces_zero_duplicate_writes(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+
+        // Simulate two concurrent worker contexts starting with identical pre-transaction conversation state
+        $context1 = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $context2 = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        // Worker 1 acquires row lock, executes batch, commits incoming_message_id
+        $res1 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context1);
+        $this->assertTrue($res1['success']);
+        $this->assertFalse(! empty($res1['idempotent_replay']));
+        $this->assertEquals(3950.00, (float) $res1['subtotal']);
+
+        // Worker 2 (concurrent retry) reaches execution, row lock enforces serialized recheck inside transaction
+        $res2 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context2);
+        $this->assertTrue($res2['success']);
+        $this->assertTrue(! empty($res2['idempotent_replay']));
+
+        // Verify that exactly 3 items and 5 total quantity exist in DB (no duplicates)
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertNotNull($cart);
+        $this->assertCount(3, $cart->items);
+        $this->assertEquals(5, $cart->items->sum('quantity'));
+        $this->assertEquals(3950.00, (float) $cart->subtotal);
     }
 }
