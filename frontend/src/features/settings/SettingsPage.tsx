@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { workspaceApi } from '../../api/workspace.api';
 import { validatePassword } from '../../lib/validations';
 import { isValidTableIdentifier, TABLE_IDENTIFIER_ERROR } from '../../lib/tableIdentifier';
@@ -506,8 +507,54 @@ export function SettingsPage() {
     settings?.fallbackMessage || currentWorkspace.fallbackMessage || ''
   );
 
-  const handleSave = async () => {
+  const handleSaveProfile = async () => {
     setIsSaving(true);
+    setSaveError(null);
+
+    const hoursPayload = (openingTime && closingTime)
+      ? Array.from({ length: 7 }, (_, day) => ({
+          day_of_week: day,
+          open_time: openingTime.length === 5 ? `${openingTime}:00` : openingTime,
+          close_time: closingTime.length === 5 ? `${closingTime}:00` : closingTime,
+          is_closed: false,
+        }))
+      : undefined;
+
+    const payload = {
+      name: businessName,
+      phone,
+      whatsappPhone,
+      email,
+      address,
+      area,
+      city,
+      description,
+      openingTime: openingTime || null,
+      closingTime: closingTime || null,
+      deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
+      minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
+      hours: hoursPayload,
+    };
+    try {
+      const updated = await workspaceApi.updateWorkspace(payload);
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('Business profile updated successfully.');
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (e: any) {
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save profile settings. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSavePayments = async () => {
+    setIsSaving(true);
+    setSaveError(null);
+
     const paymentSettings = {
       cod_enabled: codEnabled,
       jazzcash: {
@@ -531,36 +578,35 @@ export function SettingsPage() {
       instructions: paymentInstructions,
     };
 
+    try {
+      const updated = await workspaceApi.updateWorkspace({ paymentSettings });
+      setWorkspace(updated);
+      queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('Payment settings saved successfully.');
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (e: any) {
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save payment settings. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveAi = async () => {
+    setIsSaving(true);
     setSaveError(null);
 
     if (!aiLanguages.english && !aiLanguages.urdu && !aiLanguages.romanUrdu && !aiLanguages.sindhi) {
-      setSaveError('At least one communication language must be enabled.');
+      const errorMsg = 'At least one communication language must be enabled.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
       setIsSaving(false);
       return;
     }
 
-    const hoursPayload = (openingTime && closingTime)
-      ? Array.from({ length: 7 }, (_, day) => ({
-          day_of_week: day,
-          open_time: openingTime.length === 5 ? `${openingTime}:00` : openingTime,
-          close_time: closingTime.length === 5 ? `${closingTime}:00` : closingTime,
-          is_closed: false,
-        }))
-      : undefined;
-
     const payload = {
-      name: businessName,
-      phone,
-      whatsappPhone,
-      email,
-      address,
-      area,
-      city,
-      description,
-      deliveryFee: deliveryFee !== null && deliveryFee !== undefined && deliveryFee !== ('' as any) ? Number(deliveryFee) : null,
-      minOrder: minOrder !== null && minOrder !== undefined && minOrder !== ('' as any) ? Number(minOrder) : null,
-      hours: hoursPayload,
-      paymentSettings,
       aiReplyStyle,
       aiResponseLength,
       aiLanguages,
@@ -568,14 +614,18 @@ export function SettingsPage() {
       allowHumanTakeover,
       fallbackMessage,
     };
+
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
+      toast.success('AI preferences updated successfully.');
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 2500);
     } catch (e: any) {
-      setSaveError(e?.message || 'Failed to save settings. Please try again.');
+      const errorMsg = e?.response?.data?.message || e?.message || 'Failed to save AI preferences. Please try again.';
+      setSaveError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setIsSaving(false);
     }
@@ -976,9 +1026,15 @@ export function SettingsPage() {
                     setBusinessName(settings.name || currentWorkspace.name);
                     setPhone(settings.phone || currentWorkspace.phone || '');
                     setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
+                    setEmail(settings.email || currentWorkspace.email || '');
                     setAddress(settings.address || currentWorkspace.address);
                     setArea(settings.area || currentWorkspace.area);
                     setCity(settings.city || currentWorkspace.city);
+                    setDescription(settings.description || '');
+                    setOpeningTime(settings.openingTime || '');
+                    setClosingTime(settings.closingTime || '');
+                    setDeliveryFee(settings.deliveryFee !== undefined ? settings.deliveryFee : null);
+                    setMinOrder(settings.minOrder !== undefined ? settings.minOrder : null);
                   }
                 }}
                 className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
@@ -986,7 +1042,7 @@ export function SettingsPage() {
                 Discard
               </button>
               <Button
-                onClick={handleSave}
+                onClick={handleSaveProfile}
                 disabled={isSaving}
                 className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2"
               >
@@ -2022,7 +2078,7 @@ export function SettingsPage() {
             </div>
 
             <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <Button onClick={handleSave} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+              <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save Payment Settings
               </Button>
@@ -2203,7 +2259,8 @@ export function SettingsPage() {
             </div>
 
             <div className="pt-4 border-t border-slate-100 flex justify-end">
-              <Button onClick={handleSave} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+              <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
+                {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save AI Preferences
               </Button>
             </div>

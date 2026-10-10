@@ -21,7 +21,7 @@ export interface DeliveryZone {
   name: string;
   keywords: string[];
   fee: number;
-  min_order: number;
+  min_order: number | null;
 }
 
 export interface JazzCashSettings {

@@ -198,6 +198,12 @@ class WorkspaceService
                 static function (array $zone): array {
                     $id = trim((string) ($zone['id'] ?? ''));
                     $zone['id'] = $id !== '' ? $id : 'zone_'.Str::uuid()->toString();
+                    if (array_key_exists('min_order', $zone)) {
+                        $zone['min_order'] = $zone['min_order'] !== null && $zone['min_order'] !== '' ? (float) $zone['min_order'] : null;
+                    }
+                    if (array_key_exists('fee', $zone)) {
+                        $zone['fee'] = (float) $zone['fee'];
+                    }
 
                     return $zone;
                 },

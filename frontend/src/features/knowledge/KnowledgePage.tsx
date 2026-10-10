@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
@@ -147,9 +148,12 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
+      toast.success('Business information updated successfully.');
       setBizModalOpen(false);
     } catch (err: any) {
-      setBizError(err?.message || 'Failed to update business information. Please try again.');
+      const errMessage = err?.message || 'Failed to update business information. Please try again.';
+      setBizError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingBiz(false);
     }
@@ -170,7 +174,7 @@ export function KnowledgePage() {
     setZoneName(z.name);
     setZoneKeywords(z.keywords ? z.keywords.join(', ') : '');
     setZoneFee(z.fee);
-    setZoneMinOrder(z.min_order);
+    setZoneMinOrder(z.min_order ?? '');
     setZoneModalOpen(true);
   };
 
@@ -185,6 +189,8 @@ export function KnowledgePage() {
       .map((k) => k.trim().toLowerCase())
       .filter((k) => k.length > 0);
 
+    const parsedMinOrder = zoneMinOrder === '' || zoneMinOrder === null || zoneMinOrder === undefined ? null : Number(zoneMinOrder);
+
     let newZones: DeliveryZone[] = [];
     if (editingZoneId !== null && editingZoneId !== '') {
       newZones = deliveryZones.map((z) =>
@@ -194,7 +200,7 @@ export function KnowledgePage() {
               name: zoneName.trim(),
               keywords: keywordsArr,
               fee: Number(zoneFee) || 0,
-              min_order: Number(zoneMinOrder) || 0,
+              min_order: parsedMinOrder,
             }
           : z
       );
@@ -204,7 +210,7 @@ export function KnowledgePage() {
         name: zoneName.trim(),
         keywords: keywordsArr,
         fee: Number(zoneFee) || 0,
-        min_order: Number(zoneMinOrder) || 0,
+        min_order: parsedMinOrder,
       };
       newZones = [...deliveryZones, newZoneObj];
     }
@@ -212,9 +218,12 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone saved successfully.');
       setZoneModalOpen(false);
     } catch (err: any) {
-      setZoneError(err?.message || 'Failed to save delivery zone. Please try again.');
+      const errMessage = err?.message || 'Failed to save delivery zone. Please try again.';
+      setZoneError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingZone(false);
     }
@@ -224,7 +233,7 @@ export function KnowledgePage() {
     if (!canMutate) return;
     const zone = deliveryZones.find((z) => z.id === zoneId);
     if (!zone) {
-      alert('This delivery zone could not be identified. Refresh the page and try again.');
+      toast.error('This delivery zone could not be identified. Refresh the page and try again.');
       return;
     }
     const newZones = deliveryZones.filter((z) => z.id !== zoneId);
@@ -232,8 +241,9 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone removed successfully.');
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete delivery zone. Please try again.');
+      toast.error(err?.message || 'Failed to delete delivery zone. Please try again.');
     } finally {
       setIsSavingZone(false);
     }
@@ -528,7 +538,14 @@ export function KnowledgePage() {
                 </div>
 
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Min. Order: <strong className="text-slate-900 font-semibold">Rs {zone.min_order}</strong>
+                  Min. Order:{' '}
+                  <strong className="text-slate-900 font-semibold">
+                    {zone.min_order !== null && zone.min_order !== undefined
+                      ? (zone.min_order === 0 ? 'Rs 0 (No minimum)' : `Rs ${zone.min_order}`)
+                      : currentWorkspace.minOrder !== null && currentWorkspace.minOrder !== undefined
+                      ? `Uses default minimum (Rs ${currentWorkspace.minOrder})`
+                      : 'No minimum'}
+                  </strong>
                 </p>
 
                 {zone.keywords && zone.keywords.length > 0 && (
@@ -914,9 +931,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={editMinOrder}
-                  onChange={(e) => setEditMinOrder(Number(e.target.value))}
-                  placeholder="500"
-                  required
+                  onChange={(e) => setEditMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="500 (Optional)"
                 />
               </div>
             </div>
@@ -995,9 +1011,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={zoneMinOrder}
-                  onChange={(e) => setZoneMinOrder(Number(e.target.value))}
-                  placeholder="700"
-                  required
+                  onChange={(e) => setZoneMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="700 (Optional)"
                 />
               </div>
             </div>
