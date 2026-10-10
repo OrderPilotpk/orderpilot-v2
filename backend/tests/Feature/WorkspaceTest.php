@@ -296,6 +296,48 @@ class WorkspaceTest extends TestCase
             ->assertJsonPath('data.payment_settings.cod_enabled', false)
             ->assertJsonPath('data.payment_settings.default_payment_method', null);
 
+        // Reset default payment method to 'cod' for partial update testing
+        $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'cod_enabled' => true,
+                'jazzcash' => ['enabled' => true, 'account_title' => 'Test', 'account_number' => '03001234567'],
+                'default_payment_method' => 'cod',
+            ],
+        ])->assertOk();
+
+        // 5d. Instructions-only payment PATCH preserves existing default COD
+        $resInstructionsOnly = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'instructions' => 'Instructions only update',
+            ],
+        ]);
+        $resInstructionsOnly->assertOk()
+            ->assertJsonPath('data.payment_settings.instructions', 'Instructions only update')
+            ->assertJsonPath('data.payment_settings.cod_enabled', true)
+            ->assertJsonPath('data.payment_settings.default_payment_method', 'cod');
+
+        // 5e. Partial JazzCash update preserves unrelated method details
+        $resPartialJazz = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'jazzcash' => [
+                    'account_title' => 'Updated Jazz Title',
+                ],
+            ],
+        ]);
+        $resPartialJazz->assertOk()
+            ->assertJsonPath('data.payment_settings.jazzcash.account_title', 'Updated Jazz Title')
+            ->assertJsonPath('data.payment_settings.jazzcash.account_number', '03001234567')
+            ->assertJsonPath('data.payment_settings.jazzcash.enabled', true);
+
+        // 5f. Explicit default disable clears default to null
+        $resExplicitDisable = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
+            'payment_settings' => [
+                'default_payment_method' => null,
+            ],
+        ]);
+        $resExplicitDisable->assertOk()
+            ->assertJsonPath('data.payment_settings.default_payment_method', null);
+
         // 6. AI-only PATCH succeeds independently of Profile values
         $resAi = $this->withHeaders($headers)->patchJson('/api/v1/workspace', [
             'ai_reply_style' => 'casual',

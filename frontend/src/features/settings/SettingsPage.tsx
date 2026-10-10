@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -414,65 +414,127 @@ export function SettingsPage() {
     }
   };
 
-  useEffect(() => {
-    if (settings) {
-      setBusinessName(settings.name || currentWorkspace.name);
-      setPhone(settings.phone || currentWorkspace.phone || '');
-      setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
-      setEmail(settings.email || currentWorkspace.email || '');
-      setAddress(settings.address || currentWorkspace.address);
-      setArea(settings.area || currentWorkspace.area);
-      setCity(settings.city || currentWorkspace.city);
-      setDescription(settings.description || '');
-      setOpeningTime(settings.openingTime || '');
-      setClosingTime(settings.closingTime || '');
-      setDeliveryFee(settings.deliveryFee !== undefined ? settings.deliveryFee : null);
-      setMinOrder(settings.minOrder !== undefined ? settings.minOrder : null);
+  const [isProfileDirty, setIsProfileDirty] = useState(false);
+  const [isPaymentsDirty, setIsPaymentsDirty] = useState(false);
+  const [isAiDirty, setIsAiDirty] = useState(false);
 
+  const lastWorkspaceIdRef = useRef<string | null>(null);
+  const justSavedSectionRef = useRef<'profile' | 'payments' | 'ai' | null>(null);
+
+  const syncProfileState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    setBusinessName(srcSettings?.name || srcWorkspace.name);
+    setPhone(srcSettings?.phone || srcWorkspace.phone || '');
+    setWhatsappPhone(srcSettings?.whatsappPhone || srcSettings?.phone || srcWorkspace.phone || '');
+    setEmail(srcSettings?.email || srcWorkspace.email || '');
+    setAddress(srcSettings?.address || srcWorkspace.address);
+    setArea(srcSettings?.area || srcWorkspace.area);
+    setCity(srcSettings?.city || srcWorkspace.city);
+    setDescription(srcSettings?.description || '');
+    setOpeningTime(srcSettings?.openingTime || '');
+    setClosingTime(srcSettings?.closingTime || '');
+    setDeliveryFee(srcSettings?.deliveryFee !== undefined ? srcSettings.deliveryFee : null);
+    setMinOrder(srcSettings?.minOrder !== undefined ? srcSettings.minOrder : null);
+  }, []);
+
+  const syncPaymentsState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    const ps = srcSettings?.paymentSettings || srcWorkspace?.paymentSettings;
+    if (ps) {
+      setCodEnabled(ps.cod_enabled ?? false);
+      setJazzCashEnabled(ps.jazzcash?.enabled ?? false);
+      setJazzCashTitle(ps.jazzcash?.account_title || '');
+      setJazzCashNumber(ps.jazzcash?.account_number || '');
+
+      setEasyPaisaEnabled(ps.easypaisa?.enabled ?? false);
+      setEasyPaisaTitle(ps.easypaisa?.account_title || '');
+      setEasyPaisaNumber(ps.easypaisa?.account_number || '');
+
+      setBankTransferEnabled(ps.bank_transfer?.enabled ?? false);
+      setBankName(ps.bank_transfer?.bank_name || '');
+      setBankTitle(ps.bank_transfer?.account_title || '');
+      setBankNumber(ps.bank_transfer?.account_number || '');
+      setBankIban(ps.bank_transfer?.iban || '');
+
+      setReceiptRequired(ps.receipt_required ?? false);
+      if (ps.instructions !== undefined) {
+        setPaymentInstructions(ps.instructions || '');
+      }
+    }
+  }, []);
+
+  const syncAiState = useCallback((srcSettings: any, srcWorkspace: any) => {
+    const src = srcSettings || srcWorkspace;
+    if (src) {
+      if (src.aiReplyStyle) setAiReplyStyle(src.aiReplyStyle);
+      if (src.aiResponseLength) setAiResponseLength(src.aiResponseLength);
+      if (src.aiLanguages) {
+        setAiLanguages({
+          english: Boolean(src.aiLanguages.english),
+          urdu: Boolean(src.aiLanguages.urdu),
+          romanUrdu: Boolean(src.aiLanguages.romanUrdu),
+          sindhi: src.aiLanguages.sindhi !== undefined ? Boolean(src.aiLanguages.sindhi) : true,
+        });
+      }
+      if (src.aiRequestedActive !== undefined) setAiActive(src.aiRequestedActive);
+      else if (src.aiActive !== undefined) setAiActive(src.aiActive);
+      if (src.allowHumanTakeover !== undefined && src.allowHumanTakeover !== null) {
+        setAllowHumanTakeover(src.allowHumanTakeover);
+      }
+      if (src.fallbackMessage !== undefined) setFallbackMessage(src.fallbackMessage || '');
+    }
+  }, []);
+
+  const handleDiscardProfile = () => {
+    syncProfileState(settings, currentWorkspace);
+    setIsProfileDirty(false);
+  };
+
+  const handleDiscardPayments = () => {
+    syncPaymentsState(settings, currentWorkspace);
+    setIsPaymentsDirty(false);
+  };
+
+  const handleDiscardAi = () => {
+    syncAiState(settings, currentWorkspace);
+    setIsAiDirty(false);
+  };
+
+  useEffect(() => {
+    const isWorkspaceSwitch = lastWorkspaceIdRef.current !== currentWorkspace.id;
+    if (isWorkspaceSwitch) {
+      lastWorkspaceIdRef.current = currentWorkspace.id;
+      syncProfileState(settings, currentWorkspace);
+      syncPaymentsState(settings, currentWorkspace);
+      syncAiState(settings, currentWorkspace);
+      setIsProfileDirty(false);
+      setIsPaymentsDirty(false);
+      setIsAiDirty(false);
+      justSavedSectionRef.current = null;
+      return;
+    }
+
+    if (settings) {
       if (settings.logoUrl !== undefined && settings.logoUrl !== currentWorkspace.logoUrl) {
         setWorkspace({ logoUrl: settings.logoUrl });
       }
 
-      if (settings.paymentSettings) {
-        setCodEnabled(settings.paymentSettings.cod_enabled ?? false);
-        setJazzCashEnabled(settings.paymentSettings.jazzcash?.enabled ?? false);
-        setJazzCashTitle(settings.paymentSettings.jazzcash?.account_title || '');
-        setJazzCashNumber(settings.paymentSettings.jazzcash?.account_number || '');
-
-        setEasyPaisaEnabled(settings.paymentSettings.easypaisa?.enabled ?? false);
-        setEasyPaisaTitle(settings.paymentSettings.easypaisa?.account_title || '');
-        setEasyPaisaNumber(settings.paymentSettings.easypaisa?.account_number || '');
-
-        setBankTransferEnabled(settings.paymentSettings.bank_transfer?.enabled ?? false);
-        setBankName(settings.paymentSettings.bank_transfer?.bank_name || '');
-        setBankTitle(settings.paymentSettings.bank_transfer?.account_title || '');
-        setBankNumber(settings.paymentSettings.bank_transfer?.account_number || '');
-        setBankIban(settings.paymentSettings.bank_transfer?.iban || '');
-
-        setReceiptRequired(settings.paymentSettings.receipt_required ?? false);
-        if (settings.paymentSettings.instructions !== undefined) {
-          setPaymentInstructions(settings.paymentSettings.instructions || '');
-        }
+      if (!isProfileDirty || justSavedSectionRef.current === 'profile') {
+        syncProfileState(settings, currentWorkspace);
+        setIsProfileDirty(false);
       }
 
-      if (settings.aiReplyStyle) setAiReplyStyle(settings.aiReplyStyle);
-      if (settings.aiResponseLength) setAiResponseLength(settings.aiResponseLength);
-      if (settings.aiLanguages) {
-        setAiLanguages({
-          english: Boolean(settings.aiLanguages.english),
-          urdu: Boolean(settings.aiLanguages.urdu),
-          romanUrdu: Boolean(settings.aiLanguages.romanUrdu),
-          sindhi: settings.aiLanguages.sindhi !== undefined ? Boolean(settings.aiLanguages.sindhi) : true,
-        });
+      if (!isPaymentsDirty || justSavedSectionRef.current === 'payments') {
+        syncPaymentsState(settings, currentWorkspace);
+        setIsPaymentsDirty(false);
       }
-      if (settings.aiRequestedActive !== undefined) setAiActive(settings.aiRequestedActive);
-      else if (settings.aiActive !== undefined) setAiActive(settings.aiActive);
-      if (settings.allowHumanTakeover !== undefined && settings.allowHumanTakeover !== null) {
-        setAllowHumanTakeover(settings.allowHumanTakeover);
+
+      if (!isAiDirty || justSavedSectionRef.current === 'ai') {
+        syncAiState(settings, currentWorkspace);
+        setIsAiDirty(false);
       }
-      if (settings.fallbackMessage !== undefined) setFallbackMessage(settings.fallbackMessage || '');
+
+      justSavedSectionRef.current = null;
     }
-  }, [settings, currentWorkspace]);
+  }, [settings, currentWorkspace, isProfileDirty, isPaymentsDirty, isAiDirty, syncProfileState, syncPaymentsState, syncAiState]);
 
   // Account states
   const [accountName, setAccountName] = useState(currentUser.name || 'Store Admin');
@@ -537,6 +599,8 @@ export function SettingsPage() {
     };
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
+      justSavedSectionRef.current = 'profile';
+      setIsProfileDirty(false);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('Business profile updated successfully.');
@@ -589,6 +653,8 @@ export function SettingsPage() {
 
     try {
       const updated = await workspaceApi.updateWorkspace({ paymentSettings });
+      justSavedSectionRef.current = 'payments';
+      setIsPaymentsDirty(false);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('Payment settings saved successfully.');
@@ -626,6 +692,8 @@ export function SettingsPage() {
 
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
+      justSavedSectionRef.current = 'ai';
+      setIsAiDirty(false);
       setWorkspace(updated);
       queryClient.invalidateQueries({ queryKey: ['workspace-settings', currentWorkspace.id] });
       toast.success('AI preferences updated successfully.');
@@ -818,7 +886,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
+                  onChange={(e) => { setBusinessName(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -829,7 +897,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => { setPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -840,7 +908,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  onChange={(e) => { setWhatsappPhone(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -867,7 +935,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={address}
-                  onChange={(e) => setAddress(e.target.value)}
+                  onChange={(e) => { setAddress(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -878,7 +946,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  onChange={(e) => { setCity(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -889,7 +957,7 @@ export function SettingsPage() {
                 </label>
                 <Input
                   value={area}
-                  onChange={(e) => setArea(e.target.value)}
+                  onChange={(e) => { setArea(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -901,7 +969,7 @@ export function SettingsPage() {
                 <textarea
                   rows={2}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => { setDescription(e.target.value); setIsProfileDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -920,7 +988,7 @@ export function SettingsPage() {
                 <Input
                   type="time"
                   value={openingTime}
-                  onChange={(e) => setOpeningTime(e.target.value)}
+                  onChange={(e) => { setOpeningTime(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -939,7 +1007,7 @@ export function SettingsPage() {
                 <Input
                   type="time"
                   value={closingTime}
-                  onChange={(e) => setClosingTime(e.target.value)}
+                  onChange={(e) => { setClosingTime(e.target.value); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -951,7 +1019,7 @@ export function SettingsPage() {
                 <Input
                   type="number"
                   value={deliveryFee ?? ''}
-                  onChange={(e) => setDeliveryFee(e.target.value === '' ? null : Number(e.target.value))}
+                  onChange={(e) => { setDeliveryFee(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -963,7 +1031,7 @@ export function SettingsPage() {
                 <Input
                   type="number"
                   value={minOrder ?? ''}
-                  onChange={(e) => setMinOrder(e.target.value === '' ? null : Number(e.target.value))}
+                  onChange={(e) => { setMinOrder(e.target.value === '' ? null : Number(e.target.value)); setIsProfileDirty(true); }}
                   className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
@@ -1030,22 +1098,7 @@ export function SettingsPage() {
             <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  if (settings) {
-                    setBusinessName(settings.name || currentWorkspace.name);
-                    setPhone(settings.phone || currentWorkspace.phone || '');
-                    setWhatsappPhone(settings.whatsappPhone || settings.phone || '');
-                    setEmail(settings.email || currentWorkspace.email || '');
-                    setAddress(settings.address || currentWorkspace.address);
-                    setArea(settings.area || currentWorkspace.area);
-                    setCity(settings.city || currentWorkspace.city);
-                    setDescription(settings.description || '');
-                    setOpeningTime(settings.openingTime || '');
-                    setClosingTime(settings.closingTime || '');
-                    setDeliveryFee(settings.deliveryFee !== undefined ? settings.deliveryFee : null);
-                    setMinOrder(settings.minOrder !== undefined ? settings.minOrder : null);
-                  }
-                }}
+                onClick={handleDiscardProfile}
                 className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
               >
                 Discard
@@ -1893,7 +1946,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept physical cash payment from customer upon delivery</p>
                     </div>
                   </div>
-                  <Switch checked={codEnabled} onCheckedChange={setCodEnabled} />
+                  <Switch checked={codEnabled} onCheckedChange={(val) => { setCodEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
               </div>
 
@@ -1909,7 +1962,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept mobile wallet payments via JazzCash</p>
                     </div>
                   </div>
-                  <Switch checked={jazzCashEnabled} onCheckedChange={setJazzCashEnabled} />
+                  <Switch checked={jazzCashEnabled} onCheckedChange={(val) => { setJazzCashEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {jazzCashEnabled && (
@@ -1921,7 +1974,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={jazzCashTitle}
-                        onChange={(e) => setJazzCashTitle(e.target.value)}
+                        onChange={(e) => { setJazzCashTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1932,7 +1985,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 03001234567"
                         value={jazzCashNumber}
-                        onChange={(e) => setJazzCashNumber(e.target.value)}
+                        onChange={(e) => { setJazzCashNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1952,7 +2005,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Accept mobile wallet payments via EasyPaisa</p>
                     </div>
                   </div>
-                  <Switch checked={easyPaisaEnabled} onCheckedChange={setEasyPaisaEnabled} />
+                  <Switch checked={easyPaisaEnabled} onCheckedChange={(val) => { setEasyPaisaEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {easyPaisaEnabled && (
@@ -1964,7 +2017,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Muhammad Ali"
                         value={easyPaisaTitle}
-                        onChange={(e) => setEasyPaisaTitle(e.target.value)}
+                        onChange={(e) => { setEasyPaisaTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1975,7 +2028,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 03331234567"
                         value={easyPaisaNumber}
-                        onChange={(e) => setEasyPaisaNumber(e.target.value)}
+                        onChange={(e) => { setEasyPaisaNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -1995,7 +2048,7 @@ export function SettingsPage() {
                       <p className="text-[11px] text-slate-500">Direct online IBFT / bank account transfer</p>
                     </div>
                   </div>
-                  <Switch checked={bankTransferEnabled} onCheckedChange={setBankTransferEnabled} />
+                  <Switch checked={bankTransferEnabled} onCheckedChange={(val) => { setBankTransferEnabled(val); setIsPaymentsDirty(true); }} />
                 </div>
 
                 {bankTransferEnabled && (
@@ -2007,7 +2060,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. Meezan Bank / HBL"
                         value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
+                        onChange={(e) => { setBankName(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -2018,7 +2071,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. The Karachi Spice Grill"
                         value={bankTitle}
-                        onChange={(e) => setBankTitle(e.target.value)}
+                        onChange={(e) => { setBankTitle(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -2029,7 +2082,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. 01010101010101"
                         value={bankNumber}
-                        onChange={(e) => setBankNumber(e.target.value)}
+                        onChange={(e) => { setBankNumber(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -2040,7 +2093,7 @@ export function SettingsPage() {
                       <Input
                         placeholder="e.g. PK00MEZN0000000101010101"
                         value={bankIban}
-                        onChange={(e) => setBankIban(e.target.value)}
+                        onChange={(e) => { setBankIban(e.target.value); setIsPaymentsDirty(true); }}
                         className="h-11 px-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                       />
                     </div>
@@ -2063,7 +2116,7 @@ export function SettingsPage() {
                     </div>
                     <Switch
                       checked={receiptRequired}
-                      onCheckedChange={setReceiptRequired}
+                      onCheckedChange={(val) => { setReceiptRequired(val); setIsPaymentsDirty(true); }}
                     />
                   </div>
                 </div>
@@ -2075,7 +2128,7 @@ export function SettingsPage() {
                   <textarea
                     rows={2}
                     value={paymentInstructions}
-                    onChange={(e) => setPaymentInstructions(e.target.value)}
+                    onChange={(e) => { setPaymentInstructions(e.target.value); setIsPaymentsDirty(true); }}
                     placeholder="e.g. Payment karne ke baad receipt/screenshot WhatsApp par bhej dein."
                     className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                   />
@@ -2086,7 +2139,14 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleDiscardPayments}
+                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                Discard
+              </button>
               <Button onClick={handleSavePayments} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save Payment Settings
@@ -2116,7 +2176,7 @@ export function SettingsPage() {
                     <button
                       key={style}
                       type="button"
-                      onClick={() => setAiReplyStyle(style)}
+                      onClick={() => { setAiReplyStyle(style); setIsAiDirty(true); }}
                       className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiReplyStyle === style
                           ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
@@ -2139,7 +2199,7 @@ export function SettingsPage() {
                     <button
                       key={len}
                       type="button"
-                      onClick={() => setAiResponseLength(len)}
+                      onClick={() => { setAiResponseLength(len); setIsAiDirty(true); }}
                       className={`p-3.5 rounded-xl border text-left transition-all ${
                         aiResponseLength === len
                           ? 'border-[#16A34A] bg-emerald-50 text-slate-900 font-bold shadow-xs ring-1 ring-[#16A34A]'
@@ -2165,9 +2225,10 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.english}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, english: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, english: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">English</span>
@@ -2177,9 +2238,10 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.urdu}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, urdu: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, urdu: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Urdu (اردو)</span>
@@ -2189,9 +2251,10 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.romanUrdu}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, romanUrdu: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Roman Urdu</span>
@@ -2201,9 +2264,10 @@ export function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={aiLanguages.sindhi}
-                      onChange={(e) =>
-                        setAiLanguages({ ...aiLanguages, sindhi: e.target.checked })
-                      }
+                      onChange={(e) => {
+                        setAiLanguages({ ...aiLanguages, sindhi: e.target.checked });
+                        setIsAiDirty(true);
+                      }}
                       className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A] h-4 w-4"
                     />
                     <span className="text-xs font-semibold text-slate-900">Sindhi (سنڌي)</span>
@@ -2237,7 +2301,7 @@ export function SettingsPage() {
                       OrderPilot AI automatically responds to customer inquiries on WhatsApp when enabled and entitled by plan.
                     </span>
                   </div>
-                  <Switch checked={aiActive} onCheckedChange={setAiActive} />
+                  <Switch checked={aiActive} onCheckedChange={(val) => { setAiActive(val); setIsAiDirty(true); }} />
                 </div>
 
                 <div className="flex items-center justify-between pt-3 border-t border-slate-200/60">
@@ -2249,7 +2313,7 @@ export function SettingsPage() {
                       Allows staff operators to take over chats and pause automated AI replies.
                     </span>
                   </div>
-                  <Switch checked={allowHumanTakeover} onCheckedChange={setAllowHumanTakeover} />
+                  <Switch checked={allowHumanTakeover} onCheckedChange={(val) => { setAllowHumanTakeover(val); setIsAiDirty(true); }} />
                 </div>
               </div>
 
@@ -2261,13 +2325,20 @@ export function SettingsPage() {
                 <textarea
                   rows={2}
                   value={fallbackMessage}
-                  onChange={(e) => setFallbackMessage(e.target.value)}
+                  onChange={(e) => { setFallbackMessage(e.target.value); setIsAiDirty(true); }}
                   className="w-full text-xs p-3.5 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-[#16A34A] focus:ring-1 focus:ring-[#16A34A] shadow-xs"
                 />
               </div>
             </div>
 
-            <div className="pt-4 border-t border-slate-100 flex justify-end">
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleDiscardAi}
+                className="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                Discard
+              </button>
               <Button onClick={handleSaveAi} disabled={isSaving} className="px-6 py-2.5 text-xs font-semibold bg-[#16A34A] hover:bg-[#15803D] text-white rounded-xl shadow-xs transition-colors flex items-center gap-2">
                 {isSaving && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Save AI Preferences
