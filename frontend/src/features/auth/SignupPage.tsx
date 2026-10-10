@@ -114,6 +114,7 @@ export function SignupPage() {
   const [businessNameInput, setBusinessNameInput] = useState('');
   const [businessNameError, setBusinessNameError] = useState<string | null>(null);
   const [address, setAddress] = useState('');
+  const [addressError, setAddressError] = useState<string | null>(null);
   const [openTime, setOpenTime] = useState('12:00:00');
   const [closeTime, setCloseTime] = useState('00:00:00');
   const [activeDays, setActiveDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 0]); // Mon-Sun by default
@@ -185,6 +186,24 @@ export function SignupPage() {
     }
   };
 
+  const validateAddress = (val: string): string | null => {
+    const trimmed = val.trim();
+    if (!trimmed) {
+      return 'Business Address is required.';
+    }
+    if (trimmed.length > 500) {
+      return 'Business Address cannot exceed 500 characters.';
+    }
+    return null;
+  };
+
+  const handleAddressChange = (val: string) => {
+    setAddress(val);
+    if (addressError) {
+      setAddressError(validateAddress(val));
+    }
+  };
+
   const toggleDay = (dayKey: number) => {
     if (activeDays.includes(dayKey)) {
       if (activeDays.length > 1) {
@@ -198,10 +217,12 @@ export function SignupPage() {
   const handleNextStep = async () => {
     setApiError(null);
     const bizErr = validateBusinessName(businessNameInput);
+    const addrErr = validateAddress(address);
     setBusinessNameError(bizErr);
+    setAddressError(addrErr);
 
     const isValid = await trigger(['name', 'email', 'phone', 'password', 'agreeTerms']);
-    if (isValid && !bizErr) {
+    if (isValid && !bizErr && !addrErr) {
       setStep(2);
     }
   };
@@ -209,9 +230,12 @@ export function SignupPage() {
   const onSubmit = async (data: SignupFormData) => {
     setApiError(null);
     const finalBizName = businessNameInput.trim();
+    const finalAddress = address.trim();
     const bizErr = validateBusinessName(finalBizName);
-    if (bizErr) {
+    const addrErr = validateAddress(finalAddress);
+    if (bizErr || addrErr) {
       setBusinessNameError(bizErr);
+      setAddressError(addrErr);
       setStep(1);
       return;
     }
@@ -241,7 +265,7 @@ export function SignupPage() {
         business_name: finalBizName,
         business_type: businessTypeInput,
         requested_plan: selectedPlan,
-        address: address.trim() || undefined,
+        address: finalAddress,
         timezone,
         currency,
         hours: hoursPayload,
@@ -443,8 +467,12 @@ export function SignupPage() {
                     type="text"
                     placeholder="House # 12, Latifabad Unit 7, Hyderabad, Sindh, Pakistan"
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    onChange={(e) => handleAddressChange(e.target.value)}
+                    required
                   />
+                  {addressError && (
+                    <p className="text-xs text-status-danger">{addressError}</p>
+                  )}
                 </div>
 
                 {/* OPERATING HOURS & DAYS Section */}

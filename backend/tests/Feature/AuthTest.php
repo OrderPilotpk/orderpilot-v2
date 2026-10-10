@@ -24,6 +24,7 @@ class AuthTest extends TestCase
             'password' => 'secretPassword123!',
             'business_name' => 'Ali Burger Lab',
             'business_type' => 'restaurant',
+            'address' => 'Plot 42, Main Auto Bhan Rd, Latifabad, Hyderabad',
             'phone' => '+923001112233',
             'requested_plan' => 'growth',
         ]);
@@ -484,6 +485,7 @@ class AuthTest extends TestCase
             'email' => 'defaults@example.com',
             'password' => 'SecretPass123!',
             'business_name' => 'Default Hours Grill',
+            'address' => '123 Main St, Latifabad, Hyderabad',
             'hours' => $hours,
         ]);
 
@@ -521,6 +523,7 @@ class AuthTest extends TestCase
             'email' => 'customhours@example.com',
             'password' => 'SecretPass123!',
             'business_name' => 'Custom Hours Diner',
+            'address' => '456 Commercial Area, Hyderabad',
             'hours' => $hours,
         ]);
 
@@ -649,6 +652,7 @@ class AuthTest extends TestCase
                 'name' => 'Invalid Biz Owner',
                 'email' => $email,
                 'password' => 'SecretPass123!',
+                'address' => 'Plot 10, Latifabad Unit 7, Hyderabad',
             ], $extra);
 
             $response = $this->postJson('/api/v1/auth/signup', $payload);
@@ -666,6 +670,7 @@ class AuthTest extends TestCase
             'password' => 'SecretPass123!',
             'business_name' => '   Urban Bites Latifabad   ',
             'business_type' => 'restaurant',
+            'address' => 'Auto Bhan Road, Latifabad',
         ]);
 
         $response->assertStatus(201)
@@ -705,9 +710,55 @@ class AuthTest extends TestCase
             'password' => 'SecretPass123!',
             'business_type' => 'unsupported_type_xyz',
             'business_name' => 'Valid Name',
+            'address' => 'Valid Address',
         ]);
 
         $response->assertStatus(422);
         $this->assertDatabaseMissing('users', ['email' => 'unsupported_type@example.com']);
+    }
+
+    public function test_signup_rejects_missing_empty_whitespace_and_overlength_restaurant_address_with_422_and_zero_writes(): void
+    {
+        $invalidCases = [
+            'missing_address_explicit_type' => ['business_type' => 'restaurant'],
+            'missing_address_omitted_type' => [],
+            'empty_address' => ['address' => '', 'business_type' => 'restaurant'],
+            'whitespace_address' => ['address' => "   \t \n  ", 'business_type' => 'restaurant'],
+            'overlength_address' => ['address' => str_repeat('a', 501), 'business_type' => 'restaurant'],
+        ];
+
+        foreach ($invalidCases as $key => $extra) {
+            $email = "invalid_addr_{$key}@example.com";
+            $payload = array_merge([
+                'name' => 'Invalid Addr Owner',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+                'business_name' => 'Valid Restaurant',
+            ], $extra);
+
+            $response = $this->postJson('/api/v1/auth/signup', $payload);
+
+            $response->assertStatus(422);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+            $this->assertDatabaseMissing('businesses', ['name' => 'Valid Restaurant']);
+        }
+    }
+
+    public function test_signup_trims_and_persists_valid_restaurant_address_in_metadata(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Padded Address Owner',
+            'email' => 'padded_address@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Padded Address Grill',
+            'business_type' => 'restaurant',
+            'address' => '   Unit 7 Latifabad, Hyderabad   ',
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $business = Business::where('name', 'Padded Address Grill')->firstOrFail();
+        $this->assertEquals('Unit 7 Latifabad, Hyderabad', $business->metadata['address'] ?? null);
     }
 }

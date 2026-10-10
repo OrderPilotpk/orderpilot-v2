@@ -53,7 +53,21 @@ class AuthController extends Controller
             'delivery' => 'nullable|boolean',
             'takeaway' => 'nullable|boolean',
             'dine_in' => 'nullable|boolean',
-            'address' => 'nullable|string|max:500',
+            'address' => [
+                Rule::requiredIf(function () use ($request) {
+                    $type = $request->input('business_type');
+                    return empty($type) || $type === 'restaurant';
+                }),
+                'string',
+                'max:500',
+                function ($attribute, $value, $fail) use ($request) {
+                    $type = $request->input('business_type');
+                    $isRestaurant = empty($type) || $type === 'restaurant';
+                    if ($isRestaurant && (is_null($value) || trim((string) $value) === '')) {
+                        $fail('The address field is required for restaurant registrations.');
+                    }
+                },
+            ],
             'hours' => 'nullable|array|max:7',
             'hours.*.day_of_week' => 'required_with:hours|integer|between:0,6|distinct',
             'hours.*.open_time' => 'required_with:hours|date_format:H:i:s',
@@ -66,6 +80,10 @@ class AuthController extends Controller
 
         if (isset($validated['business_name']) && is_string($validated['business_name'])) {
             $validated['business_name'] = trim($validated['business_name']);
+        }
+
+        if (isset($validated['address']) && is_string($validated['address'])) {
+            $validated['address'] = trim($validated['address']);
         }
 
         $result = $this->authService->signup($validated);
