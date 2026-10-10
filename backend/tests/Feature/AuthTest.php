@@ -24,6 +24,7 @@ class AuthTest extends TestCase
             'password' => 'secretPassword123!',
             'business_name' => 'Ali Burger Lab',
             'business_type' => 'restaurant',
+            'address' => 'Plot 42, Main Auto Bhan Rd, Latifabad, Hyderabad',
             'phone' => '+923001112233',
             'requested_plan' => 'growth',
         ]);
@@ -484,6 +485,8 @@ class AuthTest extends TestCase
             'email' => 'defaults@example.com',
             'password' => 'SecretPass123!',
             'business_name' => 'Default Hours Grill',
+            'address' => '123 Main St, Latifabad, Hyderabad',
+            'phone' => '03001234501',
             'hours' => $hours,
         ]);
 
@@ -521,6 +524,8 @@ class AuthTest extends TestCase
             'email' => 'customhours@example.com',
             'password' => 'SecretPass123!',
             'business_name' => 'Custom Hours Diner',
+            'address' => '456 Commercial Area, Hyderabad',
+            'phone' => '03001234502',
             'hours' => $hours,
         ]);
 
@@ -587,10 +592,15 @@ class AuthTest extends TestCase
                 'email' => $email,
                 'password' => 'SecretPass123!',
                 'business_name' => "Invalid Time Biz {$key}",
+                'address' => 'Plot 55, Latifabad Unit 6, Hyderabad',
+                'phone' => '03001234503',
                 'hours' => $hours,
             ]);
 
             $response->assertStatus(422);
+            $details = $response->json('error.details') ?? [];
+            $hasHoursError = collect($details)->keys()->contains(fn ($k) => str_contains($k, 'hours'));
+            $this->assertTrue($hasHoursError, "Expected validation errors to contain a key related to 'hours' for payload key {$key}");
             $this->assertDatabaseMissing('users', ['email' => $email]);
             $this->assertDatabaseMissing('businesses', ['name' => "Invalid Time Biz {$key}"]);
         }
@@ -624,10 +634,15 @@ class AuthTest extends TestCase
                 'email' => $email,
                 'password' => 'SecretPass123!',
                 'business_name' => "Invalid Day Biz {$key}",
+                'address' => 'Plot 55, Latifabad Unit 6, Hyderabad',
+                'phone' => '03001234504',
                 'hours' => $hours,
             ]);
 
             $response->assertStatus(422);
+            $details = $response->json('error.details') ?? [];
+            $hasHoursError = collect($details)->keys()->contains(fn ($k) => str_contains($k, 'hours'));
+            $this->assertTrue($hasHoursError, "Expected validation errors to contain a key related to 'hours' for payload key {$key}");
             $this->assertDatabaseMissing('users', ['email' => $email]);
             $this->assertDatabaseMissing('businesses', ['name' => "Invalid Day Biz {$key}"]);
         }
@@ -649,6 +664,8 @@ class AuthTest extends TestCase
                 'name' => 'Invalid Biz Owner',
                 'email' => $email,
                 'password' => 'SecretPass123!',
+                'address' => 'Plot 10, Latifabad Unit 7, Hyderabad',
+                'phone' => '03001234505',
             ], $extra);
 
             $response = $this->postJson('/api/v1/auth/signup', $payload);
@@ -666,6 +683,8 @@ class AuthTest extends TestCase
             'password' => 'SecretPass123!',
             'business_name' => '   Urban Bites Latifabad   ',
             'business_type' => 'restaurant',
+            'address' => 'Auto Bhan Road, Latifabad',
+            'phone' => '03001234506',
         ]);
 
         $response->assertStatus(201)
@@ -705,9 +724,242 @@ class AuthTest extends TestCase
             'password' => 'SecretPass123!',
             'business_type' => 'unsupported_type_xyz',
             'business_name' => 'Valid Name',
+            'address' => 'Valid Address',
         ]);
 
         $response->assertStatus(422);
         $this->assertDatabaseMissing('users', ['email' => 'unsupported_type@example.com']);
+    }
+
+    public function test_signup_rejects_missing_empty_whitespace_and_overlength_restaurant_address_with_422_and_zero_writes(): void
+    {
+        $invalidCases = [
+            'missing_address_explicit_type' => ['business_type' => 'restaurant'],
+            'missing_address_omitted_type' => [],
+            'empty_address' => ['address' => '', 'business_type' => 'restaurant'],
+            'whitespace_address' => ['address' => "   \t \n  ", 'business_type' => 'restaurant'],
+            'overlength_address' => ['address' => str_repeat('a', 501), 'business_type' => 'restaurant'],
+        ];
+
+        foreach ($invalidCases as $key => $extra) {
+            $email = "invalid_addr_{$key}@example.com";
+            $payload = array_merge([
+                'name' => 'Invalid Addr Owner',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+                'business_name' => 'Valid Restaurant',
+                'phone' => '03001234507',
+            ], $extra);
+
+            $response = $this->postJson('/api/v1/auth/signup', $payload);
+
+            $response->assertStatus(422);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+            $this->assertDatabaseMissing('businesses', ['name' => 'Valid Restaurant']);
+        }
+    }
+
+    public function test_signup_trims_and_persists_valid_restaurant_address_in_metadata(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Padded Address Owner',
+            'email' => 'padded_address@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Padded Address Grill',
+            'business_type' => 'restaurant',
+            'address' => '   Unit 7 Latifabad, Hyderabad   ',
+            'phone' => '03001234508',
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $business = Business::where('name', 'Padded Address Grill')->firstOrFail();
+        $this->assertEquals('Unit 7 Latifabad, Hyderabad', $business->metadata['address'] ?? null);
+    }
+
+    public function test_signup_persists_supplied_phone_number_to_user_and_business(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Tariq Mahmood',
+            'email' => 'tariq_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Tariq Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Saddar, Hyderabad',
+            'phone' => '+923009998877',
+        ]);
+
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('users', [
+            'email' => 'tariq_phone@example.com',
+            'phone' => '+923009998877',
+        ]);
+        $this->assertDatabaseHas('businesses', [
+            'name' => 'Tariq Cafe',
+            'phone' => '+923009998877',
+        ]);
+    }
+
+    public function test_signup_accepts_explicit_null_address_for_non_restaurant_business_types(): void
+    {
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Non Restaurant Owner',
+            'email' => 'non_rest_null_addr@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Null Addr Clinic',
+            'business_type' => 'clinic',
+            'address' => null,
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.approval_pending', true);
+
+        $business = Business::where('name', 'Null Addr Clinic')->firstOrFail();
+        $this->assertNull($business->metadata['address'] ?? null);
+    }
+
+    public function test_signup_normalizes_all_accepted_pakistani_phone_formats_to_canonical_e164(): void
+    {
+        $formats = [
+            'ten_digits' => ['input' => '3123456781', 'expected' => '+923123456781', 'email' => 'phone_fmt1@example.com', 'biz' => 'Fmt 1 Biz'],
+            'eleven_digits_leading_zero' => ['input' => '03123456782', 'expected' => '+923123456782', 'email' => 'phone_fmt2@example.com', 'biz' => 'Fmt 2 Biz'],
+            'twelve_digits_leading_92' => ['input' => '923123456783', 'expected' => '+923123456783', 'email' => 'phone_fmt3@example.com', 'biz' => 'Fmt 3 Biz'],
+            'thirteen_digits_canonical' => ['input' => '+923123456784', 'expected' => '+923123456784', 'email' => 'phone_fmt4@example.com', 'biz' => 'Fmt 4 Biz'],
+            'formatted_with_spaces' => ['input' => '312 3456785', 'expected' => '+923123456785', 'email' => 'phone_fmt5@example.com', 'biz' => 'Fmt 5 Biz'],
+        ];
+
+        foreach ($formats as $key => $data) {
+            $response = $this->postJson('/api/v1/auth/signup', [
+                'name' => "Phone Owner {$key}",
+                'email' => $data['email'],
+                'password' => 'SecretPass123!',
+                'business_name' => $data['biz'],
+                'business_type' => 'restaurant',
+                'address' => '123 Main St, Hyderabad',
+                'phone' => $data['input'],
+            ]);
+
+            $response->assertStatus(201)
+                ->assertJsonPath('data.approval_pending', true);
+
+            $this->assertDatabaseHas('users', [
+                'email' => $data['email'],
+                'phone' => $data['expected'],
+            ]);
+
+            $this->assertDatabaseHas('businesses', [
+                'name' => $data['biz'],
+                'phone' => $data['expected'],
+            ]);
+        }
+    }
+
+    public function test_signup_rejects_invalid_missing_malformed_foreign_and_out_of_bounds_phone_numbers_with_422_and_zero_writes(): void
+    {
+        $invalidCases = [
+            'missing_phone' => ['business_type' => 'restaurant'],
+            'empty_phone' => ['phone' => '', 'business_type' => 'restaurant'],
+            'whitespace_phone' => ['phone' => "   \t \n  ", 'business_type' => 'restaurant'],
+            'alphabetic_phone' => ['phone' => '0312abc3456', 'business_type' => 'restaurant'],
+            'foreign_country_code' => ['phone' => '+13123456789', 'business_type' => 'restaurant'],
+            'invalid_prefix' => ['phone' => '04231234567', 'business_type' => 'restaurant'],
+            'too_short' => ['phone' => '031234567', 'business_type' => 'restaurant'],
+            'too_long' => ['phone' => '031234567890', 'business_type' => 'restaurant'],
+            'malformed_prefix' => ['phone' => '+9203123456789', 'business_type' => 'restaurant'],
+        ];
+
+        foreach ($invalidCases as $key => $extra) {
+            $email = "invalid_phone_{$key}@example.com";
+            $payload = array_merge([
+                'name' => 'Invalid Phone Owner',
+                'email' => $email,
+                'password' => 'SecretPass123!',
+                'business_name' => "Invalid Phone Biz {$key}",
+                'address' => '123 Main St, Hyderabad',
+            ], $extra);
+
+            $response = $this->postJson('/api/v1/auth/signup', $payload);
+
+            $response->assertStatus(422);
+            $details = $response->json('error.details') ?? [];
+            $this->assertArrayHasKey('phone', $details);
+            $this->assertDatabaseMissing('users', ['email' => $email]);
+            $this->assertDatabaseMissing('businesses', ['name' => "Invalid Phone Biz {$key}"]);
+        }
+    }
+
+    public function test_signup_rejects_duplicate_phone_number_submitted_via_different_accepted_formats(): void
+    {
+        $response1 = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'First Phone User',
+            'email' => 'user1_dup_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Biz Phone First',
+            'business_type' => 'restaurant',
+            'address' => 'Saddar, Hyderabad',
+            'phone' => '03123456789',
+        ]);
+        $response1->assertStatus(201);
+
+        $response2 = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Second Phone User',
+            'email' => 'user2_dup_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Biz Phone Second',
+            'business_type' => 'restaurant',
+            'address' => 'Latifabad, Hyderabad',
+            'phone' => '+923123456789',
+        ]);
+        $response2->assertStatus(422);
+        $details2 = $response2->json('error.details') ?? [];
+        $this->assertArrayHasKey('phone', $details2);
+        $this->assertDatabaseMissing('users', ['email' => 'user2_dup_phone@example.com']);
+
+        $response3 = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Third Phone User',
+            'email' => 'user3_dup_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_name' => 'Biz Phone Third',
+            'business_type' => 'restaurant',
+            'address' => 'Auto Bhan, Hyderabad',
+            'phone' => '3123456789',
+        ]);
+        $response3->assertStatus(422);
+        $details3 = $response3->json('error.details') ?? [];
+        $this->assertArrayHasKey('phone', $details3);
+        $this->assertDatabaseMissing('users', ['email' => 'user3_dup_phone@example.com']);
+    }
+
+    public function test_signup_preserves_non_restaurant_optional_null_and_valid_phone_behavior(): void
+    {
+        $resNull = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Salon Null Phone',
+            'email' => 'salon_null_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'salon',
+        ]);
+        $resNull->assertStatus(201);
+        $this->assertDatabaseHas('users', ['email' => 'salon_null_phone@example.com', 'phone' => null]);
+
+        $resValid = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Salon Valid Phone',
+            'email' => 'salon_valid_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'salon',
+            'phone' => '03331234567',
+        ]);
+        $resValid->assertStatus(201);
+        $this->assertDatabaseHas('users', ['email' => 'salon_valid_phone@example.com', 'phone' => '+923331234567']);
+
+        $resInvalid = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Salon Invalid Phone',
+            'email' => 'salon_invalid_phone@example.com',
+            'password' => 'SecretPass123!',
+            'business_type' => 'salon',
+            'phone' => 'invalid_phone_123',
+        ]);
+        $resInvalid->assertStatus(422);
+        $this->assertDatabaseMissing('users', ['email' => 'salon_invalid_phone@example.com']);
     }
 }
