@@ -26,9 +26,22 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
-            'phone' => 'nullable|string|max:30|unique:users,phone',
-            'business_name' => 'nullable|string|max:255',
-            'business_type' => ['nullable', 'string', Rule::in(['restaurant', 'salon', 'ecommerce', 'clinic', 'agency', 'other'])],
+            'business_type' => 'nullable|string|max:50',
+            'business_name' => [
+                Rule::requiredIf(function () use ($request) {
+                    $type = $request->input('business_type');
+                    return empty($type) || $type === 'restaurant';
+                }),
+                'string',
+                'max:255',
+                function ($attribute, $value, $fail) use ($request) {
+                    $type = $request->input('business_type');
+                    $isRestaurant = empty($type) || $type === 'restaurant';
+                    if ($isRestaurant && (is_null($value) || trim((string) $value) === '')) {
+                        $fail('The business name field is required for restaurant registrations.');
+                    }
+                },
+            ],
             'requested_plan' => 'nullable|string|max:50',
             'plan' => 'nullable|string|max:50',
             'currency' => 'nullable|string|size:3',
@@ -50,6 +63,10 @@ class AuthController extends Controller
             'email.unique' => 'This email address is already registered. Please log in or use another email.',
             'phone.unique' => 'This WhatsApp phone number is already registered. Please log in or use another number.',
         ]);
+
+        if (isset($validated['business_name']) && is_string($validated['business_name'])) {
+            $validated['business_name'] = trim($validated['business_name']);
+        }
 
         $result = $this->authService->signup($validated);
 
