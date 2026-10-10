@@ -248,11 +248,14 @@ class AddToCartTool implements AiToolInterface
                                 }
                             }
 
-                            if ($lockedConv && ! empty($incomingMessageId)) {
+                            if ($lockedConv) {
                                 $metadata = $lockedConv->metadata ?? [];
-                                $committed = $metadata['committed_cart_batches'] ?? [];
-                                $committed[] = (string) $incomingMessageId;
-                                $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                                unset($metadata['pending_clarification']);
+                                if (! empty($incomingMessageId)) {
+                                    $committed = $metadata['committed_cart_batches'] ?? [];
+                                    $committed[] = (string) $incomingMessageId;
+                                    $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                                }
                                 $lockedConv->metadata = $metadata;
                                 $lockedConv->save();
                             }
@@ -639,11 +642,16 @@ class AddToCartTool implements AiToolInterface
                         $addedSummary[] = "{$alloc['quantity']} {$alloc['variant']->name}";
                     }
 
-                    if ($lockedConv && ! empty($incomingMessageId)) {
+                    if ($lockedConv) {
                         $metadata = $lockedConv->metadata ?? [];
-                        $committed = $metadata['committed_cart_batches'] ?? [];
-                        $committed[] = (string) $incomingMessageId;
-                        $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                        if (! $hasAmbiguousAddons) {
+                            unset($metadata['pending_clarification']);
+                        }
+                        if (! empty($incomingMessageId)) {
+                            $committed = $metadata['committed_cart_batches'] ?? [];
+                            $committed[] = (string) $incomingMessageId;
+                            $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                        }
                         $lockedConv->metadata = $metadata;
                         $lockedConv->save();
                     }
@@ -852,11 +860,14 @@ class AddToCartTool implements AiToolInterface
                 $cart = $this->cartService->getOrCreateCart($businessId, $conversationId);
                 $cart = $this->cartService->addItem($cart, (string) $menuItem->id, $quantity, $resolvedVariantId, $resolvedAddOnIds, $instructions);
 
-                if ($lockedConv && ! empty($incomingMessageId)) {
+                if ($lockedConv) {
                     $metadata = $lockedConv->metadata ?? [];
-                    $committed = $metadata['committed_cart_batches'] ?? [];
-                    $committed[] = (string) $incomingMessageId;
-                    $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                    unset($metadata['pending_clarification']);
+                    if (! empty($incomingMessageId)) {
+                        $committed = $metadata['committed_cart_batches'] ?? [];
+                        $committed[] = (string) $incomingMessageId;
+                        $metadata['committed_cart_batches'] = array_values(array_unique($committed));
+                    }
                     $lockedConv->metadata = $metadata;
                     $lockedConv->save();
                 }

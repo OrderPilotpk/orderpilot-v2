@@ -682,18 +682,28 @@ class CustomerChoiceGrounder
 
     /**
      * Clear pending clarification from conversation metadata.
+     * Uses fresh DB state to prevent overwriting concurrently or recently committed metadata (e.g. committed_cart_batches).
      */
     public function clearPendingClarification(Conversation $conversation): void
     {
-        $metadata = $conversation->metadata ?? [];
+        $fresh = Conversation::where('id', $conversation->id)->first();
+        if (! $fresh) {
+            return;
+        }
+
+        $metadata = $fresh->metadata ?? [];
         if (isset($metadata['pending_clarification'])) {
             unset($metadata['pending_clarification']);
+            $fresh->metadata = $metadata;
+            $fresh->save();
+
             $conversation->metadata = $metadata;
-            $conversation->save();
 
             Log::info('Cleared pending clarification', [
                 'conversation_id' => $conversation->id,
             ]);
+        } else {
+            $conversation->metadata = $metadata;
         }
     }
 

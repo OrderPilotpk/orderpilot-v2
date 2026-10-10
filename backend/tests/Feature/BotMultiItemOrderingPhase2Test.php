@@ -552,10 +552,76 @@ class BotMultiItemOrderingPhase2Test extends TestCase
     }
 
     /**
-     * Concurrency test: simulate concurrent execution contexts competing on the same incoming_message_id.
-     * With DB row locks and inside-transaction recheck, only the first worker mutates; the second receives an idempotent replay.
+     * Regression test: existing pending_clarification -> successful cart mutation -> clear clarification -> retry same incoming_message_id -> zero duplicate additions.
+     * Asserts that clearing pending clarification does NOT overwrite or erase committed_cart_batches metadata,
+     * and preserves unrelated metadata keys (e.g. customer preferences).
      */
-    public function test_concurrent_retry_with_row_lock_produces_zero_duplicate_writes(): void
+    public function test_pending_clarification_to_cart_mutation_preserves_idempotency_on_retry(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        // 1. Establish existing pending_clarification and unrelated metadata
+        $this->conversation->update([
+            'metadata' => [
+                'customer_preference' => 'extra_spicy',
+                'pending_clarification' => [
+                    'type' => 'item_selection',
+                    'candidate_item_ids' => [(string) $this->biryani->id],
+                    'quantity' => 2,
+                    'created_at' => now()->toIso8601String(),
+                ],
+            ],
+        ]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => 'chicken biryani',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        // 2. First execution: resolves clarification and mutates cart
+        $res1 = $tool->execute(['item_id' => (string) $this->biryani->id, 'quantity' => 2], $context);
+        $this->assertTrue($res1['success']);
+        $this->assertFalse(! empty($res1['idempotent_replay']));
+
+        // 3. Verify DB conversation metadata: pending_clarification is cleared, customer_preference preserved, and committed_cart_batches recorded
+        $this->conversation->refresh();
+        $this->assertArrayNotHasKey('pending_clarification', $this->conversation->metadata ?? []);
+        $this->assertEquals('extra_spicy', $this->conversation->metadata['customer_preference'] ?? null);
+        $this->assertContains((string) $incomingMessage->id, $this->conversation->metadata['committed_cart_batches'] ?? []);
+
+        // 4. Retry with the same incoming_message_id: must return idempotent replay without mutating cart
+        $res2 = $tool->execute(['item_id' => (string) $this->biryani->id, 'quantity' => 2], $context);
+        $this->assertTrue($res2['success']);
+        $this->assertTrue(! empty($res2['idempotent_replay']));
+
+        // 5. Verify database cart contains exactly 1 item and quantity 2 (zero duplicate additions)
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertNotNull($cart);
+        $this->assertCount(1, $cart->items);
+        $this->assertEquals(2, $cart->items->first()->quantity);
+        $this->assertEquals(760.00, (float) $cart->subtotal);
+    }
+
+    /**
+     * Serialized retry test under row-level locking semantics:
+     * Simulates two sequential tool invocations representing an incoming webhook retry with identical initial context.
+     * Asserts that in-transaction row locking and idempotency recheck yield an idempotent replay on the second attempt with zero duplicate writes.
+     * Note: True parallel multi-worker execution across separate OS processes is not simulated in this single-threaded PHPUnit test runner.
+     */
+    public function test_serialized_retry_under_row_lock_preserves_idempotency_with_zero_duplicate_writes(): void
     {
         Queue::fake([SendWhatsAppMessage::class]);
 
@@ -571,7 +637,7 @@ class BotMultiItemOrderingPhase2Test extends TestCase
 
         $tool = $this->app->make(AddToCartTool::class);
 
-        // Simulate two concurrent worker contexts starting with identical pre-transaction conversation state
+        // Simulate two sequential execution contexts with the same incoming_message_id
         $context1 = [
             'business_id' => (string) $this->business->id,
             'conversation_id' => (string) $this->conversation->id,
@@ -592,7 +658,7 @@ class BotMultiItemOrderingPhase2Test extends TestCase
         $this->assertFalse(! empty($res1['idempotent_replay']));
         $this->assertEquals(3950.00, (float) $res1['subtotal']);
 
-        // Worker 2 (concurrent retry) reaches execution, row lock enforces serialized recheck inside transaction
+        // Worker 2 (retry) reaches execution, row lock enforces serialized recheck inside transaction
         $res2 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context2);
         $this->assertTrue($res2['success']);
         $this->assertTrue(! empty($res2['idempotent_replay']));
