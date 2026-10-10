@@ -26,6 +26,7 @@ class CommercialBillingPeriodBoundaryTest extends TestCase
             'phone' => '+923001112233',
             'is_active' => true,
         ]);
+        $this->provisionPayPerOrderContract($business, now()->subYears(2));
 
         app(CommercialPricingVersionService::class)->create($business->id, [
             'rate_basis_points' => 1000,

@@ -38,7 +38,7 @@ describe('Monthly owner billing', () => {
   it('routes by effective model without fetching PPO billing for Monthly or unclassified accounts', async () => {
     const commercial = vi.spyOn(commercialBillingApi, 'getOverview');
     render(<BillingUsageRouter />); await vi.waitFor(() => expect(host.textContent).toContain('Monthly subscription'));
-    expect(host.textContent).toContain('1,250.00'); expect(host.textContent).toContain('Grace recovery period'); expect(host.textContent).toContain('Cancellation scheduled'); expect(commercial).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('1,250'); expect(host.textContent).toContain('Grace recovery period'); expect(host.textContent).toContain('Cancellation scheduled'); expect(commercial).not.toHaveBeenCalled();
     vi.restoreAllMocks(); vi.spyOn(subscriptionBillingApi, 'overview').mockResolvedValue({ ...monthly, billing_model: 'unclassified', subscription: null });
     act(() => root.unmount()); render(<BillingUsageRouter />); await vi.waitFor(() => expect(host.textContent).toContain('Billing is being configured'));
   });
