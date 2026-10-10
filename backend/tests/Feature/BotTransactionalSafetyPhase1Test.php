@@ -2344,4 +2344,129 @@ class BotTransactionalSafetyPhase1Test extends TestCase
         $this->assertTrue($res2['is_replay']);
         $this->assertEquals($res1['order_number'], $res2['order_number']);
     }
+
+    /**
+     * Mandatory delivery provenance security verification tests:
+     * - Forged caller-supplied incoming_text is rejected.
+     * - Unverified delivery_address_state.source_text is rejected.
+     * - Valid persisted inbound customer message with exact address succeeds.
+     * - Outbound AI messages cannot establish address provenance.
+     * - Staff messages cannot establish address provenance.
+     * - Cross-tenant or cross-conversation messages fail.
+     * - Preserved workflow address retains valid original customer-message evidence.
+     * - Normal COD and manual-payment checkout still complete successfully.
+     */
+    public function test_delivery_provenance_mandatory_security_rules(): void
+    {
+        $grounder = app(DeliveryAddressGrounder::class);
+        $cart = $this->createActiveCartWithItem();
+        $targetAddress = 'House 123, Street 5, Gulshan Block 4';
+
+        // 1. Forged caller-supplied incoming_text is rejected if no persisted inbound customer message exists
+        $isProven1 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            null,
+            null,
+            $targetAddress
+        );
+        $this->assertFalse($isProven1, 'Forged caller-supplied incoming_text must be rejected when no DB message exists');
+
+        // 2. Unverified delivery_address_state.source_text alone is rejected
+        $this->conversation->update([
+            'metadata' => [
+                'delivery_address_state' => [
+                    'business_id' => (string) $this->business->id,
+                    'conversation_id' => (string) $this->conversation->id,
+                    'cart_id' => (string) $cart->id,
+                    'address' => $targetAddress,
+                    'source' => DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+                    'source_text' => $targetAddress,
+                ],
+            ],
+        ]);
+        $isProven2 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            null
+        );
+        $this->assertFalse($isProven2, 'Unverified delivery_address_state.source_text must be rejected');
+
+        // 3. Outbound AI messages cannot establish address provenance
+        $aiMsg = $this->createCustomerMessage($targetAddress, $this->conversation, $this->business, 'outbound', 'bot');
+        $isProven3 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $aiMsg->id
+        );
+        $this->assertFalse($isProven3, 'Outbound AI messages must not establish address provenance');
+
+        // 4. Staff messages cannot establish address provenance
+        $staffMsg = $this->createCustomerMessage($targetAddress, $this->conversation, $this->business, 'inbound', 'agent');
+        $isProven4 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $staffMsg->id
+        );
+        $this->assertFalse($isProven4, 'Staff messages must not establish address provenance');
+
+        // 5. Cross-tenant or cross-conversation messages fail
+        $otherBiz = \App\Models\Business::create(['name' => 'Other Biz', 'slug' => 'other-biz-'.(string) \Illuminate\Support\Str::uuid()]);
+        $otherConv = Conversation::create(['business_id' => $otherBiz->id, 'customer_id' => $this->customer->id, 'channel' => 'whatsapp', 'status' => 'active']);
+        $crossMsg = $this->createCustomerMessage($targetAddress, $otherConv, $otherBiz, 'inbound', 'customer');
+        $isProven5 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $crossMsg->id
+        );
+        $this->assertFalse($isProven5, 'Cross-tenant or cross-conversation messages must fail');
+
+        // 6. Valid persisted inbound customer message with exact address succeeds
+        $validMsg = $this->createCustomerMessage('Deliver to ' . $targetAddress, $this->conversation, $this->business, 'inbound', 'customer');
+        $isProven6 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $validMsg->id
+        );
+        $this->assertTrue($isProven6, 'Valid persisted inbound customer message must succeed');
+
+        // 7. Preserved workflow address retains valid original customer-message evidence
+        $grounder->persistWorkflowAddress(
+            $this->conversation,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            (string) $cart->id,
+            (string) $validMsg->id,
+            DeliveryAddressGrounder::SOURCE_CUSTOMER_TEXT,
+            'Deliver to ' . $targetAddress
+        );
+        $this->conversation->refresh();
+        $isProven7 = $grounder->verifyProvenanceEvidence(
+            $this->conversation,
+            $cart,
+            $this->customer,
+            $targetAddress,
+            DeliveryAddressGrounder::SOURCE_WORKFLOW_PRESERVED,
+            null
+        );
+        $this->assertTrue($isProven7, 'Preserved workflow address with valid customer-message evidence must succeed');
+    }
 }

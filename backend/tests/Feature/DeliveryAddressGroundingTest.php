@@ -140,12 +140,23 @@ class DeliveryAddressGroundingTest extends TestCase
             \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
         );
 
+        $msgInit = \App\Models\Message::create([
+            'business_id' => $this->restaurant->id,
+            'conversation_id' => $this->conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 zinger burger delivery to House 465/c, Qasimabad cod pe',
+            'status' => 'received',
+            'created_at' => now()->subSeconds(10),
+        ]);
+
         $context = [
             'business_id' => (string) $this->restaurant->id,
             'conversation_id' => (string) $this->conversation->id,
             'customer_id' => (string) $this->customer->id,
             'server_auth_context' => $authContext,
             'incoming_text' => '1 zinger burger delivery to House 465/c, Qasimabad cod pe',
+            'incoming_message_id' => (string) $msgInit->id,
         ];
 
         // 1. Add item and create order

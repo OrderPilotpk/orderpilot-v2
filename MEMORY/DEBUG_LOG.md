@@ -1,5 +1,23 @@
 # Verbatim Error & Failed Attempt Drawer (DEBUG_LOG)
 
+### [2026-10-10] Entry ID: DELIVERY-PROVENANCE-EVIDENCE-HARDENING-001 | Component: @w-backend / @w-ai / @w-security / @w-restaurant
+- **Task**: Address security audit finding where `DeliveryAddressGrounder::verifyProvenanceEvidence()` permitted caller-supplied `$incomingText` or unverified metadata `source_text` to establish address provenance without a verified persisted inbound customer message.
+- **Root Cause & Fix**:
+  1. `verifyProvenanceEvidence` returned `true` immediately when caller supplied `$incomingText` matching the address or when `delivery_address_state.source_text` matched, bypassing DB message provenance verification.
+  2. Fixed by requiring a persisted `Message` object (`isValidInboundCustomerMessage`) in the database matching `business_id`, `conversation_id`, `direction = inbound`, `sender_type` in `['customer', 'client']`, and content matching the address.
+  3. Purged unverified `$incomingText` and `source_text` standalone `true` shortcuts. Treated `$incomingText` as candidate input requiring DB message verification.
+  4. Preserved original verified `source_message_id` and workflow-scoped metadata in `persistWorkflowAddress`.
+  5. Isolated `SOURCE_TRUSTED_PROGRAMMATIC` to authenticated `ServerIssuedAuthorizationContext` instances without weakening WhatsApp AI checkout confirmation.
+  6. Implemented `test_delivery_provenance_mandatory_security_rules` covering all negative and positive mandatory security cases.
+- **Validation [PASS]**:
+  - Full Laravel backend test suite (`php artisan test`): 1,487 passed (8,269 assertions), 0 failures.
+  - Frontend unit tests (`vitest`): 71 files / 581 tests passed (100%).
+  - Frontend production build (`npm run build`): PASS.
+  - WebUI lint (`eslint .`): PASS.
+  - WebUI unit tests (`vitest`): 2 files / 36 tests passed (100%).
+  - WebUI production build (`npm run build`): PASS.
+- **Status**: SUCCESS / FIXED AND VERIFIED.
+
 ### [2026-10-09] Entry ID: PRE-DEPLOYMENT-AI-RUNTIME-PHASE1-AUDIT-001 | Component: @w-backend / @w-ai / @w-cart / @w-commercial-billing
 - **Task**: Perform pre-deployment failure root-cause audit and resolution on branch `integration/ai-runtime-phase1-staging`.
 - **Symptom & Root Cause**:

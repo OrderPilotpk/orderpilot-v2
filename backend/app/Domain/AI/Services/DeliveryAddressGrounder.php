@@ -198,29 +198,30 @@ class DeliveryAddressGrounder
 
         switch ($source) {
             case self::SOURCE_CUSTOMER_TEXT:
-                if (! empty($incomingText) && $this->isAddressPresentInText($cleanAddress, $incomingText)) {
-                    return true;
-                }
-                $msg = null;
+                $candidateMsg = null;
+
                 if (! empty($sourceMessageId)) {
-                    $candidateMsg = Message::find($sourceMessageId);
-                    if ($candidateMsg && $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content)) {
-                        $msg = $candidateMsg;
+                    $msg = Message::find($sourceMessageId);
+                    if ($this->isValidInboundCustomerMessage($msg, $conversation)
+                        && $this->isAddressPresentInText($cleanAddress, (string) $msg->content)) {
+                        $candidateMsg = $msg;
                     }
                 }
-                if (! $msg) {
+
+                if (! $candidateMsg) {
                     $state = $conversation->metadata['delivery_address_state'] ?? null;
                     $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
-                    if ($storedMsgId && $storedMsgId !== $sourceMessageId) {
-                        $candidateMsg = Message::find($storedMsgId);
-                        if ($candidateMsg && $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content)) {
-                            $msg = $candidateMsg;
+                    if (! empty($storedMsgId) && $storedMsgId !== $sourceMessageId) {
+                        $msg = Message::find($storedMsgId);
+                        if ($this->isValidInboundCustomerMessage($msg, $conversation)
+                            && $this->isAddressPresentInText($cleanAddress, (string) $msg->content)) {
+                            $candidateMsg = $msg;
                         }
                     }
                 }
-                if (! $msg) {
-                    // Check for existing scoped customer-originated source message supporting exact address
-                    $msg = Message::where('business_id', $conversation->business_id)
+
+                if (! $candidateMsg) {
+                    $candidateMsg = Message::where('business_id', $conversation->business_id)
                         ->where('conversation_id', $conversation->id)
                         ->where('direction', 'inbound')
                         ->whereIn('sender_type', ['customer', 'client'])
@@ -228,43 +229,42 @@ class DeliveryAddressGrounder
                         ->get()
                         ->first(fn ($m) => $this->isAddressPresentInText($cleanAddress, (string) $m->content));
                 }
-                if (! $msg) {
-                    $state = $conversation->metadata['delivery_address_state'] ?? null;
-                    if (is_array($state) && ! empty($state['source_text'])) {
-                        if ($this->isAddressPresentInText($cleanAddress, (string) $state['source_text'])) {
-                            return true;
-                        }
-                    }
-                    return false;
-                }
-                if ((string) $msg->business_id !== (string) $conversation->business_id ||
-                    (string) $msg->conversation_id !== (string) $conversation->id) {
-                    return false;
-                }
-                if ($msg->direction !== 'inbound' || ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+
+                if (! $this->isValidInboundCustomerMessage($candidateMsg, $conversation)) {
                     return false;
                 }
 
-                return $this->isAddressPresentInText($cleanAddress, (string) $msg->content);
+                return $this->isAddressPresentInText($cleanAddress, (string) $candidateMsg->content);
 
             case self::SOURCE_SAVED_CONFIRMED:
                 $savedAddress = trim((string) ($customer?->delivery_address ?? $customer?->address ?? ''));
                 if ($savedAddress === '' || self::normalize($cleanAddress) !== self::normalize($savedAddress)) {
                     return false;
                 }
-                $msg = null;
+                $candidateMsg = null;
+
                 if (! empty($sourceMessageId)) {
                     $msg = Message::find($sourceMessageId);
-                }
-                if (! $msg) {
-                    $state = $conversation->metadata['delivery_address_state'] ?? null;
-                    $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
-                    if ($storedMsgId) {
-                        $msg = Message::find($storedMsgId);
+                    if ($this->isValidInboundCustomerMessage($msg, $conversation)
+                        && $this->isSavedAddressExplicitlyChosen((string) $msg->content)) {
+                        $candidateMsg = $msg;
                     }
                 }
-                if (! $msg) {
-                    $msg = Message::where('business_id', $conversation->business_id)
+
+                if (! $candidateMsg) {
+                    $state = $conversation->metadata['delivery_address_state'] ?? null;
+                    $storedMsgId = is_array($state) ? ($state['source_message_id'] ?? null) : null;
+                    if (! empty($storedMsgId) && $storedMsgId !== $sourceMessageId) {
+                        $msg = Message::find($storedMsgId);
+                        if ($this->isValidInboundCustomerMessage($msg, $conversation)
+                            && $this->isSavedAddressExplicitlyChosen((string) $msg->content)) {
+                            $candidateMsg = $msg;
+                        }
+                    }
+                }
+
+                if (! $candidateMsg) {
+                    $candidateMsg = Message::where('business_id', $conversation->business_id)
                         ->where('conversation_id', $conversation->id)
                         ->where('direction', 'inbound')
                         ->whereIn('sender_type', ['customer', 'client'])
@@ -272,18 +272,12 @@ class DeliveryAddressGrounder
                         ->get()
                         ->first(fn ($m) => $this->isSavedAddressExplicitlyChosen((string) $m->content));
                 }
-                if (! $msg) {
-                    return false;
-                }
-                if ((string) $msg->business_id !== (string) $conversation->business_id ||
-                    (string) $msg->conversation_id !== (string) $conversation->id) {
-                    return false;
-                }
-                if ($msg->direction !== 'inbound' || ! in_array($msg->sender_type, ['customer', 'client'], true)) {
+
+                if (! $this->isValidInboundCustomerMessage($candidateMsg, $conversation)) {
                     return false;
                 }
 
-                return $this->isSavedAddressExplicitlyChosen((string) $msg->content);
+                return $this->isSavedAddressExplicitlyChosen((string) $candidateMsg->content);
 
             case self::SOURCE_WORKFLOW_PRESERVED:
                 if ($cart === null) {
@@ -314,7 +308,8 @@ class DeliveryAddressGrounder
                     $cleanAddress,
                     $origSource,
                     $state['source_message_id'] ?? null,
-                    $authContext
+                    $authContext,
+                    $incomingText
                 );
 
             case self::SOURCE_TRUSTED_PROGRAMMATIC:
@@ -331,6 +326,28 @@ class DeliveryAddressGrounder
             default:
                 return false;
         }
+    }
+
+    /**
+     * Validate that a Message is a genuine persisted inbound message from the customer/client
+     * for the specific conversation and business.
+     */
+    private function isValidInboundCustomerMessage(?Message $msg, Conversation $conversation): bool
+    {
+        if (! $msg) {
+            return false;
+        }
+
+        if ((string) $msg->business_id !== (string) $conversation->business_id ||
+            (string) $msg->conversation_id !== (string) $conversation->id) {
+            return false;
+        }
+
+        if ($msg->direction !== 'inbound') {
+            return false;
+        }
+
+        return in_array($msg->sender_type, ['customer', 'client'], true);
     }
 
     /**
@@ -383,6 +400,28 @@ class DeliveryAddressGrounder
             }
         } else {
             $origSource = $origSource ?: $source;
+        }
+
+        if (empty($finalSourceMessageId) && in_array($source, [self::SOURCE_CUSTOMER_TEXT, self::SOURCE_SAVED_CONFIRMED], true)) {
+            $matchingMsg = Message::where('business_id', $conv->business_id)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'inbound')
+                ->whereIn('sender_type', ['customer', 'client'])
+                ->latest('created_at')
+                ->get()
+                ->first(function ($m) use ($address, $source) {
+                    if ($source === self::SOURCE_CUSTOMER_TEXT) {
+                        return $this->isAddressPresentInText($address, (string) $m->content);
+                    }
+                    return $this->isSavedAddressExplicitlyChosen((string) $m->content);
+                });
+
+            if ($matchingMsg) {
+                $finalSourceMessageId = (string) $matchingMsg->id;
+                if (empty($finalSourceText)) {
+                    $finalSourceText = (string) $matchingMsg->content;
+                }
+            }
         }
 
         $metadata['delivery_address'] = $address;

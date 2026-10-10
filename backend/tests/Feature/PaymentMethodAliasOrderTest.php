@@ -110,12 +110,23 @@ class PaymentMethodAliasOrderTest extends TestCase
             \App\Domain\AI\Services\ServerIssuedAuthorizationContext::OP_DELIVERY_PROVENANCE
         );
 
+        $msgInit = \App\Models\Message::create([
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => 'House 12, Latifabad Unit 7 esypsa',
+            'status' => 'received',
+            'created_at' => now()->subSeconds(10),
+        ]);
+
         $context = [
             'business_id' => (string) $business->id,
             'conversation_id' => (string) $conversation->id,
             'customer_id' => (string) $customer->id,
             'server_auth_context' => $authContext,
             'incoming_text' => 'House 12, Latifabad Unit 7 esypsa',
+            'incoming_message_id' => (string) $msgInit->id,
         ];
 
         $prepRes = $tool->execute([
