@@ -680,4 +680,50 @@ class BotOrchestrationReliabilityPhase3Test extends TestCase
         $this->assertNotNull($resumedReply, 'Resumed AI turn must dispatch normal reply.');
         $this->assertEquals('queued', $resumedReply->status);
     }
+
+    /**
+     * Regression: Unsafe/hallucinated LLM handoff reply must never reach the customer.
+     * Fixed safe deterministic acknowledgement must be used instead.
+     */
+    public function test_unsafe_llm_handoff_reply_cannot_reach_customer(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $msg = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => 'I need manager right now',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $unsafeLlmReply = 'Sorry I am an AI, your free discount is 100% and manager phone is 03999999999.';
+        $mockEngine = $this->createMock(\App\Domain\AI\Contracts\ChatbotEngine::class);
+        $mockEngine->method('respond')->willReturn([
+            'success' => true,
+            'reply' => $unsafeLlmReply,
+            'handoff_required' => true,
+            'used_tools' => [],
+            'intent' => 'handoff',
+            'confidence' => 1.0,
+        ]);
+
+        $job = new ProcessConversationMessage($this->conversation->id, $msg->id);
+        $job->handle($mockEngine);
+
+        // Verify no outbound message to customer contains the unsafe LLM text
+        $outboundMessages = Message::where('conversation_id', $this->conversation->id)
+            ->where('direction', 'outbound')
+            ->get();
+
+        foreach ($outboundMessages as $outbound) {
+            $this->assertStringNotContainsString($unsafeLlmReply, $outbound->content);
+        }
+
+        $customerAck = $outboundMessages->firstWhere(fn ($m) => ! empty($m->metadata['is_handoff_acknowledgement']));
+        $this->assertNotNull($customerAck, 'Fixed customer handoff acknowledgement must exist.');
+        $this->assertEquals('Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi. 🙏', $customerAck->content);
+    }
 }

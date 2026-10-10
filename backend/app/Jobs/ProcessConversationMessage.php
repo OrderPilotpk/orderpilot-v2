@@ -740,9 +740,7 @@ class ProcessConversationMessage implements ShouldQueue
                         ->exists();
 
                     if (! $alreadyAcknowledged) {
-                        $ackText = ! empty($result['reply']) && trim((string) $result['reply']) !== ''
-                            ? trim((string) $result['reply'])
-                            : 'Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi. 🙏';
+                        $ackText = 'Aap ki request staff ko forward kar di hai. Hamari team jald aap se rabta karegi. 🙏';
 
                         $this->sendDeterministicReply($conversation, $ackText, [
                             'is_handoff_acknowledgement' => true,
