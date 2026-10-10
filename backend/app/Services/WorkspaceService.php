@@ -188,7 +188,55 @@ class WorkspaceService
             $updatedMeta['payment_methods'] = $data['payment_methods'];
         }
         if (array_key_exists('payment_settings', $data)) {
-            $updatedMeta['payment_settings'] = $data['payment_settings'];
+            $newPaymentSettings = $data['payment_settings'];
+            $existingPaymentSettings = $currentMeta['payment_settings'] ?? [];
+
+            if (is_array($newPaymentSettings)) {
+                $effectivePaymentSettings = is_array($existingPaymentSettings) ? $existingPaymentSettings : [];
+
+                foreach ($newPaymentSettings as $key => $val) {
+                    if (in_array($key, ['jazzcash', 'easypaisa', 'bank_transfer'], true) && is_array($val) && is_array($effectivePaymentSettings[$key] ?? null)) {
+                        $effectivePaymentSettings[$key] = array_merge($effectivePaymentSettings[$key], $val);
+                    } else {
+                        $effectivePaymentSettings[$key] = $val;
+                    }
+                }
+
+                $defaultMethod = $effectivePaymentSettings['default_payment_method'] ?? null;
+                if ($defaultMethod) {
+                    $isStillEnabled = false;
+                    if ($defaultMethod === 'cod' && ! empty($effectivePaymentSettings['cod_enabled'])) {
+                        $isStillEnabled = true;
+                    } elseif ($defaultMethod === 'jazzcash' && ! empty($effectivePaymentSettings['jazzcash']['enabled'])) {
+                        $title = trim((string) ($effectivePaymentSettings['jazzcash']['account_title'] ?? ''));
+                        $number = trim((string) ($effectivePaymentSettings['jazzcash']['account_number'] ?? ''));
+                        if (! empty($title) || ! empty($number)) {
+                            $isStillEnabled = true;
+                        }
+                    } elseif ($defaultMethod === 'easypaisa' && ! empty($effectivePaymentSettings['easypaisa']['enabled'])) {
+                        $title = trim((string) ($effectivePaymentSettings['easypaisa']['account_title'] ?? ''));
+                        $number = trim((string) ($effectivePaymentSettings['easypaisa']['account_number'] ?? ''));
+                        if (! empty($title) || ! empty($number)) {
+                            $isStillEnabled = true;
+                        }
+                    } elseif ($defaultMethod === 'bank_transfer' && ! empty($effectivePaymentSettings['bank_transfer']['enabled'])) {
+                        $bank = trim((string) ($effectivePaymentSettings['bank_transfer']['bank_name'] ?? ''));
+                        $number = trim((string) ($effectivePaymentSettings['bank_transfer']['account_number'] ?? ''));
+                        $iban = trim((string) ($effectivePaymentSettings['bank_transfer']['iban'] ?? ''));
+                        if (! empty($bank) && (! empty($number) || ! empty($iban))) {
+                            $isStillEnabled = true;
+                        }
+                    }
+
+                    if (! $isStillEnabled) {
+                        $effectivePaymentSettings['default_payment_method'] = null;
+                    }
+                }
+
+                $updatedMeta['payment_settings'] = $effectivePaymentSettings;
+            } else {
+                $updatedMeta['payment_settings'] = $newPaymentSettings;
+            }
         }
         if (array_key_exists('ai_instructions', $data)) {
             $updatedMeta['ai_instructions'] = $data['ai_instructions'];
@@ -198,6 +246,12 @@ class WorkspaceService
                 static function (array $zone): array {
                     $id = trim((string) ($zone['id'] ?? ''));
                     $zone['id'] = $id !== '' ? $id : 'zone_'.Str::uuid()->toString();
+                    if (array_key_exists('min_order', $zone)) {
+                        $zone['min_order'] = $zone['min_order'] !== null && $zone['min_order'] !== '' ? (float) $zone['min_order'] : null;
+                    }
+                    if (array_key_exists('fee', $zone)) {
+                        $zone['fee'] = (float) $zone['fee'];
+                    }
 
                     return $zone;
                 },

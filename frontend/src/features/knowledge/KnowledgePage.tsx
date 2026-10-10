@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useKnowledge } from '../../hooks/useKnowledge';
 import { Button } from '../../components/ui/button';
 import { Card, CardTitle } from '../../components/ui/card';
@@ -131,8 +132,32 @@ export function KnowledgePage() {
 
   const handleSaveBizInfo = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSavingBiz(true);
     setBizError(null);
+
+    if (editDeliveryFee === '' || editDeliveryFee === null || editDeliveryFee === undefined) {
+      setBizError('Default delivery fee is required.');
+      toast.error('Default delivery fee is required.');
+      return;
+    }
+    const parsedDeliveryFee = Number(editDeliveryFee);
+    if (isNaN(parsedDeliveryFee) || parsedDeliveryFee < 0) {
+      setBizError('Default delivery fee must be a valid non-negative number.');
+      toast.error('Default delivery fee must be a valid non-negative number.');
+      return;
+    }
+
+    let parsedMinOrder: number | null = null;
+    if (editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined) {
+      const numMin = Number(editMinOrder);
+      if (isNaN(numMin) || numMin < 0) {
+        setBizError('Default minimum order must be a valid non-negative number.');
+        toast.error('Default minimum order must be a valid non-negative number.');
+        return;
+      }
+      parsedMinOrder = numMin;
+    }
+
+    setIsSavingBiz(true);
     const payload = {
       address: editAddress,
       city: editCity,
@@ -141,15 +166,18 @@ export function KnowledgePage() {
       whatsappPhone: editWhatsappPhone,
       email: editEmail,
       description: editDescription,
-      deliveryFee: editDeliveryFee !== '' && editDeliveryFee !== null && editDeliveryFee !== undefined ? Number(editDeliveryFee) : null,
-      minOrder: editMinOrder !== '' && editMinOrder !== null && editMinOrder !== undefined ? Number(editMinOrder) : null,
+      deliveryFee: parsedDeliveryFee,
+      minOrder: parsedMinOrder,
     };
     try {
       const updated = await workspaceApi.updateWorkspace(payload);
       setWorkspace(updated);
+      toast.success('Business information updated successfully.');
       setBizModalOpen(false);
     } catch (err: any) {
-      setBizError(err?.message || 'Failed to update business information. Please try again.');
+      const errMessage = err?.message || 'Failed to update business information. Please try again.';
+      setBizError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingBiz(false);
     }
@@ -170,16 +198,45 @@ export function KnowledgePage() {
     setZoneName(z.name);
     setZoneKeywords(z.keywords ? z.keywords.join(', ') : '');
     setZoneFee(z.fee);
-    setZoneMinOrder(z.min_order);
+    setZoneMinOrder(z.min_order ?? '');
     setZoneModalOpen(true);
   };
 
   const handleSaveZone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!zoneName.trim()) return;
+    setZoneError(null);
+
+    if (!zoneName.trim()) {
+      setZoneError('Zone name is required.');
+      toast.error('Zone name is required.');
+      return;
+    }
+
+    if (zoneFee === '' || zoneFee === null || zoneFee === undefined) {
+      setZoneError('Delivery fee is required.');
+      toast.error('Delivery fee is required.');
+      return;
+    }
+
+    const parsedFee = Number(zoneFee);
+    if (isNaN(parsedFee) || parsedFee < 0) {
+      setZoneError('Delivery fee must be a valid non-negative number.');
+      toast.error('Delivery fee must be a valid non-negative number.');
+      return;
+    }
+
+    let parsedMinOrder: number | null = null;
+    if (zoneMinOrder !== '' && zoneMinOrder !== null && zoneMinOrder !== undefined) {
+      const numMin = Number(zoneMinOrder);
+      if (isNaN(numMin) || numMin < 0) {
+        setZoneError('Minimum order requirement must be a valid non-negative number.');
+        toast.error('Minimum order requirement must be a valid non-negative number.');
+        return;
+      }
+      parsedMinOrder = numMin;
+    }
 
     setIsSavingZone(true);
-    setZoneError(null);
     const keywordsArr = zoneKeywords
       .split(',')
       .map((k) => k.trim().toLowerCase())
@@ -193,8 +250,8 @@ export function KnowledgePage() {
               ...z,
               name: zoneName.trim(),
               keywords: keywordsArr,
-              fee: Number(zoneFee) || 0,
-              min_order: Number(zoneMinOrder) || 0,
+              fee: parsedFee,
+              min_order: parsedMinOrder,
             }
           : z
       );
@@ -203,8 +260,8 @@ export function KnowledgePage() {
         id: crypto.randomUUID ? crypto.randomUUID() : `zone_${Date.now()}`,
         name: zoneName.trim(),
         keywords: keywordsArr,
-        fee: Number(zoneFee) || 0,
-        min_order: Number(zoneMinOrder) || 0,
+        fee: parsedFee,
+        min_order: parsedMinOrder,
       };
       newZones = [...deliveryZones, newZoneObj];
     }
@@ -212,9 +269,12 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone saved successfully.');
       setZoneModalOpen(false);
     } catch (err: any) {
-      setZoneError(err?.message || 'Failed to save delivery zone. Please try again.');
+      const errMessage = err?.message || 'Failed to save delivery zone. Please try again.';
+      setZoneError(errMessage);
+      toast.error(errMessage);
     } finally {
       setIsSavingZone(false);
     }
@@ -224,7 +284,7 @@ export function KnowledgePage() {
     if (!canMutate) return;
     const zone = deliveryZones.find((z) => z.id === zoneId);
     if (!zone) {
-      alert('This delivery zone could not be identified. Refresh the page and try again.');
+      toast.error('This delivery zone could not be identified. Refresh the page and try again.');
       return;
     }
     const newZones = deliveryZones.filter((z) => z.id !== zoneId);
@@ -232,8 +292,9 @@ export function KnowledgePage() {
     try {
       const updated = await workspaceApi.updateWorkspace({ deliveryZones: newZones });
       setWorkspace(updated);
+      toast.success('Delivery zone removed successfully.');
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete delivery zone. Please try again.');
+      toast.error(err?.message || 'Failed to delete delivery zone. Please try again.');
     } finally {
       setIsSavingZone(false);
     }
@@ -528,7 +589,14 @@ export function KnowledgePage() {
                 </div>
 
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Min. Order: <strong className="text-slate-900 font-semibold">Rs {zone.min_order}</strong>
+                  Min. Order:{' '}
+                  <strong className="text-slate-900 font-semibold">
+                    {zone.min_order !== null && zone.min_order !== undefined
+                      ? (zone.min_order === 0 ? 'Rs 0 (No minimum)' : `Rs ${zone.min_order}`)
+                      : currentWorkspace.minOrder !== null && currentWorkspace.minOrder !== undefined
+                      ? `Uses default minimum (Rs ${currentWorkspace.minOrder})`
+                      : 'No minimum'}
+                  </strong>
                 </p>
 
                 {zone.keywords && zone.keywords.length > 0 && (
@@ -914,9 +982,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={editMinOrder}
-                  onChange={(e) => setEditMinOrder(Number(e.target.value))}
-                  placeholder="500"
-                  required
+                  onChange={(e) => setEditMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="500 (Optional)"
                 />
               </div>
             </div>
@@ -982,7 +1049,7 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={zoneFee}
-                  onChange={(e) => setZoneFee(Number(e.target.value))}
+                  onChange={(e) => setZoneFee(e.target.value === '' ? '' : Number(e.target.value))}
                   placeholder="150"
                   required
                 />
@@ -995,9 +1062,8 @@ export function KnowledgePage() {
                 <Input
                   type="number"
                   value={zoneMinOrder}
-                  onChange={(e) => setZoneMinOrder(Number(e.target.value))}
-                  placeholder="700"
-                  required
+                  onChange={(e) => setZoneMinOrder(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="700 (Optional)"
                 />
               </div>
             </div>

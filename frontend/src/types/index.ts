@@ -21,7 +21,7 @@ export interface DeliveryZone {
   name: string;
   keywords: string[];
   fee: number;
-  min_order: number;
+  min_order: number | null;
 }
 
 export interface JazzCashSettings {
@@ -51,6 +51,7 @@ export interface PaymentSettings {
   bank_transfer: BankTransferSettings;
   receipt_required: boolean;
   instructions?: string | null;
+  default_payment_method?: 'cod' | 'jazzcash' | 'easypaisa' | 'bank_transfer' | null;
 }
 
 export interface BusinessHour {
