@@ -64,6 +64,7 @@ class AuthTest extends TestCase
             'is_active' => true,
             'trial_ends_at' => now()->addDays(3),
         ]);
+        User::where('email', 'sara@example.com')->update(['email_verified_at' => now()]);
 
         $loginResponse = $this->postJson('/api/v1/auth/login', [
             'email' => 'sara@example.com',
@@ -205,6 +206,7 @@ class AuthTest extends TestCase
             'is_active' => true,
             'trial_ends_at' => now()->addDays(3),
         ]);
+        User::where('email', 'tariq@example.com')->update(['email_verified_at' => now()]);
 
         $forgotRes = $this->postJson('/api/v1/auth/forgot-password', [
             'email' => 'tariq@example.com',

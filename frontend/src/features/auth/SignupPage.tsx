@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, ArrowRight, ArrowLeft, Utensils, MapPin, Globe, DollarSign } from 'lucide-react';
+import { AlertCircle, Loader2, Eye, EyeOff, Check, X, ShieldCheck, Clock, Sparkles, ArrowRight, ArrowLeft, Utensils, MapPin, Globe, DollarSign, Mail } from 'lucide-react';
 import { signupSchema, SignupFormData, normalizePakistaniPhone } from '../../lib/validations';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -135,6 +135,9 @@ export function SignupPage() {
 
   const [isPendingSubmitted, setIsPendingSubmitted] = useState(false);
   const [submittedBizName, setSubmittedBizName] = useState('');
+  const [submittedEmail, setSubmittedEmail] = useState('');
+  const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [resendMsg, setResendMsg] = useState('');
 
   const { currentUser, setUser, setWorkspace } = useWorkspaceStore();
 
@@ -278,6 +281,7 @@ export function SignupPage() {
 
       if (result.approval_pending) {
         setSubmittedBizName(finalBizName);
+        setSubmittedEmail(data.email.trim());
         setIsPendingSubmitted(true);
         return;
       }
@@ -316,12 +320,48 @@ export function SignupPage() {
               </p>
             </div>
 
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200/80 text-left text-xs space-y-2 text-blue-900">
+              <div className="flex items-center gap-2 font-bold text-blue-900">
+                <Mail className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>Verify Your Email Address</span>
+              </div>
+              <p className="text-[11px] text-blue-800 leading-relaxed">
+                A verification link has been sent to <strong className="font-semibold">{submittedEmail}</strong>. You must verify your email to access the dashboard once your restaurant is approved.
+              </p>
+              <div className="pt-1 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={resendStatus === 'sending'}
+                  onClick={async () => {
+                    try {
+                      setResendStatus('sending');
+                      await authApi.resendVerificationEmail(submittedEmail);
+                      setResendStatus('sent');
+                      setResendMsg('Verification email resent! Please check your inbox.');
+                    } catch (err: any) {
+                      setResendStatus('error');
+                      setResendMsg(err.message || 'Failed to resend verification email.');
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 underline disabled:opacity-50 text-left"
+                >
+                  {resendStatus === 'sending' ? 'Sending...' : 'Resend verification email'}
+                </button>
+                {resendMsg && (
+                  <span className={`text-[11px] font-medium ${resendStatus === 'sent' ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {resendMsg}
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-left text-xs space-y-2 text-slate-600">
               <div className="flex items-center gap-2 font-bold text-brand-navy">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 <span>Next Steps for Activation:</span>
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] text-slate-600">
+                <li>Verify your email address using the link sent to your inbox.</li>
                 <li>SuperAdmin will review your restaurant account request.</li>
                 <li>Upon approval, your <strong>3-Day Free Trial</strong> on the <strong>Business Plan</strong> will start automatically.</li>
                 <li>No online payment is required for setup.</li>

@@ -79,6 +79,7 @@ export async function apiClient<T>(
       'REGISTRATION_PENDING',
       'REGISTRATION_REJECTED',
       'FORBIDDEN_WORKSPACE',
+      'EMAIL_VERIFICATION_REQUIRED',
     ];
 
     const errCode = errObj?.code || errorData?.code || errorData?.error?.code;

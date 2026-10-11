@@ -246,6 +246,22 @@ export const authApi = {
     return res.data;
   },
 
+  verifyEmail: async (id: string, hash: string, expires: string, signature: string) => {
+    const res = await apiClient<{ data: { verified: boolean; message: string } }>(
+      `/auth/email/verify/${id}/${hash}?expires=${encodeURIComponent(expires)}&signature=${encodeURIComponent(signature)}`,
+      { method: 'POST' }
+    );
+    return res.data;
+  },
+
+  resendVerificationEmail: async (email: string) => {
+    const res = await apiClient<{ data: { message: string } }>('/auth/email/resend', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    return res.data;
+  },
+
   getToken: () => null,
   getBusinessId: () => localStorage.getItem('orderpilot_business_id'),
   isAuthenticated: () => Boolean(localStorage.getItem('orderpilot_session_active')),

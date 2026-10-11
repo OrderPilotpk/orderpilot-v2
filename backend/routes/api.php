@@ -50,6 +50,8 @@ Route::prefix('v1')->group(function () {
         Route::post('logout', [AuthController::class, 'logout']);
         Route::post('forgot-password', [AuthController::class, 'forgotPassword']);
         Route::post('reset-password', [AuthController::class, 'resetPassword']);
+        Route::post('email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])->name('verification.verify');
+        Route::post('email/resend', [AuthController::class, 'resendVerificationEmail'])->name('verification.resend');
     });
 
     Route::post('kds/pair', [KdsController::class, 'pair'])->middleware('throttle:10,1');

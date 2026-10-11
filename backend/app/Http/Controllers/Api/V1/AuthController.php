@@ -3,14 +3,18 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Exceptions\BusinessSuspendedException;
+use App\Exceptions\EmailVerificationRequiredException;
 use App\Http\Controllers\Controller;
 use App\Models\Business;
+use App\Models\User;
 use App\Services\AuthService;
 use App\Services\PlatformSettingsService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
@@ -171,6 +175,7 @@ class AuthController extends Controller
                     'timezone' => $result['business']->timezone,
                 ],
                 'approval_pending' => true,
+                'email_verification_required' => (bool) ($result['email_verification_required'] ?? false),
                 'message' => $result['message'],
             ], [], 201);
         }
@@ -223,6 +228,12 @@ class AuthController extends Controller
 
         try {
             $result = $this->authService->login($validated['email'], $validated['password'], $rememberMe);
+        } catch (EmailVerificationRequiredException $e) {
+            return ApiResponse::error(
+                'EMAIL_VERIFICATION_REQUIRED',
+                $e->getMessage(),
+                403
+            );
         } catch (BusinessSuspendedException $e) {
             return ApiResponse::error(
                 'BUSINESS_SUSPENDED',
@@ -460,6 +471,101 @@ class AuthController extends Controller
         }
 
         return ApiResponse::success(['message' => 'Password reset successfully. You can now log in with your new password.']);
+    }
+
+    public function verifyEmail(Request $request, string $id, string $hash): JsonResponse
+    {
+        if ($request->has('expires') && ! $request->query->has('expires')) {
+            $request->query->set('expires', (string) $request->input('expires'));
+        }
+        if ($request->has('signature') && ! $request->query->has('signature')) {
+            $request->query->set('signature', (string) $request->input('signature'));
+        }
+
+        $expires = (int) ($request->query('expires') ?? $request->input('expires'));
+        if ($expires && $expires < now()->getTimestamp()) {
+            return ApiResponse::error(
+                'EXPIRED_VERIFICATION_LINK',
+                'This email verification link has expired. Please request a new verification link.',
+                400
+            );
+        }
+
+        if (! $request->hasValidSignature() && ! $request->hasValidRelativeSignature()) {
+            return ApiResponse::error(
+                'INVALID_VERIFICATION_LINK',
+                'Invalid or corrupted verification link.',
+                400
+            );
+        }
+
+        $user = User::find($id);
+        if (! $user || sha1($user->email) !== $hash) {
+            return ApiResponse::error(
+                'INVALID_VERIFICATION_LINK',
+                'Invalid or corrupted verification link.',
+                400
+            );
+        }
+
+        if ($user->email_verified_at !== null) {
+            return ApiResponse::error(
+                'EMAIL_ALREADY_VERIFIED',
+                'This email address has already been verified. You may proceed to log in.',
+                400
+            );
+        }
+
+        $user->email_verified_at = now();
+        $user->save();
+
+        return ApiResponse::success([
+            'verified' => true,
+            'message' => 'Email verified successfully! You can now log in once your account is approved.',
+        ]);
+    }
+
+    public function resendVerificationEmail(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+        ]);
+
+        $email = strtolower(trim($validated['email']));
+        $ip = $request->ip() ?? '127.0.0.1';
+
+        $emailKey = 'resend_verification_email:' . sha1($email);
+        $ipKey = 'resend_verification_ip:' . $ip;
+
+        if (RateLimiter::tooManyAttempts($emailKey, 3) || RateLimiter::tooManyAttempts($ipKey, 10)) {
+            $seconds = max(RateLimiter::availableIn($emailKey), RateLimiter::availableIn($ipKey));
+            return ApiResponse::error(
+                'TOO_MANY_REQUESTS',
+                "Too many verification requests. Please wait {$seconds} seconds before trying again.",
+                429
+            );
+        }
+
+        RateLimiter::hit($emailKey, 300); // 5 minutes decay
+        RateLimiter::hit($ipKey, 300);
+
+        $user = User::where('email', $email)->first();
+
+        // Account enumeration protection: return uniform generic response
+        if ($user && (bool) $user->email_verification_required && $user->email_verified_at === null) {
+            try {
+                $this->authService->sendVerificationEmail($user);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to resend verification email', [
+                    'user_id' => $user->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return ApiResponse::success([
+            'message' => 'If an unverified account exists for this email, a verification link has been sent.',
+        ]);
     }
 
     private function normalizePakistaniPhone(?string $val): ?string
