@@ -5,13 +5,10 @@ namespace App\Domain\AI\DTOs;
 class CatalogEvidence
 {
     /**
-     * @param string $businessId
-     * @param array<string, array<string, mixed>> $items Keyed by normalized item name
-     * @param array<string, array<string, mixed>> $deals Keyed by normalized deal name
-     * @param array<int, string> $categories
-     * @param array<int, array<string, mixed>> $toolTraces
-     * @param bool $toolFailed
-     * @param string|null $toolErrorMessage
+     * @param  array<string, array<string, mixed>>  $items  Keyed by normalized item name
+     * @param  array<string, array<string, mixed>>  $deals  Keyed by normalized deal name
+     * @param  array<int, string>  $categories
+     * @param  array<int, array<string, mixed>>  $toolTraces
      */
     public function __construct(
         public readonly string $businessId,
@@ -21,11 +18,12 @@ class CatalogEvidence
         public readonly array $toolTraces = [],
         public readonly bool $toolFailed = false,
         public readonly ?string $toolErrorMessage = null,
+        public readonly bool $hasFlyers = false,
     ) {}
 
     public function hasCatalog(): bool
     {
-        return ! empty($this->items) || ! empty($this->deals);
+        return ! empty($this->items) || ! empty($this->deals) || $this->hasFlyers;
     }
 
     public function findItem(string $name): ?array

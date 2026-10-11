@@ -13,6 +13,7 @@ use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Tools\AddToCartTool;
 use App\Domain\AI\Tools\GetCartTool;
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
@@ -121,19 +122,6 @@ class ProcessConversationMessage implements ShouldQueue
                     'source_message_id' => (string) $message->id,
                     'reply_to_message_id' => (string) $message->id,
                 ]);
-
-                return;
-            }
-
-            // 3. Stale turn check: if a newer inbound customer message already exists, suppress older turn
-            $hasNewerInbound = Message::where('conversation_id', $conversation->id)
-                ->where('direction', 'inbound')
-                ->where('sender_type', 'customer')
-                ->where('created_at', '>', $message->created_at)
-                ->exists();
-
-            if ($hasNewerInbound) {
-                Log::info("ProcessConversationMessage: Suppressing stale turn for older message {$message->id} as newer inbound customer message exists.");
 
                 return;
             }
@@ -399,7 +387,7 @@ class ProcessConversationMessage implements ShouldQueue
                 && ($pendingClarification['type'] ?? null) === 'payment_selection';
 
             if ($isAwaitingPaymentMethod && $cart && $cart->items->isNotEmpty()) {
-                if ($conversation->business && app(\App\Domain\CommercialBilling\CommercialOrderIntakeGuard::class)->isRestricted($conversation->business)) {
+                if ($conversation->business && app(CommercialOrderIntakeGuard::class)->isRestricted($conversation->business)) {
                     $this->sendDeterministicReply($conversation, 'New online orders are temporarily unavailable for this restaurant. Please contact the restaurant directly.', [
                         'intent' => 'ordering_temporarily_unavailable',
                         'is_deterministic' => true,
@@ -625,14 +613,19 @@ class ProcessConversationMessage implements ShouldQueue
             $result = $engine->respond($conversation, $message);
 
             if (empty($result['success'])) {
-                $errorCode = $result['error_code'] ?? null;
-                $isConfigHalt = in_array($errorCode, [
+                if (in_array(($result['error_code'] ?? null), [
                     BusinessApiCredentialRequiredException::ERROR_CODE,
                     BusinessApiRuntimeNotEnabledException::ERROR_CODE,
                     'billing_configuration_required',
                     AiMeteringUnavailableException::ERROR_CODE,
                     AiProviderAttemptFinalizationException::ERROR_CODE,
-                ], true);
+                ], true)) {
+                    Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable.");
+                    $conversation->update(['ai_status' => 'needs_attention']);
+                    event(new ConversationUpdated($conversation));
+
+                    return;
+                }
 
                 $errorMsg = SensitiveDataRedactor::redact((string) ($result['error'] ?? 'unknown_error'));
                 $isQuotaError = str_contains(strtolower($errorMsg), '429') ||
@@ -640,9 +633,7 @@ class ProcessConversationMessage implements ShouldQueue
                                 str_contains(strtolower($errorMsg), 'resource_exhausted') ||
                                 str_contains(strtolower($errorMsg), 'rate limit');
 
-                if ($isConfigHalt) {
-                    Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable ({$errorCode}).");
-                } elseif ($isQuotaError) {
+                if ($isQuotaError) {
                     Log::critical("CRITICAL: GEMINI API QUOTA EXCEEDED [Business ID: {$conversation->business_id}] [Conversation ID: {$conversation->id}]: {$errorMsg}");
                 } else {
                     Log::error("AI response failed for conversation {$conversation->id}: {$errorMsg}");
@@ -658,22 +649,18 @@ class ProcessConversationMessage implements ShouldQueue
                     ->exists();
 
                 if (! $existingAlert) {
-                    $alertText = $isConfigHalt
-                        ? '⚠️ SYSTEM ALERT: AI configuration or metering unavailable ('.($errorCode ?? 'configuration_required').'). Action required by store owner!'
-                        : '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!';
-
                     $systemAlertMsg = Message::create([
                         'business_id' => $conversation->business_id,
                         'conversation_id' => $conversation->id,
                         'client_message_id' => (string) Str::uuid(),
                         'direction' => 'outbound',
                         'sender_type' => 'system',
-                        'content' => $alertText,
+                        'content' => '⚠️ SYSTEM ALERT: AI error encountered ('.Str::limit($errorMsg, 100).'). Action required by store owner!',
                         'status' => 'sent',
                         'metadata' => [
                             'sender_name' => 'System Alert',
                             'is_system_alert' => true,
-                            'error_type' => $isConfigHalt ? ($errorCode ?? 'configuration_required') : ($isQuotaError ? 'quota_exceeded' : 'ai_failure'),
+                            'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
                             'raw_error' => $errorMsg,
                             'source_message_id' => (string) $message->id,
                         ],
@@ -682,14 +669,12 @@ class ProcessConversationMessage implements ShouldQueue
                 }
                 event(new ConversationUpdated($conversation));
 
-                $fallbackReply = $isConfigHalt
-                    ? 'Maazrat, hamara automated system is waqt unavailable hai. Hamari team jald aap se rabta karegi. 🙏'
-                    : ($isQuotaError
-                        ? '⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏'
-                        : 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏');
+                $fallbackReply = $isQuotaError
+                    ? '⚠️ Maazrat, system par temporary load hai. Barah-e-karam thori der baad dobara try karein. 🙏'
+                    : 'Maazrat, thora technical issue aaya hai. Barah-e-karam dobara try karein. 🙏';
 
                 $this->sendDeterministicReply($conversation, $fallbackReply, [
-                    'error_type' => $isConfigHalt ? ($errorCode ?? 'configuration_required') : ($isQuotaError ? 'quota_exceeded' : 'ai_failure'),
+                    'error_type' => $isQuotaError ? 'quota_exceeded' : 'ai_failure',
                     'source_message_id' => (string) $message->id,
                     'reply_to_message_id' => (string) $message->id,
                 ]);

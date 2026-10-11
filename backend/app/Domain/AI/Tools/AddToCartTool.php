@@ -9,6 +9,7 @@ use App\Models\Conversation;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class AddToCartTool implements AiToolInterface
 {
@@ -204,15 +205,40 @@ class AddToCartTool implements AiToolInterface
                 }
 
                 if ($batchPlan['status'] === 'has_unmatched') {
-                    $unmatchedList = implode(', ', $batchPlan['unmatched_segments'] ?? []);
+                    $unmatchedSegments = $batchPlan['unmatched_segments'] ?? [];
 
-                    return [
-                        'success' => false,
-                        'clarification_required' => true,
-                        'error' => 'UNMATCHED_ITEMS_IN_BATCH',
-                        'unmatched_segments' => $batchPlan['unmatched_segments'] ?? [],
-                        'message' => "Could not find menu items for: {$unmatchedList}. Zero items were added to cart. Please specify which item you would like.",
-                    ];
+                    if (! empty($rawItemId)) {
+                        $targetItem = MenuItem::where('business_id', $businessId)
+                            ->with(['variants', 'addOns'])
+                            ->find($rawItemId);
+
+                        if ($targetItem) {
+                            $trulyUnmatched = [];
+                            foreach ($unmatchedSegments as $unSeg) {
+                                if (! $this->isSegmentVariantOrAddon($unSeg, $targetItem, $conversation)) {
+                                    $trulyUnmatched[] = $unSeg;
+                                }
+                            }
+
+                            if (empty($trulyUnmatched)) {
+                                $unmatchedSegments = [];
+                            } else {
+                                $unmatchedSegments = $trulyUnmatched;
+                            }
+                        }
+                    }
+
+                    if (! empty($unmatchedSegments)) {
+                        $unmatchedList = implode(', ', $unmatchedSegments);
+
+                        return [
+                            'success' => false,
+                            'clarification_required' => true,
+                            'error' => 'UNMATCHED_ITEMS_IN_BATCH',
+                            'unmatched_segments' => $unmatchedSegments,
+                            'message' => "Could not find menu items for: {$unmatchedList}. Zero items were added to cart. Please specify which item you would like.",
+                        ];
+                    }
                 }
 
                 if ($batchPlan['status'] === 'all_resolved') {
@@ -349,7 +375,7 @@ class AddToCartTool implements AiToolInterface
             }
 
             $menuItem = null;
-            if (\Illuminate\Support\Str::isUuid($rawItemId)) {
+            if (Str::isUuid($rawItemId)) {
                 $menuItem = MenuItem::where('business_id', $businessId)->with(['variants', 'addOns'])->find($rawItemId);
             }
             if (! $menuItem) {
@@ -365,7 +391,7 @@ class AddToCartTool implements AiToolInterface
             if (! $menuItem) {
                 $dealExists = MenuDeal::where('business_id', $businessId)
                     ->where(function ($q) use ($rawItemId) {
-                        if (\Illuminate\Support\Str::isUuid($rawItemId)) {
+                        if (Str::isUuid($rawItemId)) {
                             $q->where('id', $rawItemId);
                         }
                         $q->orWhere('name', 'like', "%{$rawItemId}%");
@@ -956,5 +982,48 @@ class AddToCartTool implements AiToolInterface
         }
 
         return null;
+    }
+
+    private function isSegmentVariantOrAddon(string $segment, MenuItem $item, ?Conversation $conversation = null): bool
+    {
+        $clean = mb_strtolower(trim($segment));
+        if ($clean === '') {
+            return true;
+        }
+
+        // 1. Check if segment matches any variant of the item
+        if ($item->variants && $item->variants->isNotEmpty()) {
+            if ($this->grounder->resolveGroundedVariant($item, $segment, $conversation) !== null) {
+                return true;
+            }
+            foreach ($item->variants as $variant) {
+                $vName = mb_strtolower(trim($variant->name));
+                if (! empty($vName) && (str_contains($clean, $vName) || str_contains($vName, $clean))) {
+                    return true;
+                }
+            }
+            if (preg_match('/\b(?:l|j|s|m|large|jumbo|small|medium|regular)\b/iu', $clean)) {
+                return true;
+            }
+        }
+
+        // 2. Check if segment matches any add-on of the item
+        if ($item->addOns && $item->addOns->isNotEmpty()) {
+            foreach ($item->addOns as $addOn) {
+                $otherNames = $item->addOns->where('id', '!=', $addOn->id)->pluck('name')->all();
+                if ($this->grounder->textMatchesAddon($segment, $addOn->name, $otherNames)) {
+                    return true;
+                }
+                $aName = mb_strtolower(trim($addOn->name));
+                if (! empty($aName) && (str_contains($clean, $aName) || str_contains($aName, $clean))) {
+                    return true;
+                }
+            }
+            if (preg_match('/\b(?:dip|sauce|mayo|cheese|extra)\b/iu', $clean)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

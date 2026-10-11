@@ -13,6 +13,7 @@ use App\Models\Message;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class CustomerChoiceGrounder
 {
@@ -149,7 +150,7 @@ class CustomerChoiceGrounder
                 switch ($type) {
                     case 'variant_selection':
                         $menuItemId = $pending['menu_item_id'] ?? null;
-                        if (! $menuItemId || ! \Illuminate\Support\Str::isUuid($menuItemId)) {
+                        if (! $menuItemId || ! Str::isUuid($menuItemId)) {
                             $validity = 'unavailable_reference';
                         } else {
                             $menuItem = MenuItem::where('business_id', $businessId)->where('id', $menuItemId)->first();
@@ -160,7 +161,7 @@ class CustomerChoiceGrounder
                         break;
 
                     case 'item_selection':
-                        $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => \Illuminate\Support\Str::isUuid($id)));
+                        $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => Str::isUuid($id)));
                         if (empty($candidateIds)) {
                             $validity = 'unavailable_reference';
                         } else {
@@ -175,7 +176,7 @@ class CustomerChoiceGrounder
                         break;
 
                     case 'deal_selection':
-                        $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => \Illuminate\Support\Str::isUuid($id)));
+                        $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => Str::isUuid($id)));
                         if (empty($candidateIds)) {
                             $validity = 'unavailable_reference';
                         } else {
@@ -191,7 +192,7 @@ class CustomerChoiceGrounder
 
                     case 'deal_option_selection':
                         $dealId = $pending['deal_id'] ?? null;
-                        if (! $dealId || ! \Illuminate\Support\Str::isUuid($dealId)) {
+                        if (! $dealId || ! Str::isUuid($dealId)) {
                             $validity = 'unavailable_reference';
                         } else {
                             $deal = MenuDeal::where('business_id', $businessId)
@@ -205,7 +206,7 @@ class CustomerChoiceGrounder
                             } else {
                                 $targetItemId = $pending['pending_menu_item_id'] ?? $pending['menu_item_id'] ?? null;
                                 if ($targetItemId) {
-                                    $targetItem = \Illuminate\Support\Str::isUuid($targetItemId)
+                                    $targetItem = Str::isUuid($targetItemId)
                                         ? MenuItem::where('business_id', $businessId)
                                             ->where('id', $targetItemId)
                                             ->where('is_available', true)
@@ -218,7 +219,7 @@ class CustomerChoiceGrounder
                                 $resolved = $pending['resolved_selections'] ?? [];
                                 if ($validity === 'active' && ! empty($resolved)) {
                                     foreach ($resolved as $itemId => $variantId) {
-                                        $v = \Illuminate\Support\Str::isUuid($variantId)
+                                        $v = Str::isUuid($variantId)
                                             ? MenuItemVariant::whereHas('item', fn ($q) => $q->where('business_id', $businessId))
                                                 ->where('id', $variantId)
                                                 ->first()
@@ -788,7 +789,7 @@ class CustomerChoiceGrounder
         $pending = $conversation ? $this->peekPendingClarification($conversation) : null;
         if ($pending && ($pending['type'] ?? '') === 'variant_selection' && ($pending['_validity'] ?? '') === 'active') {
             $itemId = $pending['menu_item_id'] ?? null;
-            if ($itemId && \Illuminate\Support\Str::isUuid($itemId)) {
+            if ($itemId && Str::isUuid($itemId)) {
                 $pendingItem = MenuItem::where('business_id', $businessId)->where('id', $itemId)->where('is_available', true)->with(['variants', 'addOns'])->first();
                 if ($pendingItem) {
                     // Check if customer text explicitly requests a DIFFERENT available menu item
@@ -840,7 +841,7 @@ class CustomerChoiceGrounder
         }
 
         if ($pending && ($pending['type'] ?? '') === 'item_selection' && ($pending['_validity'] ?? '') === 'active') {
-            $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => \Illuminate\Support\Str::isUuid($id)));
+            $candidateIds = array_values(array_filter((array) ($pending['candidate_item_ids'] ?? []), fn ($id) => Str::isUuid($id)));
             $preservedQty = (int) ($pending['quantity'] ?? 1);
             $candidateItems = ! empty($candidateIds) ? MenuItem::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['variants', 'addOns'])->get() : collect();
 
@@ -1225,7 +1226,7 @@ class CustomerChoiceGrounder
         $pending = $conversation ? $this->peekPendingClarification($conversation) : null;
         if ($pending && ($pending['type'] ?? '') === 'deal_option_selection' && ($pending['_validity'] ?? '') === 'active') {
             $dealId = $pending['deal_id'] ?? null;
-            if ($dealId && \Illuminate\Support\Str::isUuid($dealId)) {
+            if ($dealId && Str::isUuid($dealId)) {
                 $pendingDeal = MenuDeal::where('business_id', $businessId)->where('id', $dealId)->where('is_available', true)->with(['items.menuItem.variants'])->first();
                 if ($pendingDeal) {
                     $preservedQty = (int) ($pending['quantity'] ?? $pending['deal_quantity'] ?? 1);
@@ -1243,7 +1244,7 @@ class CustomerChoiceGrounder
         }
 
         if ($pending && ($pending['type'] ?? '') === 'deal_selection' && ($pending['_validity'] ?? '') === 'active') {
-            $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => \Illuminate\Support\Str::isUuid($id)));
+            $candidateIds = array_values(array_filter((array) ($pending['candidate_deal_ids'] ?? []), fn ($id) => Str::isUuid($id)));
             $preservedQty = (int) ($pending['quantity'] ?? 1);
             $candidateDeals = ! empty($candidateIds) ? MenuDeal::where('business_id', $businessId)->whereIn('id', $candidateIds)->where('is_available', true)->with(['items.menuItem.variants'])->get() : collect();
 
@@ -2348,6 +2349,7 @@ class CustomerChoiceGrounder
                     'matchedTokens' => count($itemTokens),
                     'matchType' => 'exact_name',
                 ];
+
                 continue;
             }
 
@@ -2522,8 +2524,13 @@ class CustomerChoiceGrounder
                         continue;
                     }
 
-                    // Check for embedded quantity boundary e.g. "biryani 2 pizza"
-                    $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
+                    // Check for embedded quantity boundary e.g. "biryani 2 pizza" (do not split trailing action commands like "medium 2 krdo")
+                    $actionWords = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
+                    if (! preg_match('/(?:\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s*(?:'.$actionWords.')\b/iu', $subTrimmed)) {
+                        $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
+                    } else {
+                        $numReplaced = $subTrimmed;
+                    }
                     $numSubSegments = explode('#SPLIT#', $numReplaced);
 
                     foreach ($numSubSegments as $nSub) {
@@ -2820,6 +2827,7 @@ class CustomerChoiceGrounder
                     'status' => 'negated',
                     'quantity' => 0,
                 ];
+
                 continue;
             }
 
@@ -2842,6 +2850,7 @@ class CustomerChoiceGrounder
                         'item' => $item,
                         'quantity' => $qty,
                     ];
+
                     continue;
                 }
 
@@ -2866,6 +2875,7 @@ class CustomerChoiceGrounder
                             'quantity' => $qty,
                             'available_variants' => $availableVariants,
                         ];
+
                         continue;
                     }
                 }
@@ -2900,6 +2910,7 @@ class CustomerChoiceGrounder
                     'item' => $item,
                     'quantity' => $qty,
                 ];
+
                 continue;
             }
 
@@ -2918,6 +2929,7 @@ class CustomerChoiceGrounder
                         'deal' => $deal,
                         'quantity' => $qty,
                     ];
+
                     continue;
                 }
 
@@ -2937,6 +2949,7 @@ class CustomerChoiceGrounder
                     'deal' => $deal,
                     'quantity' => $qty,
                 ];
+
                 continue;
             }
 
@@ -2950,6 +2963,7 @@ class CustomerChoiceGrounder
                     'candidate_items' => $itemMatch['candidate_items'],
                     'quantity' => $qty,
                 ];
+
                 continue;
             }
 
@@ -2963,6 +2977,7 @@ class CustomerChoiceGrounder
                     'status' => 'context',
                     'context_type' => 'delivery_or_payment',
                 ];
+
                 continue;
             }
 
@@ -2973,6 +2988,7 @@ class CustomerChoiceGrounder
                     'status' => 'context',
                     'context_type' => 'address_continuation',
                 ];
+
                 continue;
             }
 

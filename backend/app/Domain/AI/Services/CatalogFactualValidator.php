@@ -3,6 +3,8 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\DTOs\CatalogEvidence;
+use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
+use App\Domain\Restaurant\Services\MenuFlyerService;
 use App\Models\Business;
 use App\Models\KnowledgeFaq;
 use App\Models\MenuDeal;
@@ -14,16 +16,14 @@ use Illuminate\Support\Str;
 class CatalogFactualValidator
 {
     public function __construct(
-        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver()
+        private readonly CustomerLanguageResolver $languageResolver = new CustomerLanguageResolver
     ) {}
 
     /**
      * Validate and enforce catalog factual truth on candidate AI replies.
      *
-     * @param string $replyText
-     * @param string $incomingText
-     * @param array<string, mixed> $context
-     * @param array<int, array<string, mixed>> $toolTraces
+     * @param  array<string, mixed>  $context
+     * @param  array<int, array<string, mixed>>  $toolTraces
      * @return array{
      *     is_valid: bool,
      *     reply: string,
@@ -121,7 +121,7 @@ class CatalogFactualValidator
                     if ($formattedTotal !== '0' && preg_match('/\b(?:total|bill|total bill)?\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedPrompt, $mTot)) {
                         $claimedTot = (float) str_replace(',', '', $mTot[1]);
                         if ($claimedTot !== $total && $claimedTot > 0) {
-                            $repairedPrompt = (string) preg_replace('/(\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . $formattedTotal, $repairedPrompt, 1);
+                            $repairedPrompt = (string) preg_replace('/(\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.$formattedTotal, $repairedPrompt, 1);
                         }
                     }
 
@@ -153,7 +153,7 @@ class CatalogFactualValidator
                             CustomerLanguageResolver::LANG_URDU => 'ریستوران اس وقت بند ہے۔',
                             default => 'Store is waqt orders ke liye band hai.',
                         },
-                        'ORDER_PLACEMENT_DISABLED', \App\Domain\CommercialBilling\CommercialOrderRestrictedException::ERROR_CODE => match (strtolower($targetLanguage)) {
+                        'ORDER_PLACEMENT_DISABLED', CommercialOrderRestrictedException::ERROR_CODE => match (strtolower($targetLanguage)) {
                             CustomerLanguageResolver::LANG_ENGLISH => 'Automated ordering is currently unavailable.',
                             default => 'Automated ordering is waqt dastiyab nahi hai.',
                         },
@@ -202,7 +202,7 @@ class CatalogFactualValidator
                     $authOrderNumber = (string) ($res['order_number'] ?? '');
                     $authOrderId = (string) ($res['order_id'] ?? $res['id'] ?? '');
                     $displayOrderNum = $authOrderNumber !== '' ? $authOrderNumber : $authOrderId;
-                    if (\Illuminate\Support\Str::isUuid($displayOrderNum) && $authOrderNumber !== '') {
+                    if (Str::isUuid($displayOrderNum) && $authOrderNumber !== '') {
                         $displayOrderNum = $authOrderNumber;
                     }
 
@@ -229,7 +229,7 @@ class CatalogFactualValidator
                         if ($authSubtotal !== null && preg_match('/\b(?:subtotal)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedTx, $mSub)) {
                             $claimedSub = (float) str_replace(',', '', $mSub[1]);
                             if ($claimedSub !== $authSubtotal) {
-                                $repairedTx = (string) preg_replace('/(\b(?:subtotal)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authSubtotal, 0), $repairedTx, 1);
+                                $repairedTx = (string) preg_replace('/(\b(?:subtotal)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.number_format($authSubtotal, 0), $repairedTx, 1);
                             }
                         }
 
@@ -237,7 +237,7 @@ class CatalogFactualValidator
                         if ($authDelivery > 0 && preg_match('/\b(?:delivery|delivery fee|delivery charges)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedTx, $mDel)) {
                             $claimedDel = (float) str_replace(',', '', $mDel[1]);
                             if ($claimedDel !== $authDelivery) {
-                                $repairedTx = (string) preg_replace('/(\b(?:delivery|delivery fee|delivery charges)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authDelivery, 0), $repairedTx, 1);
+                                $repairedTx = (string) preg_replace('/(\b(?:delivery|delivery fee|delivery charges)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.number_format($authDelivery, 0), $repairedTx, 1);
                             }
                         }
 
@@ -245,7 +245,7 @@ class CatalogFactualValidator
                         if ($formattedTotal !== null && preg_match('/\b(?:total|bill|total bill|total:)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedTx, $mTot)) {
                             $claimedTot = (float) str_replace(',', '', $mTot[1]);
                             if ($claimedTot !== $authTotal) {
-                                $repairedTx = (string) preg_replace('/(\b(?:total|bill|total bill|total:)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . $formattedTotal, $repairedTx, 1);
+                                $repairedTx = (string) preg_replace('/(\b(?:total|bill|total bill|total:)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.$formattedTotal, $repairedTx, 1);
                             }
                         }
 
@@ -369,10 +369,10 @@ class CatalogFactualValidator
                             : ($authAddedItemName.($authVariant !== '' ? " ({$authVariant})" : ''));
 
                         $safeCartSuccess = match (strtolower($targetLanguage)) {
-                            CustomerLanguageResolver::LANG_ENGLISH => "Added {$addedDisplayStr} to your cart." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
-                            CustomerLanguageResolver::LANG_URDU => "{$addedDisplayStr} آپ کے کارٹ میں شامل کر دیا گیا۔" . ($formattedTotalStr !== '' ? " کارٹ کا کل بل: {$formattedTotalStr} روپے۔" : ''),
-                            CustomerLanguageResolver::LANG_SINDHI => "{$addedDisplayStr} توهان جي ڪارٽ ۾ شامل ڪيو ويو." . ($formattedTotalStr !== '' ? " ڪل بل: {$formattedTotalStr} رپيا." : ''),
-                            default => "{$addedDisplayStr} aap ke cart mein add kar diya gaya hai." . ($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                            CustomerLanguageResolver::LANG_ENGLISH => "Added {$addedDisplayStr} to your cart.".($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
+                            CustomerLanguageResolver::LANG_URDU => "{$addedDisplayStr} آپ کے کارٹ میں شامل کر دیا گیا۔".($formattedTotalStr !== '' ? " کارٹ کا کل بل: {$formattedTotalStr} روپے۔" : ''),
+                            CustomerLanguageResolver::LANG_SINDHI => "{$addedDisplayStr} توهان جي ڪارٽ ۾ شامل ڪيو ويو.".($formattedTotalStr !== '' ? " ڪل بل: {$formattedTotalStr} رپيا." : ''),
+                            default => "{$addedDisplayStr} aap ke cart mein add kar diya gaya hai.".($formattedTotalStr !== '' ? " Cart total: PKR {$formattedTotalStr}." : ''),
                         };
 
                         return [
@@ -395,17 +395,17 @@ class CatalogFactualValidator
                         $claimedTot = (float) str_replace(',', '', $mTot[1]);
                         if ($claimedTot !== $authTotal) {
                             $cartViolations[] = "incorrect_cart_total (claimed: {$claimedTot}, actual: {$authTotal})";
-                            $repairedCartReply = (string) preg_replace('/(\b(?:total|bill|total bill|cart total)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authTotal, 0), $repairedCartReply, 1);
+                            $repairedCartReply = (string) preg_replace('/(\b(?:total|bill|total bill|cart total)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.number_format($authTotal, 0), $repairedCartReply, 1);
                         }
                     }
 
                     // Independent Unit Price Enforcement for added item
                     if ($authUnitPrice !== null && $authAddedItemName !== '') {
-                        if (preg_match('/' . preg_quote($authAddedItemName, '/') . '[^.!?\n]*?\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedCartReply, $mPrice)) {
+                        if (preg_match('/'.preg_quote($authAddedItemName, '/').'[^.!?\n]*?\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedCartReply, $mPrice)) {
                             $claimedPrice = (float) str_replace(',', '', $mPrice[1]);
                             if ($claimedPrice !== $authUnitPrice && $claimedPrice > 0 && $claimedPrice !== $authTotal) {
                                 $cartViolations[] = "incorrect_price:{$authAddedItemName} (claimed: {$claimedPrice}, actual: {$authUnitPrice})";
-                                $repairedCartReply = (string) preg_replace('/(' . preg_quote($authAddedItemName, '/') . '[^.!?\n]*?\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}' . number_format($authUnitPrice, 0), $repairedCartReply, 1);
+                                $repairedCartReply = (string) preg_replace('/('.preg_quote($authAddedItemName, '/').'[^.!?\n]*?\b(?:PKR|Rs\.?)\s*)[\d,]+/iu', '${1}'.number_format($authUnitPrice, 0), $repairedCartReply, 1);
                             }
                         }
                     }
@@ -480,20 +480,47 @@ class CatalogFactualValidator
 
         // 5. Empty catalog checks
         if (! $evidence->hasCatalog()) {
-            $safeReply = match (strtolower($targetLanguage)) {
-                CustomerLanguageResolver::LANG_ENGLISH => 'Our menu is currently unavailable.',
-                CustomerLanguageResolver::LANG_URDU => 'ہماری مینو فی الحال دستیاب نہیں ہے۔',
-                CustomerLanguageResolver::LANG_SINDHI => 'اسان جو مينو في الحال دستياب ناهي.',
-                default => 'Hamara menu filhal available nahi hai.',
-            };
+            if (str_contains(strtolower($replyText), 'maazrat') || str_contains($replyText, 'معذرت')) {
+                return [
+                    'is_valid' => true,
+                    'reply' => $replyText,
+                    'status' => 'verified_empty_catalog',
+                    'violations' => [],
+                    'evidence_summary' => ['catalog_empty' => true],
+                ];
+            }
 
-            return [
-                'is_valid' => false,
-                'reply' => $safeReply,
-                'status' => 'repaired',
-                'violations' => ['catalog_empty'],
-                'evidence_summary' => ['catalog_empty' => true],
-            ];
+            $isMenuInquiry = (bool) preg_match('/\b(?:menu|rate list|price list|menu card|catalog|kya items|kya dishes|kya kya hai|kya milta|kya available)\b/iu', $incomingText)
+                || (bool) preg_match('/\b(?:menu|we have|humare paas|dastiyab|available|items?)\b/iu', $replyText);
+
+            $hasCatalogTool = false;
+            foreach ($toolTraces as $trace) {
+                $t = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+                if (in_array($t, ['searchcatalog', 'browsecatalog'], true)) {
+                    $hasCatalogTool = true;
+                    break;
+                }
+            }
+
+            $isDishQueryOrClaim = (bool) preg_match('/([A-Za-z0-9\s]{3,30}?)\s+(?:hai|available hai|hoga|milega|price|kya hai)/iu', $incomingText)
+                || (bool) preg_match('/\b(?:available hai|PKR|\d+\s*rupay|special dish|popular dish)\b/iu', $replyText);
+
+            if ($isMenuInquiry || $hasCatalogTool || $isDishQueryOrClaim) {
+                $safeReply = match (strtolower($targetLanguage)) {
+                    CustomerLanguageResolver::LANG_ENGLISH => 'Our menu is currently unavailable.',
+                    CustomerLanguageResolver::LANG_URDU => 'ہماری مینو فی الحال دستیاب نہیں ہے۔',
+                    CustomerLanguageResolver::LANG_SINDHI => 'اسان جو مينو في الحال دستياب ناهي.',
+                    default => 'Hamara menu filhal available nahi hai.',
+                };
+
+                return [
+                    'is_valid' => false,
+                    'reply' => $safeReply,
+                    'status' => 'repaired',
+                    'violations' => ['catalog_empty'],
+                    'evidence_summary' => ['catalog_empty' => true],
+                ];
+            }
         }
 
         // 6. Structured Claim & Span-based Grounding Validation
@@ -536,11 +563,11 @@ class CatalogFactualValidator
             ];
 
             foreach ($paymentCheckMap as $pattern => $displayName) {
-                if (preg_match('/\b' . preg_quote($pattern, '/') . '\b/iu', $replyText)) {
-                    $isNegated = (bool) preg_match('/(?:nahi|not|mat|disabled|unsupported)\s*(?:accepted|supported|karta|karte)?\s*.*?' . preg_quote($pattern, '/') . '/iu', $replyText)
-                        || (bool) preg_match('/' . preg_quote($pattern, '/') . '.*?\b(?:accept nahi|dastiyab nahi|nahi hai|band hai|not accepted|not available)\b/iu', $replyText);
+                if (preg_match('/\b'.preg_quote($pattern, '/').'\b/iu', $replyText)) {
+                    $isNegated = (bool) preg_match('/(?:nahi|not|mat|disabled|unsupported)\s*(?:accepted|supported|karta|karte)?\s*.*?'.preg_quote($pattern, '/').'/iu', $replyText)
+                        || (bool) preg_match('/'.preg_quote($pattern, '/').'.*?\b(?:accept nahi|dastiyab nahi|nahi hai|band hai|not accepted|not available)\b/iu', $replyText);
 
-                    if (!$isNegated) {
+                    if (! $isNegated) {
                         $code = str_replace(' ', '_', $pattern);
                         $isMethodEnabled = false;
                         foreach ($enabledCodes as $ec) {
@@ -550,7 +577,7 @@ class CatalogFactualValidator
                             }
                         }
 
-                        if (!$isMethodEnabled) {
+                        if (! $isMethodEnabled) {
                             $violations[] = "disabled_payment_method:{$displayName}";
                         }
                     }
@@ -561,13 +588,13 @@ class CatalogFactualValidator
             if (preg_match('/\b(?:open(?:s|ing)? at|close(?:s|ing)? at|timing(?:s)?|khulta hai|band hota hai)\b/iu', $replyText)) {
                 $hoursService = app(BusinessOperatingHoursService::class);
                 $hoursRes = $hoursService->resolve($business);
-                if (!empty($hoursRes['today_open_time']) && !empty($hoursRes['today_close_time'])) {
+                if (! empty($hoursRes['today_open_time']) && ! empty($hoursRes['today_close_time'])) {
                     if (preg_match('/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/iu', $replyText, $timeMatch)) {
                         $claimedTime = trim($timeMatch[1]);
                         $canonicalOpen = $hoursRes['today_open_time'];
                         $canonicalClose = $hoursRes['today_close_time'];
                         if (stripos($canonicalOpen, $claimedTime) === false && stripos($canonicalClose, $claimedTime) === false) {
-                            if (preg_match('/(?:opens? at|timing|khulta hai|starts at).*?' . preg_quote($claimedTime, '/') . '/iu', $replyText)) {
+                            if (preg_match('/(?:opens? at|timing|khulta hai|starts at).*?'.preg_quote($claimedTime, '/').'/iu', $replyText)) {
                                 $violations[] = 'conflicting_operating_hours';
                             }
                         }
@@ -586,7 +613,7 @@ class CatalogFactualValidator
                     })
                     ->exists();
 
-                if (!$hasRefundFaq) {
+                if (! $hasRefundFaq) {
                     if (preg_match('/\b(?:100%|guarantee|foran refund|pese wapas kar|hum refund kar denge|we will refund)\b/iu', $replyText)) {
                         $violations[] = 'unverified_refund_policy';
                     }
@@ -624,7 +651,7 @@ class CatalogFactualValidator
                 $entityName = (string) $entity['name'];
                 $escName = preg_quote($entityName, '/');
 
-                if (preg_match('/\b' . $escName . '\b/iu', $currentSpan)) {
+                if (preg_match('/\b'.$escName.'\b/iu', $currentSpan)) {
                     $isAvailable = (bool) ($entity['is_available'] ?? true);
                     // Strip the entity name itself before checking availability predicates
                     $statusContext = (string) str_ireplace($entityName, '', $currentSpan);
@@ -640,7 +667,7 @@ class CatalogFactualValidator
                     }
 
                     // Entity-specific price check inside this specific span
-                    if (preg_match('/(?:' . $escName . '.*?\b(?:PKR|Rs\.?)\s*(\d[\d,]*)|(?:\b(?:PKR|Rs\.?)\s*(\d[\d,]*)).*?' . $escName . ')/iu', $currentSpan, $pMatch)) {
+                    if (preg_match('/(?:'.$escName.'.*?\b(?:PKR|Rs\.?)\s*(\d[\d,]*)|(?:\b(?:PKR|Rs\.?)\s*(\d[\d,]*)).*?'.$escName.')/iu', $currentSpan, $pMatch)) {
                         $claimedPrice = (float) str_replace(',', '', (string) ($pMatch[1] ?: $pMatch[2]));
                         $canonicalPrice = (float) ($entity['price'] ?? 0);
                         $variantPrices = array_column($entity['variants'] ?? [], 'price');
@@ -652,8 +679,8 @@ class CatalogFactualValidator
                             $claimedFormatted = number_format($claimedPrice, 0);
                             $canonicalFormatted = number_format($canonicalPrice, 0);
                             $currentSpan = (string) preg_replace(
-                                '/(\b(?:PKR|Rs\.?)\s*)' . preg_quote($claimedFormatted, '/') . '\b/iu',
-                                '${1}' . $canonicalFormatted,
+                                '/(\b(?:PKR|Rs\.?)\s*)'.preg_quote($claimedFormatted, '/').'\b/iu',
+                                '${1}'.$canonicalFormatted,
                                 $currentSpan,
                                 1
                             );
@@ -677,8 +704,8 @@ class CatalogFactualValidator
 
                         if ($this->isProbableDishName($candClean)) {
                             $escCand = preg_quote($candClean, '/');
-                            $isNegated = (bool) preg_match('/(?:not have|don\'t have|not on (?:our )?menu|not listed|shamil nahi|dastiyab nahi|nahi hai)\s*' . $escCand . '/iu', $currentSpan)
-                                || (bool) preg_match('/' . $escCand . '\s*(?:is not on (?:our )?menu|is not listed|shamil nahi|dastiyab nahi|nahi hai)/iu', $currentSpan);
+                            $isNegated = (bool) preg_match('/(?:not have|don\'t have|not on (?:our )?menu|not listed|shamil nahi|dastiyab nahi|nahi hai)\s*'.$escCand.'/iu', $currentSpan)
+                                || (bool) preg_match('/'.$escCand.'\s*(?:is not on (?:our )?menu|is not listed|shamil nahi|dastiyab nahi|nahi hai)/iu', $currentSpan);
 
                             if (! $isNegated) {
                                 $found = $evidence->findItem($candClean) ?? $evidence->findDeal($candClean);
@@ -720,7 +747,7 @@ class CatalogFactualValidator
             $available = $evidence->getAvailableItems();
             $pickStrings = [];
             foreach (array_slice($available, 0, 2) as $p) {
-                $pickStrings[] = "{$p['name']} (PKR " . number_format((float) $p['price'], 0) . ")";
+                $pickStrings[] = "{$p['name']} (PKR ".number_format((float) $p['price'], 0).')';
             }
             $picksText = implode($isEnglish ? ' and ' : ' ya ', $pickStrings);
 
@@ -775,7 +802,7 @@ class CatalogFactualValidator
                             $isSindhi => " اسان جي طرفان {$picksText} تجويز آهي.",
                             default => " Aap hamari {$picksText} try kar sakte hain.",
                         }
-                        : '';
+                    : '';
 
                     $repairedReply = match (true) {
                         $isEnglish => "Sorry, {$askedNonExistentItem} is not listed on our menu.{$recommendClause}",
@@ -923,6 +950,21 @@ class CatalogFactualValidator
             }
         }
 
+        $hasFlyers = false;
+        if ($businessId !== '') {
+            try {
+                $hasFlyers = app(MenuFlyerService::class)->getUsableFlyers($businessId)->isNotEmpty();
+            } catch (\Throwable $e) {
+                $hasFlyers = false;
+            }
+        }
+        foreach ($toolTraces as $trace) {
+            if (! empty($trace['result']['has_flyer_images'])) {
+                $hasFlyers = true;
+                break;
+            }
+        }
+
         return new CatalogEvidence(
             $businessId,
             $items,
@@ -930,12 +972,28 @@ class CatalogFactualValidator
             array_values(array_unique($categories)),
             $toolTraces,
             $toolFailed,
-            $toolErrorMessage
+            $toolErrorMessage,
+            $hasFlyers
         );
     }
 
     private function isMenuRelevant(string $incomingText, string $replyText, array $toolTraces): bool
     {
+        if (! empty($toolTraces)) {
+            $orderpilotTools = ['searchcatalog', 'browsecatalog', 'addtocart', 'adddealtocart', 'getcart', 'removefromcart', 'createorder', 'searchknowledge', 'calculatefinaltotal'];
+            $hasOrderpilotTool = false;
+            foreach ($toolTraces as $trace) {
+                $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+                if (in_array($tool, $orderpilotTools, true)) {
+                    $hasOrderpilotTool = true;
+                    break;
+                }
+            }
+            if (! $hasOrderpilotTool) {
+                return false;
+            }
+        }
+
         foreach ($toolTraces as $trace) {
             $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
             if (in_array($tool, ['searchcatalog', 'browsecatalog', 'addtocart', 'adddealtocart'], true)) {
