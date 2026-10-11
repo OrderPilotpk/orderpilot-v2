@@ -161,6 +161,12 @@ class CatalogFactualValidator
                             CustomerLanguageResolver::LANG_ENGLISH => 'Please provide your complete delivery address.',
                             default => 'Barah-e-karam apna mukammal delivery address faraham karein.',
                         },
+                        'STALE_CONFIRMATION_STATE', 'ORDER_CONFIRMATION_EXPIRED', 'INVALID_CONFIRMATION_STATE' => match (strtolower($targetLanguage)) {
+                            CustomerLanguageResolver::LANG_ENGLISH => 'Your order summary has expired or your cart was updated. Please review your cart before confirming.',
+                            CustomerLanguageResolver::LANG_URDU => 'آرڈر کی تفصیلات تبدیل ہو چکی ہیں یا پرانی ہو گئی ہیں۔ برائے مہربانی تصدیق سے پہلے دوبارہ جائزہ لیں۔',
+                            CustomerLanguageResolver::LANG_SINDHI => 'آرڊر جا تفصيل تبديل ٿي چڪا آهن يا پراڻا ٿي ويا آهن. مهرباني ڪري تصديق کان اڳ پنهنجو ڪارٽ چيڪ ڪريو.',
+                            default => 'Aap ki order details update ho chuki hain ya expire ho gayi hain. Barah-e-karam confirmation se pehle apna cart check karein.',
+                        },
                         default => match (strtolower($targetLanguage)) {
                             CustomerLanguageResolver::LANG_ENGLISH => 'Unable to process order. Please try again shortly.',
                             CustomerLanguageResolver::LANG_URDU => 'آرڈر پروسیس نہیں ہو سکا۔ براہ کرم کچھ دیر بعد کوشش کریں۔',
@@ -444,6 +450,48 @@ class CatalogFactualValidator
             }
         }
 
+        // 2D. Global Order Truth Boundary: AI must NEVER claim an order was created / confirmed / received
+        // without a successful committed order in tool traces, even if LLM never called Create_Order.
+        $claimsOrderCreated = (bool) preg_match('/(?:order (?:place|confirm|receive)|place ho gaya|confirm ho gaya|receive ho gaya|order number|order #)\b/iu', $replyText)
+            && ! (bool) preg_match('/(?:kya\s+|confirm\s+karna|confirm\s+kar\s+doon|confirm\s+karein|confirm\s+karna\s+chahte|confirm\s+karna\s+hai|kya\s+aap\s+confirm|would\s+you\s+like\s+to\s+confirm|shall\s+i\s+confirm|\?\s*$)/iu', $replyText);
+
+        if ($claimsOrderCreated) {
+            $hasCommittedOrder = false;
+            foreach ($toolTraces as $trace) {
+                $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
+                if ($tool === 'createorder') {
+                    $res = $trace['result'] ?? [];
+                    if (! empty($res['success']) && (! empty($res['order_number']) || ! empty($res['order_id']))) {
+                        $hasCommittedOrder = true;
+                        break;
+                    }
+                } elseif ($tool === 'getcurrentorder') {
+                    $res = $trace['result'] ?? [];
+                    if (! empty($res['found']) && ! empty($res['order_number'])) {
+                        $hasCommittedOrder = true;
+                        break;
+                    }
+                }
+            }
+
+            if (! $hasCommittedOrder) {
+                $safeReply = match (strtolower($targetLanguage)) {
+                    CustomerLanguageResolver::LANG_ENGLISH => 'Unable to confirm order at this time. Please try again shortly.',
+                    CustomerLanguageResolver::LANG_URDU => 'اس وقت آرڈر کنفرم نہیں ہو سکا۔ براہ کرم تھوڑی دیر بعد کوشش کریں۔',
+                    CustomerLanguageResolver::LANG_SINDHI => 'هن وقت آرڊر ڪنفرم نه ٿي سگهيو. مهرباني ڪري ڪجهه دير بعد ٻيهر ڪوشش ڪريو.',
+                    default => 'Is waqt order confirm nahi ho saka. Barah-e-karam dobara koshish karein.',
+                };
+
+                return [
+                    'is_valid' => false,
+                    'reply' => $safeReply,
+                    'status' => 'repaired',
+                    'violations' => ['uncommitted_order_claimed_as_placed'],
+                    'evidence_summary' => ['order_committed' => false, 'tool_called' => false],
+                ];
+            }
+        }
+
         // 3. Casual / Non-menu conversation pass-through
         if (! $this->isMenuRelevant($incomingText, $replyText, $toolTraces)) {
             return [
@@ -530,7 +578,7 @@ class CatalogFactualValidator
         $isSindhi = strtolower($targetLanguage) === CustomerLanguageResolver::LANG_SINDHI;
 
         // Check A: Popularity / Bestseller claim without authoritative proof
-        $hasPopularityClaim = (bool) preg_match('/\b(?:most popular|popular dish|best seller|bestseller|top rated|sab se popular|famous dish)\b/iu', $replyText);
+        $hasPopularityClaim = (bool) preg_match('/\b(?:most popular|popular dish|best seller|bestseller|top rated|sab se popular|famous dish|sab se achi|sab se behtareen|sab se mashhoor|behtareen dish)\b/iu', $replyText);
         if ($hasPopularityClaim) {
             $violations[] = 'unsupported_popularity';
         }
@@ -694,6 +742,9 @@ class CatalogFactualValidator
                 '/(?:haan|ji|yes)?,?\s*([A-Za-z0-9\s]{3,35}?)\s*\b(?:PKR|Rs\.?)\s*\d+[\d,]*(?:\s*mein)?\s*(?:available|mil jaye|dastiyab|order)/iu',
                 '/(?:aap|you can|order|try|recommend|have|offer)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:try|order|PKR|\bRs\b|mein|for|available|\.|\!|\,|$))/iu',
                 '/(?:dish is|popular dish is|special dish is)\s+([A-Za-z0-9\s]{3,35}?)(?:\s+(?:for|at|PKR|\bRs\b|\.|\!|\,|$))/iu',
+                '/(?:sab se (?:achi|special|mashhoor|popular|behtareen)|hamari (?:sab se (?:achi|behtareen)|special|behtareen))\s+(?:dish|item)?\s*(?:hai\s+)?([A-Za-z0-9\s]{3,35}?)(?:\s+(?:hai|try|for|at|PKR|\bRs\b|\.|\!|\,|$))/iu',
+                '/(?:sab se (?:achi|special|mashhoor|popular|behtareen)|behtareen)\s+(?:dish|item)?\s*([A-Za-z0-9\s]{3,35}?)\s+(?:hai|try)/iu',
+                '/(?:hamari|hamara)\s+([A-Za-z0-9\s]{3,35}?)\s+(?:sab se|bohot|bhot|zaroor|try|peshkash)/iu',
             ];
 
             foreach ($dishExtractionPatterns as $pattern) {

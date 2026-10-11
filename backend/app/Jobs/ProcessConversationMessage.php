@@ -778,6 +778,10 @@ class ProcessConversationMessage implements ShouldQueue
             $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Signature=[^\s]*/i', '', $replyText);
             $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Credential=[^\s]*/i', '', $replyText);
             $replyText = preg_replace('/https?:\/\/[^\s]*X-Amz-Security-Token=[^\s]*/i', '', $replyText);
+            $replyText = preg_replace('/!\[.*?\]\(data:image\/[^\)]+\)/i', '', $replyText);
+            $replyText = preg_replace('/<img[^>]+src=["\']data:image\/[^"\']+["\'][^>]*>/i', '', $replyText);
+            $replyText = preg_replace('/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+\/]+={0,2}/i', '', $replyText);
+            $replyText = preg_replace('/\b[A-Za-z0-9+\/]{60,}={0,2}\b/', '', $replyText);
 
             if (! empty($flyerImages)) {
                 $replyText = preg_replace('/https?:\/\/[^\s]+/', '', $replyText);

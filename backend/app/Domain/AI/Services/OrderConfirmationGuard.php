@@ -55,6 +55,26 @@ class OrderConfirmationGuard
         'kardo',
         'krdo',
         'sahi hai',
+        'han krdo',
+        'haan krdo',
+        'han kardo',
+        'haan kardo',
+        'ji confirm krdo',
+        'ji confirm kardo',
+        'ji confirm',
+        'han confirm',
+        'haan confirm',
+        'bilkul',
+        'ji bilkul',
+        'bilkul krdo',
+        'bilkul kardo',
+        'sahi hai krdo',
+        'theek hai krdo',
+        'bhai krdo',
+        'han ji',
+        'haan ji',
+        'ji haan',
+        'ji han',
     ];
 
     /**
@@ -77,6 +97,10 @@ class OrderConfirmationGuard
         'nahi chahiye',
         'cancel kar do',
         'cancel kardo',
+        'cancel krdo',
+        'mat krdo',
+        'nahi krdo',
+        'nhi krdo',
         'stop',
     ];
 
@@ -360,20 +384,36 @@ class OrderConfirmationGuard
      */
     public function isExplicitConfirmation(string $text): bool
     {
+        // Explicit rejection strictly takes precedence: never interpret rejection as confirmation
+        if ($this->isExplicitRejection($text)) {
+            return false;
+        }
+
         $normalized = $this->normalizeText($text);
         if ($normalized === '') {
             return false;
         }
 
-        // Exact match
+        // Exact match on normalized text
         if (in_array($normalized, self::CONFIRMATION_ALLOWLIST, true)) {
             return true;
         }
 
+        // Strip Pakistani conversational vocatives / honorifics: bhai, yaar, boss, sir, sahab, sahib, janab, bro
+        $withoutHonorifics = trim(preg_replace('/\b(?:bhai|yaar|boss|sir|sahab|sahib|janab|bro)\b/iu', '', $normalized));
+        $withoutHonorifics = trim(preg_replace('/\s+/', ' ', $withoutHonorifics));
+
+        if ($withoutHonorifics !== '' && in_array($withoutHonorifics, self::CONFIRMATION_ALLOWLIST, true)) {
+            return true;
+        }
+
         // Anchored matching for short phrases like "yes confirm" or "ji place order" or "haan confirm"
-        foreach (self::CONFIRMATION_ALLOWLIST as $allowed) {
-            if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+|yes\s+)?'.preg_quote($allowed, '/').'(?:\s+please|\s+shukriya|\s+thanks)?$/iu', $normalized)) {
-                return true;
+        $targets = array_unique(array_filter([$normalized, $withoutHonorifics]));
+        foreach ($targets as $target) {
+            foreach (self::CONFIRMATION_ALLOWLIST as $allowed) {
+                if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+|yes\s+)?'.preg_quote($allowed, '/').'(?:\s+please|\s+shukriya|\s+thanks)?$/iu', $target)) {
+                    return true;
+                }
             }
         }
 
@@ -394,9 +434,20 @@ class OrderConfirmationGuard
             return true;
         }
 
-        foreach (self::REJECTION_ALLOWLIST as $rejected) {
-            if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+)?'.preg_quote($rejected, '/').'(?:\s+please|\s+shukriya)?$/iu', $normalized)) {
-                return true;
+        // Strip honorifics for rejection as well ("nahi bhai", "nahi yaar", "cancel kardo boss")
+        $withoutHonorifics = trim(preg_replace('/\b(?:bhai|yaar|boss|sir|sahab|sahib|janab|bro)\b/iu', '', $normalized));
+        $withoutHonorifics = trim(preg_replace('/\s+/', ' ', $withoutHonorifics));
+
+        if ($withoutHonorifics !== '' && in_array($withoutHonorifics, self::REJECTION_ALLOWLIST, true)) {
+            return true;
+        }
+
+        $targets = array_unique(array_filter([$normalized, $withoutHonorifics]));
+        foreach ($targets as $target) {
+            foreach (self::REJECTION_ALLOWLIST as $rejected) {
+                if (preg_match('/^(?:ji\s+|jee\s+|haa?n?\s+)?'.preg_quote($rejected, '/').'(?:\s+please|\s+shukriya)?$/iu', $target)) {
+                    return true;
+                }
             }
         }
 
