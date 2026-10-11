@@ -172,6 +172,22 @@ class SuperAdminTest extends TestCase
         ])->assertStatus(422);
         $stored = (string) DB::table('system_settings')->where('key', 'platform_settings')->value('value');
         $this->assertStringNotContainsString('must-never-persist', $stored);
+
+        // Toggle allowPublicSignups to false and verify persistence and reload
+        $disableRes = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/settings', [
+                'general' => [
+                    'platformName' => 'OrderPilot Pro Enterprise',
+                    'allowPublicSignups' => false,
+                ],
+            ]);
+        $disableRes->assertStatus(200)
+            ->assertJsonPath('data.settings.general.allowPublicSignups', false);
+
+        $getDisabledRes = $this->actingAs($admin)
+            ->getJson('/api/v1/superadmin/settings');
+        $getDisabledRes->assertStatus(200)
+            ->assertJsonPath('data.general.allowPublicSignups', false);
     }
 
     public function test_superadmin_can_toggle_broadcast_feature_override(): void
