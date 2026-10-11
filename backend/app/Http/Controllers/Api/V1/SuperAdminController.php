@@ -2021,6 +2021,20 @@ class SuperAdminController extends Controller
         ]);
     }
 
+    /**
+     * AI quality evaluation metrics layer.
+     */
+    public function aiQualityEvaluation(Request $request): JsonResponse
+    {
+        $businessId = $request->query('business_id');
+        $days = (int) $request->query('days', 30);
+
+        $evalService = app(\App\Domain\AI\Services\AiQualityEvaluationService::class);
+        $result = $evalService->evaluate($businessId ? (string) $businessId : null, $days);
+
+        return ApiResponse::success($result);
+    }
+
     private function phaseOneDisabled(string $message): JsonResponse
     {
         return ApiResponse::error('FEATURE_DISABLED', $message, 410);

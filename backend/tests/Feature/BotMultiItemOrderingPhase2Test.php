@@ -1,0 +1,673 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Domain\AI\Contracts\AiLlmClient;
+use App\Domain\AI\DTOs\AiLlmResponse;
+use App\Domain\AI\DTOs\AiToolCallDTO;
+use App\Domain\AI\Runtime\AgentRuntime;
+use App\Domain\AI\Services\CatalogFactualValidator;
+use App\Domain\AI\Services\CustomerChoiceGrounder;
+use App\Domain\AI\Services\NativeChatbotEngine;
+use App\Domain\AI\Tools\AddToCartTool;
+use App\Domain\AI\Tools\AiToolRegistry;
+use App\Domain\AI\Tools\BrowseCatalogTool;
+use App\Domain\AI\Tools\SearchCatalogTool;
+use App\Domain\Restaurant\Services\CatalogSearchService;
+use App\Domain\Restaurant\Services\RestaurantCartService;
+use App\Domain\WhatsApp\Contracts\WhatsAppGateway;
+use App\Jobs\ProcessConversationMessage;
+use App\Jobs\SendWhatsAppMessage;
+use App\Models\Business;
+use App\Models\BusinessAiBillingSetting;
+use App\Models\Cart;
+use App\Models\Conversation;
+use App\Models\Customer;
+use App\Models\MenuCategory;
+use App\Models\MenuDeal;
+use App\Models\MenuItem;
+use App\Models\MenuItemAddOn;
+use App\Models\MenuItemVariant;
+use App\Models\Message;
+use App\Models\WhatsAppConnection;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+class BotMultiItemOrderingPhase2Test extends TestCase
+{
+    use RefreshDatabase;
+
+    private Business $business;
+    private Customer $customer;
+    private Conversation $conversation;
+    private MenuItem $biryani;
+    private MenuItem $tikkaPizza;
+    private MenuItem $zingerFillet;
+    private MenuItem $bbqTikka;
+    private MenuItem $fajitaPizza;
+    private MenuItem $doubleZinger;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->business = Business::create([
+            'name' => 'BarBQ Tonight Fixture',
+            'slug' => 'barbq-tonight-fixture',
+            'type' => 'restaurant',
+            'plan' => 'Pro',
+            'is_active' => true,
+            'ai_enabled' => true,
+            'metadata' => [
+                'ai_enabled' => true,
+                'features' => [
+                    'order_placement' => true,
+                    'catalog_sync' => true,
+                    'ai_bot' => true,
+                ],
+                'accept_orders_when_closed' => true,
+                'delivery_fee' => 150,
+                'payment_settings' => [
+                    'cod_enabled' => true,
+                    'easypaisa' => ['enabled' => true, 'account_title' => 'BarBQ Store', 'account_number' => '03001112233'],
+                ],
+            ],
+        ]);
+
+        BusinessAiBillingSetting::create([
+            'business_id' => $this->business->id,
+            'billing_type' => BusinessAiBillingSetting::BILLING_TYPE_POSTPAID,
+            'currency' => 'PKR',
+            'managed_fee_mode' => BusinessAiBillingSetting::FEE_MODE_GLOBAL,
+        ]);
+
+        $this->customer = Customer::create([
+            'business_id' => $this->business->id,
+            'name' => 'Fahad Ahmed',
+            'phone' => '+923001112233',
+            'delivery_address' => 'House 12, Street 4, Gulshan-e-Iqbal',
+        ]);
+
+        $this->conversation = Conversation::create([
+            'business_id' => $this->business->id,
+            'customer_id' => $this->customer->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'metadata' => [],
+        ]);
+
+        WhatsAppConnection::create([
+            'business_id' => $this->business->id,
+            'session_id' => (string) $this->business->id,
+            'status' => 'connected',
+            'transport' => 'baileys',
+        ]);
+
+        // Seed Canonical Fixture Menu Items
+        $catRice = MenuCategory::create(['business_id' => $this->business->id, 'name' => 'Rice & Biryani']);
+        $catPizza = MenuCategory::create(['business_id' => $this->business->id, 'name' => 'Pizzas']);
+        $catBurgers = MenuCategory::create(['business_id' => $this->business->id, 'name' => 'Burgers & Sandwiches']);
+        $catBbq = MenuCategory::create(['business_id' => $this->business->id, 'name' => 'BBQ Specialties']);
+
+        // 1. Chicken Biryani - PKR 380
+        $this->biryani = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catRice->id,
+            'name' => 'Chicken Biryani',
+            'price' => 380,
+            'is_available' => true,
+            'aliases' => ['biryani', 'chicken biryani rice'],
+        ]);
+
+        // 2. Chicken Tikka Pizza - PKR 1,250
+        $this->tikkaPizza = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catPizza->id,
+            'name' => 'Chicken Tikka Pizza',
+            'price' => 1250,
+            'is_available' => true,
+            'aliases' => ['tikka pizza', 'chicken pizza'],
+        ]);
+
+        // 3. Crispy Zinger Fillet - PKR 690
+        $this->zingerFillet = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catBurgers->id,
+            'name' => 'Crispy Zinger Fillet',
+            'price' => 690,
+            'is_available' => true,
+            'aliases' => ['zinger fillet', 'crispy fillet burger'],
+        ]);
+
+        // Decoy / Distractor Items to test discrimination
+        // 4. BBQ Chicken Tikka (Tikka plate, not pizza) - PKR 550
+        $this->bbqTikka = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catBbq->id,
+            'name' => 'BBQ Chicken Tikka',
+            'price' => 550,
+            'is_available' => true,
+            'aliases' => ['chicken tikka boti', 'bbq tikka piece'],
+        ]);
+
+        // 5. Fajita Pizza - PKR 1,300
+        $this->fajitaPizza = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catPizza->id,
+            'name' => 'Fajita Pizza',
+            'price' => 1300,
+            'is_available' => true,
+        ]);
+
+        // 6. Double Zinger Burger - PKR 890
+        $this->doubleZinger = MenuItem::create([
+            'business_id' => $this->business->id,
+            'category_id' => $catBurgers->id,
+            'name' => 'Double Zinger Burger',
+            'price' => 890,
+            'is_available' => true,
+        ]);
+    }
+
+    /**
+     * PRIMARY ACCEPTANCE TEST (M07):
+     * Customer sends: "2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo"
+     * Expected:
+     * - Exactly 3 cart lines
+     * - 2x Chicken Biryani @ PKR 380 = PKR 760
+     * - 2x Chicken Tikka Pizza @ PKR 1,250 = PKR 2,500
+     * - 1x Crispy Zinger Fillet @ PKR 690 = PKR 690
+     * - Total Quantity = 5
+     * - Subtotal = PKR 3,950
+     * - ZERO distractor items added.
+     */
+    public function test_primary_acceptance_exact_3_item_multi_order_resolves_to_pkr_3950(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $mockClient = $this->createMock(AiLlmClient::class);
+        $mockClient->method('getModel')->willReturn('fake-managed-model');
+
+        // Simulate LLM calling Add_To_Cart tool
+        $mockClient->method('generateContent')->willReturnOnConsecutiveCalls(
+            new AiLlmResponse(
+                null,
+                [new AiToolCallDTO('Add_To_Cart', ['item_id' => 'Chicken Biryani', 'quantity' => 2], 'call_add_1')],
+                null,
+                200,
+                'gemini'
+            ),
+            new AiLlmResponse(
+                '2 Chicken Biryani, 2 Chicken Tikka Pizza aur 1 Crispy Zinger Fillet aap ke cart mein add kar diye gaye hain. Total bill: PKR 3,950.',
+                [],
+                null,
+                200,
+                'gemini'
+            )
+        );
+
+        $this->app->instance(AiLlmClient::class, $mockClient);
+
+        $job = new ProcessConversationMessage($this->conversation->id, $incomingMessage->id);
+        $job->handle(
+            $this->app->make(NativeChatbotEngine::class)
+        );
+
+        // Verify Cart State in Database
+        $cart = Cart::where('conversation_id', $this->conversation->id)
+            ->where('business_id', $this->business->id)
+            ->where('status', 'active')
+            ->with(['items.menuItem'])
+            ->first();
+
+        $this->assertNotNull($cart, 'Active cart must exist in database.');
+        $this->assertCount(3, $cart->items, 'Cart must contain exactly 3 distinct item lines.');
+        $this->assertEquals(5, $cart->items->sum('quantity'), 'Overall quantity must equal exactly 5.');
+        $this->assertEquals(3950.00, (float) $cart->subtotal, 'Cart subtotal must equal exactly PKR 3,950.');
+
+        // Verify line items and quantities
+        $biryaniLine = $cart->items->firstWhere('menu_item_id', $this->biryani->id);
+        $this->assertNotNull($biryaniLine, 'Chicken Biryani must be present in cart.');
+        $this->assertEquals(2, $biryaniLine->quantity);
+        $this->assertEquals(380.00, (float) $biryaniLine->unit_price);
+        $this->assertEquals(760.00, (float) $biryaniLine->line_total);
+
+        $pizzaLine = $cart->items->firstWhere('menu_item_id', $this->tikkaPizza->id);
+        $this->assertNotNull($pizzaLine, 'Chicken Tikka Pizza must be present in cart.');
+        $this->assertEquals(2, $pizzaLine->quantity);
+        $this->assertEquals(1250.00, (float) $pizzaLine->unit_price);
+        $this->assertEquals(2500.00, (float) $pizzaLine->line_total);
+
+        $zingerLine = $cart->items->firstWhere('menu_item_id', $this->zingerFillet->id);
+        $this->assertNotNull($zingerLine, 'Crispy Zinger Fillet must be present in cart.');
+        $this->assertEquals(1, $zingerLine->quantity);
+        $this->assertEquals(690.00, (float) $zingerLine->unit_price);
+        $this->assertEquals(690.00, (float) $zingerLine->line_total);
+
+        // Verify that NO distractor items were added
+        $this->assertNull($cart->items->firstWhere('menu_item_id', $this->bbqTikka->id));
+        $this->assertNull($cart->items->firstWhere('menu_item_id', $this->fajitaPizza->id));
+        $this->assertNull($cart->items->firstWhere('menu_item_id', $this->doubleZinger->id));
+    }
+
+    /**
+     * M08: Retry of same webhook / incoming message produces ZERO duplicate additions.
+     */
+    public function test_retry_same_message_or_webhook_produces_zero_duplicate_writes(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        // First execution
+        $res1 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context);
+        $this->assertTrue($res1['success']);
+        $this->assertEquals(3950.00, (float) $res1['subtotal']);
+
+        // Check DB state after 1st run
+        $cart1 = Cart::where('conversation_id', $this->conversation->id)->with('items')->first();
+        $this->assertCount(3, $cart1->items);
+        $this->assertEquals(5, $cart1->items->sum('quantity'));
+
+        // Retry same execution with same incoming_message_id
+        $res2 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context);
+        $this->assertTrue($res2['success']);
+
+        // Check DB state after retry: must remain strictly 3 items and 5 total quantity!
+        $cart2 = Cart::where('conversation_id', $this->conversation->id)->with('items')->first();
+        $this->assertCount(3, $cart2->items);
+        $this->assertEquals(5, $cart2->items->sum('quantity'));
+        $this->assertEquals(3950.00, (float) $cart2->subtotal);
+    }
+
+    /**
+     * M10: Single unavailable item in batch halts mutation with zero partial writes.
+     */
+    public function test_single_unavailable_item_in_batch_aborts_entire_mutation_with_no_partial_writes(): void
+    {
+        // Mark Biryani as unavailable
+        $this->biryani->update(['is_available' => false]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $res = $tool->execute(['item_id' => 'Chicken Biryani'], $context);
+
+        $this->assertFalse($res['success']);
+        $this->assertEquals('ITEM_UNAVAILABLE', $res['error']);
+        $this->assertStringContainsString('Chicken Biryani', $res['message']);
+
+        // Verify that NO items were written to the active cart
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertTrue($cart === null || $cart->items->isEmpty(), 'Cart must remain completely empty on unavailable batch item.');
+    }
+
+    /**
+     * M11: Ambiguous product mention triggers targeted clarification without silent selection.
+     */
+    public function test_ambiguous_generic_item_mention_triggers_targeted_clarification(): void
+    {
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $res = $tool->execute(['item_id' => 'pizza'], $context);
+
+        $this->assertFalse($res['success']);
+        $this->assertTrue($res['clarification_required']);
+        $this->assertEquals('ITEM_SELECTION_REQUIRED', $res['error']);
+
+        // Check candidates contain both Chicken Tikka Pizza and Fajita Pizza
+        $candidateNames = array_column($res['candidate_items'], 'name');
+        $this->assertContains('Chicken Tikka Pizza', $candidateNames);
+        $this->assertContains('Fajita Pizza', $candidateNames);
+
+        // Verify zero items added to cart
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertTrue($cart === null || $cart->items->isEmpty());
+    }
+
+    /**
+     * M25: Item negation/correction in message prevents negated item from being added.
+     */
+    public function test_item_negation_in_customer_message_prevents_unwanted_item_addition(): void
+    {
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => 'biryani nahi chahiye, 2 tikka pizza aur 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $res = $tool->execute(['item_id' => 'Chicken Tikka Pizza'], $context);
+
+        $this->assertTrue($res['success']);
+
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertNotNull($cart);
+
+        // Biryani must NOT be in cart
+        $this->assertNull($cart->items->firstWhere('menu_item_id', $this->biryani->id));
+
+        // 2 Tikka Pizza + 1 Zinger Fillet must be in cart
+        $this->assertCount(2, $cart->items);
+        $this->assertEquals(3, $cart->items->sum('quantity'));
+        $this->assertEquals(3190.00, (float) $cart->subtotal); // (2*1250) + 690 = 3190
+    }
+
+    /**
+     * M12: Out-of-tenant item ID / alias rejection.
+     */
+    public function test_cross_tenant_item_id_and_alias_are_rejected(): void
+    {
+        $otherBusiness = Business::create([
+            'name' => 'Other Tenant',
+            'slug' => 'other-tenant-'.\Illuminate\Support\Str::random(5),
+            'type' => 'restaurant',
+            'plan' => 'Pro',
+            'is_active' => true,
+        ]);
+        $otherCategory = MenuCategory::create([
+            'business_id' => $otherBusiness->id,
+            'name' => 'Foreign Category',
+        ]);
+        $otherItem = MenuItem::create([
+            'business_id' => $otherBusiness->id,
+            'category_id' => $otherCategory->id,
+            'name' => 'Foreign Special Dish',
+            'price' => 500,
+            'is_available' => true,
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'trusted_programmatic_context' => true,
+        ];
+
+        $res = $tool->execute(['item_id' => (string) $otherItem->id], $context);
+        $this->assertArrayHasKey('error', $res);
+    }
+
+    /**
+     * Grounder typo tests: individual phrase matching
+     */
+    public function test_customer_choice_grounder_resolves_common_typos(): void
+    {
+        $grounder = $this->app->make(CustomerChoiceGrounder::class);
+        $items = MenuItem::where('business_id', $this->business->id)->where('is_available', true)->get();
+
+        // 1. "biryni" -> Chicken Biryani
+        $match1 = $grounder->matchPhraseToMenuItems($items, 'biryni');
+        $this->assertEquals('resolved', $match1['status']);
+        $this->assertEquals('Chicken Biryani', $match1['item']->name);
+
+        // 2. "tikka pizza" -> Chicken Tikka Pizza (not BBQ Chicken Tikka or Fajita Pizza)
+        $match2 = $grounder->matchPhraseToMenuItems($items, 'tikka pizza');
+        $this->assertEquals('resolved', $match2['status']);
+        $this->assertEquals('Chicken Tikka Pizza', $match2['item']->name);
+
+        // 3. "zinger filet" -> Crispy Zinger Fillet (not Double Zinger Burger)
+        $match3 = $grounder->matchPhraseToMenuItems($items, 'zinger filet');
+        $this->assertEquals('resolved', $match3['status']);
+        $this->assertEquals('Crispy Zinger Fillet', $match3['item']->name);
+    }
+
+    /**
+     * Factual Validator lock: "Added Mutton BBQ Plate to your cart" must not bypass validation.
+     */
+    public function test_factual_validator_rejects_fictional_dish_in_cart_reply(): void
+    {
+        $validator = $this->app->make(CatalogFactualValidator::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'target_language' => 'roman_urdu',
+        ];
+
+        $toolTraces = [
+            [
+                'tool' => 'Add_To_Cart',
+                'args' => ['item_id' => (string) $this->biryani->id, 'quantity' => 1],
+                'result' => [
+                    'success' => true,
+                    'added_item' => [
+                        'name' => 'Chicken Biryani',
+                        'unit_price' => 380,
+                        'quantity' => 1,
+                    ],
+                    'total' => 380,
+                ],
+            ],
+        ];
+
+        $reply = 'Added Mutton BBQ Plate to your cart. Cart total: PKR 380.';
+        $validated = $validator->validate($reply, '1 biryani krdo', $context, $toolTraces);
+
+        $this->assertContains($validated['status'], ['repaired', 'rejected']);
+        $this->assertStringNotContainsString('Mutton BBQ Plate', $validated['reply']);
+    }
+
+    /**
+     * Multi-item order must fail closed if ANY non-negated segment is unmatched (zero partial writes).
+     * Regression for "2 biryni aur 1 unknown burger aur 2 tikka pizza".
+     */
+    public function test_multi_item_order_fails_closed_when_any_segment_is_unmatched_with_zero_partial_writes(): void
+    {
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni aur 1 unknown burger aur 2 tikka pizza',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $res = $tool->execute(['item_id' => 'Chicken Biryani'], $context);
+
+        $this->assertFalse($res['success']);
+        $this->assertEquals('UNMATCHED_ITEMS_IN_BATCH', $res['error']);
+        $this->assertTrue(! empty($res['clarification_required']));
+
+        // Assert ZERO partial writes: neither Biryani nor Tikka Pizza was added to the cart
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertTrue($cart === null || $cart->items->isEmpty(), 'Cart must have zero partial writes when any batch item is unmatched.');
+    }
+
+    /**
+     * Regression test: existing pending_clarification -> successful cart mutation -> clear clarification -> retry same incoming_message_id -> zero duplicate additions.
+     * Asserts that clearing pending clarification does NOT overwrite or erase committed_cart_batches metadata,
+     * and preserves unrelated metadata keys (e.g. customer preferences).
+     */
+    public function test_pending_clarification_to_cart_mutation_preserves_idempotency_on_retry(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        // 1. Establish existing pending_clarification and unrelated metadata
+        $this->conversation->update([
+            'metadata' => [
+                'customer_preference' => 'extra_spicy',
+                'pending_clarification' => [
+                    'type' => 'item_selection',
+                    'candidate_item_ids' => [(string) $this->biryani->id],
+                    'quantity' => 2,
+                    'created_at' => now()->toIso8601String(),
+                ],
+            ],
+        ]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => 'chicken biryani',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+        $context = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        // 2. First execution: resolves clarification and mutates cart
+        $res1 = $tool->execute(['item_id' => (string) $this->biryani->id, 'quantity' => 2], $context);
+        $this->assertTrue($res1['success']);
+        $this->assertFalse(! empty($res1['idempotent_replay']));
+
+        // 3. Verify DB conversation metadata: pending_clarification is cleared, customer_preference preserved, and committed_cart_batches recorded
+        $this->conversation->refresh();
+        $this->assertArrayNotHasKey('pending_clarification', $this->conversation->metadata ?? []);
+        $this->assertEquals('extra_spicy', $this->conversation->metadata['customer_preference'] ?? null);
+        $this->assertContains((string) $incomingMessage->id, $this->conversation->metadata['committed_cart_batches'] ?? []);
+
+        // 4. Retry with the same incoming_message_id: must return idempotent replay without mutating cart
+        $res2 = $tool->execute(['item_id' => (string) $this->biryani->id, 'quantity' => 2], $context);
+        $this->assertTrue($res2['success']);
+        $this->assertTrue(! empty($res2['idempotent_replay']));
+
+        // 5. Verify database cart contains exactly 1 item and quantity 2 (zero duplicate additions)
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertNotNull($cart);
+        $this->assertCount(1, $cart->items);
+        $this->assertEquals(2, $cart->items->first()->quantity);
+        $this->assertEquals(760.00, (float) $cart->subtotal);
+    }
+
+    /**
+     * Serialized retry test under row-level locking semantics:
+     * Simulates two sequential tool invocations representing an incoming webhook retry with identical initial context.
+     * Asserts that in-transaction row locking and idempotency recheck yield an idempotent replay on the second attempt with zero duplicate writes.
+     * Note: True parallel multi-worker execution across separate OS processes is not simulated in this single-threaded PHPUnit test runner.
+     */
+    public function test_serialized_retry_under_row_lock_preserves_idempotency_with_zero_duplicate_writes(): void
+    {
+        Queue::fake([SendWhatsAppMessage::class]);
+
+        $incomingMessage = Message::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'sender_type' => 'customer',
+            'direction' => 'inbound',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+            'message_type' => 'text',
+        ]);
+
+        $tool = $this->app->make(AddToCartTool::class);
+
+        // Simulate two sequential execution contexts with the same incoming_message_id
+        $context1 = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        $context2 = [
+            'business_id' => (string) $this->business->id,
+            'conversation_id' => (string) $this->conversation->id,
+            'incoming_text' => $incomingMessage->content,
+            'incoming_message_id' => (string) $incomingMessage->id,
+        ];
+
+        // Worker 1 acquires row lock, executes batch, commits incoming_message_id
+        $res1 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context1);
+        $this->assertTrue($res1['success']);
+        $this->assertFalse(! empty($res1['idempotent_replay']));
+        $this->assertEquals(3950.00, (float) $res1['subtotal']);
+
+        // Worker 2 (retry) reaches execution, row lock enforces serialized recheck inside transaction
+        $res2 = $tool->execute(['item_id' => 'Chicken Biryani', 'quantity' => 2], $context2);
+        $this->assertTrue($res2['success']);
+        $this->assertTrue(! empty($res2['idempotent_replay']));
+
+        // Verify that exactly 3 items and 5 total quantity exist in DB (no duplicates)
+        $cart = Cart::where('conversation_id', $this->conversation->id)->where('status', 'active')->with('items')->first();
+        $this->assertNotNull($cart);
+        $this->assertCount(3, $cart->items);
+        $this->assertEquals(5, $cart->items->sum('quantity'));
+        $this->assertEquals(3950.00, (float) $cart->subtotal);
+    }
+}

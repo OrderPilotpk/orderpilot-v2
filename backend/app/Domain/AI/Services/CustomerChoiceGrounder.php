@@ -682,18 +682,28 @@ class CustomerChoiceGrounder
 
     /**
      * Clear pending clarification from conversation metadata.
+     * Uses fresh DB state to prevent overwriting concurrently or recently committed metadata (e.g. committed_cart_batches).
      */
     public function clearPendingClarification(Conversation $conversation): void
     {
-        $metadata = $conversation->metadata ?? [];
+        $fresh = Conversation::where('id', $conversation->id)->first();
+        if (! $fresh) {
+            return;
+        }
+
+        $metadata = $fresh->metadata ?? [];
         if (isset($metadata['pending_clarification'])) {
             unset($metadata['pending_clarification']);
+            $fresh->metadata = $metadata;
+            $fresh->save();
+
             $conversation->metadata = $metadata;
-            $conversation->save();
 
             Log::info('Cleared pending clarification', [
                 'conversation_id' => $conversation->id,
             ]);
+        } else {
+            $conversation->metadata = $metadata;
         }
     }
 
@@ -899,6 +909,22 @@ class CustomerChoiceGrounder
                 'status' => 'unmatched',
                 'error' => 'ITEM_GROUNDING_REQUIRED',
                 'message' => 'No available menu items found.',
+            ];
+        }
+
+        // Try high-accuracy typo-tolerant & token-scored match first
+        $scoredMatch = $this->matchPhraseToMenuItems($availableItems, $cleanText);
+        if ($scoredMatch['status'] === 'resolved') {
+            /** @var MenuItem $matchedItem */
+            $matchedItem = $scoredMatch['item'];
+            $anchors = array_filter(array_merge([$matchedItem->name], $matchedItem->aliases ?? []));
+            $qty = $this->extractGenericRequestQuantityFromText($customerText, $anchors, null);
+
+            return [
+                'status' => 'resolved',
+                'item' => $matchedItem,
+                'quantity' => $qty,
+                'source' => $scoredMatch['source'] ?? 'typo_token_match',
             ];
         }
 
@@ -2167,6 +2193,849 @@ class CustomerChoiceGrounder
         }
 
         return 1;
+    }
+
+    /**
+     * Expand common Roman Urdu and English transliterations/typos.
+     *
+     * @return array<int, string>
+     */
+    public function expandTypoVariations(string $word): array
+    {
+        $map = [
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'biryni' => ['biryani', 'baryani'],
+            'biryanii' => ['biryani'],
+            'baryani' => ['biryani'],
+            'filet' => ['fillet'],
+            'fllet' => ['fillet'],
+            'chiken' => ['chicken'],
+            'chikn' => ['chicken'],
+            'tika' => ['tikka'],
+            'tikkah' => ['tikka'],
+            'piza' => ['pizza'],
+            'pizzza' => ['pizza'],
+            'burgr' => ['burger'],
+            'bargr' => ['burger'],
+            'karahi' => ['karai', 'krahi', 'kadai'],
+            'krahi' => ['karahi'],
+            'karai' => ['karahi'],
+            'kabab' => ['kebab', 'kabbab'],
+            'kebab' => ['kabab'],
+            'shawarma' => ['shwarma', 'shorma'],
+            'shwarma' => ['shawarma'],
+            'pratha' => ['paratha'],
+            'paratha' => ['pratha'],
+            'sandwich' => ['sandwitch'],
+            'zinger' => ['zingr'],
+            'zingr' => ['zinger'],
+            'crispy' => ['krispy', 'crisp'],
+            'krispy' => ['crispy'],
+            'margarita' => ['margaritta'],
+            'shake' => ['shek', 'sheik'],
+            'roll' => ['rol'],
+            'boti' => ['botti'],
+        ];
+
+        $lower = mb_strtolower(trim($word));
+
+        return $map[$lower] ?? [];
+    }
+
+    /**
+     * Calculate fuzzy similarity score between two tokens.
+     */
+    public function calculateTokenMatchScore(string $queryToken, string $targetToken): float
+    {
+        $q = mb_strtolower(trim($queryToken));
+        $t = mb_strtolower(trim($targetToken));
+
+        if ($q === '' || $t === '') {
+            return 0.0;
+        }
+
+        if ($q === $t) {
+            return 1.0;
+        }
+
+        // Check common transliterations
+        $qExpanded = $this->expandTypoVariations($q);
+        if (in_array($t, $qExpanded, true)) {
+            return 0.95;
+        }
+
+        $tExpanded = $this->expandTypoVariations($t);
+        if (in_array($q, $tExpanded, true)) {
+            return 0.95;
+        }
+
+        // Edit distance checks
+        $qLen = mb_strlen($q);
+        $tLen = mb_strlen($t);
+        $maxLen = max($qLen, $tLen);
+
+        if ($maxLen >= 4 && levenshtein($q, $t) <= 1) {
+            return 0.90;
+        }
+
+        if ($maxLen >= 6 && levenshtein($q, $t) <= 2) {
+            similar_text($q, $t, $pct);
+            if ($pct >= 70.0) {
+                return 0.80;
+            }
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Match a search phrase to a collection of menu items or deals with typo tolerance and token scoring.
+     *
+     * @return array{status: string, item?: mixed, candidate_items?: array, score?: float, source?: string}
+     */
+    public function matchPhraseToMenuItems(iterable $items, string $phrase, bool $isExhaustive = false): array
+    {
+        $cleanPhrase = mb_strtolower(trim($phrase));
+        if ($cleanPhrase === '') {
+            return ['status' => 'unmatched'];
+        }
+
+        // Strip action words and noise
+        $stopWords = [
+            'krdo', 'kardo', 'kr do', 'kar do', 'kijiye', 'karein', 'chahiye', 'mangwa do', 'bhej do', 'pack krdo',
+            'add krdo', 'dedo', 'de do', 'bhi', 'aur', 'or', 'and', 'plz', 'please', 'bhai', 'yar', 'yaar',
+            'sath', 'mein', 'me', 'ke', 'wala', 'wali', 'wale', 'ek', 'do', 'teen', 'char', 'paanch', 'one',
+            'two', 'three', 'four', 'five', 'with', 'extra', 'pieces', 'piece', 'pcs',
+        ];
+
+        $filteredPhrase = $cleanPhrase;
+        foreach ($stopWords as $sw) {
+            $filteredPhrase = (string) preg_replace('/(?:\b|_|^|[^a-zA-Z0-9])'.preg_quote($sw, '/').'(?:\b|_|$|[^a-zA-Z0-9])/iu', ' ', $filteredPhrase);
+        }
+        $filteredPhrase = trim((string) preg_replace('/\s+/', ' ', $filteredPhrase));
+
+        $queryTokens = array_filter(preg_split('/\s+/', $filteredPhrase), fn ($w) => mb_strlen(trim($w)) >= 2);
+        if (empty($queryTokens)) {
+            $queryTokens = array_filter(preg_split('/\s+/', $cleanPhrase), fn ($w) => mb_strlen(trim($w)) >= 2);
+        }
+
+        if (empty($queryTokens)) {
+            return ['status' => 'unmatched'];
+        }
+
+        $scoredCandidates = [];
+
+        foreach ($items as $item) {
+            $itemName = mb_strtolower(trim($item->name));
+            $itemTokens = array_filter(preg_split('/\s+/', $itemName), fn ($w) => mb_strlen(trim($w)) >= 2);
+            $itemAliases = array_map(fn ($a) => mb_strtolower(trim($a)), $item->aliases ?? ($item->ai_aliases ?? []));
+
+            // 1. Exact full name match or phrase contained in item name
+            $isNameMatch = $cleanPhrase === $itemName
+                || $filteredPhrase === $itemName
+                || str_contains($cleanPhrase, $itemName)
+                || str_contains($filteredPhrase, $itemName)
+                || (count($queryTokens) >= 2 && (str_contains($itemName, $cleanPhrase) || str_contains($itemName, $filteredPhrase)));
+
+            if ($isNameMatch) {
+                $scoredCandidates[] = [
+                    'item' => $item,
+                    'score' => 100.0,
+                    'queryCoverage' => 1.0,
+                    'matchedTokens' => count($itemTokens),
+                    'matchType' => 'exact_name',
+                ];
+                continue;
+            }
+
+            // 2. Exact or high-confidence alias match
+            $matchedAlias = false;
+            foreach ($itemAliases as $alias) {
+                if ($alias === '') {
+                    continue;
+                }
+                $isAliasMatch = str_contains($cleanPhrase, $alias)
+                    || str_contains($filteredPhrase, $alias)
+                    || str_contains($alias, $cleanPhrase)
+                    || str_contains($alias, $filteredPhrase)
+                    || (mb_strlen($cleanPhrase) >= 4 && levenshtein($cleanPhrase, $alias) <= 2)
+                    || (mb_strlen($filteredPhrase) >= 4 && levenshtein($filteredPhrase, $alias) <= 2);
+
+                if ($isAliasMatch) {
+                    $scoredCandidates[] = [
+                        'item' => $item,
+                        'score' => 95.0,
+                        'queryCoverage' => 1.0,
+                        'matchedTokens' => count($itemTokens),
+                        'matchType' => 'alias',
+                    ];
+                    $matchedAlias = true;
+                    break;
+                }
+            }
+            if ($matchedAlias) {
+                continue;
+            }
+
+            // 3. Token-level matching
+            $matchedQueryTokens = 0;
+            $totalTokenScore = 0.0;
+
+            foreach ($queryTokens as $qTok) {
+                $bestTokScore = 0.0;
+                foreach ($itemTokens as $iTok) {
+                    $score = $this->calculateTokenMatchScore($qTok, $iTok);
+                    if ($score > $bestTokScore) {
+                        $bestTokScore = $score;
+                    }
+                }
+                foreach ($itemAliases as $alias) {
+                    $aliasWords = array_filter(preg_split('/\s+/', $alias), fn ($w) => mb_strlen(trim($w)) >= 2);
+                    foreach ($aliasWords as $aTok) {
+                        $score = $this->calculateTokenMatchScore($qTok, $aTok);
+                        if ($score > $bestTokScore) {
+                            $bestTokScore = $score;
+                        }
+                    }
+                }
+
+                if ($bestTokScore >= 0.75) {
+                    $matchedQueryTokens++;
+                    $totalTokenScore += $bestTokScore;
+                }
+            }
+
+            if ($matchedQueryTokens === 0) {
+                continue;
+            }
+
+            $queryCoverage = $matchedQueryTokens / count($queryTokens);
+            $itemCoverage = min(1.0, $matchedQueryTokens / max(1, count($itemTokens)));
+
+            $compositeScore = ($queryCoverage * 60.0) + ($itemCoverage * 25.0) + ($totalTokenScore * 10.0);
+
+            if ($compositeScore >= 45.0 && ($queryCoverage >= 0.60 || count($queryTokens) === 1)) {
+                $scoredCandidates[] = [
+                    'item' => $item,
+                    'score' => $compositeScore,
+                    'queryCoverage' => $queryCoverage,
+                    'matchedTokens' => $matchedQueryTokens,
+                    'matchType' => 'token_match',
+                ];
+            }
+        }
+
+        if (empty($scoredCandidates)) {
+            return ['status' => 'unmatched'];
+        }
+
+        usort($scoredCandidates, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        $top = $scoredCandidates[0];
+        $second = $scoredCandidates[1] ?? null;
+
+        // Check if top candidate is unambiguous
+        if ($top['score'] >= 75.0) {
+            if ($second === null || ($top['score'] - $second['score']) >= 15.0 || ($top['queryCoverage'] >= 0.99 && $second['queryCoverage'] < 0.6)) {
+                return [
+                    'status' => 'resolved',
+                    'item' => $top['item'],
+                    'score' => $top['score'],
+                    'source' => $top['matchType'],
+                ];
+            }
+        }
+
+        if ($top['score'] >= 55.0 && $second === null) {
+            return [
+                'status' => 'resolved',
+                'item' => $top['item'],
+                'score' => $top['score'],
+                'source' => $top['matchType'],
+            ];
+        }
+
+        // Multiple matching candidates within score range -> ambiguous
+        $ambiguousItems = array_map(fn ($c) => $c['item'], array_filter($scoredCandidates, fn ($c) => $c['score'] >= 45.0));
+
+        return [
+            'status' => 'ambiguous',
+            'candidate_items' => array_values($ambiguousItems),
+            'top_item' => $top['item'],
+            'score' => $top['score'],
+        ];
+    }
+
+    /**
+     * Split a multi-item customer message into discrete segment spans.
+     *
+     * @return array<int, string>
+     */
+    public function splitCustomerTextIntoSegments(string $customerText): array
+    {
+        $clean = trim($customerText);
+        if ($clean === '') {
+            return [];
+        }
+
+        // 1. Initial split by explicit punctuation and conjunctions
+        $pattern = '/(?:\r?\n|;|,|\+|\&|\||\b(?:aur\s+phir|or\s+phir|sath\s+mein|sath\s+me|ke\s+sath|aur|and|plus|bhi|phir|or)\b)/iu';
+        $rawSegments = preg_split($pattern, $clean);
+
+        $refinedSegments = [];
+
+        $actions = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
+        $quantities = '\d+|ek|do|teen|char|paanch|one|two|three|four|five';
+        $addressMarkers = 'street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address';
+        $paymentMarkers = 'cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment';
+
+        foreach ($rawSegments as $raw) {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                continue;
+            }
+
+            // Split on address or payment boundary when preceded by item/locality text e.g. "1 Zinger Burger Street 5" -> "1 Zinger Burger", "Street 5" or "dragon roll cod pe" -> "dragon roll", "cod pe"
+            $boundarySplit = (string) preg_replace(
+                '/(?<=[a-zA-Z\x{0600}-\x{06FF}0-9])\s+(?=\b(?:(?:'.$addressMarkers.')\s*#?\s*[a-z0-9\-]+|deliver\s+to|delivery\s+at|delivery\s+address|(?:'.$paymentMarkers.')(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?)\b)/iu',
+                '#SPLIT#',
+                $trimmed
+            );
+            $boundarySubSegments = explode('#SPLIT#', $boundarySplit);
+
+            foreach ($boundarySubSegments as $addrSub) {
+                $addrTrimmed = trim($addrSub);
+                if ($addrTrimmed === '') {
+                    continue;
+                }
+
+                // Check if within this segment there are multiple item commands separated by action verbs
+                $actionReplaced = (string) preg_replace('/(\b(?:'.$actions.')\b)\s+(\b(?:'.$quantities.')\b)/iu', '$1#SPLIT#$2', $addrTrimmed);
+                $actionSubSegments = explode('#SPLIT#', $actionReplaced);
+
+                foreach ($actionSubSegments as $sub) {
+                    $subTrimmed = trim($sub);
+                    if ($subTrimmed === '') {
+                        continue;
+                    }
+
+                    // Check for embedded quantity boundary e.g. "biryani 2 pizza"
+                    $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
+                    $numSubSegments = explode('#SPLIT#', $numReplaced);
+
+                    foreach ($numSubSegments as $nSub) {
+                        $nTrimmed = trim($nSub);
+                        if ($nTrimmed !== '') {
+                            $refinedSegments[] = $nTrimmed;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $refinedSegments;
+    }
+
+    /**
+     * Extract quantity from an individual item segment span.
+     */
+    public function extractSegmentQuantity(string $segmentText): int
+    {
+        $clean = mb_strtolower(trim($segmentText));
+
+        // Strip address patterns with numbers so address numbers (Street 5, Phase 2, Unit 7) are never classified as item quantities
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip order action verbs so words like "kar do" / "kr do" are not parsed as numeral "do" (2)
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:kar|kr|karo|kardo|krdo|bhej|mangwa|de|pack)\s+do\b/iu',
+            ' ',
+            $cleanWithoutAddress
+        );
+
+        // 1. Explicit digits at start or end
+        if (preg_match('/(?:^|[^\d\w])(\d+)\s*(?:x|pcs|pieces)?(?:\s+|$)/iu', $cleanWithoutAddress, $m)) {
+            $val = (int) $m[1];
+            if ($val > 0 && $val <= 100) {
+                return $val;
+            }
+        }
+
+        // 2. Word numerals in Urdu / English
+        $wordsMap = [
+            'ek' => 1, 'ik' => 1, 'one' => 1,
+            'do' => 2, 'two' => 2,
+            'teen' => 3, 'tin' => 3, 'three' => 3,
+            'char' => 4, 'chaar' => 4, 'four' => 4,
+            'paanch' => 5, 'panch' => 5, 'five' => 5,
+            'chhe' => 6, 'che' => 6, 'six' => 6,
+            'saat' => 7, 'seven' => 7,
+            'aath' => 8, 'eight' => 8,
+            'nau' => 9, 'nine' => 9,
+            'das' => 10, 'ten' => 10,
+        ];
+
+        foreach ($wordsMap as $word => $val) {
+            if (preg_match('/(?:^|[^\w])'.preg_quote($word, '/').'(?:\s+|$|[^\w])/iu', $cleanWithoutAddress)) {
+                return $val;
+            }
+        }
+
+        return 1;
+    }
+
+    /**
+     * Check if a segment contains item negation / cancellation.
+     */
+    public function isSegmentNegated(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+
+        return (bool) preg_match('/(?:\b|_|^|[^a-zA-Z0-9])(?:nahi|nahin|mat|cancel|remove|na|don\'t|dont|not|hata\s*do|bina)(?:\b|_|$|[^a-zA-Z0-9])/iu', $clean);
+    }
+
+    /**
+     * Check if a segment text has explicit food order intent (e.g. quantity + non-address nouns, or action verb).
+     */
+    public function containsExplicitItemOrderIntent(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Action verbs demanding food
+        $orderActionPattern = '/\b(?:kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do|order\s*karna|order\s*krna)\b/iu';
+        if (preg_match($orderActionPattern, $clean)) {
+            return true;
+        }
+
+        // Strip address patterns with numbers
+        $withoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip payment patterns
+        $withoutPayment = (string) preg_replace(
+            '/\b(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|cash)\b(?:\s+(?:pe|par|per|se|me|mein))?/iu',
+            ' ',
+            $withoutAddress
+        );
+
+        // Strip common delivery keywords
+        $withoutDelivery = (string) preg_replace(
+            '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|call\s+before\s+arriving)\b/iu',
+            ' ',
+            $withoutPayment
+        );
+
+        $trimmed = trim($withoutDelivery);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        // If there is an explicit digit or word numeral remaining along with text
+        $hasDigit = preg_match('/(?:^|[^\d\w])(\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s*([a-zA-Z\x{0600}-\x{06FF}]+)/iu', $trimmed, $m);
+        if ($hasDigit) {
+            $word = mb_strtolower($m[2] ?? '');
+            $fillerWords = ['pe', 'par', 'per', 'se', 'me', 'mein', 'bhai', 'yar', 'plz', 'please', 'pcs', 'piece', 'pieces', 'x'];
+            if (! in_array($word, $fillerWords, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Check if a segment has explicit structured address patterns or fulfillment landmark keywords.
+     */
+    public function isStructuredAddressOrLandmark(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Must not contain explicit order intent (e.g. "1 burger", "2 biryani")
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Structured address with numbers / letters (e.g. "Street 5", "Phase 2", "House 12", "Block B", "Sector F-7")
+        $addressStructuredPattern = '/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|unit|bldg|building|shop|plaza|sector|sec\.?|phase|block|plot|colony|society|town|scheme|mohallah|area|gate|chowk)\s*#?\s*[a-z0-9\-]+/iu';
+        if (preg_match($addressStructuredPattern, $clean)) {
+            return true;
+        }
+
+        // Address landmarks & fulfillment directives (e.g. "near hospital", "opposite mosque", "deliver to...", "call before arriving")
+        $addressKeywordPattern = '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|near|opposite|opp\.?|behind|beside|ke\s+paas|ke\s+pas|k\s+pas|k\s+paas|samne|ke\s+samne|call\s+before\s+arriving|call\s+krna|call\s+karna|jaldi\s+lana|jaldi\s+bhejo|address|pata|dropoff|drop\s+off)\b/iu';
+        if (preg_match($addressKeywordPattern, $clean)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents direct delivery address, fulfillment, payment,
+     * or conversational routing context.
+     */
+    public function isDirectContextSegment(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // If the segment explicitly expresses order intent (e.g. "2 biryani", "1 dragon sushi"), it's an item, not context
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // 1. Dedicated payment methods & payment particles (anchored so partial matches with items don't falsely match)
+        $paymentPattern = '/^(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment|cash)(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?$/iu';
+        if (preg_match($paymentPattern, $clean)) {
+            return true;
+        }
+
+        // 2. Structured address or landmark
+        if ($this->isStructuredAddressOrLandmark($clean)) {
+            return true;
+        }
+
+        // 3. Standalone conversational pleasantries / filler
+        $fillerPattern = '/^(?:please|plz|shukriya|thanks|thank\s+you|ok|theek\s+hai|thik\s+hai|ji|haan|yes|no|bhai|yar|yaar)$/iu';
+        if (preg_match($fillerPattern, $clean)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if an unmatched segment is a credible continuation of an already active address clause.
+     */
+    public function isAddressContinuationSegment(string $segmentText, bool $addressClauseActive): bool
+    {
+        if (! $addressClauseActive) {
+            return false;
+        }
+
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // Must not contain explicit order intent or quantity
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Must not start with numeral/quantity (e.g. "1 ...", "2 ...", "ek ...")
+        if (preg_match('/^(?:\d+|ek|do|teen|char|paanch|one|two|three|four|five)\b/iu', $clean)) {
+            return false;
+        }
+
+        // Must not contain common culinary/food tokens (e.g. roll, burger, pizza, biryani, sushi, etc.)
+        $culinaryPattern = '/\b(?:burger|roll|pizza|biryani|pulao|karahi|tikka|handi|kebab|kabab|boti|fries|chips|pasta|sandwich|broast|zinger|chowmein|noodles|wings|nuggets|soup|salad|sushi|platter|wrap|paratha|naan|roti|chai|tea|coffee|shake|drink|soda|dessert|cake|ice\s*cream|sweet|mithai|sauce|dip|deal|combo)\b/iu';
+        if (preg_match($culinaryPattern, $clean)) {
+            return false;
+        }
+
+        // Credible evidence of being a geographical locality / area continuation:
+        // A) Suffixes typical of geographical locality names
+        if (preg_match('/\b[a-z\x{0600}-\x{06FF}]+(?:abad|town|colony|society|scheme|city|cantt|gate|chowk|road|street|nagar|bazaar|market|plaza|heights|villas)\b/iu', $clean)) {
+            return true;
+        }
+
+        // B) Short proper noun locality (1 to 3 words, letters only, no food verbs, following street/phase)
+        if (preg_match('/^[a-z\x{0600}-\x{06FF}\s\.\,\-]+$/iu', $clean) && str_word_count($clean) <= 3) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents delivery address, fulfillment, payment,
+     * or conversational routing context rather than an intended menu item.
+     */
+    public function isDeliveryOrPaymentContextSegment(string $segmentText, bool $hasContextInMessage = false): bool
+    {
+        return $this->isDirectContextSegment($segmentText);
+    }
+
+    /**
+     * Authoritatively parse a multi-item customer order message into a structured batch plan.
+     *
+     * @return array{status: string, items?: array, segments?: array, unavailable_item?: mixed, candidate_items?: array, item?: mixed, quantity?: int}
+     */
+    public function parseMultiItemOrder(string $businessId, string $customerText, ?Conversation $conversation = null): array
+    {
+        $segments = $this->splitCustomerTextIntoSegments($customerText);
+        if (empty($segments)) {
+            return [
+                'status' => 'unmatched',
+                'segments' => [],
+                'items' => [],
+            ];
+        }
+
+        $availableItems = MenuItem::where('business_id', $businessId)
+            ->with(['variants', 'addOns', 'category'])
+            ->get();
+
+        $activeDeals = MenuDeal::where('business_id', $businessId)
+            ->with(['items.menuItem.variants'])
+            ->get();
+
+        $parsedSegments = [];
+        $hasUnavailable = false;
+        $unavailableItem = null;
+        $hasAmbiguous = false;
+        $ambiguousCandidates = [];
+        $hasVariantRequired = false;
+        $variantRequiredItem = null;
+        $variantRequiredQty = 1;
+        $hasUnmatched = false;
+        $unmatchedSegments = [];
+        $resolvedItems = [];
+        $addressClauseActive = false;
+
+        foreach ($segments as $segment) {
+            $isNegated = $this->isSegmentNegated($segment);
+            if ($isNegated) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'negated',
+                    'quantity' => 0,
+                ];
+                continue;
+            }
+
+            $qty = $this->extractSegmentQuantity($segment);
+
+            // Match against menu items
+            $itemMatch = $this->matchPhraseToMenuItems($availableItems, $segment);
+
+            if ($itemMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
+                /** @var MenuItem $item */
+                $item = $itemMatch['item'];
+
+                if (! $item->is_available) {
+                    $hasUnavailable = true;
+                    $unavailableItem = $item;
+                    $parsedSegments[] = [
+                        'span' => $segment,
+                        'status' => 'unavailable',
+                        'item' => $item,
+                        'quantity' => $qty,
+                    ];
+                    continue;
+                }
+
+                // Check variants
+                $availableVariants = ($item->variants ?? collect())->filter(fn ($v) => $v->is_available !== false)->values();
+                $resolvedVariantId = null;
+                $resolvedVariantName = null;
+
+                if ($availableVariants->count() > 1) {
+                    $groundedVariant = $this->resolveGroundedVariant($item, $segment, $conversation);
+                    if ($groundedVariant) {
+                        $resolvedVariantId = (string) $groundedVariant['variant']->id;
+                        $resolvedVariantName = $groundedVariant['variant']->name;
+                    } else {
+                        $hasVariantRequired = true;
+                        $variantRequiredItem = $item;
+                        $variantRequiredQty = $qty;
+                        $parsedSegments[] = [
+                            'span' => $segment,
+                            'status' => 'variant_required',
+                            'item' => $item,
+                            'quantity' => $qty,
+                            'available_variants' => $availableVariants,
+                        ];
+                        continue;
+                    }
+                }
+
+                // Check add-ons for this segment
+                $resolvedAddOnIds = [];
+                if ($item->addOns && $item->addOns->isNotEmpty()) {
+                    foreach ($item->addOns as $addOn) {
+                        $otherAddonNames = $item->addOns->where('id', '!=', $addOn->id)->pluck('name')->all();
+                        if ($this->textMatchesAddon($segment, $addOn->name, $otherAddonNames) && $addOn->is_available) {
+                            $resolvedAddOnIds[] = (string) $addOn->id;
+                        }
+                    }
+                }
+
+                $resolvedItems[] = [
+                    'span' => $segment,
+                    'item' => $item,
+                    'item_id' => (string) $item->id,
+                    'name' => (string) $item->name,
+                    'quantity' => $qty,
+                    'variant_id' => $resolvedVariantId,
+                    'variant_name' => $resolvedVariantName,
+                    'add_on_ids' => $resolvedAddOnIds,
+                    'unit_price' => (float) $item->price,
+                    'is_deal' => false,
+                ];
+
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'resolved',
+                    'item' => $item,
+                    'quantity' => $qty,
+                ];
+                continue;
+            }
+
+            // If not matched as MenuItem, check MenuDeals
+            $dealMatch = $this->matchPhraseToMenuItems($activeDeals, $segment);
+            if ($dealMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
+                /** @var MenuDeal $deal */
+                $deal = $dealMatch['item'];
+                if (! $deal->is_available) {
+                    $hasUnavailable = true;
+                    $unavailableItem = $deal;
+                    $parsedSegments[] = [
+                        'span' => $segment,
+                        'status' => 'unavailable',
+                        'deal' => $deal,
+                        'quantity' => $qty,
+                    ];
+                    continue;
+                }
+
+                $resolvedItems[] = [
+                    'span' => $segment,
+                    'deal' => $deal,
+                    'deal_id' => (string) $deal->id,
+                    'name' => (string) $deal->name,
+                    'quantity' => $qty,
+                    'unit_price' => (float) $deal->price,
+                    'is_deal' => true,
+                ];
+
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'resolved',
+                    'deal' => $deal,
+                    'quantity' => $qty,
+                ];
+                continue;
+            }
+
+            if ($itemMatch['status'] === 'ambiguous') {
+                $addressClauseActive = false;
+                $hasAmbiguous = true;
+                $ambiguousCandidates = $itemMatch['candidate_items'];
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'ambiguous',
+                    'candidate_items' => $itemMatch['candidate_items'],
+                    'quantity' => $qty,
+                ];
+                continue;
+            }
+
+            // If not matched as MenuItem or Deal, check if it's direct delivery address or payment context
+            if ($this->isDirectContextSegment($segment)) {
+                if ($this->isStructuredAddressOrLandmark($segment)) {
+                    $addressClauseActive = true;
+                }
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'delivery_or_payment',
+                ];
+                continue;
+            }
+
+            // Check if it's a credible continuation of an already active address clause
+            if ($this->isAddressContinuationSegment($segment, $addressClauseActive)) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'address_continuation',
+                ];
+                continue;
+            }
+
+            $hasUnmatched = true;
+            $unmatchedSegments[] = $segment;
+            $addressClauseActive = false;
+            $parsedSegments[] = [
+                'span' => $segment,
+                'status' => 'unmatched',
+                'quantity' => $qty,
+            ];
+        }
+
+        if ($hasUnavailable) {
+            return [
+                'status' => 'has_unavailable',
+                'unavailable_item' => $unavailableItem,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasAmbiguous) {
+            return [
+                'status' => 'has_ambiguous',
+                'candidate_items' => $ambiguousCandidates,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasVariantRequired) {
+            return [
+                'status' => 'has_variant_required',
+                'item' => $variantRequiredItem,
+                'quantity' => $variantRequiredQty,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if ($hasUnmatched) {
+            return [
+                'status' => 'has_unmatched',
+                'unmatched_segments' => $unmatchedSegments,
+                'segments' => $parsedSegments,
+                'items' => [],
+            ];
+        }
+
+        if (! empty($resolvedItems)) {
+            return [
+                'status' => 'all_resolved',
+                'items' => $resolvedItems,
+                'segments' => $parsedSegments,
+            ];
+        }
+
+        return [
+            'status' => 'unmatched',
+            'segments' => $parsedSegments,
+            'items' => [],
+        ];
     }
 
     /**

@@ -250,6 +250,10 @@ class SearchKnowledgeTool implements AiToolInterface
             $queriedArea = !empty($explicitArea) ? $explicitArea : null;
             $queriedAreaQuote = $queriedArea !== null ? $deliveryService->quote($business, $queriedArea) : null;
 
+            $coverageMode = strtolower((string) ($business->metadata['delivery_coverage_mode'] ?? $business->metadata['coverage_policy'] ?? ''));
+            $allowUnlisted = isset($business->metadata['allow_unlisted_areas']) ? (bool) $business->metadata['allow_unlisted_areas'] : null;
+            $isGlobalPolicy = $coverageMode === 'global' || $allowUnlisted === true;
+
             $summaryParts = [];
             if ($hasConfiguredZones) {
                 $zoneSummaries = [];
@@ -257,10 +261,10 @@ class SearchKnowledgeTool implements AiToolInterface
                     $zoneSummaries[] = "{$cz['name']} (Fee: {$cz['fee_display']})";
                 }
                 $summaryParts[] = 'Configured zones: ' . implode(', ', $zoneSummaries);
-                if ($hasDefaultFee) {
+                if ($hasDefaultFee && $isGlobalPolicy) {
                     $summaryParts[] = "Default fee for other areas: PKR {$defaultQuote['fee']}";
                 } else {
-                    $summaryParts[] = 'Unlisted areas: No delivery zone configured (Delivery unsupported)';
+                    $summaryParts[] = 'Unlisted areas: Delivery unsupported';
                 }
             } elseif ($hasDefaultFee) {
                 $summaryParts[] = "Base Delivery Fee for all areas: PKR {$defaultQuote['fee']}";
