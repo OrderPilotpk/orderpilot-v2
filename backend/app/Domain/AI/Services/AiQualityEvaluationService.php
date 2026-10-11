@@ -73,13 +73,20 @@ class AiQualityEvaluationService
                 }
             }
 
-            // Multi-item cart evaluation: count distinct item lines from explicit batch request/plan or reliable items_added
-            if (in_array($toolName, ['add_to_cart', 'batch_add_to_cart', 'restaurant_cart'], true)) {
+            $toolNameNorm = strtolower(str_replace('_', '', (string) $tc->tool_name));
+
+            // Multi-item cart evaluation: count distinct item lines from explicit batch request/plan, items_added, or observable failed batch traces
+            if (in_array($toolNameNorm, ['addtocart', 'batchaddtocart', 'restaurantcart'], true)) {
                 $input = is_array($tc->input) ? $tc->input : (json_decode((string) $tc->input, true) ?: []);
                 $output = is_array($tc->output) ? $tc->output : (json_decode((string) $tc->output, true) ?: []);
+                $errCode = (string) ($output['error'] ?? '');
 
-                // If complete attempts cannot be measured or telemetry is incomplete/unobservable:
-                if (! empty($input['unmeasurable_batch']) || ! empty($output['unmeasurable_batch']) || ($output['error'] ?? '') === 'UNMEASURABLE_BATCH_ATTEMPT') {
+                // If failed batch intent cannot be reconstructed reliably, report NOT MEASURED rather than inflated rate
+                if (! empty($input['unmeasurable_batch'])
+                    || ! empty($output['unmeasurable_batch'])
+                    || in_array($errCode, ['UNMEASURABLE_BATCH_ATTEMPT', 'UNRECONSTRUCTED_BATCH_INTENT', 'AMBIGUOUS_BATCH_INTENT'], true)
+                    || ($output['status'] ?? '') === 'unreconstructed'
+                    || (isset($output['reliable_batch_intent']) && $output['reliable_batch_intent'] === false)) {
                     $hasUnmeasurableBatchAttempts = true;
                     continue;
                 }
@@ -108,14 +115,20 @@ class AiQualityEvaluationService
                     $distinctItemLines = max($distinctItemLines, $this->countDistinctItemMentions($itemsAdded));
                 }
 
+                // 3. Observable failed batch errors in production (e.g. Add_To_Cart returning UNMATCHED_ITEMS_IN_BATCH)
+                $isObservableFailedBatch = ($errCode === 'UNMATCHED_ITEMS_IN_BATCH')
+                    || (! empty($output['unmatched_segments']) && count((array) $output['unmatched_segments']) >= 1)
+                    || ($errCode === 'BATCH_CLARIFICATION_REQUIRED')
+                    || str_contains($errCode, 'BATCH_MUTATION');
+
                 // NOTE: Never infer from output.items because it represents the entire cart snapshot!
 
                 // Failed attempts without observable item lines must not silently disappear from denominator
                 $isExplicitBatchAttempt = ($distinctItemLines >= 2)
-                    || in_array($toolName, ['batch_add_to_cart'], true)
+                    || $isObservableFailedBatch
+                    || in_array($toolNameNorm, ['batchaddtocart'], true)
                     || ! empty($input['is_batch'])
-                    || ($input['action'] ?? '') === 'batch_add'
-                    || str_contains((string) ($output['error'] ?? ''), 'BATCH_MUTATION');
+                    || ($input['action'] ?? '') === 'batch_add';
 
                 if ($isExplicitBatchAttempt) {
                     $multiItemAttempts++;
@@ -246,15 +259,45 @@ class AiQualityEvaluationService
             ->whereNotNull('billable_ai_total_pkr')
             ->sum('billable_ai_total_pkr');
 
-        // Verifiable denominator: ONLY confirmed non-cancelled/non-rejected orders
-        // originating from AI interactions (source = whatsapp/ai/bot or linked to conversation), excluding test data!
+        // Verifiable denominator: ONLY confirmed/completed/paid orders with proven AI execution linkage!
+        // Canonical production source is whatsapp_ai. Merely placed/pending orders are NOT successfully resolved.
         $ordersQuery = RestaurantOrder::query()
             ->where('is_test', false)
             ->where('created_at', '>=', $since)
             ->whereNotIn('status', ['cancelled', 'rejected'])
             ->where(function ($q) {
-                $q->whereIn('source', ['whatsapp', 'ai', 'bot'])
-                    ->orWhereNotNull('conversation_id');
+                // Must be confirmed/completed/delivered OR paid. Merely placed/pending/new is NOT resolved.
+                $q->whereIn('status', ['confirmed', 'completed', 'delivered'])
+                    ->orWhere('payment_status', 'paid');
+            })
+            ->where(function ($q) {
+                // Canonical production source from RestaurantOrderService
+                $q->where(function ($aiOrderQ) {
+                    $aiOrderQ->where('source', 'whatsapp_ai')
+                        ->where(function ($humanCheck) {
+                            $humanCheck->whereNull('conversation_id')
+                                ->orWhereDoesntHave('conversation', function ($convQ) {
+                                    $convQ->where('handling_mode', 'human');
+                                });
+                        });
+                })->orWhere(function ($sub) {
+                    // Or source = whatsapp/ai with proven AI execution linkage via conversation
+                    $sub->whereIn('source', ['whatsapp', 'ai'])
+                        ->whereNotNull('conversation_id')
+                        ->whereHas('conversation', function ($convQ) {
+                            $convQ->where(function ($cq) {
+                                $cq->whereNull('handling_mode')->orWhere('handling_mode', '!=', 'human');
+                            })->where(function ($proofQ) {
+                                $proofQ->whereHas('messages', function ($mq) {
+                                    $mq->where('sender_type', 'ai');
+                                })->orWhereExists(function ($runQ) {
+                                    $runQ->selectRaw(1)
+                                        ->from('ai_runs')
+                                        ->whereColumn('ai_runs.conversation_id', 'conversations.id');
+                                });
+                            });
+                        });
+                });
             });
 
         if ($businessId !== null) {

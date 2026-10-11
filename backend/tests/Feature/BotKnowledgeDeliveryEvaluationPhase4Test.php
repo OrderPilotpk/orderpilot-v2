@@ -749,7 +749,7 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'total' => 500.0,
             'payment_method' => 'cod',
             'payment_status' => 'pending',
-            'source' => 'whatsapp',
+            'source' => 'whatsapp_ai',
             'placed_at' => now(),
         ]);
 
@@ -959,12 +959,18 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $evalDup = $evalService->evaluate($this->businessB->id, 30);
         $this->assertEquals(0, $evalDup['measured_values']['multi_item_cart_success']['attempts'], 'Duplicate identical items must count as 1 distinct item, not multi-item.');
 
-        // Case C: Explicit batch tool call fails without observable item lines -> MUST be in denominator!
+        // Case C: Real production Add_To_Cart tool call fails with UNMATCHED_ITEMS_IN_BATCH -> MUST be in denominator!
         AiToolCall::create([
             'ai_run_id' => $run->id,
-            'tool_name' => 'batch_add_to_cart',
-            'input' => ['notes' => 'batch request that crashed before parsing'],
-            'output' => ['success' => false, 'error' => 'BATCH_MUTATION_FAILED'],
+            'tool_name' => 'Add_To_Cart',
+            'input' => ['customer_text' => '2 chicken biryani and 1 dragon roll'],
+            'output' => [
+                'success' => false,
+                'clarification_required' => true,
+                'error' => 'UNMATCHED_ITEMS_IN_BATCH',
+                'unmatched_segments' => ['dragon roll'],
+                'message' => 'Could not find menu items for: dragon roll. Zero items were added to cart.',
+            ],
             'status' => 'failed',
         ]);
 
@@ -974,12 +980,38 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $this->assertEquals(0.0, $evalFailedBatch['measured_values']['multi_item_cart_success']['success_rate_percent']);
         $this->assertEquals('measured', $evalFailedBatch['measured_values']['multi_item_cart_success']['status']);
 
-        // Case D: Unmeasurable batch telemetry returns NOT MEASURED
+        // Case C.2: Real production Add_To_Cart tool call succeeds with items_added -> denominator counts both!
         AiToolCall::create([
             'ai_run_id' => $run->id,
-            'tool_name' => 'batch_add_to_cart',
-            'input' => ['unmeasurable_batch' => true],
-            'output' => ['error' => 'UNMEASURABLE_BATCH_ATTEMPT'],
+            'tool_name' => 'Add_To_Cart',
+            'input' => ['customer_text' => '1 zinger burger and 1 fries'],
+            'output' => [
+                'success' => true,
+                'items_added' => [
+                    ['id' => 'item_z', 'name' => 'Zinger Burger', 'quantity' => 1],
+                    ['id' => 'item_f', 'name' => 'Fries', 'quantity' => 1],
+                ],
+                'message' => '1 Zinger Burger, 1 Fries note kar liye gaye hain!',
+            ],
+            'status' => 'success',
+        ]);
+
+        $evalCombined = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(2, $evalCombined['measured_values']['multi_item_cart_success']['attempts'], 'Both observable failed batch and successful batch are in denominator.');
+        $this->assertEquals(1, $evalCombined['measured_values']['multi_item_cart_success']['successes']);
+        $this->assertEquals(50.0, $evalCombined['measured_values']['multi_item_cart_success']['success_rate_percent']);
+        $this->assertEquals('measured', $evalCombined['measured_values']['multi_item_cart_success']['status']);
+
+        // Case D: Real production Add_To_Cart tool call with unmeasurable/unreconstructed batch intent returns NOT MEASURED
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'Add_To_Cart',
+            'input' => ['customer_text' => 'unclear batch attempt'],
+            'output' => [
+                'success' => false,
+                'error' => 'UNRECONSTRUCTED_BATCH_INTENT',
+                'reliable_batch_intent' => false,
+            ],
             'status' => 'failed',
         ]);
 
@@ -989,7 +1021,7 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
     }
 
     /**
-     * 22. Resolved interaction cost excludes non-AI orders (POS/storefront) and test data from denominator.
+     * 22. Resolved interaction cost excludes non-AI orders (POS/storefront), human conversations, pending orders, and test data.
      */
     public function test_22_resolved_interaction_cost_excludes_non_ai_and_test_orders(): void
     {
@@ -1064,7 +1096,7 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'subtotal' => 800.0,
             'total' => 800.0,
             'payment_method' => 'cod',
-            'source' => 'whatsapp',
+            'source' => 'whatsapp_ai',
             'is_test' => true, // Explicit test data!
             'placed_at' => now(),
         ]);
@@ -1074,7 +1106,74 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalTestOnly['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
         $this->assertEquals('not_measured', $evalTestOnly['measured_values']['tracked_ai_cost']['status']);
 
-        // Subcase C: Legitimate verified AI WhatsApp order -> Verified denominator!
+        // Subcase C: Merely placed order (status = placed, payment_status = pending) -> NOT resolved!
+        $placedOrder = RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-PLACED-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'placed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 600.0,
+            'total' => 600.0,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp_ai',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalPlaced = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(0, $evalPlaced['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count'], 'Merely placed order must not be labeled as resolved.');
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalPlaced['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+
+        // Subcase D: Merely pending order (status = pending, payment_status = pending) -> NOT resolved!
+        $pendingOrder = RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-PENDING-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'pending',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 600.0,
+            'total' => 600.0,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp_ai',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalPending = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(0, $evalPending['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count'], 'Merely pending order must not be labeled as resolved.');
+
+        // Subcase E: Order linked to human/manual conversation (handling_mode = human) -> EXCLUDED!
+        $humanConv = Conversation::create([
+            'business_id' => $biz->id,
+            'customer_id' => $customer->id,
+            'session_id' => 'eval_test_human_conv',
+            'handling_mode' => 'human',
+        ]);
+        RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-HUMAN-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $humanConv->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 1200.0,
+            'total' => 1200.0,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp_ai',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalHuman = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(0, $evalHuman['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count'], 'Human takeover conversation order must not be attributed to AI.');
+
+        // Subcase F: Canonical production source whatsapp_ai with confirmed status -> Verified denominator!
         RestaurantOrder::create([
             'business_id' => $biz->id,
             'order_number' => 'ORD-REAL-001',
@@ -1085,7 +1184,8 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'subtotal' => 800.0,
             'total' => 800.0,
             'payment_method' => 'cod',
-            'source' => 'whatsapp',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp_ai',
             'is_test' => false,
             'placed_at' => now(),
         ]);
@@ -1095,6 +1195,28 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $this->assertEquals(50.00, $evalReal['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
         $this->assertEquals(75.00, $evalReal['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
         $this->assertEquals('measured', $evalReal['measured_values']['tracked_ai_cost']['status']);
+
+        // Subcase G: Paid order (status = placed, payment_status = paid) -> counts as resolved!
+        $paidOrder = RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-PAID-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'placed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 700.0,
+            'total' => 700.0,
+            'payment_method' => 'jazzcash',
+            'payment_status' => 'paid',
+            'source' => 'whatsapp_ai',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalWithPaid = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(2, $evalWithPaid['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(25.00, $evalWithPaid['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(37.50, $evalWithPaid['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
     }
 
     /**
