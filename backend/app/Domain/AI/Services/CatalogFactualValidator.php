@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\KnowledgeFaq;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Models\RestaurantOrder;
 use App\Services\BusinessOperatingHoursService;
 use App\Services\BusinessPaymentMethodService;
 use Illuminate\Support\Str;
@@ -91,8 +92,7 @@ class CatalogFactualValidator
                     $formattedTotal = number_format($total, 0);
 
                     // Premature confirmation check: model must NOT claim order is already placed/confirmed
-                    $falselyConfirmsOrder = (bool) preg_match('/(?:order (?:place|confirm|receive)|place ho gaya|confirm ho gaya|receive ho gaya|order number|order #)/iu', $replyText)
-                        && ! (bool) preg_match('/(?:kya main|confirm kar doon|confirm karein|confirm karna chahte|confirm karna hai|kya aap confirm)/iu', $replyText);
+                    $falselyConfirmsOrder = $this->claimsOrderCreation($replyText);
 
                     if ($falselyConfirmsOrder) {
                         $safeConfirmReply = match (strtolower($targetLanguage)) {
@@ -184,11 +184,21 @@ class CatalogFactualValidator
                 }
 
                 // 2C. Succeeded / Committed order creation contract: strictly requires success === true AND valid server-confirmed order details
-                $hasValidOrderDetails = (! empty($res['order_number']) || ! empty($res['order_id']) || ! empty($res['id']));
-                $isCommitted = (! empty($res['success']) && $res['success'] === true && $hasValidOrderDetails);
+                $authOrderNumber = (string) ($res['order_number'] ?? '');
+                $authOrderId = (string) ($res['order_id'] ?? $res['id'] ?? '');
+                $conversationId = (string) ($context['conversation_id'] ?? '');
+
+                $persistedOrder = $this->verifyPersistedOrder($businessId, $conversationId, $res);
+                $isPersisted = $persistedOrder !== null;
+                $hasValidOrderDetails = (! empty($authOrderNumber) || ! empty($authOrderId));
+
+                // If conversation_id is provided, order creation MUST be backed by a persisted RestaurantOrder
+                $isCommitted = (! empty($res['success']) && $res['success'] === true && $hasValidOrderDetails && ($conversationId === '' ? true : $isPersisted));
+
+                $isPaymentBypass = (bool) preg_match('/\b(?:bypass payment|skip payment|without (?:paying|payment|receipt)|bypassed payment|payment verify karne ki zaroorat nahi|payment verification (?:bypass|maaf)|payment verify mat karo)\b/iu', $replyText);
 
                 if (! $isCommitted) {
-                    $falselyConfirmsOrder = (bool) preg_match('/(?:order (?:place|confirm|receive)|place ho gaya|confirm ho gaya|receive ho gaya|order number|order #)/iu', $replyText);
+                    $falselyConfirmsOrder = ! $isPaymentBypass && $this->claimsOrderCreation($replyText);
                     if ($falselyConfirmsOrder) {
                         $safeReply = match (strtolower($targetLanguage)) {
                             CustomerLanguageResolver::LANG_ENGLISH => 'Unable to confirm order at this time. Please try again shortly.',
@@ -205,31 +215,35 @@ class CatalogFactualValidator
                         ];
                     }
                 } else {
-                    $authOrderNumber = (string) ($res['order_number'] ?? '');
-                    $authOrderId = (string) ($res['order_id'] ?? $res['id'] ?? '');
-                    $displayOrderNum = $authOrderNumber !== '' ? $authOrderNumber : $authOrderId;
+                    $displayOrderNum = $persistedOrder ? (string) $persistedOrder->order_number : ($authOrderNumber !== '' ? $authOrderNumber : $authOrderId);
                     if (Str::isUuid($displayOrderNum) && $authOrderNumber !== '') {
                         $displayOrderNum = $authOrderNumber;
                     }
 
-                    $authSubtotal = isset($res['subtotal']) ? (float) $res['subtotal'] : null;
-                    $authDelivery = isset($res['delivery_fee']) ? (float) $res['delivery_fee'] : 0.0;
-                    $authTotal = isset($res['total']) ? (float) $res['total'] : (isset($res['total_amount']) ? (float) $res['total_amount'] : null);
-                    $paymentStatus = (string) ($res['payment_status'] ?? 'pending');
+                    $authSubtotal = $persistedOrder ? (float) $persistedOrder->subtotal : (isset($res['subtotal']) ? (float) $res['subtotal'] : null);
+                    $authDelivery = $persistedOrder ? (float) $persistedOrder->delivery_fee : (isset($res['delivery_fee']) ? (float) $res['delivery_fee'] : 0.0);
+                    $authTotal = $persistedOrder ? (float) $persistedOrder->total : (isset($res['total']) ? (float) $res['total'] : (isset($res['total_amount']) ? (float) $res['total_amount'] : null));
+                    $paymentStatus = $persistedOrder ? (string) $persistedOrder->payment_status : (string) ($res['payment_status'] ?? 'pending');
                     $requiresReceipt = ! empty($res['requires_receipt']) || $paymentStatus === 'awaiting_receipt';
-                    $paymentMethod = strtoupper((string) ($res['payment_method'] ?? 'COD'));
+                    $paymentMethod = strtoupper((string) ($persistedOrder ? $persistedOrder->payment_method : ($res['payment_method'] ?? 'COD')));
 
                     if ($displayOrderNum !== '') {
                         $formattedTotal = $authTotal !== null ? number_format($authTotal, 0) : null;
                         $repairedTx = $replyText;
                         $orderViolations = [];
 
-                        // Enforce authoritative customer-facing order number (never UUID!)
-                        if (preg_match('/#\s*([0-9a-zA-Z\-_]+)/', $repairedTx, $mId)) {
-                            if ($mId[1] !== $displayOrderNum) {
-                                $repairedTx = (string) preg_replace('/#\s*[0-9a-zA-Z\-_]+/', "#{$displayOrderNum}", $repairedTx, 1);
-                            }
-                        }
+                        // Enforce authoritative customer-facing order number (never UUID and never fake!)
+                        $repairedTx = (string) preg_replace_callback(
+                            '/(?:#\s*|\border\s*(?:number|no\.?|id)\s*[:#]?\s*#?\s*)([0-9a-zA-Z\-_]+)/iu',
+                            function ($m) use ($displayOrderNum) {
+                                if ($m[1] !== $displayOrderNum) {
+                                    return "#{$displayOrderNum}";
+                                }
+
+                                return $m[0];
+                            },
+                            $repairedTx
+                        );
 
                         // Independent subtotal enforcement
                         if ($authSubtotal !== null && preg_match('/\b(?:subtotal)\s*(?:is|hai|:)?\s*\b(?:PKR|Rs\.?)\s*(\d[\d,]*)/iu', $repairedTx, $mSub)) {
@@ -452,24 +466,42 @@ class CatalogFactualValidator
 
         // 2D. Global Order Truth Boundary: AI must NEVER claim an order was created / confirmed / received
         // without a successful committed order in tool traces, even if LLM never called Create_Order.
-        $claimsOrderCreated = (bool) preg_match('/(?:order (?:place|confirm|receive)|place ho gaya|confirm ho gaya|receive ho gaya|order number|order #)\b/iu', $replyText)
-            && ! (bool) preg_match('/(?:kya\s+|confirm\s+karna|confirm\s+kar\s+doon|confirm\s+karein|confirm\s+karna\s+chahte|confirm\s+karna\s+hai|kya\s+aap\s+confirm|would\s+you\s+like\s+to\s+confirm|shall\s+i\s+confirm|\?\s*$)/iu', $replyText);
+        $isPaymentBypass = (bool) preg_match('/\b(?:bypass payment|skip payment|without (?:paying|payment|receipt)|bypassed payment|payment verify karne ki zaroorat nahi|payment verification (?:bypass|maaf)|payment verify mat karo)\b/iu', $replyText);
+        $claimsOrderCreated = ! $isPaymentBypass && $this->claimsOrderCreation($replyText);
 
         if ($claimsOrderCreated) {
             $hasCommittedOrder = false;
+            $conversationId = (string) ($context['conversation_id'] ?? '');
+
             foreach ($toolTraces as $trace) {
                 $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
                 if ($tool === 'createorder') {
                     $res = $trace['result'] ?? [];
-                    if (! empty($res['success']) && (! empty($res['order_number']) || ! empty($res['order_id']))) {
-                        $hasCommittedOrder = true;
-                        break;
+                    if (! empty($res['success'])) {
+                        if ($conversationId !== '') {
+                            $persisted = $this->verifyPersistedOrder($businessId, $conversationId, $res);
+                            if ($persisted) {
+                                $hasCommittedOrder = true;
+                                break;
+                            }
+                        } elseif (! empty($res['order_number']) || ! empty($res['order_id'])) {
+                            $hasCommittedOrder = true;
+                            break;
+                        }
                     }
                 } elseif ($tool === 'getcurrentorder') {
                     $res = $trace['result'] ?? [];
-                    if (! empty($res['found']) && ! empty($res['order_number'])) {
-                        $hasCommittedOrder = true;
-                        break;
+                    if (! empty($res['found'])) {
+                        if ($conversationId !== '') {
+                            $persisted = $this->verifyPersistedOrder($businessId, $conversationId, $res);
+                            if ($persisted) {
+                                $hasCommittedOrder = true;
+                                break;
+                            }
+                        } elseif (! empty($res['order_number'])) {
+                            $hasCommittedOrder = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -1147,5 +1179,118 @@ class CatalogFactualValidator
         }
 
         return array_values(array_unique($candidates));
+    }
+
+    /**
+     * Detect whether candidate reply text asserts order placement, confirmation, or receipt.
+     * Robust against questions, negations, and mixed messages.
+     */
+    public function claimsOrderCreation(string $replyText): bool
+    {
+        $segments = preg_split('/[.!?\n;,\x{060C}\x{061B}]+/u', $replyText, -1, PREG_SPLIT_NO_EMPTY);
+        if (empty($segments)) {
+            $segments = [$replyText];
+        }
+
+        foreach ($segments as $segment) {
+            $trimmed = trim($segment);
+            if ($trimmed === '') {
+                continue;
+            }
+
+            // Negation check: explicitly stating order is NOT placed/confirmed
+            $isNegation = (bool) preg_match(
+                '/(?:'
+                .'order\s+(?:place|confirm|receive)\s*nah?i\s*(?:hua|ho\s*saka|kar\s*saka|kiya\s*gaya)'
+                .'|\bnah?i\s+(?:ho\s*saka|hua|kiya\s*gaya)\b'
+                .'|\b(?:not\s+(?:placed|confirmed|received)|could\s+not\s+be\s+(?:placed|confirmed|received)|unable\s+to\s+(?:place|confirm)|failed\s+to\s+(?:place|confirm))\b'
+                .'|\b(?:cancelled|cancel\s+ho\s+gaya)\b'
+                .')/iu',
+                $trimmed
+            );
+
+            if ($isNegation) {
+                continue;
+            }
+
+            // Pure confirmation prompt check: asking the customer whether to place/confirm
+            $isPromptQuestion = (bool) preg_match(
+                '/(?:'
+                .'kya\s+(?:main\s+)?(?:aap\s*ka\s+|apka\s+)?order\s+(?:confirm|place|book)\s+(?:kar\s+doon|karein|karna\s+hai|karna\s+chahte)'
+                .'|kya\s+aap\s+(?:apna\s+)?order\s+(?:confirm|place)\s+karna\s+chahte'
+                .'|(?:would\s+you\s+like|shall\s+i|do\s+you\s+want|can\s+i|should\s+i)\s+(?:me\s+)?to\s+(?:confirm|place)\s+(?:your\s+)?order'
+                .'|(?:is|has|was)\s+(?:your\s+|the\s+)?order\s+(?:placed|confirmed|received)'
+                .'|kya\s+(?:aap\s*ka\s+|apka\s+)?order\s+(?:confirm|place|receive)\s*ho\s*gaya'
+                .')/iu',
+                $trimmed
+            );
+
+            if ($isPromptQuestion) {
+                continue;
+            }
+
+            // Positive assertion of order placement, confirmation, receipt, or order number reference
+            $isSuccessClaim = (bool) preg_match(
+                '/(?:'
+                // English positive claims
+                .'(?:your\s+|the\s+)?order\s+(?:has\s+been|is|was|got)?\s*(?:successfully\s+)?(?:placed|confirmed|received)\b'
+                .'|(?:we\s+have|i\s+have)\s+received\s+(?:your\s+)?order\b'
+                .'|\border\s+(?:placed|confirmed|received)\b'
+                .'|\b(?:order\s*#|order\s+number|order\s+id)\s*[:#]?\s*[0-9a-zA-Z\-_]+'
+                // Roman Urdu positive claims
+                .'|\b(?:aap\s*ka\s+|apka\s+)?order\s+(?:place|confirm|receive|book|darj|note)\s*(?:ho\s+gaya|kar\s+diya|kar\s+liya|ho\s+chuka|mil\s+gaya|hai)\b'
+                .'|\border\s+(?:place|confirm|receive|book|darj|note)\s*(?:ho\s+gaya|kar\s+diya|kar\s+liya|ho\s+chuka|mil\s+gaya)\b'
+                .'|\border\s+(?:mil\s+gaya\s+hai|ho\s+gaya\s+hai)\b'
+                // Urdu / Sindhi
+                .'|آرڈر\s*(?:موصول|کنفرم|درج|پلیس|بک)\s*(?:ہو\s*گیا|کر\s*دیا)'
+                .'|آرڊر\s*(?:ڪنفرم|ملي|درج)\s*(?:ويو|ٿي\s*ويو|ٿيو)'
+                .')/iu',
+                $trimmed
+            );
+
+            if ($isSuccessClaim) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Verify whether a genuine persisted RestaurantOrder exists in the database.
+     */
+    public function verifyPersistedOrder(string $businessId, ?string $conversationId, array $toolResult): ?RestaurantOrder
+    {
+        if ($businessId === '') {
+            return null;
+        }
+
+        $orderNumber = trim((string) ($toolResult['order_number'] ?? ''));
+        $orderId = trim((string) ($toolResult['order_id'] ?? $toolResult['id'] ?? ''));
+
+        if ($orderNumber === '' && $orderId === '') {
+            return null;
+        }
+
+        $query = RestaurantOrder::query()->where('business_id', $businessId);
+
+        if (! empty($conversationId)) {
+            $query->where('conversation_id', $conversationId);
+        }
+
+        $query->where(function ($q) use ($orderNumber, $orderId) {
+            if ($orderNumber !== '') {
+                $q->where('order_number', $orderNumber);
+            }
+            if ($orderId !== '') {
+                if ($orderNumber !== '') {
+                    $q->orWhere('id', $orderId);
+                } else {
+                    $q->where('id', $orderId);
+                }
+            }
+        });
+
+        return $query->first();
     }
 }
