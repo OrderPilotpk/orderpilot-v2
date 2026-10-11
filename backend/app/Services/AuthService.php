@@ -255,19 +255,18 @@ class AuthService
         // Generate 6-digit reset code
         $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
 
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $email],
-            [
-                'token' => Hash::make($resetCode),
-                'created_at' => now(),
-            ]
-        );
+        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
+        DB::table('password_reset_tokens')->insert([
+            'email' => $user->email,
+            'token' => Hash::make($resetCode),
+            'created_at' => now(),
+        ]);
 
-        // Send reset code via production email
+        // Send reset code via production email strictly to user's registered account email
         try {
-            Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name, $email));
+            Mail::to($user->email)->send(new ResetPasswordMail($resetCode, $user->name, $user->email));
         } catch (\Throwable $e) {
-            Log::error("Failed to send password reset email to {$email}: ".$e->getMessage());
+            Log::error("Failed to send password reset email to {$user->email}: ".$e->getMessage());
         }
 
         return [
@@ -288,7 +287,14 @@ class AuthService
             );
         }
 
-        $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        if (! $user) {
+            RateLimiter::hit($rateLimitKey, 900);
+
+            return false;
+        }
+
+        $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
 
         if (! $record) {
             RateLimiter::hit($rateLimitKey, 900); // 15 min lock
@@ -299,7 +305,7 @@ class AuthService
         // Token expiry after 15 minutes (hardened from 60 mins)
         $createdAt = Carbon::parse($record->created_at);
         if ($createdAt->diffInMinutes(now()) > 15) {
-            DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->delete();
+            DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
             RateLimiter::hit($rateLimitKey, 900);
 
             return false;
@@ -316,18 +322,13 @@ class AuthService
 
         RateLimiter::clear($rateLimitKey);
 
-        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
-        if (! $user) {
-            return false;
-        }
-
-        // Update password and revoke all existing tokens
+        // Update password and revoke all existing tokens only for this resolved user
         $user->password = Hash::make($newPassword);
         $user->save();
         $user->tokens()->delete();
 
         // Delete reset token
-        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->delete();
+        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
 
         return true;
     }

@@ -167,7 +167,20 @@ class AuthController extends Controller
             $validated['address'] = trim($validated['address']);
         }
 
-        $result = $this->authService->signup($validated);
+        try {
+            $result = $this->authService->signup($validated);
+        } catch (\Illuminate\Database\QueryException $e) {
+            $msg = strtolower($e->getMessage());
+            if (str_contains($msg, 'unique') || str_contains($msg, 'users_email') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true)) {
+                return ApiResponse::error(
+                    'VALIDATION_ERROR',
+                    'This email address is already registered. Please log in or use another email.',
+                    422,
+                    ['email' => ['This email address is already registered. Please log in or use another email.']]
+                );
+            }
+            throw $e;
+        }
 
         if (! empty($result['approval_pending'])) {
             return ApiResponse::success([

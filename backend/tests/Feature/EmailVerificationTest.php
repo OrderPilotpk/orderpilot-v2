@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mail\ResetPasswordMail;
 use App\Mail\VerifyEmailMail;
 use App\Models\Business;
 use App\Models\BusinessMember;
@@ -417,5 +418,147 @@ class EmailVerificationTest extends TestCase
         // 5. Assert another account's verification status is unaffected
         $this->assertNull($anotherUser->fresh()->email_verified_at);
         $this->assertTrue((bool) $anotherUser->fresh()->email_verification_required);
+    }
+
+    public function test_differently_cased_password_reset_never_redirects_mail_and_updates_only_intended_account(): void
+    {
+        Mail::fake();
+
+        // Target user with mixed-case email
+        $owner = User::factory()->create([
+            'name' => 'Original Owner',
+            'email' => 'Owner@Restaurant.com',
+            'password' => bcrypt('OriginalPass123!'),
+            'email_verification_required' => false,
+            'email_verified_at' => now(),
+        ]);
+
+        $biz1 = Business::create([
+            'name' => 'Owner Cafe',
+            'slug' => 'owner-cafe-' . \Illuminate\Support\Str::random(5),
+            'type' => 'restaurant',
+            'currency' => 'PKR',
+            'timezone' => 'Asia/Karachi',
+            'plan' => 'business',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(10),
+        ]);
+        BusinessMember::create([
+            'business_id' => $biz1->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // Unrelated user whose credentials must remain unaffected
+        $unrelated = User::factory()->create([
+            'name' => 'Unrelated Neighbor',
+            'email' => 'neighbor@restaurant.com',
+            'password' => bcrypt('NeighborPass123!'),
+            'email_verification_required' => false,
+            'email_verified_at' => now(),
+        ]);
+
+        $biz2 = Business::create([
+            'name' => 'Neighbor Cafe',
+            'slug' => 'neighbor-cafe-' . \Illuminate\Support\Str::random(5),
+            'type' => 'restaurant',
+            'currency' => 'PKR',
+            'timezone' => 'Asia/Karachi',
+            'plan' => 'business',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(10),
+        ]);
+        BusinessMember::create([
+            'business_id' => $biz2->id,
+            'user_id' => $unrelated->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        // 1. Request forgot password using lowercase variant
+        $forgotRes = $this->postJson('/api/v1/auth/forgot-password', [
+            'email' => 'owner@restaurant.com',
+        ]);
+        $forgotRes->assertStatus(200);
+
+        // Assert reset mail is sent STRICTLY to stored email Owner@Restaurant.com, never redirecting to caller casing
+        $capturedCode = null;
+        Mail::assertSent(ResetPasswordMail::class, function ($mail) use (&$capturedCode) {
+            $this->assertTrue($mail->hasTo('Owner@Restaurant.com'));
+            $this->assertFalse($mail->hasTo('owner@restaurant.com'));
+            $capturedCode = $mail->resetCode;
+            return true;
+        });
+        $this->assertNotNull($capturedCode);
+
+        // 2. Reset password using another casing variant (e.g. UPPERCASE)
+        $resetRes = $this->postJson('/api/v1/auth/reset-password', [
+            'email' => 'OWNER@RESTAURANT.COM',
+            'token' => $capturedCode,
+            'password' => 'BrandNewPassword123!',
+        ]);
+        $resetRes->assertStatus(200);
+
+        // 3. Verify target owner can log in with new password
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'owner@restaurant.com',
+            'password' => 'BrandNewPassword123!',
+        ]);
+        $loginRes->assertStatus(200);
+        $loginRes->assertJsonPath('data.user.email', 'Owner@Restaurant.com');
+
+        // Verify target owner old password fails
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'owner@restaurant.com',
+            'password' => 'OriginalPass123!',
+        ])->assertStatus(401);
+
+        // 4. Crucial: verify unrelated user credentials are completely unaffected
+        $unrelatedLogin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'neighbor@restaurant.com',
+            'password' => 'NeighborPass123!',
+        ]);
+        $unrelatedLogin->assertStatus(200);
+        $unrelatedLogin->assertJsonPath('data.user.email', 'neighbor@restaurant.com');
+    }
+
+    public function test_concurrent_differently_cased_signups_are_blocked_atomically_by_database_constraint(): void
+    {
+        // 1. Initial user registers with mixed-case
+        $signup1 = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Atomic First',
+            'email' => 'AtomicOwner@Restaurant.com',
+            'password' => 'Password123!',
+            'phone' => '+923001122998',
+            'business_name' => 'Atomic Bistro',
+            'business_type' => 'restaurant',
+            'address' => 'Mall Road, Murree',
+        ]);
+        $signup1->assertStatus(201);
+
+        $this->assertEquals(1, User::whereRaw('LOWER(email) = ?', ['atomicowner@restaurant.com'])->count());
+
+        // 2. Direct database insertion simulating race condition bypassing application validation
+        $caughtException = false;
+        try {
+            User::create([
+                'name' => 'Atomic Race Impostor',
+                'email' => 'atomicowner@restaurant.com',
+                'password' => bcrypt('Password123!'),
+                'phone' => '+923001122999',
+            ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            $caughtException = true;
+            $msg = strtolower($e->getMessage());
+            $this->assertTrue(str_contains($msg, 'unique') || str_contains($msg, 'users_email_lower_unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true));
+        }
+
+        $this->assertTrue($caughtException, 'Database must reject concurrent case-variant insertions with unique constraint violation.');
+
+        // Total users for that email remains strictly 1
+        $this->assertEquals(1, User::whereRaw('LOWER(email) = ?', ['atomicowner@restaurant.com'])->count());
     }
 }
