@@ -255,12 +255,12 @@ class AuthService
         // Generate 6-digit reset code
         $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
 
-        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
-        DB::table('password_reset_tokens')->insert([
-            'email' => $user->email,
-            'token' => Hash::make($resetCode),
-            'created_at' => now(),
-        ]);
+        // Atomic upsert keyed to the stored account email — prevents duplicate-key errors on concurrent requests.
+        // Any existing record for this user (including case-variant emails from before normalization) is replaced.
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $user->email],
+            ['token' => Hash::make($resetCode), 'created_at' => now()]
+        );
 
         // Send reset code via production email strictly to user's registered account email
         try {

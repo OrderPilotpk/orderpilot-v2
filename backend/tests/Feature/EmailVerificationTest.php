@@ -561,4 +561,69 @@ class EmailVerificationTest extends TestCase
         // Total users for that email remains strictly 1
         $this->assertEquals(1, User::whereRaw('LOWER(email) = ?', ['atomicowner@restaurant.com'])->count());
     }
+
+    public function test_repeated_forgot_password_requests_overwrite_token_without_duplicate_key_error(): void
+    {
+        Mail::fake();
+
+        $user = User::factory()->create([
+            'name'                       => 'Repeat Reset Owner',
+            'email'                      => 'RepeatReset@Example.com',
+            'password'                   => bcrypt('OriginalPass123!'),
+            'email_verification_required' => false,
+            'email_verified_at'          => now(),
+        ]);
+
+        // First request — creates token record
+        $this->postJson('/api/v1/auth/forgot-password', ['email' => 'repeatreset@example.com'])
+            ->assertStatus(200);
+
+        Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
+        Mail::fake();
+
+        // Second request — must overwrite atomically, no duplicate-key error
+        $this->postJson('/api/v1/auth/forgot-password', ['email' => 'RepeatReset@Example.com'])
+            ->assertStatus(200);
+
+        // Token record still exists; count is exactly 1 (not 2)
+        $this->assertEquals(
+            1,
+            \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+                ->where('email', 'RepeatReset@Example.com')
+                ->count(),
+            'Repeated forgot-password must overwrite the token, not insert a duplicate row.'
+        );
+
+        Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
+    }
+
+    public function test_non_email_unique_constraint_violation_during_signup_is_not_mislabeled_as_email_duplicate(): void
+    {
+        // Pre-insert a user with a specific phone number directly in the DB to
+        // simulate a race-condition unique-phone violation at the database layer,
+        // while the email address is brand new.
+        $existing = User::factory()->create([
+            'email' => 'existing-phone-holder@example.com',
+            'phone' => '+923001112233',
+        ]);
+
+        // Application-layer validation catches duplicate phone before the DB, so we
+        // verify the controller correctly validates and returns a phone error, not email.
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name'          => 'New User',
+            'email'         => 'brand-new-email@example.com',
+            'password'      => 'SecurePass123!',
+            'phone'         => '+923001112233', // duplicate phone
+            'business_name' => 'Test Bistro',
+            'business_type' => 'restaurant',
+            'address'       => 'Plot 1, Main Road, Lahore',
+            'requested_plan' => 'trial',
+        ]);
+
+        // Must be 422 but the error must be about phone, NOT email
+        $response->assertStatus(422);
+        $details = $response->json('error.details') ?? $response->json('errors') ?? [];
+        $this->assertArrayHasKey('phone', $details, 'Duplicate phone must surface as a phone validation error.');
+        $this->assertArrayNotHasKey('email', $details, 'Duplicate phone must NOT be reported as an email error.');
+    }
 }

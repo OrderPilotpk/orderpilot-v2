@@ -171,7 +171,9 @@ class AuthController extends Controller
             $result = $this->authService->signup($validated);
         } catch (\Illuminate\Database\QueryException $e) {
             $msg = strtolower($e->getMessage());
-            if (str_contains($msg, 'unique') || str_contains($msg, 'users_email') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true)) {
+            $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
+            $isEmailConstraint = str_contains($msg, 'email') || str_contains($msg, 'users_email_lower_unique');
+            if ($isUniqueViolation && $isEmailConstraint) {
                 return ApiResponse::error(
                     'VALIDATION_ERROR',
                     'This email address is already registered. Please log in or use another email.',
