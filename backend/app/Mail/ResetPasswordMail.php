@@ -38,10 +38,25 @@ class ResetPasswordMail extends Mailable
         $escapedName = htmlspecialchars($this->userName);
         $year = date('Y');
 
-        $baseUrl = env('FRONTEND_URL');
-        if (empty($baseUrl)) {
-            $appUrl = env('APP_URL', 'https://app.orderpilot.pk');
-            $baseUrl = str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl);
+        $baseUrl = config('app.frontend_url') ?? env('FRONTEND_URL');
+        $appUrl = (string) (config('app.url') ?? env('APP_URL', ''));
+
+        $isStaging = app()->environment('staging')
+            || str_contains($appUrl, 'staging')
+            || (is_string($baseUrl) && str_contains($baseUrl, 'staging'));
+
+        $isProduction = app()->environment('production')
+            || (str_contains($appUrl, 'orderpilot.pk') && ! $isStaging)
+            || (is_string($baseUrl) && str_contains($baseUrl, 'orderpilot.pk') && ! $isStaging);
+
+        if ($isStaging && (empty($baseUrl) || str_contains($baseUrl, 'localhost') || str_contains($baseUrl, '127.0.0.1'))) {
+            $baseUrl = 'https://staging.orderpilot.pk';
+        } elseif ($isProduction && (empty($baseUrl) || str_contains($baseUrl, 'localhost') || str_contains($baseUrl, '127.0.0.1'))) {
+            $baseUrl = 'https://app.orderpilot.pk';
+        } elseif (empty($baseUrl)) {
+            $baseUrl = ! empty($appUrl)
+                ? str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl)
+                : 'https://app.orderpilot.pk';
         }
         $baseUrl = rtrim($baseUrl, '/');
         $resetUrl = "{$baseUrl}/forgot-password?email=".urlencode($this->userEmail).'&code='.urlencode($this->resetCode);
