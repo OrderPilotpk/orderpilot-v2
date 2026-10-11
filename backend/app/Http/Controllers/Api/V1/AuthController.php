@@ -61,7 +61,17 @@ class AuthController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
+            'email' => [
+                'required',
+                'email',
+                'max:255',
+                'unique:users,email',
+                function ($attribute, $value, $fail) {
+                    if ($value && User::whereRaw('LOWER(email) = ?', [strtolower(trim($value))])->exists()) {
+                        $fail('This email address is already registered. Please log in or use another email.');
+                    }
+                },
+            ],
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()->symbols()],
             'phone' => [
                 'nullable',
@@ -549,7 +559,7 @@ class AuthController extends Controller
         RateLimiter::hit($emailKey, 300); // 5 minutes decay
         RateLimiter::hit($ipKey, 300);
 
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
 
         // Account enumeration protection: return uniform generic response
         if ($user && (bool) $user->email_verification_required && $user->email_verified_at === null) {

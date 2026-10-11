@@ -138,7 +138,7 @@ class AuthService
 
     public function login(string $email, string $password, bool $rememberMe = true): ?array
     {
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             return null;
@@ -242,7 +242,7 @@ class AuthService
 
     public function forgotPassword(string $email): array
     {
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user) {
             // Return neutral response to prevent user enumeration
@@ -288,7 +288,7 @@ class AuthService
             );
         }
 
-        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+        $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $record) {
             RateLimiter::hit($rateLimitKey, 900); // 15 min lock
@@ -299,7 +299,7 @@ class AuthService
         // Token expiry after 15 minutes (hardened from 60 mins)
         $createdAt = Carbon::parse($record->created_at);
         if ($createdAt->diffInMinutes(now()) > 15) {
-            DB::table('password_reset_tokens')->where('email', $email)->delete();
+            DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->delete();
             RateLimiter::hit($rateLimitKey, 900);
 
             return false;
@@ -316,7 +316,7 @@ class AuthService
 
         RateLimiter::clear($rateLimitKey);
 
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
         if (! $user) {
             return false;
         }
@@ -327,7 +327,7 @@ class AuthService
         $user->tokens()->delete();
 
         // Delete reset token
-        DB::table('password_reset_tokens')->where('email', $email)->delete();
+        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->delete();
 
         return true;
     }

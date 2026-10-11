@@ -330,4 +330,92 @@ class EmailVerificationTest extends TestCase
             'password' => 'password',
         ])->assertStatus(403)->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
     }
+
+    public function test_mixed_case_signup_email_resend_dispatches_correct_mail_and_prevents_duplicate_accounts(): void
+    {
+        Mail::fake();
+
+        // Another account whose verification status must remain unaffected
+        $anotherUser = User::factory()->create([
+            'email' => 'unaffected-other@restaurant.com',
+            'email_verification_required' => true,
+            'email_verified_at' => null,
+        ]);
+
+        $initialUserCount = User::count();
+        $initialBusinessCount = Business::count();
+
+        // 1. Register an account using Owner@Restaurant.com
+        $signupRes = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Case Sensitive Owner',
+            'email' => 'Owner@Restaurant.com',
+            'password' => 'SecurePass123!',
+            'phone' => '+923005544332',
+            'business_name' => 'Case Sensitive Bistro',
+            'business_type' => 'restaurant',
+            'address' => 'Plot 45, Mall Road, Murree',
+            'requested_plan' => 'trial',
+        ]);
+
+        $signupRes->assertStatus(201);
+        $signupRes->assertJsonPath('data.approval_pending', true);
+        $signupRes->assertJsonPath('data.email_verification_required', true);
+
+        $registeredUser = User::whereRaw('LOWER(email) = ?', ['owner@restaurant.com'])->first();
+        $this->assertNotNull($registeredUser);
+        $this->assertEquals('Owner@Restaurant.com', $registeredUser->email);
+        $this->assertNull($registeredUser->email_verified_at);
+
+        $userCountAfterSignup = User::count();
+        $businessCountAfterSignup = Business::count();
+        $this->assertEquals($initialUserCount + 1, $userCountAfterSignup);
+        $this->assertEquals($initialBusinessCount + 1, $businessCountAfterSignup);
+
+        // Reset mail fake to isolate resend dispatch assertion
+        Mail::fake();
+
+        // 2. Request resend using lowercase owner@restaurant.com
+        $resendRes = $this->postJson('/api/v1/auth/email/resend', [
+            'email' => 'owner@restaurant.com',
+        ]);
+
+        $resendRes->assertStatus(200);
+        $resendRes->assertJsonPath(
+            'data.message',
+            'If an unverified account exists for this email, a verification link has been sent.'
+        );
+
+        // 3. Assert the correct user's verification email is dispatched
+        Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($registeredUser) {
+            $this->assertEquals($registeredUser->id, $mail->user->id);
+            $this->assertEquals('Owner@Restaurant.com', $mail->user->email);
+            $this->assertStringContainsString('/verify-email?id=' . $registeredUser->id, $mail->verificationUrl);
+            $this->assertStringContainsString('hash=' . sha1('Owner@Restaurant.com'), $mail->verificationUrl);
+            return true;
+        });
+
+        // 4. Assert no duplicate user/business is created
+        $this->assertEquals($userCountAfterSignup, User::count());
+        $this->assertEquals($businessCountAfterSignup, Business::count());
+        $this->assertEquals(1, User::whereRaw('LOWER(email) = ?', ['owner@restaurant.com'])->count());
+
+        // Attempting duplicate signup with different casing is rejected
+        $duplicateSignupRes = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Duplicate Impostor',
+            'email' => 'owner@restaurant.com',
+            'password' => 'SecurePass123!',
+            'phone' => '+923009988112',
+            'business_name' => 'Duplicate Bistro',
+            'business_type' => 'restaurant',
+            'address' => 'Plot 45, Mall Road, Murree',
+        ]);
+        $duplicateSignupRes->assertStatus(422);
+        $duplicateDetails = $duplicateSignupRes->json('error.details') ?? [];
+        $this->assertArrayHasKey('email', $duplicateDetails);
+        $this->assertEquals($userCountAfterSignup, User::count());
+
+        // 5. Assert another account's verification status is unaffected
+        $this->assertNull($anotherUser->fresh()->email_verified_at);
+        $this->assertTrue((bool) $anotherUser->fresh()->email_verification_required);
+    }
 }
