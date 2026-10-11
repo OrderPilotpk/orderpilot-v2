@@ -306,19 +306,12 @@ class AiQualityEvaluationService
 
         $confirmedAiOrdersCount = (int) (clone $ordersQuery)->count();
 
-        // Only use a denominator when AI-origin resolution is directly verifiable and appropriately linked to cost.
-        // Otherwise return NOT MEASURED!
-        $hasVerifiableDenominator = ($confirmedAiOrdersCount > 0) && ($providerCostPkrSum > 0 || $customerBillablePkrSum > 0);
-
-        $costPerResolvedInteraction = $hasVerifiableDenominator
-            ? round($providerCostPkrSum / $confirmedAiOrdersCount, 2)
-            : self::NOT_MEASURED;
-
-        $billablePerResolvedInteraction = $hasVerifiableDenominator
-            ? round($customerBillablePkrSum / $confirmedAiOrdersCount, 2)
-            : self::NOT_MEASURED;
-
-        $isCostMeasured = $hasVerifiableDenominator;
+        // Until direct interaction-level cost linkage exists between provider calls and qualifying orders,
+        // dividing aggregate provider costs by separately counted qualifying orders produces unproven attribution.
+        // Therefore, per-resolved-interaction cost metrics must remain strictly NOT MEASURED.
+        $costPerResolvedInteraction = self::NOT_MEASURED;
+        $billablePerResolvedInteraction = self::NOT_MEASURED;
+        $isCostMeasured = false;
 
         // Build cleanly structured response
         return [

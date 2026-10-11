@@ -621,4 +621,218 @@ class RestaurantTransactionalAiToolsTest extends TestCase
 
         $this->assertFalse($called, 'AI engine must not be invoked when business AI is disabled');
     }
+
+    public function test_order_intent_segmentation_distinguishes_menu_items_from_address_and_payment(): void
+    {
+        $category = MenuCategory::firstOrCreate(
+            ['business_id' => $this->restaurantA->id, 'name' => 'Specials'],
+            ['sort_order' => 2]
+        );
+
+        $biryani = MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'Special Biryani',
+            'aliases' => ['biryni', 'biryani'],
+            'price' => 400.00,
+            'is_available' => true,
+        ]);
+
+        $tikkaPizza = MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'Tikka Pizza',
+            'aliases' => ['tikka pizza'],
+            'price' => 1100.00,
+            'is_available' => true,
+        ]);
+
+        $zingerFilet = MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'Zinger Filet',
+            'aliases' => ['zinger filet'],
+            'price' => 750.00,
+            'is_available' => true,
+        ]);
+
+        $fries = MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'French Fries',
+            'aliases' => ['fries'],
+            'price' => 250.00,
+            'is_available' => true,
+        ]);
+
+        // Scenario 1: "1 Zinger Burger Street 5, Phase 2, Qasimabad cod pe" -> one Zinger Burger, quantity 1
+        $conv1 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msg1 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 Zinger Burger Street 5, Phase 2, Qasimabad cod pe',
+            'status' => 'received',
+        ]);
+        $context1 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv1->id,
+            'incoming_message_id' => (string) $msg1->id,
+            'incoming_text' => $msg1->content,
+        ];
+        $res1 = $this->addToCartTool->execute([], $context1);
+        $this->assertArrayNotHasKey('error', $res1);
+        $this->assertEquals(1, $res1['items_count']);
+        $this->assertEquals('Zinger Burger', $res1['items'][0]['name']);
+        $this->assertEquals(1, $res1['items'][0]['quantity']);
+
+        // Scenario 2: "2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo" -> three lines, quantities 2/2/1, correct canonical subtotal
+        // Subtotal: (400 * 2) + (1100 * 2) + (750 * 1) = 800 + 2200 + 750 = 3750
+        $conv2 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msg2 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv2->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo',
+            'status' => 'received',
+        ]);
+        $context2 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv2->id,
+            'incoming_message_id' => (string) $msg2->id,
+            'incoming_text' => $msg2->content,
+        ];
+        $res2 = $this->addToCartTool->execute([], $context2);
+        $this->assertArrayNotHasKey('error', $res2);
+        $this->assertEquals(3, $res2['items_count']);
+        $this->assertEquals(3750, $res2['subtotal']);
+        $itemsByName = collect($res2['items'])->keyBy('name');
+        $this->assertEquals(2, $itemsByName['Special Biryani']['quantity']);
+        $this->assertEquals(2, $itemsByName['Tikka Pizza']['quantity']);
+        $this->assertEquals(1, $itemsByName['Zinger Filet']['quantity']);
+
+        // Scenario 3: "1 burger, 2 fries, Street 5, Phase 2" -> both requested items, no extra items
+        $conv3 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msg3 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv3->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 burger, 2 fries, Street 5, Phase 2',
+            'status' => 'received',
+        ]);
+        $context3 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv3->id,
+            'incoming_message_id' => (string) $msg3->id,
+            'incoming_text' => $msg3->content,
+        ];
+        $res3 = $this->addToCartTool->execute([], $context3);
+        $this->assertArrayNotHasKey('error', $res3);
+        $this->assertEquals(2, $res3['items_count']);
+        $cart3Items = collect($res3['items'])->keyBy('name');
+        $this->assertEquals(1, $cart3Items['Zinger Burger']['quantity']);
+        $this->assertEquals(2, $cart3Items['French Fries']['quantity']);
+
+        // Scenario 4: One real requested menu item unavailable -> no partial mutation (atomic failure)
+        $conv4 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msg4 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv4->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 burger, 1 Special Pizza, Street 5, Phase 2',
+            'status' => 'received',
+        ]);
+        $context4 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv4->id,
+            'incoming_message_id' => (string) $msg4->id,
+            'incoming_text' => $msg4->content,
+        ];
+        $res4 = $this->addToCartTool->execute([], $context4);
+        $this->assertFalse($res4['success']);
+        $this->assertEquals('ITEM_UNAVAILABLE', $res4['error']);
+        $cart4 = Cart::where('conversation_id', $conv4->id)->first();
+        $this->assertTrue(! $cart4 || $cart4->items->isEmpty(), 'Cart must not undergo partial mutation on unavailable item');
+
+        // Scenario 5: Ambiguous second item -> ask clarification; no partial mutation
+        MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'Chicken Alfredo Pasta',
+            'aliases' => ['alfredo pasta', 'pasta'],
+            'price' => 800.00,
+            'is_available' => true,
+        ]);
+        MenuItem::create([
+            'business_id' => $this->restaurantA->id,
+            'category_id' => $category->id,
+            'name' => 'Spicy Red Sauce Pasta',
+            'aliases' => ['red pasta', 'pasta'],
+            'price' => 750.00,
+            'is_available' => true,
+        ]);
+        $conv5 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msg5 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv5->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 burger, 1 pasta, Street 5, Phase 2',
+            'status' => 'received',
+        ]);
+        $context5 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $conv5->id,
+            'incoming_message_id' => (string) $msg5->id,
+            'incoming_text' => $msg5->content,
+        ];
+        $res5 = $this->addToCartTool->execute([], $context5);
+        $this->assertFalse($res5['success']);
+        $this->assertTrue($res5['clarification_required'] ?? false);
+        $this->assertEquals('ITEM_SELECTION_REQUIRED', $res5['error']);
+        $cart5 = Cart::where('conversation_id', $conv5->id)->first();
+        $this->assertTrue(! $cart5 || $cart5->items->isEmpty(), 'Cart must not undergo partial mutation when second item is ambiguous');
+
+        // Scenario 6: Retry same inbound message -> no duplicated cart items (idempotency)
+        $res3Retry = $this->addToCartTool->execute([], $context3);
+        $this->assertTrue($res3Retry['success']);
+        $this->assertTrue($res3Retry['idempotent_replay'] ?? false);
+        $this->assertEquals(2, $res3Retry['items_count']);
+        $cart3Fresh = Cart::where('conversation_id', $conv3->id)->first();
+        $this->assertCount(2, $cart3Fresh->items);
+    }
 }

@@ -2489,6 +2489,7 @@ class CustomerChoiceGrounder
 
         $actions = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
         $quantities = '\d+|ek|do|teen|char|paanch|one|two|three|four|five';
+        $addressMarkers = 'street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address';
 
         foreach ($rawSegments as $raw) {
             $trimmed = trim($raw);
@@ -2496,24 +2497,39 @@ class CustomerChoiceGrounder
                 continue;
             }
 
-            // Check if within this segment there are multiple item commands separated by action verbs
-            $actionReplaced = (string) preg_replace('/(\b(?:'.$actions.')\b)\s+(\b(?:'.$quantities.')\b)/iu', '$1#SPLIT#$2', $trimmed);
-            $actionSubSegments = explode('#SPLIT#', $actionReplaced);
+            // Split on address boundary when preceded by item text e.g. "1 Zinger Burger Street 5" -> "1 Zinger Burger", "Street 5"
+            $addressSplit = (string) preg_replace(
+                '/(?<=[a-zA-Z\x{0600}-\x{06FF}0-9])\s+(?=\b(?:(?:'.$addressMarkers.')\s*#?\s*[a-z0-9\-]+|deliver\s+to|delivery\s+at|delivery\s+address)\b)/iu',
+                '#SPLIT#',
+                $trimmed
+            );
+            $addressSubSegments = explode('#SPLIT#', $addressSplit);
 
-            foreach ($actionSubSegments as $sub) {
-                $subTrimmed = trim($sub);
-                if ($subTrimmed === '') {
+            foreach ($addressSubSegments as $addrSub) {
+                $addrTrimmed = trim($addrSub);
+                if ($addrTrimmed === '') {
                     continue;
                 }
 
-                // Check for embedded quantity boundary e.g. "biryani 2 pizza"
-                $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
-                $numSubSegments = explode('#SPLIT#', $numReplaced);
+                // Check if within this segment there are multiple item commands separated by action verbs
+                $actionReplaced = (string) preg_replace('/(\b(?:'.$actions.')\b)\s+(\b(?:'.$quantities.')\b)/iu', '$1#SPLIT#$2', $addrTrimmed);
+                $actionSubSegments = explode('#SPLIT#', $actionReplaced);
 
-                foreach ($numSubSegments as $nSub) {
-                    $nTrimmed = trim($nSub);
-                    if ($nTrimmed !== '') {
-                        $refinedSegments[] = $nTrimmed;
+                foreach ($actionSubSegments as $sub) {
+                    $subTrimmed = trim($sub);
+                    if ($subTrimmed === '') {
+                        continue;
+                    }
+
+                    // Check for embedded quantity boundary e.g. "biryani 2 pizza"
+                    $numReplaced = (string) preg_replace('/([a-zA-Z\x{0600}-\x{06FF}]{3})\s+((\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s+[a-zA-Z\x{0600}-\x{06FF}]+)/iu', '$1#SPLIT#$2', $subTrimmed);
+                    $numSubSegments = explode('#SPLIT#', $numReplaced);
+
+                    foreach ($numSubSegments as $nSub) {
+                        $nTrimmed = trim($nSub);
+                        if ($nTrimmed !== '') {
+                            $refinedSegments[] = $nTrimmed;
+                        }
                     }
                 }
             }
@@ -2529,8 +2545,22 @@ class CustomerChoiceGrounder
     {
         $clean = mb_strtolower(trim($segmentText));
 
+        // Strip address patterns with numbers so address numbers (Street 5, Phase 2, Unit 7) are never classified as item quantities
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip order action verbs so words like "kar do" / "kr do" are not parsed as numeral "do" (2)
+        $cleanWithoutAddress = (string) preg_replace(
+            '/\b(?:kar|kr|karo|kardo|krdo|bhej|mangwa|de|pack)\s+do\b/iu',
+            ' ',
+            $cleanWithoutAddress
+        );
+
         // 1. Explicit digits at start or end
-        if (preg_match('/(?:^|[^\d\w])(\d+)\s*(?:x|pcs|pieces)?(?:\s+|$)/iu', $clean, $m)) {
+        if (preg_match('/(?:^|[^\d\w])(\d+)\s*(?:x|pcs|pieces)?(?:\s+|$)/iu', $cleanWithoutAddress, $m)) {
             $val = (int) $m[1];
             if ($val > 0 && $val <= 100) {
                 return $val;
@@ -2552,7 +2582,7 @@ class CustomerChoiceGrounder
         ];
 
         foreach ($wordsMap as $word => $val) {
-            if (preg_match('/(?:^|[^\w])'.preg_quote($word, '/').'(?:\s+|$|[^\w])/iu', $clean)) {
+            if (preg_match('/(?:^|[^\w])'.preg_quote($word, '/').'(?:\s+|$|[^\w])/iu', $cleanWithoutAddress)) {
                 return $val;
             }
         }
@@ -2568,6 +2598,112 @@ class CustomerChoiceGrounder
         $clean = mb_strtolower(trim($segmentText));
 
         return (bool) preg_match('/(?:\b|_|^|[^a-zA-Z0-9])(?:nahi|nahin|mat|cancel|remove|na|don\'t|dont|not|hata\s*do|bina)(?:\b|_|$|[^a-zA-Z0-9])/iu', $clean);
+    }
+
+    /**
+     * Check if a segment text has explicit food order intent (e.g. quantity + non-address nouns, or action verb).
+     */
+    public function containsExplicitItemOrderIntent(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Action verbs demanding food
+        $orderActionPattern = '/\b(?:kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do|order\s*karna|order\s*krna)\b/iu';
+        if (preg_match($orderActionPattern, $clean)) {
+            return true;
+        }
+
+        // Strip address patterns with numbers
+        $withoutAddress = (string) preg_replace(
+            '/\b(?:street|st\.?|phase|sector|sec\.?|block|plot|unit|house|hno|h#|makan|flat|apt\.?|apartment|floor|shop|plaza|gali|gate|lane|road|rd\.?)\s*#?\s*[a-z0-9\-]+/iu',
+            ' ',
+            $clean
+        );
+
+        // Strip payment patterns
+        $withoutPayment = (string) preg_replace(
+            '/\b(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|cash)\b(?:\s+(?:pe|par|per|se|me|mein))?/iu',
+            ' ',
+            $withoutAddress
+        );
+
+        // Strip common delivery keywords
+        $withoutDelivery = (string) preg_replace(
+            '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|call\s+before\s+arriving)\b/iu',
+            ' ',
+            $withoutPayment
+        );
+
+        $trimmed = trim($withoutDelivery);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        // If there is an explicit digit or word numeral remaining along with text
+        $hasDigit = preg_match('/(?:^|[^\d\w])(\d+|ek|do|teen|char|paanch|one|two|three|four|five)\s*([a-zA-Z\x{0600}-\x{06FF}]+)/iu', $trimmed, $m);
+        if ($hasDigit) {
+            $word = mb_strtolower($m[2] ?? '');
+            $fillerWords = ['pe', 'par', 'per', 'se', 'me', 'mein', 'bhai', 'yar', 'plz', 'please', 'pcs', 'piece', 'pieces', 'x'];
+            if (! in_array($word, $fillerWords, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents delivery address, fulfillment, payment,
+     * or conversational routing context rather than an intended menu item.
+     */
+    public function isDeliveryOrPaymentContextSegment(string $segmentText, bool $hasContextInMessage = false): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // If the segment explicitly expresses order intent (e.g. "2 biryani", "1 dragon sushi"), it's an item, not context
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // 1. Payment methods & payment particles
+        $paymentPattern = '/\b(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment|cash)\b(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?/iu';
+        if (preg_match($paymentPattern, $clean)) {
+            return true;
+        }
+
+        // 2. Structured address patterns with numbers / letters
+        // e.g. "street 5", "phase 2", "unit 7", "sector f-11", "block b", "house 12", "flat 4a", "plot 123", "floor 3"
+        $addressStructuredPattern = '/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|unit|bldg|building|shop|plaza|sector|sec\.?|phase|block|plot|colony|society|town|scheme|mohallah|area|gate|chowk)\s*#?\s*[a-z0-9\-]+/iu';
+        if (preg_match($addressStructuredPattern, $clean)) {
+            return true;
+        }
+
+        // 3. Address / delivery / fulfillment keywords & landmarks
+        // e.g. "near hospital", "opposite mosque", "deliver to...", "delivery address", "call before arriving"
+        $addressKeywordPattern = '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|near|opposite|opp\.?|behind|beside|ke\s+paas|ke\s+pas|k\s+pas|k\s+paas|samne|ke\s+samne|call\s+before\s+arriving|call\s+krna|call\s+karna|jaldi\s+lana|jaldi\s+bhejo|address|pata|dropoff|drop\s+off)\b/iu';
+        if (preg_match($addressKeywordPattern, $clean)) {
+            return true;
+        }
+
+        // 4. Standalone conversational pleasantries / filler
+        $fillerPattern = '/^(?:please|plz|shukriya|thanks|thank\s+you|ok|theek\s+hai|thik\s+hai|ji|haan|yes|no|bhai|yar|yaar)$/iu';
+        if (preg_match($fillerPattern, $clean)) {
+            return true;
+        }
+
+        // 5. If address/delivery context is already present in the overall message,
+        // any non-item segment without explicit order intent (e.g. area name without numbers) is address context
+        if ($hasContextInMessage) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -2593,6 +2729,15 @@ class CustomerChoiceGrounder
         $activeDeals = MenuDeal::where('business_id', $businessId)
             ->with(['items.menuItem.variants'])
             ->get();
+
+        $hasAddressOrPaymentInMessage = false;
+        foreach ($segments as $s) {
+            $sClean = mb_strtolower(trim($s));
+            if (preg_match('/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address|cod|cash\s+on\s+delivery)\b/iu', $sClean)) {
+                $hasAddressOrPaymentInMessage = true;
+                break;
+            }
+        }
 
         $parsedSegments = [];
         $hasUnavailable = false;
@@ -2740,6 +2885,16 @@ class CustomerChoiceGrounder
                     'status' => 'ambiguous',
                     'candidate_items' => $itemMatch['candidate_items'],
                     'quantity' => $qty,
+                ];
+                continue;
+            }
+
+            // If not matched as MenuItem or Deal, check if it's delivery address or payment context
+            if ($this->isDeliveryOrPaymentContextSegment($segment, $hasAddressOrPaymentInMessage)) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'delivery_or_payment',
                 ];
                 continue;
             }

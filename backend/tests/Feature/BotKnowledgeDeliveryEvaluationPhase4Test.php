@@ -753,12 +753,14 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
             'placed_at' => now(),
         ]);
 
-        // Now denominator is verifiable (1 confirmed order)
+        // When confirmed order exists: operating and billable totals remain intact, but per-resolved-interaction cost remains NOT MEASURED until direct linkage exists
         $evalWithOrder = $evalService->evaluate($this->businessB->id, 30);
         $this->assertEquals(1, $evalWithOrder['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
-        $this->assertEquals(12.00, $evalWithOrder['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
-        $this->assertEquals(20.00, $evalWithOrder['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
-        $this->assertEquals('measured', $evalWithOrder['measured_values']['tracked_ai_cost']['status']);
+        $this->assertEquals(12.00, $evalWithOrder['measured_values']['tracked_ai_cost']['provider_operating_cost_pkr']);
+        $this->assertEquals(20.00, $evalWithOrder['measured_values']['tracked_ai_cost']['customer_billable_total_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalWithOrder['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalWithOrder['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalWithOrder['measured_values']['tracked_ai_cost']['status']);
     }
 
     /**
@@ -1192,9 +1194,9 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
 
         $evalReal = $evalService->evaluate($biz->id, 30);
         $this->assertEquals(1, $evalReal['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
-        $this->assertEquals(50.00, $evalReal['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
-        $this->assertEquals(75.00, $evalReal['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
-        $this->assertEquals('measured', $evalReal['measured_values']['tracked_ai_cost']['status']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalReal['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalReal['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalReal['measured_values']['tracked_ai_cost']['status']);
 
         // Subcase G: Paid order (status = placed, payment_status = paid) -> counts as resolved!
         $paidOrder = RestaurantOrder::create([
@@ -1215,8 +1217,9 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
 
         $evalWithPaid = $evalService->evaluate($biz->id, 30);
         $this->assertEquals(2, $evalWithPaid['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
-        $this->assertEquals(25.00, $evalWithPaid['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
-        $this->assertEquals(37.50, $evalWithPaid['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalWithPaid['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalWithPaid['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalWithPaid['measured_values']['tracked_ai_cost']['status']);
     }
 
     /**
@@ -1275,5 +1278,83 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
 
         // total_cost_pkr has fixed meaning strictly matching customer billable total (zero fallback to 35.00 provider cost)
         $this->assertEquals(0.00, $costData['total_cost_pkr']);
+    }
+
+    /**
+     * 24. Unrelated provider calls cannot create a measured per-interaction cost without direct interaction-level linkage.
+     */
+    public function test_24_unrelated_provider_calls_cannot_create_measured_per_interaction_cost(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+        $biz = Business::create([
+            'name' => 'Unrelated Cost Business',
+            'slug' => 'unrelated-cost-business',
+            'type' => 'restaurant',
+            'phone' => '+923005551122',
+            'is_active' => true,
+        ]);
+        $customer = Customer::create([
+            'business_id' => $biz->id,
+            'name' => 'Unrelated Customer',
+            'phone' => '+923005551123',
+        ]);
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'customer_id' => $customer->id,
+            'session_id' => 'eval_test_unrelated_cost',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+
+        // Create provider calls that generate operating cost
+        AiProviderCall::create([
+            'business_id' => $biz->id,
+            'ai_run_id' => $run->id,
+            'conversation_id' => $conv->id,
+            'provider' => 'gemini',
+            'call_type' => 'chat',
+            'provider_mode' => 'managed',
+            'requested_model' => 'gemini-1.5-flash',
+            'actual_model' => 'gemini-1.5-flash',
+            'status' => 'success',
+            'metering_state' => 'finalized',
+            'provider_cost_pkr' => 40.00,
+            'provider_cost_usd' => 0.144,
+            'billable_ai_total_pkr' => 60.00,
+        ]);
+
+        // Create an unrelated confirmed order that was NOT linked at the interaction level
+        RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-UNRELATED-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 1000.0,
+            'total' => 1000.0,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp_ai',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $eval = $evalService->evaluate($biz->id, 30);
+        $costData = $eval['measured_values']['tracked_ai_cost'];
+
+        // Independently measurable provider cost and billable totals remain intact
+        $this->assertEquals(40.00, $costData['provider_operating_cost_pkr']);
+        $this->assertEquals(0.144, $costData['provider_operating_cost_usd']);
+        $this->assertEquals(60.00, $costData['customer_billable_total_pkr']);
+        $this->assertEquals(60.00, $costData['total_cost_pkr']);
+
+        // Without interaction-level cost linkage, per-resolved-interaction cost metrics MUST be NOT MEASURED
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $costData['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $costData['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $costData['status']);
     }
 }
