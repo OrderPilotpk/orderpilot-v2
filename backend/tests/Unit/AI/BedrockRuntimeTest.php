@@ -820,7 +820,7 @@ class BedrockRuntimeTest extends TestCase
                 'output' => [
                     'message' => [
                         'role' => 'assistant',
-                        'content' => [['text' => 'Order placed successfully!']],
+                        'content' => [['text' => 'Here is your biryani order request, please confirm.']],
                     ],
                 ],
             ]);
@@ -844,7 +844,7 @@ class BedrockRuntimeTest extends TestCase
             meteringContext: new AiProviderCallContext($business->id, null, null, 'managed', 1, null, 'apac.amazon.nova-lite-v1:0')
         );
 
-        $this->assertEquals('Order placed successfully!', $result['reply']);
+        $this->assertEquals('Here is your biryani order request, please confirm.', $result['reply']);
         $this->assertEquals('bedrock', $result['provider']);
     }
 }

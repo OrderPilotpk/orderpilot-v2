@@ -123,13 +123,32 @@ class NativeChatbotEngine implements ChatbotEngine
 
         $inputModality = $isVoice ? 'voice' : 'text';
 
-        // Resolve target response language strictly from current incoming customer text message.
+        // Resolve target response language with conversation continuity
         // DO NOT run language resolver on voice placeholder text (e.g. 🎤 [Voice Note / Audio Message]).
         $aiLangs = $business->metadata['ai_languages'] ?? null;
+        $contextLanguage = $conversation->metadata['last_detected_language'] ?? null;
+        if (empty($contextLanguage) && ! empty($recentMessages)) {
+            foreach (array_reverse($recentMessages) as $prevMsg) {
+                if (($prevMsg['role'] ?? '') === 'user' && ! empty($prevMsg['content'])) {
+                    $prevLang = $this->languageResolver->resolve((string) $prevMsg['content'], $aiLangs);
+                    if ($prevLang === CustomerLanguageResolver::LANG_ROMAN_URDU) {
+                        $contextLanguage = CustomerLanguageResolver::LANG_ROMAN_URDU;
+                        break;
+                    }
+                }
+            }
+        }
+
         $targetLanguage = $options['target_language']
-            ?? ($isVoice ? null : $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs));
+            ?? ($isVoice ? null : $this->languageResolver->resolve((string) $incomingMessage->content, $aiLangs, $contextLanguage));
         if ($targetLanguage !== null) {
             $options['target_language'] = $targetLanguage;
+            if (! $isDiagnosticReadOnly) {
+                $conversation->metadata = array_merge($conversation->metadata ?? [], [
+                    'last_detected_language' => $targetLanguage,
+                ]);
+                $conversation->saveQuietly();
+            }
         }
 
         // 2. Compose Authoritative System Instruction Prompt via Modular Prompt Composer

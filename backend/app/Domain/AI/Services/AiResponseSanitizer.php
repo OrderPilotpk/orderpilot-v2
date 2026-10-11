@@ -45,7 +45,17 @@ class AiResponseSanitizer
             return null;
         }
 
-        // 4. Clean up excessive blank lines and whitespace around removed blocks
+        // 4. Strip image Base64 data URIs, markdown/html embedded base64 images, and raw Base64 blobs
+        $sanitized = preg_replace('#!\[.*?\]\(data:image\/[^\)]+\)#i', '', $sanitized);
+        $sanitized = preg_replace('#<img[^>]+src=["\']data:image\/[^"\']+["\'][^>]*>#i', '', $sanitized);
+        $sanitized = preg_replace('#data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+\/]+={0,2}#i', '', $sanitized);
+        $sanitized = preg_replace('#\b[A-Za-z0-9+\/]{60,}={0,2}\b#', '', $sanitized);
+
+        if ($sanitized === null) {
+            return null;
+        }
+
+        // 5. Clean up excessive blank lines and whitespace around removed blocks
         $sanitized = preg_replace("/\n{3,}/", "\n\n", $sanitized);
         $trimmed = trim($sanitized);
 

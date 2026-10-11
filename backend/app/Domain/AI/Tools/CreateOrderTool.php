@@ -6,6 +6,7 @@ use App\Domain\AI\Services\CustomerChoiceGrounder;
 use App\Domain\AI\Services\DeliveryAddressGrounder;
 use App\Domain\AI\Services\OrderConfirmationGuard;
 use App\Domain\AI\Services\ServerIssuedAuthorizationContext;
+use App\Domain\CommercialBilling\CommercialOrderIntakeGuard;
 use App\Domain\CommercialBilling\CommercialOrderRestrictedException;
 use App\Domain\Restaurant\Services\PaymentMethodResolver;
 use App\Domain\Restaurant\Services\RestaurantCartService;
@@ -80,10 +81,10 @@ class CreateOrderTool implements AiToolInterface
                 ];
             }
 
-            if (app(\App\Domain\CommercialBilling\CommercialOrderIntakeGuard::class)->isRestricted($business)) {
+            if (app(CommercialOrderIntakeGuard::class)->isRestricted($business)) {
                 return [
-                    'error' => \App\Domain\CommercialBilling\CommercialOrderRestrictedException::ERROR_CODE,
-                    'message' => \App\Domain\CommercialBilling\CommercialOrderRestrictedException::SAFE_MESSAGE,
+                    'error' => CommercialOrderRestrictedException::ERROR_CODE,
+                    'message' => CommercialOrderRestrictedException::SAFE_MESSAGE,
                 ];
             }
 
@@ -251,32 +252,39 @@ class CreateOrderTool implements AiToolInterface
 
         // 4. Server-Enforced Final Order Confirmation Guard Check
         $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
+        $customerIsConfirming = ! empty($customerText) && $this->confirmationGuard->isExplicitConfirmation($customerText);
 
         // Check if customer current message is explicit confirmation
-        if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && ! empty($customerText)) {
-            if ($this->confirmationGuard->isExplicitConfirmation($customerText)) {
-                $this->confirmationGuard->authorize(
-                    $cart->conversation,
-                    $incomingMessageId,
-                    $cart,
-                    [
-                        'fulfillment_type' => $fulfillmentType,
-                        'delivery_address' => $deliveryAddress,
-                        'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
-                        'payment_method' => $canonicalPaymentMethod,
-                        'notes' => $args['notes'] ?? null,
-                    ]
-                );
-                $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
-            }
+        if ($pendingConfirmation && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING && $customerIsConfirming) {
+            $this->confirmationGuard->authorize(
+                $cart->conversation,
+                $incomingMessageId,
+                $cart,
+                [
+                    'fulfillment_type' => $fulfillmentType,
+                    'delivery_address' => $deliveryAddress,
+                    'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
+                    'payment_method' => $canonicalPaymentMethod,
+                    'notes' => $args['notes'] ?? null,
+                ]
+            );
+            $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
         }
 
         $isAuthorized = $pendingConfirmation
             && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AUTHORIZED
             && ! empty($pendingConfirmation['authorized']);
 
-        // If not authorized yet: prepare snapshot and return FINAL_CONFIRMATION_REQUIRED
+        // If not authorized yet:
         if (! $isAuthorized) {
+            // An explicit confirmation on a stale/invalid state must return actionable error, not an endless summary loop
+            if ($customerIsConfirming) {
+                return [
+                    'error' => 'STALE_CONFIRMATION_STATE',
+                    'message' => 'The order confirmation state is invalid or has expired. Please review your cart before confirming.',
+                ];
+            }
+
             $snapshot = $this->confirmationGuard->prepare($cart->conversation, $cart, [
                 'subtotal' => $cart->subtotal,
                 'delivery_fee' => $fulfillmentType === 'pickup' ? 0.00 : $cart->delivery_fee,

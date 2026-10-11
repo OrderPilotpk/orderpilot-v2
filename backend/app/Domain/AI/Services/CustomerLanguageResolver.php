@@ -5,15 +5,18 @@ namespace App\Domain\AI\Services;
 class CustomerLanguageResolver
 {
     public const LANG_ENGLISH = 'english';
+
     public const LANG_ROMAN_URDU = 'roman_urdu';
+
     public const LANG_URDU = 'urdu';
+
     public const LANG_SINDHI = 'sindhi';
 
     /**
      * Resolve the target response language strictly from the current incoming customer message,
      * filtered through business-allowed language configurations if provided.
      */
-    public function resolve(string $incomingText, ?array $allowedLanguages = null): string
+    public function resolve(string $incomingText, ?array $allowedLanguages = null, ?string $contextLanguage = null): string
     {
         $text = trim($incomingText);
         $detected = self::LANG_ENGLISH;
@@ -30,8 +33,10 @@ class CustomerLanguageResolver
             if (preg_match('/[\x{0600}-\x{06FF}\x{0750}-\x{077F}\x{08A0}-\x{08FF}\x{FB50}-\x{FDFF}\x{FE70}-\x{FEFF}]/u', $text)) {
                 $detected = $this->resolveArabicScriptLanguage($text);
             } else {
-                $detected = $this->resolveLatinScriptLanguage($text);
+                $detected = $this->resolveLatinScriptLanguage($text, $contextLanguage);
             }
+        } elseif (! empty($contextLanguage) && ! empty($normalizedAllowed[$contextLanguage])) {
+            return $contextLanguage;
         }
 
         if (! empty($normalizedAllowed[$detected])) {
@@ -165,7 +170,7 @@ class CustomerLanguageResolver
         // Domain-neutral Sindhi vocabulary & service tokens
         $sindhiTokens = [
             'آهيو', 'ڪندا', 'توهان', 'توهانجي', 'ڇا', 'جي', 'کي', 'آهي', 'ٿو', 'ٿا', '۾', 'ڪري', 'هئن',
-            'اسان', 'اپائنٽمينٽ', 'سروسز', 'رابطو', 'موجود', 'ٽائيم', 'ٽائيمنگ', 'مستقبل', 'ڊليوري'
+            'اسان', 'اپائنٽمينٽ', 'سروسز', 'رابطو', 'موجود', 'ٽائيم', 'ٽائيمنگ', 'مستقبل', 'ڊليوري',
         ];
 
         foreach ($sindhiTokens as $token) {
@@ -182,7 +187,7 @@ class CustomerLanguageResolver
         // Domain-neutral Urdu vocabulary & service tokens
         $urduTokens = [
             'کرتے', 'کرتا', 'کرتی', 'ہیں', 'ہے', 'کا', 'کی', 'کے', 'کو', 'میں', 'سے', 'پر', 'کیا',
-            'تھا', 'تھے', 'گی', 'گا', 'گے', 'ہم', 'آپ', 'ہمیں', 'نہیں', 'اپائنٹمنٹ', 'سروسز', 'فراہم', 'معلومات'
+            'تھا', 'تھے', 'گی', 'گا', 'گے', 'ہم', 'آپ', 'ہمیں', 'نہیں', 'اپائنٹمنٹ', 'سروسز', 'فراہم', 'معلومات',
         ];
 
         foreach ($urduTokens as $token) {
@@ -198,13 +203,15 @@ class CustomerLanguageResolver
         return self::LANG_URDU;
     }
 
-    private function resolveLatinScriptLanguage(string $text): string
+    private function resolveLatinScriptLanguage(string $text, ?string $contextLanguage = null): string
     {
         $clean = mb_strtolower(trim($text), 'UTF-8');
         $words = preg_split('/[\s,?.!\-]+/u', $clean, -1, PREG_SPLIT_NO_EMPTY);
 
         if (empty($words)) {
-            return self::LANG_ENGLISH;
+            return (! empty($contextLanguage) && in_array($contextLanguage, [self::LANG_ENGLISH, self::LANG_ROMAN_URDU], true))
+                ? $contextLanguage
+                : self::LANG_ENGLISH;
         }
 
         // Structural grammatical markers for Roman Urdu vs English
@@ -214,15 +221,18 @@ class CustomerLanguageResolver
             'kar', 'kr', 'karo', 'karna', 'karte', 'karti', 'karta', 'sakta', 'sakte',
             'sakti', 'kitni', 'kitna', 'kitne', 'kab', 'kaha', 'kahan', 'kaun', 'konsi',
             'konsa', 'wala', 'wali', 'wale', 'batao', 'bataen', 'batain', 'de', 'do', 'da',
-            'chahiye', 'chahye', 'ji', 'haa', 'haan', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
-            'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'shukriya', 'madad'
+            'chahiye', 'chahye', 'ji', 'jee', 'ha', 'haa', 'han', 'hnn', 'dikhao', 'dikhayein', 'dikhain', 'bhejo', 'bhejain',
+            'dedo', 'dedou', 'bhejdo', 'dikhado', 'krdo', 'kardo', 'shukriya', 'madad',
+            'bhai', 'yaar', 'boss', 'sir', 'sahab', 'sahib', 'janab', 'achi', 'achhi',
+            'behtareen', 'mashhoor', 'boti', 'karahi', 'biryani', 'qeema', 'khana', 'peena',
+            'roti', 'naan', 'raita', 'salan', 'peshkash',
         ];
 
         $englishMarkers = [
             'what', 'where', 'when', 'which', 'how', 'who', 'why', 'is', 'are', 'am', 'was',
             'were', 'the', 'this', 'that', 'these', 'those', 'do', 'does', 'did', 'have',
             'has', 'had', 'can', 'could', 'would', 'should', 'please', 'thank', 'thanks',
-            'your', 'our', 'they', 'them', 'their', 'from', 'with', 'about', 'you', 'we', 'us'
+            'your', 'our', 'they', 'them', 'their', 'from', 'with', 'about', 'you', 'we', 'us',
         ];
 
         $ruCount = 0;
@@ -247,6 +257,11 @@ class CustomerLanguageResolver
 
         if ($ruCount > 0) {
             return self::LANG_ROMAN_URDU;
+        }
+
+        // Neutral / short text without explicit language markers: preserve context language if available
+        if (! empty($contextLanguage) && in_array($contextLanguage, [self::LANG_ROMAN_URDU, self::LANG_ENGLISH], true)) {
+            return $contextLanguage;
         }
 
         return self::LANG_ENGLISH;
