@@ -21,6 +21,14 @@ export const ordersApi = {
     return Array.isArray(res.data) ? res.data : [];
   },
 
+  getActiveOrdersCount: async (): Promise<number> => {
+    const res = await apiClient<{ data: Order[]; meta?: { total?: number } }>('/restaurant/orders?status=active&page=1&per_page=1');
+    if (typeof res?.meta?.total === 'number') {
+      return res.meta.total;
+    }
+    return Array.isArray(res?.data) ? res.data.length : 0;
+  },
+
   getReceiptBlob: async (orderId: string): Promise<{ blob: Blob; contentType: string }> => {
     const blob = await apiBlob(`/restaurant/orders/${orderId}/receipt`);
     return { blob, contentType: blob.type || 'application/octet-stream' };

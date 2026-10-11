@@ -4,7 +4,8 @@ import { commercialBillingApi } from '../settings/api/commercialBillingApi';
 import { useWorkspaceStore } from '../../store/workspace.store';
 import { useOrders } from '../../hooks/useOrders';
 import { useAnalytics } from '../../hooks/useAnalytics';
-import { useInbox } from '../../hooks/useInbox';
+import { ordersApi } from '../../api/orders.api';
+import { conversationsApi } from '../../api/conversations.api';
 import { useUIStore } from '../../store/ui.store';
 import { Button } from '../../components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
@@ -26,7 +27,18 @@ import {
   Clock,
 } from 'lucide-react';
 
-function MetricChangeBadge({ changePct }: { changePct?: number | null }) {
+function MetricChangeBadge({ changePct, state }: { changePct?: number | null; state?: string }) {
+  if (state === 'new_activity' || (changePct === null && state && state !== 'neutral')) {
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/50 whitespace-nowrap">
+          <span>New activity</span>
+        </span>
+        <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">vs yesterday</span>
+      </div>
+    );
+  }
+
   if (changePct === undefined || changePct === null) {
     return (
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -139,14 +151,8 @@ export function RestaurantDashboard() {
   
   // FIX 8: Fetch only limited (5) recent orders on dashboard polling
   const { orders, isLoading: ordersLoading, error: ordersError } = useOrders({ limit: 5, pollingInterval: 15000 });
-  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics(undefined, { pollingInterval: 30000 });
+  const { data: analytics, isLoading: analyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalytics({ preset: 'today' }, { pollingInterval: 30000 });
   
-  // The dashboard does not own Inbox data; avoid fetching the full conversation dataset
-  const { conversations } = useInbox({ enabled: false });
-  const { openOrderDetail } = useUIStore();
-
-  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
-
   // Check for 403 Forbidden on analytics (e.g. staff role restricted)
   const isAnalyticsForbidden = Boolean(
     analyticsError &&
@@ -157,6 +163,34 @@ export function RestaurantDashboard() {
      (analyticsError as any)?.message?.toLowerCase()?.includes('forbidden'))
   );
 
+  // Authorized staff (or when analytics restricted/failed) fetches authoritative active backlog count
+  const {
+    data: activeOrdersCount,
+    isLoading: activeOrdersCountLoading,
+    error: activeOrdersCountError,
+  } = useQuery({
+    queryKey: ['active-orders-count', currentWorkspace?.id],
+    queryFn: ordersApi.getActiveOrdersCount,
+    enabled: Boolean(currentWorkspace?.id && (!isOwnerOrManager || isAnalyticsForbidden)),
+    refetchInterval: 15000,
+  });
+
+  // Fetch up to 5 conversation summaries for WhatsApp activity feed
+  const {
+    data: recentConversations = [],
+    isLoading: conversationsLoading,
+    error: conversationsError,
+  } = useQuery({
+    queryKey: ['recent-conversations-summary', currentWorkspace?.id],
+    queryFn: () => conversationsApi.getConversations({ page: 1, per_page: 5 }),
+    enabled: Boolean(currentWorkspace?.id),
+    staleTime: 30000,
+  });
+
+  const { openOrderDetail } = useUIStore();
+
+  const firstName = currentUser?.name ? currentUser.name.split(' ')[0] : '';
+
   // Dynamic metrics directly from API or current state
   const ordersTodayCount = analytics?.orders_today?.count 
     ?? analytics?.ordersTodayData?.count 
@@ -165,7 +199,10 @@ export function RestaurantDashboard() {
   const ordersGrowth = analytics?.orders_today?.change_pct 
     ?? analytics?.ordersTodayData?.changePct 
     ?? analytics?.ordersChangePct 
-    ?? 0;
+    ?? null;
+  const ordersState = analytics?.orders_today?.state
+    ?? analytics?.ordersTodayData?.state
+    ?? analytics?.ordersState;
 
   const revenueTodayAmount = analytics?.revenue_today?.amount 
     ?? analytics?.revenueTodayData?.amount 
@@ -174,7 +211,10 @@ export function RestaurantDashboard() {
   const revenueGrowth = analytics?.revenue_today?.change_pct 
     ?? analytics?.revenueTodayData?.changePct 
     ?? analytics?.revenueChangePct 
-    ?? 0;
+    ?? null;
+  const revenueState = analytics?.revenue_today?.state
+    ?? analytics?.revenueTodayData?.state
+    ?? analytics?.revenueState;
 
   const customersTodayCount = analytics?.customers_today?.count 
     ?? analytics?.customersTodayData?.count 
@@ -183,42 +223,59 @@ export function RestaurantDashboard() {
   const customersGrowth = analytics?.customers_today?.change_pct 
     ?? analytics?.customersTodayData?.changePct 
     ?? analytics?.customersChangePct 
-    ?? 0;
+    ?? null;
+  const customersState = analytics?.customers_today?.state
+    ?? analytics?.customersTodayData?.state
+    ?? analytics?.customersState;
 
-  // FIX 13: Canonical pending/active operational orders include 'ready'
-  const pendingOrdersCount = analytics?.pending_orders_count 
-    ?? analytics?.pendingOrdersCount 
-    ?? orders.filter(
-      (o) => ['pending', 'new', 'confirmed', 'preparing', 'ready'].includes(o.status.toLowerCase())
-    ).length;
+  // Authoritative pending/active operational orders count
+  const hasAnalyticsPendingCount = typeof analytics?.pending_orders_count === 'number'
+    || typeof analytics?.pendingOrdersCount === 'number';
+  const analyticsPendingCount = analytics?.pending_orders_count ?? analytics?.pendingOrdersCount;
+
+  const isPendingCountLoading = isOwnerOrManager && !isAnalyticsForbidden
+    ? analyticsLoading
+    : activeOrdersCountLoading;
+
+  const isPendingCountError = isOwnerOrManager && !isAnalyticsForbidden
+    ? Boolean(analyticsError)
+    : Boolean(activeOrdersCountError);
+
+  const pendingOrdersCountDisplay = hasAnalyticsPendingCount && !isAnalyticsForbidden
+    ? analyticsPendingCount
+    : typeof activeOrdersCount === 'number'
+    ? activeOrdersCount
+    : null;
 
   const recentOrders = orders.slice(0, 5);
 
-  const recentAiFeed = conversations.slice(0, 5).map((c) => {
-    const isStaffMode = c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused';
-    const lastMsg = c.messages && c.messages.length > 0 ? c.messages[c.messages.length - 1] : null;
-    const isOperatorMsg = lastMsg?.sender === 'operator';
-    const isStaffHandled = isStaffMode || isOperatorMsg;
+  const recentAiFeed = recentConversations.slice(0, 5).map((c) => {
+    const isStaffMode = Boolean(c.isTakeoverActive || c.handlingMode === 'human' || c.handlingMode === 'ai_paused');
+    const isAiMode = Boolean(c.isAiHandled || c.handlingMode === 'ai');
 
     let title: string;
     if (c.isTakeoverActive) {
       title = `Staff took over conversation with ${c.customerName || 'Customer'}`;
-    } else if (isStaffHandled) {
+    } else if (isStaffMode) {
       title = `Staff handled conversation with ${c.customerName || 'Customer'}`;
-    } else {
+    } else if (isAiMode) {
       title = `AI handled conversation with ${c.customerName || 'Customer'}`;
+    } else {
+      title = `Conversation with ${c.customerName || 'Customer'}`;
     }
 
     return {
       id: c.id,
-      isStaff: isStaffHandled,
-      icon: isStaffHandled ? UserCheck : Bot,
-      iconBoxClass: isStaffHandled
+      isStaff: isStaffMode,
+      icon: isStaffMode ? UserCheck : isAiMode ? Bot : MessageSquare,
+      iconBoxClass: isStaffMode
         ? 'bg-blue-50 text-blue-600 border border-blue-200/60 p-2 rounded-xl shrink-0'
-        : 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2 rounded-xl shrink-0',
+        : isAiMode
+        ? 'bg-emerald-50 text-[#16A34A] border border-emerald-200/60 p-2 rounded-xl shrink-0'
+        : 'bg-slate-50 text-slate-600 border border-slate-200/60 p-2 rounded-xl shrink-0',
       title,
       desc: c.lastMessage || 'Active WhatsApp conversation',
-      time: c.lastMessageTime || 'Not available',
+      time: c.lastMessageTime || 'Recently',
     };
   });
 
@@ -333,7 +390,7 @@ export function RestaurantDashboard() {
               )}
             </div>
           </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={ordersGrowth} />}
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={ordersGrowth} state={ordersState} />}
         </div>
 
         {/* Card 2: Revenue Today */}
@@ -358,7 +415,7 @@ export function RestaurantDashboard() {
               </div>
             </div>
           </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={revenueGrowth} />}
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={revenueGrowth} state={revenueState} />}
         </div>
 
         {/* Card 3: Customers Today */}
@@ -380,7 +437,7 @@ export function RestaurantDashboard() {
               )}
             </div>
           </div>
-          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={customersGrowth} />}
+          {!analyticsLoading && !analyticsError && <MetricChangeBadge changePct={customersGrowth} state={customersState} />}
         </div>
 
         {/* Card 4: Pending Orders */}
@@ -393,10 +450,12 @@ export function RestaurantDashboard() {
               </div>
             </div>
             <div className="text-2xl sm:text-3xl font-bold tracking-tight text-amber-600 mt-2">
-              {ordersLoading && analyticsLoading ? (
+              {isPendingCountLoading ? (
                 <div className="h-8 w-16 bg-slate-100 animate-pulse rounded" />
+              ) : isPendingCountError || pendingOrdersCountDisplay === null ? (
+                <span className="text-slate-400 text-lg font-normal">Unavailable</span>
               ) : (
-                pendingOrdersCount
+                pendingOrdersCountDisplay
               )}
             </div>
           </div>
@@ -528,7 +587,18 @@ export function RestaurantDashboard() {
 
             <CardContent className="p-6 pt-2 flex-1 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
-                {recentAiFeed.length === 0 ? (
+                {conversationsLoading ? (
+                  <div className="py-12 text-center text-xs text-slate-400 space-y-2">
+                    <div className="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                    <p>Loading recent activity...</p>
+                  </div>
+                ) : conversationsError ? (
+                  <div className="py-10 text-center text-xs text-rose-600 space-y-2">
+                    <AlertCircle className="w-6 h-6 text-rose-500 mx-auto" />
+                    <p className="font-semibold">Unable to load recent WhatsApp activity</p>
+                    <p className="text-slate-400">Please check your permissions or network connection.</p>
+                  </div>
+                ) : recentAiFeed.length === 0 ? (
                   <div className="py-12 text-center text-xs sm:text-sm text-slate-400">
                     <MessageSquare className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="font-semibold text-slate-600">No active conversations yet.</p>

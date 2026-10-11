@@ -1,4 +1,8 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import React from 'react';
+import { render } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../app/providers';
 import { useWorkspaceStore } from '../store/workspace.store';
 import { useNotificationStore } from '../store/notification.store';
@@ -6,8 +10,16 @@ import { useUIStore } from '../store/ui.store';
 import { useDateFilterStore } from '../store/dateFilter.store';
 import { analyticsApi } from '../api/analytics.api';
 import { ordersApi } from '../api/orders.api';
+import { conversationsApi } from '../api/conversations.api';
 import { HeaderDateFilter } from '../components/layout/HeaderDateFilter';
+import { Topbar } from '../components/layout/Topbar';
 import * as router from 'react-router-dom';
+
+vi.mock('../hooks/useWhatsAppConnection', () => ({
+  useWhatsAppConnection: () => ({
+    connection: { status: 'connected' },
+  }),
+}));
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof router>('react-router-dom');
@@ -284,5 +296,154 @@ describe('Dashboard Hardening Frontend Tests', () => {
       key: 'dashboard',
     });
     expect(HeaderDateFilter()).toBeNull();
+  });
+
+  it('11. Topbar handles route transitions (/dashboard -> /orders -> /dashboard -> /analytics -> /dashboard) without hooks errors', () => {
+    const useLocationMock = vi.mocked(router.useLocation);
+
+    useLocationMock.mockReturnValue({
+      pathname: '/dashboard',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'k1',
+    });
+    const topbarTree = () =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(router.MemoryRouter, null, React.createElement(Topbar))
+      );
+
+    const { rerender } = render(topbarTree());
+
+    // Navigate to /orders
+    useLocationMock.mockReturnValue({
+      pathname: '/orders',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'k2',
+    });
+    rerender(topbarTree());
+
+    // Return to /dashboard
+    useLocationMock.mockReturnValue({
+      pathname: '/dashboard',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'k3',
+    });
+    rerender(topbarTree());
+
+    // Navigate to /analytics
+    useLocationMock.mockReturnValue({
+      pathname: '/analytics',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'k4',
+    });
+    rerender(topbarTree());
+
+    // Return to /dashboard
+    useLocationMock.mockReturnValue({
+      pathname: '/dashboard',
+      search: '',
+      hash: '',
+      state: null,
+      key: 'k5',
+    });
+    expect(() => {
+      rerender(topbarTree());
+    }).not.toThrow();
+  });
+
+  it('12. Dashboard requests canonical today preset and does not inherit stale analytics page filters', async () => {
+    let capturedUrl = '';
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      capturedUrl = url;
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'success',
+          data: {
+            ordersToday: 10,
+            revenueToday: 5000,
+            customersToday: 8,
+            pendingOrdersCount: 3,
+            period: { preset: 'today', start: '2026-10-12T00:00:00Z', end: '2026-10-13T00:00:00Z' },
+          },
+        }),
+      } as any;
+    });
+
+    // Set a custom filter on the analytics page store
+    useDateFilterStore.getState().setPreset('7days', 'analytics');
+
+    // Call analytics overview as the dashboard does: { preset: 'today' }
+    await analyticsApi.getOverview({ preset: 'today' });
+    expect(capturedUrl).toContain('preset=today');
+    expect(capturedUrl).not.toContain('7days');
+    expect(capturedUrl).not.toContain('start_date');
+    expect(capturedUrl).not.toContain('end_date');
+
+    // Verify analytics store filter remains unchanged
+    expect(useDateFilterStore.getState().getFilter('analytics').preset).toBe('7days');
+  });
+
+  it('13. Staff active-orders count uses authoritative backend total and does not fall back to recent orders slice', async () => {
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/restaurant/orders?status=active&page=1&per_page=1')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [{ id: 'order_1', status: 'confirmed' }],
+            meta: { total: 25, current_page: 1, per_page: 1 },
+          }),
+        } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({ data: [] }),
+      } as any;
+    });
+
+    const activeCount = await ordersApi.getActiveOrdersCount();
+    expect(activeCount).toBe(25);
+  });
+
+  it('14. Orders count request failure throws to signal unavailable rather than returning misleading zero', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      json: async () => ({ message: 'Server error' }),
+    } as any);
+
+    await expect(ordersApi.getActiveOrdersCount()).rejects.toThrow();
+  });
+
+  it('15. Conversations API correctly requests lightweight summary (page=1, per_page=5) for dashboard', async () => {
+    let capturedUrl = '';
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      capturedUrl = url;
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            { id: 'conv_1', customerName: 'Ali Khan', lastMessage: 'Order confirmed', handlingMode: 'ai' },
+            { id: 'conv_2', customerName: 'Sara Ahmed', lastMessage: 'Can you deliver to Clifton?', handlingMode: 'human', isTakeoverActive: true },
+          ],
+        }),
+      } as any;
+    });
+
+    const conversations = await conversationsApi.getConversations({ page: 1, per_page: 5 });
+    expect(capturedUrl).toContain('/conversations?page=1&per_page=5');
+    expect(conversations.length).toBe(2);
+    expect(conversations[0].handlingMode).toBe('ai');
+    expect(conversations[1].isTakeoverActive).toBe(true);
   });
 });
