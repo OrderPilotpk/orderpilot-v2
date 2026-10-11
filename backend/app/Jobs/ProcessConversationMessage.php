@@ -132,7 +132,10 @@ class ProcessConversationMessage implements ShouldQueue
                 ->where('created_at', '>', $message->created_at)
                 ->exists();
 
-            if ($hasNewerInbound) {
+            $isMutatingOrResolvingTurn = ! empty($conversation->metadata['pending_clarification'])
+                || ! empty($conversation->metadata['pending_order_confirmation']);
+
+            if ($hasNewerInbound && ! $isMutatingOrResolvingTurn) {
                 Log::info("ProcessConversationMessage: Suppressing stale turn for older message {$message->id} as newer inbound customer message exists.");
 
                 return;
@@ -642,7 +645,13 @@ class ProcessConversationMessage implements ShouldQueue
 
                 if ($isConfigHalt) {
                     Log::warning("AI runtime halted for conversation {$conversation->id}: configuration or durable provider execution is unavailable ({$errorCode}).");
-                } elseif ($isQuotaError) {
+                    $conversation->update(['ai_status' => 'needs_attention']);
+                    event(new ConversationUpdated($conversation));
+
+                    return;
+                }
+
+                if ($isQuotaError) {
                     Log::critical("CRITICAL: GEMINI API QUOTA EXCEEDED [Business ID: {$conversation->business_id}] [Conversation ID: {$conversation->id}]: {$errorMsg}");
                 } else {
                     Log::error("AI response failed for conversation {$conversation->id}: {$errorMsg}");

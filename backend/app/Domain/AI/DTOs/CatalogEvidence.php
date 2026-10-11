@@ -21,11 +21,12 @@ class CatalogEvidence
         public readonly array $toolTraces = [],
         public readonly bool $toolFailed = false,
         public readonly ?string $toolErrorMessage = null,
+        public readonly bool $hasFlyerImages = false,
     ) {}
 
     public function hasCatalog(): bool
     {
-        return ! empty($this->items) || ! empty($this->deals);
+        return ! empty($this->items) || ! empty($this->deals) || $this->hasFlyerImages;
     }
 
     public function findItem(string $name): ?array

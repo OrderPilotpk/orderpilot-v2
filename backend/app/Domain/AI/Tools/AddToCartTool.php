@@ -204,15 +204,54 @@ class AddToCartTool implements AiToolInterface
                 }
 
                 if ($batchPlan['status'] === 'has_unmatched') {
-                    $unmatchedList = implode(', ', $batchPlan['unmatched_segments'] ?? []);
+                    $resolvedSegments = collect($batchPlan['segments'] ?? [])->filter(fn ($s) => ($s['status'] ?? '') === 'resolved')->values();
+                    $resolvedCount = $resolvedSegments->count();
 
-                    return [
-                        'success' => false,
-                        'clarification_required' => true,
-                        'error' => 'UNMATCHED_ITEMS_IN_BATCH',
-                        'unmatched_segments' => $batchPlan['unmatched_segments'] ?? [],
-                        'message' => "Could not find menu items for: {$unmatchedList}. Zero items were added to cart. Please specify which item you would like.",
-                    ];
+                    // If zero items resolved, segments are variant distributions (e.g. "1 large aur 1 jumbo") or corrections ("medium 2 krdo")
+                    // Fall through to single-item handling.
+                    if ($resolvedCount > 0) {
+                        $allUnmatchedAreAddonsOrVariants = false;
+                        if ($resolvedCount === 1) {
+                            $singleItem = $resolvedSegments[0]['item'] ?? $resolvedSegments[0]['deal'] ?? null;
+                            if ($singleItem instanceof MenuItem) {
+                                $unmatchedSegments = $batchPlan['unmatched_segments'] ?? [];
+                                $allUnmatchedAreAddonsOrVariants = ! empty($unmatchedSegments);
+                                foreach ($unmatchedSegments as $unmatchedSeg) {
+                                    $segIsAddon = false;
+                                    if ($singleItem->addOns && $singleItem->addOns->isNotEmpty()) {
+                                        foreach ($singleItem->addOns as $addOn) {
+                                            if ($this->grounder->textMatchesAddon($unmatchedSeg, $addOn->name)) {
+                                                $segIsAddon = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    $segIsVariant = false;
+                                    if (! $segIsAddon && $singleItem->variants && $singleItem->variants->isNotEmpty()) {
+                                        if ($this->grounder->resolveGroundedVariant($singleItem, $unmatchedSeg, $conversation) !== null) {
+                                            $segIsVariant = true;
+                                        }
+                                    }
+                                    if (! $segIsAddon && ! $segIsVariant) {
+                                        $allUnmatchedAreAddonsOrVariants = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (! $allUnmatchedAreAddonsOrVariants) {
+                            $unmatchedList = implode(', ', $batchPlan['unmatched_segments'] ?? []);
+
+                            return [
+                                'success' => false,
+                                'clarification_required' => true,
+                                'error' => 'UNMATCHED_ITEMS_IN_BATCH',
+                                'unmatched_segments' => $batchPlan['unmatched_segments'] ?? [],
+                                'message' => "Could not find menu items for: {$unmatchedList}. Zero items were added to cart. Please specify which item you would like.",
+                            ];
+                        }
+                    }
                 }
 
                 if ($batchPlan['status'] === 'all_resolved') {

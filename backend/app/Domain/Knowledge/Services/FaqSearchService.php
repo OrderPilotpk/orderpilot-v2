@@ -49,7 +49,13 @@ class FaqSearchService
                     ->orWhere(function ($linked) use ($businessId) {
                         $linked->where('faq_sources.business_id', $businessId)
                             ->whereNotIn('faq_sources.type', ['document'])
-                            ->whereIn('faq_sources.status', ['ready', 'pending', 'indexing', 'processing']);
+                            ->where(function ($statusBuilder) {
+                                $statusBuilder->whereIn('faq_sources.status', ['ready', 'pending', 'indexing', 'processing'])
+                                    ->orWhere(function ($failedBuilder) {
+                                        $failedBuilder->where('faq_sources.status', 'failed')
+                                            ->where('faq_sources.type', '!=', 'faq');
+                                    });
+                            });
                     });
             })
             ->whereRaw("{$document} @@ {$queryExpression}", [$tsQuery])
@@ -89,7 +95,10 @@ class FaqSearchService
                 return $faq->source
                     && (string) $faq->source->business_id === (string) $businessId
                     && $faq->source->type !== 'document'
-                    && in_array($faq->source->status, ['ready', 'pending', 'indexing', 'processing'], true);
+                    && (
+                        in_array($faq->source->status, ['ready', 'pending', 'indexing', 'processing'], true)
+                        || ($faq->source->status === 'failed' && $faq->source->type !== 'faq')
+                    );
             })
             ->map(function (KnowledgeFaq $faq) use ($query, $tokens): array {
                 $text = $this->normalize($faq->question.' '.$faq->answer);

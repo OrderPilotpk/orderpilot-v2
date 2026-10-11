@@ -480,6 +480,17 @@ class CatalogFactualValidator
 
         // 5. Empty catalog checks
         if (! $evidence->hasCatalog()) {
+            $alreadyStatesUnavailable = (bool) preg_match('/(?:available nahi|filhal available nahi|menu filhal|currently unavailable|not available|unavailable)/iu', $replyText);
+            if ($alreadyStatesUnavailable) {
+                return [
+                    'is_valid' => true,
+                    'reply' => $replyText,
+                    'status' => 'valid',
+                    'violations' => [],
+                    'evidence_summary' => ['catalog_empty' => true],
+                ];
+            }
+
             $safeReply = match (strtolower($targetLanguage)) {
                 CustomerLanguageResolver::LANG_ENGLISH => 'Our menu is currently unavailable.',
                 CustomerLanguageResolver::LANG_URDU => 'ہماری مینو فی الحال دستیاب نہیں ہے۔',
@@ -911,6 +922,7 @@ class CatalogFactualValidator
 
         $toolFailed = false;
         $toolErrorMessage = null;
+        $hasFlyerImages = false;
         foreach ($toolTraces as $trace) {
             $tool = strtolower(str_replace('_', '', (string) ($trace['tool'] ?? '')));
             $res = $trace['result'] ?? [];
@@ -921,6 +933,18 @@ class CatalogFactualValidator
                     $toolErrorMessage = (string) $res['error'];
                 }
             }
+
+            if (! empty($res['has_flyer_images']) || ! empty($res['flyer_images'])) {
+                $hasFlyerImages = true;
+            }
+        }
+
+        if (! $hasFlyerImages && $businessId !== '') {
+            $business = Business::find($businessId);
+            $metadata = $business?->metadata ?? [];
+            if (! empty($metadata['flyer_images']) || ! empty($metadata['menu_flyer_images'])) {
+                $hasFlyerImages = true;
+            }
         }
 
         return new CatalogEvidence(
@@ -930,7 +954,8 @@ class CatalogFactualValidator
             array_values(array_unique($categories)),
             $toolTraces,
             $toolFailed,
-            $toolErrorMessage
+            $toolErrorMessage,
+            $hasFlyerImages
         );
     }
 

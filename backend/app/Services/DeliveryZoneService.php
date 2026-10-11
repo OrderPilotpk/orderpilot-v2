@@ -180,7 +180,7 @@ class DeliveryZoneService
                 ];
             }
 
-            if ($isExplicitlyGlobal && $hasDefaultFee) {
+            if ($hasDefaultFee) {
                 return [
                     'status' => $defaultFee === 0.0 ? 'free' : 'no_zone_match',
                     'is_eligible' => true,
@@ -195,12 +195,10 @@ class DeliveryZoneService
                 ];
             }
 
-            // Default behavior when zones are configured: default fee preserved for backward compatibility
-            // but is_eligible is false unless explicitly global!
             return [
                 'status' => 'no_zone_match',
                 'is_eligible' => false,
-                'fee' => $hasDefaultFee ? $defaultFee : null,
+                'fee' => null,
                 'matched_zone_id' => null,
                 'matched_zone_name' => null,
                 'min_order' => $globalMinOrder,

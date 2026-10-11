@@ -161,7 +161,7 @@ class VectorSearchService
             ->where('knowledge_chunks.business_id', $businessId)
             ->where('knowledge_sources.business_id', $businessId)
             ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
-            ->whereNotIn('knowledge_sources.status', ['reindex_required', 'failed'])
+            ->where('knowledge_sources.status', '!=', 'reindex_required')
             ->whereNotNull('knowledge_sources.current_generation_id')
             ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
             ->select('knowledge_chunks.*')
@@ -176,7 +176,7 @@ class VectorSearchService
                 ! $chunk->source
                 || (string) $chunk->source->business_id !== (string) $businessId
                 || ! in_array($chunk->source->type, ['website', 'manual', 'faq'], true)
-                || in_array($chunk->source->status, ['reindex_required', 'failed'], true)
+                || $chunk->source->status === 'reindex_required'
                 || empty($chunk->source->current_generation_id)
                 || (string) $chunk->generation_id !== (string) $chunk->source->current_generation_id
             ) {
@@ -283,7 +283,7 @@ class VectorSearchService
                 ->where('knowledge_chunks.business_id', $businessId)
                 ->where('knowledge_sources.business_id', $businessId)
                 ->whereIn('knowledge_sources.type', ['website', 'manual', 'faq'])
-                ->whereNotIn('knowledge_sources.status', ['reindex_required', 'failed'])
+                ->where('knowledge_sources.status', '!=', 'reindex_required')
                 ->whereNotNull('knowledge_sources.current_generation_id')
                 ->whereColumn('knowledge_chunks.generation_id', 'knowledge_sources.current_generation_id')
                 ->where('knowledge_chunks.embedding_provider', $provider)

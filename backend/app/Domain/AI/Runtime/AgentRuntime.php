@@ -353,7 +353,15 @@ class AgentRuntime
             }
         }
 
-        $validationRes = $this->catalogValidator->validate($finalReply, $incomingText, $context, $toolTraces);
+        if (! $this->hasCatalogTools()) {
+            $validationRes = [
+                'reply' => $finalReply,
+                'status' => 'bypassed_no_catalog_tools',
+                'violations' => [],
+            ];
+        } else {
+            $validationRes = $this->catalogValidator->validate($finalReply, $incomingText, $context, $toolTraces);
+        }
         $finalReply = $validationRes['reply'];
         $factualValidationStatus = $validationRes['status'];
         $factualViolations = $validationRes['violations'];
@@ -387,5 +395,29 @@ class AgentRuntime
             CustomerLanguageResolver::LANG_ROMAN_URDU => 'Aapke paigham ka shukriya. Hamare staff member is silsile mein aapki madad kar sakte hain.',
             default => 'Thank you for your message. A staff member can assist with this request.',
         };
+    }
+
+    private function hasCatalogTools(): bool
+    {
+        $catalogToolNames = [
+            'searchcatalog',
+            'browsecatalog',
+            'addtocart',
+            'adddealtocart',
+            'createorder',
+            'getcart',
+            'updatequantity',
+            'updatecartaddons',
+            'removefromcart',
+        ];
+
+        foreach (array_keys($this->toolRegistry->all()) as $toolName) {
+            $normalized = strtolower(str_replace('_', '', $toolName));
+            if (in_array($normalized, $catalogToolNames, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
