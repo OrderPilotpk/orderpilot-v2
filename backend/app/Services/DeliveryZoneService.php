@@ -61,7 +61,7 @@ class DeliveryZoneService
         }
 
         // 1. Check for coordinates / location pin payloads
-        if (!empty($trimmedArea) && $this->isCoordinatesOrPin($trimmedArea)) {
+        if (! empty($trimmedArea) && $this->isCoordinatesOrPin($trimmedArea)) {
             return [
                 'status' => 'unsupported',
                 'is_eligible' => false,
@@ -77,7 +77,7 @@ class DeliveryZoneService
         }
 
         // 2. Zone matching when area and zones are present
-        if (!empty($trimmedArea) && !empty($zones)) {
+        if (! empty($trimmedArea) && ! empty($zones)) {
             $lowerArea = mb_strtolower($trimmedArea);
             $matchedEntries = [];
 
@@ -92,7 +92,7 @@ class DeliveryZoneService
                 }
             }
 
-            if (!empty($matchedEntries)) {
+            if (! empty($matchedEntries)) {
                 // Sort by match score (specificity) descending
                 usort($matchedEntries, fn ($a, $b) => $b['score'] <=> $a['score']);
                 $topScore = $matchedEntries[0]['score'];
@@ -127,7 +127,7 @@ class DeliveryZoneService
                             'requires_clarification' => true,
                             'is_coordinates' => false,
                             'candidate_zones' => $candidateNames,
-                            'reason' => 'AMBIGUOUS_AREA: Multiple matching zones found (' . implode(', ', $candidateNames) . '). Please specify your exact area or unit.',
+                            'reason' => 'AMBIGUOUS_AREA: Multiple matching zones found ('.implode(', ', $candidateNames).'). Please specify your exact area or unit.',
                         ];
                     }
                 }
@@ -154,12 +154,12 @@ class DeliveryZoneService
                     'status' => $status,
                     'is_eligible' => $zoneFee !== null,
                     'fee' => $zoneFee,
-                    'matched_zone_id' => $zone['id'] ?? ('zone_' . ($index + 1)),
-                    'matched_zone_name' => $zone['name'] ?? ('Zone ' . ($index + 1)),
+                    'matched_zone_id' => $zone['id'] ?? ('zone_'.($index + 1)),
+                    'matched_zone_name' => $zone['name'] ?? ('Zone '.($index + 1)),
                     'min_order' => $zoneMin,
                     'requires_clarification' => false,
                     'is_coordinates' => false,
-                    'candidate_zones' => [$zone['name'] ?? ('Zone ' . ($index + 1))],
+                    'candidate_zones' => [$zone['name'] ?? ('Zone '.($index + 1))],
                     'reason' => null,
                 ];
             }
@@ -180,7 +180,7 @@ class DeliveryZoneService
                 ];
             }
 
-            if ($isExplicitlyGlobal && $hasDefaultFee) {
+            if ($hasDefaultFee) {
                 return [
                     'status' => $defaultFee === 0.0 ? 'free' : 'no_zone_match',
                     'is_eligible' => true,
@@ -195,19 +195,17 @@ class DeliveryZoneService
                 ];
             }
 
-            // Default behavior when zones are configured: default fee preserved for backward compatibility
-            // but is_eligible is false unless explicitly global!
             return [
                 'status' => 'no_zone_match',
                 'is_eligible' => false,
-                'fee' => $hasDefaultFee ? $defaultFee : null,
+                'fee' => null,
                 'matched_zone_id' => null,
                 'matched_zone_name' => null,
                 'min_order' => $globalMinOrder,
                 'requires_clarification' => false,
                 'is_coordinates' => false,
                 'candidate_zones' => [],
-                'reason' => 'UNVERIFIED_AREA: Area did not match configured delivery zones.',
+                'reason' => 'UNVERIFIED_AREA: Area did not match configured delivery zones and no default fee is configured.',
             ];
         }
 
@@ -295,16 +293,18 @@ class DeliveryZoneService
                 if ($score > $bestScore) {
                     $bestScore = $score;
                 }
+
                 continue;
             }
 
             // Word-boundary match: candidate appears as a full phrase/word in customer area
             $escCand = preg_quote($cand, '/');
-            if (preg_match('/(?:\b|^)' . $escCand . '(?:\b|$)/iu', $lowerArea)) {
+            if (preg_match('/(?:\b|^)'.$escCand.'(?:\b|$)/iu', $lowerArea)) {
                 $score = 500 + mb_strlen($cand);
                 if ($score > $bestScore) {
                     $bestScore = $score;
                 }
+
                 continue;
             }
 
@@ -312,7 +312,7 @@ class DeliveryZoneService
             // Must have at least 3 characters and match on whole word boundaries (reject partial word substrings like "bad" in "Latifabad")
             if (mb_strlen($lowerArea) >= 3) {
                 $escArea = preg_quote($lowerArea, '/');
-                if (preg_match('/(?:\b|^)' . $escArea . '(?:\b|$)/iu', $cand)) {
+                if (preg_match('/(?:\b|^)'.$escArea.'(?:\b|$)/iu', $cand)) {
                     $score = 100 + mb_strlen($lowerArea);
                     if ($score > $bestScore) {
                         $bestScore = $score;
