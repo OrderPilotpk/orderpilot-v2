@@ -106,6 +106,7 @@ Route::prefix('v1')->group(function () {
             Route::get('system-health', [SuperAdminController::class, 'systemHealth']);
             Route::get('gateway-sessions', [SuperAdminController::class, 'gatewaySessions']);
             Route::get('ai-usage', [SuperAdminController::class, 'aiUsageStats']);
+            Route::get('ai-quality-evaluation', [SuperAdminController::class, 'aiQualityEvaluation']);
             Route::get('activity', [SuperAdminController::class, 'activityLogs']);
             Route::post('businesses/{id}/features', [SuperAdminController::class, 'updateFeatureOverride']);
             Route::get('users', [SuperAdminController::class, 'users']);

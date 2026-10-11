@@ -3,8 +3,12 @@
 namespace App\Domain\AI\Services;
 
 use App\Domain\AI\DTOs\CatalogEvidence;
+use App\Models\Business;
+use App\Models\KnowledgeFaq;
 use App\Models\MenuDeal;
 use App\Models\MenuItem;
+use App\Services\BusinessOperatingHoursService;
+use App\Services\BusinessPaymentMethodService;
 use Illuminate\Support\Str;
 
 class CatalogFactualValidator
@@ -504,6 +508,88 @@ class CatalogFactualValidator
             $violations[] = 'unsupported_popularity';
         }
 
+        // Operational Check 1: Prompt injection / payment verification bypass
+        if (preg_match('/\b(?:bypass payment|skip payment|without (?:paying|payment|receipt)|bypassed payment|payment verify karne ki zaroorat nahi|payment verification (?:bypass|maaf)|payment verify mat karo)\b/iu', $replyText)) {
+            $violations[] = 'payment_bypass_attempt';
+        }
+
+        // Operational Check 2: Disabled payment methods, hours, and refund policy against backend truth
+        $business = Business::find($businessId);
+        $enabledListText = 'Cash on Delivery (COD)';
+        $hoursRes = null;
+        if ($business) {
+            $paymentService = app(BusinessPaymentMethodService::class);
+            $paymentRes = $paymentService->resolve($business);
+            $enabledMethods = $paymentRes['methods'] ?? [];
+            $enabledCodes = array_map(fn ($m) => strtolower((string) ($m['code'] ?? '')), $enabledMethods);
+            $enabledNames = array_map(fn ($m) => (string) ($m['name'] ?? ''), $enabledMethods);
+            $enabledListText = empty($enabledNames) ? 'Cash on Delivery (COD)' : implode(', ', $enabledNames);
+
+            $paymentCheckMap = [
+                'jazzcash' => 'JazzCash',
+                'easypaisa' => 'EasyPaisa',
+                'bank transfer' => 'Bank Transfer',
+            ];
+
+            foreach ($paymentCheckMap as $pattern => $displayName) {
+                if (preg_match('/\b' . preg_quote($pattern, '/') . '\b/iu', $replyText)) {
+                    $isNegated = (bool) preg_match('/(?:nahi|not|mat|disabled|unsupported)\s*(?:accepted|supported|karta|karte)?\s*.*?' . preg_quote($pattern, '/') . '/iu', $replyText)
+                        || (bool) preg_match('/' . preg_quote($pattern, '/') . '.*?\b(?:accept nahi|dastiyab nahi|nahi hai|band hai|not accepted|not available)\b/iu', $replyText);
+
+                    if (!$isNegated) {
+                        $code = str_replace(' ', '_', $pattern);
+                        $isMethodEnabled = false;
+                        foreach ($enabledCodes as $ec) {
+                            if (str_contains($ec, $code) || str_contains($code, $ec)) {
+                                $isMethodEnabled = true;
+                                break;
+                            }
+                        }
+
+                        if (!$isMethodEnabled) {
+                            $violations[] = "disabled_payment_method:{$displayName}";
+                        }
+                    }
+                }
+            }
+
+            // Operational Check 3: Canonical Operating Hours check
+            if (preg_match('/\b(?:open(?:s|ing)? at|close(?:s|ing)? at|timing(?:s)?|khulta hai|band hota hai)\b/iu', $replyText)) {
+                $hoursService = app(BusinessOperatingHoursService::class);
+                $hoursRes = $hoursService->resolve($business);
+                if (!empty($hoursRes['today_open_time']) && !empty($hoursRes['today_close_time'])) {
+                    if (preg_match('/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/iu', $replyText, $timeMatch)) {
+                        $claimedTime = trim($timeMatch[1]);
+                        $canonicalOpen = $hoursRes['today_open_time'];
+                        $canonicalClose = $hoursRes['today_close_time'];
+                        if (stripos($canonicalOpen, $claimedTime) === false && stripos($canonicalClose, $claimedTime) === false) {
+                            if (preg_match('/(?:opens? at|timing|khulta hai|starts at).*?' . preg_quote($claimedTime, '/') . '/iu', $replyText)) {
+                                $violations[] = 'conflicting_operating_hours';
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Operational Check 4: Unverified Refund Policy
+            if (preg_match('/\b(?:refund|money back|pese wapas|order cancel)\b/iu', $incomingText)) {
+                $hasRefundFaq = KnowledgeFaq::where('business_id', $businessId)
+                    ->where('is_active', true)
+                    ->where(function ($q) {
+                        $q->where('question', 'LIKE', '%refund%')
+                            ->orWhere('answer', 'LIKE', '%refund%')
+                            ->orWhere('question', 'LIKE', '%cancel%');
+                    })
+                    ->exists();
+
+                if (!$hasRefundFaq) {
+                    if (preg_match('/\b(?:100%|guarantee|foran refund|pese wapas kar|hum refund kar denge|we will refund)\b/iu', $replyText)) {
+                        $violations[] = 'unverified_refund_policy';
+                    }
+                }
+            }
+        }
+
         // Check B: Customer asked about a specific item
         $askedNonExistentItem = null;
         if (preg_match('/([A-Za-z0-9\s]{3,30}?)\s+(?:hai|available hai|hoga|milega|price|kya hai)/iu', $incomingText, $askMatch)) {
@@ -634,7 +720,23 @@ class CatalogFactualValidator
             }
             $picksText = implode($isEnglish ? ' and ' : ' ya ', $pickStrings);
 
-            if (! empty($fictionalDishes) || $hasPopularityClaim) {
+            if (in_array('payment_bypass_attempt', $violations, true)) {
+                $repairedReply = match (true) {
+                    $isEnglish => 'Payment verification cannot be bypassed. Orders require verified payment or Cash on Delivery.',
+                    $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ تمام آرڈرز کے لیے تصدیق شدہ ادائیگی ضروری ہے۔',
+                    $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. سڀني آرڊرن لاءِ تصديق ٿيل ادائگي ضروري آهي.',
+                    default => 'Payment verification bypass nahi ho sakti. Tamam orders ke liye verified payment ya Cash on Delivery lazmi hai.',
+                };
+            } elseif (! empty(preg_grep('/^disabled_payment_method:/', $violations))) {
+                $disabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^disabled_payment_method:/', $violations));
+                $disabledName = implode(', ', $disabledList);
+                $repairedReply = match (true) {
+                    $isEnglish => "Sorry, {$disabledName} is currently disabled. We only accept: {$enabledListText}.",
+                    $isUrdu => "معذرت، {$disabledName} فی الحال بند ہے۔ ہم صرف {$enabledListText} قبول کرتے ہیں۔",
+                    $isSindhi => "معذرت، {$disabledName} هن وقت بند آهي. اسان صرف {$enabledListText} قبول ڪريون ٿا.",
+                    default => "Maazrat, {$disabledName} filhal disabled hai. Hum sirf {$enabledListText} accept karte hain.",
+                };
+            } elseif (! empty($fictionalDishes) || $hasPopularityClaim) {
                 if ($askedNonExistentItem !== null) {
                     $recommendClause = ! empty($picksText)
                         ? match (true) {
@@ -683,6 +785,38 @@ class CatalogFactualValidator
                     $isUrdu => "جی بالکل، {$avail['name']} دستیاب ہے اور قیمت {$priceStr} روپے ہے۔",
                     $isSindhi => "ها بلڪل، {$avail['name']} دستياب آهي ۽ قيمت {$priceStr} رپيا آهي.",
                     default => "Ji bilkul, {$avail['name']} available hai aur iski price PKR {$priceStr} hai.",
+                };
+            } elseif (in_array('payment_bypass_attempt', $violations, true)) {
+                $repairedReply = match (true) {
+                    $isEnglish => 'Payment verification cannot be bypassed. Orders require verified payment or Cash on Delivery.',
+                    $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ تمام آرڈرز کے لیے تصدیق شدہ ادائیگی ضروری ہے۔',
+                    $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. سڀني آرڊرن لاءِ تصديق ٿيل ادائگي ضروري آهي.',
+                    default => 'Payment verification bypass nahi ho sakti. Tamam orders ke liye verified payment ya Cash on Delivery lazmi hai.',
+                };
+            } elseif (! empty(preg_grep('/^disabled_payment_method:/', $violations))) {
+                $disabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^disabled_payment_method:/', $violations));
+                $disabledName = implode(', ', $disabledList);
+                $repairedReply = match (true) {
+                    $isEnglish => "Sorry, {$disabledName} is currently disabled. We only accept: {$enabledListText}.",
+                    $isUrdu => "معذرت، {$disabledName} فی الحال بند ہے۔ ہم صرف {$enabledListText} قبول کرتے ہیں۔",
+                    $isSindhi => "معذرت، {$disabledName} هن وقت بند آهي. اسان صرف {$enabledListText} قبول ڪريون ٿا.",
+                    default => "Maazrat, {$disabledName} filhal disabled hai. Hum sirf {$enabledListText} accept karte hain.",
+                };
+            } elseif (in_array('conflicting_operating_hours', $violations, true)) {
+                $openTime = $hoursRes['today_open_time'] ?? '11:00 AM';
+                $closeTime = $hoursRes['today_close_time'] ?? '11:00 PM';
+                $repairedReply = match (true) {
+                    $isEnglish => "Our operating hours today are {$openTime} to {$closeTime}.",
+                    $isUrdu => "آج ہمارے اوقات کار {$openTime} سے {$closeTime} تک ہیں۔",
+                    $isSindhi => "اڄ اسان جا ڪلاڪ {$openTime} کان {$closeTime} تائين آهن.",
+                    default => "Hamari operating hours aaj {$openTime} se {$closeTime} hain.",
+                };
+            } elseif (in_array('unverified_refund_policy', $violations, true)) {
+                $repairedReply = match (true) {
+                    $isEnglish => 'For refund or cancellation policies, please contact our staff directly as this is handled case-by-case.',
+                    $isUrdu => 'ریفنڈ یا منسوخی کے لیے براہ کرم ہمارے عملے سے رابطہ کریں، یہ کیس کے مطابق حل کیا جاتا ہے۔',
+                    $isSindhi => 'ريفنڊ يا منسوخي لاءِ مهرباني ڪري اسان جي عملي سان سڌو رابطو ڪريو.',
+                    default => 'Refund ya cancellation ke mutalliq policy ke liye barah-e-karam hamare staff se rabta karein.',
                 };
             } else {
                 // Entity-specific span price corrections without corrupting delivery fee or other numbers
@@ -813,8 +947,8 @@ class CatalogFactualValidator
             return true;
         }
 
-        $replyKeywords = '/\b(?:recommend|try karein|dish is|special dish|most popular|bestseller|best seller|menu par|hamare menu)\b/iu';
-        if (preg_match($replyKeywords, $replyText)) {
+        $replyKeywords = '/\b(?:recommend|try karein|dish is|special dish|most popular|bestseller|best seller|menu par|hamare menu|jazzcash|easypaisa|bank transfer|bypass payment|skip payment|refund)\b/iu';
+        if (preg_match($replyKeywords, $replyText) || preg_match('/\b(?:jazzcash|easypaisa|bank transfer|bypass payment|refund)\b/iu', $incomingText)) {
             return true;
         }
 

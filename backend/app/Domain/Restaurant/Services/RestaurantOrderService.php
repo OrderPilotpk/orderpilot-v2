@@ -217,6 +217,13 @@ class RestaurantOrderService
             // 4. Validate Minimum Order Amount & Delivery Pricing under lock
             $deliveryQuote = (new DeliveryZoneService)->quote($business, $deliveryAddress ?: $deliveryArea);
             if ($fulfillmentType === 'delivery') {
+                if ($deliveryQuote['fee'] === null && ($deliveryQuote['status'] ?? '') === 'not_configured') {
+                    throw new InvalidArgumentException('DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.');
+                }
+                if (isset($deliveryQuote['is_eligible']) && $deliveryQuote['is_eligible'] === false) {
+                    $reason = $deliveryQuote['reason'] ?? 'Delivery is not supported in the requested area.';
+                    throw new InvalidArgumentException("DELIVERY_AREA_UNSUPPORTED: {$reason}");
+                }
                 if ($deliveryQuote['fee'] === null) {
                     throw new InvalidArgumentException('DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.');
                 }
@@ -523,6 +530,13 @@ class RestaurantOrderService
             $deliveryFee = 0.00;
             if ($fulfillmentType === 'delivery') {
                 $deliveryQuote = (new DeliveryZoneService)->quote($business, $deliveryAddress ?: $deliveryArea);
+                if ($deliveryQuote['fee'] === null && ($deliveryQuote['status'] ?? '') === 'not_configured') {
+                    throw new InvalidArgumentException('DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.');
+                }
+                if (isset($deliveryQuote['is_eligible']) && $deliveryQuote['is_eligible'] === false) {
+                    $reason = $deliveryQuote['reason'] ?? 'Delivery is not supported in the requested area.';
+                    throw new InvalidArgumentException("DELIVERY_AREA_UNSUPPORTED: {$reason}");
+                }
                 if ($deliveryQuote['fee'] === null) {
                     throw new InvalidArgumentException('DELIVERY_NOT_CONFIGURED: Delivery pricing is not configured for this business.');
                 }
