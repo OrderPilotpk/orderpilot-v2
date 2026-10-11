@@ -331,7 +331,7 @@ describe("Dine-In Storefront Specification", () => {
       render(<App />)
       await waitFor(() => expect(screen.getByText("Order received")).toBeTruthy())
       expect(poll).toBeTruthy()
-      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), expect.any(Number))
+      expect(window.setInterval).toHaveBeenCalledWith(expect.any(Function), 5000)
 
       await act(async () => { poll?.() })
       await waitFor(() => expect(screen.getByText("Preparing")).toBeTruthy())

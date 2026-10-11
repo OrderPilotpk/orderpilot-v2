@@ -274,6 +274,12 @@ class StorefrontController extends Controller
             return ApiResponse::error('INVALID_TABLE_QR', 'This table QR is not valid.', 422);
         }
 
+        $meta = $business->metadata ?? [];
+        $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
+        if (! $dineInEnabled) {
+            return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
+        }
+
         return ApiResponse::success([
             'valid' => true,
             'table' => $validated['table'],
@@ -339,11 +345,6 @@ class StorefrontController extends Controller
         }
 
         // 3. Check table ordering is enabled and enforce current server settings
-        $meta = $business->metadata ?? [];
-        $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
-        if (! $dineInEnabled) {
-            return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
-        }
         $tableOrdering = $this->tableOrderingSettings($business);
         if (! $this->tableOrderingAvailability->isEntitled($business)) {
             return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);
@@ -455,6 +456,12 @@ class StorefrontController extends Controller
 
                         return $existing;
                     }
+                }
+
+                $meta = $business->metadata ?? [];
+                $dineInEnabled = array_key_exists('dine_in_enabled', $meta) ? (bool) $meta['dine_in_enabled'] : true;
+                if (! $dineInEnabled) {
+                    throw new \RuntimeException('DINE_IN_DISABLED');
                 }
 
                 // Genuinely NEW order: assert commercial intake allowed
@@ -694,6 +701,9 @@ class StorefrontController extends Controller
                     CommercialOrderRestrictedException::SAFE_MESSAGE,
                     403
                 );
+            }
+            if ($e->getMessage() === 'DINE_IN_DISABLED') {
+                return ApiResponse::error('DINE_IN_DISABLED', 'Dine-in ordering is currently disabled for this restaurant.', 403);
             }
             if ($e->getMessage() === 'TABLE_ORDERING_UNAVAILABLE') {
                 return ApiResponse::error('TABLE_ORDERING_UNAVAILABLE', 'This table ordering link is not available.', 403);
