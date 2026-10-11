@@ -117,12 +117,7 @@ class AuthService
             ['id' => $user->id, 'hash' => sha1($user->email)]
         );
 
-        $frontendBaseUrl = config('app.frontend_url') ?? env('FRONTEND_URL');
-        if (empty($frontendBaseUrl)) {
-            $appUrl = config('app.url') ?? env('APP_URL', 'https://app.orderpilot.pk');
-            $frontendBaseUrl = str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl);
-        }
-        $frontendBaseUrl = rtrim($frontendBaseUrl, '/');
+        $frontendBaseUrl = $this->resolveFrontendUrl();
 
         $parsed = parse_url($signedApiUrl);
         parse_str($parsed['query'] ?? '', $queryParams);
@@ -134,6 +129,44 @@ class AuthService
         $verificationUrl = "{$frontendBaseUrl}/verify-email?id={$user->id}&hash={$hash}&expires={$expires}&signature={$signature}";
 
         Mail::to($user->email)->send(new VerifyEmailMail($user, $verificationUrl));
+    }
+
+    public function resolveFrontendUrl(): string
+    {
+        $frontendBaseUrl = config('app.frontend_url') ?? env('FRONTEND_URL');
+        $appUrl = (string) (config('app.url') ?? env('APP_URL', ''));
+
+        $isStaging = app()->environment('staging')
+            || str_contains($appUrl, 'staging')
+            || (is_string($frontendBaseUrl) && str_contains($frontendBaseUrl, 'staging'));
+
+        $isProduction = app()->environment('production')
+            || (str_contains($appUrl, 'orderpilot.pk') && ! $isStaging)
+            || (is_string($frontendBaseUrl) && str_contains($frontendBaseUrl, 'orderpilot.pk') && ! $isStaging);
+
+        // Never allow localhost links in staging
+        if ($isStaging) {
+            if (empty($frontendBaseUrl) || str_contains($frontendBaseUrl, 'localhost') || str_contains($frontendBaseUrl, '127.0.0.1')) {
+                return 'https://staging.orderpilot.pk';
+            }
+            return rtrim($frontendBaseUrl, '/');
+        }
+
+        // Never allow localhost links in production
+        if ($isProduction) {
+            if (empty($frontendBaseUrl) || str_contains($frontendBaseUrl, 'localhost') || str_contains($frontendBaseUrl, '127.0.0.1')) {
+                return 'https://app.orderpilot.pk';
+            }
+            return rtrim($frontendBaseUrl, '/');
+        }
+
+        if (empty($frontendBaseUrl)) {
+            $frontendBaseUrl = ! empty($appUrl)
+                ? str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl)
+                : 'https://app.orderpilot.pk';
+        }
+
+        return rtrim($frontendBaseUrl, '/');
     }
 
     public function login(string $email, string $password, bool $rememberMe = true): ?array
