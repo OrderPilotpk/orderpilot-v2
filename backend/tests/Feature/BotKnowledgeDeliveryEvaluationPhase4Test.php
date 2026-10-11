@@ -904,4 +904,254 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $this->assertStringContainsString('EasyPaisa', $resEP['reply']);
         $this->assertStringNotContainsString('Cash on Delivery', $resEP['reply']);
     }
+
+    /**
+     * 21. Multi-item evaluation never infers from cart snapshot and counts failed attempts in denominator.
+     */
+    public function test_21_multi_item_evaluation_never_infers_from_cart_snapshot_and_counts_failed_attempts(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+        $conv = Conversation::create([
+            'business_id' => $this->businessB->id,
+            'customer_id' => $this->customerB->id,
+            'session_id' => 'eval_test_multi_item_provenance',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $this->businessB->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+
+        // Case A: output.items has 3 items (cart snapshot), but input is single item -> MUST NOT infer multi-item!
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'add_to_cart',
+            'input' => ['menu_item_id' => 'item_1', 'quantity' => 1],
+            'output' => [
+                'success' => true,
+                'items' => [
+                    ['id' => 'item_old_1', 'name' => 'Old Burger'],
+                    ['id' => 'item_old_2', 'name' => 'Old Fries'],
+                    ['id' => 'item_1', 'name' => 'Biryani'],
+                ],
+            ],
+            'status' => 'success',
+        ]);
+
+        $evalCartSnapshot = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(0, $evalCartSnapshot['measured_values']['multi_item_cart_success']['attempts'], 'output.items cart snapshot must never infer a multi-item attempt.');
+        $this->assertEquals('not_measured', $evalCartSnapshot['measured_values']['multi_item_cart_success']['status']);
+
+        // Case B: Batch request with identical duplicate item mentions counts as 1 distinct item -> NOT multi-item!
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'add_to_cart',
+            'input' => [
+                'items' => [
+                    ['menu_item_id' => 'item_dup', 'quantity' => 1],
+                    ['menu_item_id' => 'item_dup', 'quantity' => 2],
+                ],
+            ],
+            'output' => ['success' => true],
+            'status' => 'success',
+        ]);
+
+        $evalDup = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(0, $evalDup['measured_values']['multi_item_cart_success']['attempts'], 'Duplicate identical items must count as 1 distinct item, not multi-item.');
+
+        // Case C: Explicit batch tool call fails without observable item lines -> MUST be in denominator!
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'batch_add_to_cart',
+            'input' => ['notes' => 'batch request that crashed before parsing'],
+            'output' => ['success' => false, 'error' => 'BATCH_MUTATION_FAILED'],
+            'status' => 'failed',
+        ]);
+
+        $evalFailedBatch = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(1, $evalFailedBatch['measured_values']['multi_item_cart_success']['attempts'], 'Failed batch attempt must not silently disappear from denominator.');
+        $this->assertEquals(0, $evalFailedBatch['measured_values']['multi_item_cart_success']['successes']);
+        $this->assertEquals(0.0, $evalFailedBatch['measured_values']['multi_item_cart_success']['success_rate_percent']);
+        $this->assertEquals('measured', $evalFailedBatch['measured_values']['multi_item_cart_success']['status']);
+
+        // Case D: Unmeasurable batch telemetry returns NOT MEASURED
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'batch_add_to_cart',
+            'input' => ['unmeasurable_batch' => true],
+            'output' => ['error' => 'UNMEASURABLE_BATCH_ATTEMPT'],
+            'status' => 'failed',
+        ]);
+
+        $evalUnmeasurable = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalUnmeasurable['measured_values']['multi_item_cart_success']['success_rate_percent']);
+        $this->assertEquals('not_measured', $evalUnmeasurable['measured_values']['multi_item_cart_success']['status']);
+    }
+
+    /**
+     * 22. Resolved interaction cost excludes non-AI orders (POS/storefront) and test data from denominator.
+     */
+    public function test_22_resolved_interaction_cost_excludes_non_ai_and_test_orders(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+        $biz = Business::create([
+            'name' => 'AI Cost Test Business',
+            'slug' => 'ai-cost-test-business',
+            'type' => 'restaurant',
+            'phone' => '+923004445555',
+            'is_active' => true,
+        ]);
+        $customer = Customer::create([
+            'business_id' => $biz->id,
+            'name' => 'Real Customer',
+            'phone' => '+923004445556',
+        ]);
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'customer_id' => $customer->id,
+            'session_id' => 'eval_test_cost_channel_filter',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+
+        AiProviderCall::create([
+            'business_id' => $biz->id,
+            'ai_run_id' => $run->id,
+            'conversation_id' => $conv->id,
+            'provider' => 'gemini',
+            'call_type' => 'chat',
+            'provider_mode' => 'managed',
+            'requested_model' => 'gemini-1.5-flash',
+            'actual_model' => 'gemini-1.5-flash',
+            'status' => 'success',
+            'metering_state' => 'finalized',
+            'provider_cost_pkr' => 50.00,
+            'provider_cost_usd' => 0.18,
+            'billable_ai_total_pkr' => 75.00,
+        ]);
+
+        // Subcase A: Only POS order exists (non-AI source) -> MUST NOT equate to AI resolved interaction!
+        RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-POS-001',
+            'customer_id' => $customer->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'dine_in',
+            'subtotal' => 1000.0,
+            'total' => 1000.0,
+            'payment_method' => 'cash',
+            'source' => 'pos', // Walk-in / POS order
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalPosOnly = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(0, $evalPosOnly['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalPosOnly['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalPosOnly['measured_values']['tracked_ai_cost']['status']);
+
+        // Subcase B: WhatsApp order exists but flagged as test data (is_test = true) -> MUST be excluded!
+        RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-TEST-002',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 800.0,
+            'total' => 800.0,
+            'payment_method' => 'cod',
+            'source' => 'whatsapp',
+            'is_test' => true, // Explicit test data!
+            'placed_at' => now(),
+        ]);
+
+        $evalTestOnly = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(0, $evalTestOnly['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalTestOnly['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalTestOnly['measured_values']['tracked_ai_cost']['status']);
+
+        // Subcase C: Legitimate verified AI WhatsApp order -> Verified denominator!
+        RestaurantOrder::create([
+            'business_id' => $biz->id,
+            'order_number' => 'ORD-REAL-001',
+            'customer_id' => $customer->id,
+            'conversation_id' => $conv->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'delivery',
+            'subtotal' => 800.0,
+            'total' => 800.0,
+            'payment_method' => 'cod',
+            'source' => 'whatsapp',
+            'is_test' => false,
+            'placed_at' => now(),
+        ]);
+
+        $evalReal = $evalService->evaluate($biz->id, 30);
+        $this->assertEquals(1, $evalReal['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(50.00, $evalReal['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(75.00, $evalReal['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('measured', $evalReal['measured_values']['tracked_ai_cost']['status']);
+    }
+
+    /**
+     * 23. Cost metrics maintain strict separation between provider cost and customer billable without fallback.
+     */
+    public function test_23_cost_metrics_maintain_strict_separation_without_fallback(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+        $biz = Business::create([
+            'name' => 'Cost Separation Business',
+            'slug' => 'cost-separation-business',
+            'type' => 'restaurant',
+            'phone' => '+923007778888',
+            'is_active' => true,
+        ]);
+        $customer = Customer::create([
+            'business_id' => $biz->id,
+            'name' => 'Cost Customer',
+            'phone' => '+923007778889',
+        ]);
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'customer_id' => $customer->id,
+            'session_id' => 'eval_test_cost_zero_fallback',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+
+        // Provider cost is 35.00 PKR, but customer billable is 0.00
+        AiProviderCall::create([
+            'business_id' => $biz->id,
+            'ai_run_id' => $run->id,
+            'conversation_id' => $conv->id,
+            'provider' => 'gemini',
+            'call_type' => 'chat',
+            'provider_mode' => 'managed',
+            'requested_model' => 'gemini-1.5-flash',
+            'actual_model' => 'gemini-1.5-flash',
+            'status' => 'success',
+            'metering_state' => 'finalized',
+            'provider_cost_pkr' => 35.00,
+            'provider_cost_usd' => 0.126,
+            'billable_ai_total_pkr' => 0.00,
+        ]);
+
+        $eval = $evalService->evaluate($biz->id, 30);
+        $costData = $eval['measured_values']['tracked_ai_cost'];
+
+        // Strict field separation: provider cost is 35.00, billable is 0.00
+        $this->assertEquals(35.00, $costData['provider_operating_cost_pkr']);
+        $this->assertEquals(0.126, $costData['provider_operating_cost_usd']);
+        $this->assertEquals(0.00, $costData['customer_billable_total_pkr']);
+
+        // total_cost_pkr has fixed meaning strictly matching customer billable total (zero fallback to 35.00 provider cost)
+        $this->assertEquals(0.00, $costData['total_cost_pkr']);
+    }
 }

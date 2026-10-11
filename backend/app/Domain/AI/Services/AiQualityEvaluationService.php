@@ -58,6 +58,7 @@ class AiQualityEvaluationService
         $wrongToolRoutingCount = 0;
         $multiItemAttempts = 0;
         $multiItemSuccesses = 0;
+        $hasUnmeasurableBatchAttempts = false;
 
         foreach ($allToolCalls as $tc) {
             $toolName = strtolower((string) $tc->tool_name);
@@ -72,33 +73,56 @@ class AiQualityEvaluationService
                 }
             }
 
-            // Multi-item cart evaluation: distinguish number of menu item lines from ordered quantity!
+            // Multi-item cart evaluation: count distinct item lines from explicit batch request/plan or reliable items_added
             if (in_array($toolName, ['add_to_cart', 'batch_add_to_cart', 'restaurant_cart'], true)) {
                 $input = is_array($tc->input) ? $tc->input : (json_decode((string) $tc->input, true) ?: []);
                 $output = is_array($tc->output) ? $tc->output : (json_decode((string) $tc->output, true) ?: []);
 
-                $itemLinesCount = 0;
-
-                // 1. Input distinct item lines
-                if (isset($input['items']) && is_array($input['items'])) {
-                    $itemLinesCount = max($itemLinesCount, count($input['items']));
+                // If complete attempts cannot be measured or telemetry is incomplete/unobservable:
+                if (! empty($input['unmeasurable_batch']) || ! empty($output['unmeasurable_batch']) || ($output['error'] ?? '') === 'UNMEASURABLE_BATCH_ATTEMPT') {
+                    $hasUnmeasurableBatchAttempts = true;
+                    continue;
                 }
 
-                // 2. Batch output trace: result.items_added or output.items_added
+                $distinctItemLines = 0;
+
+                // 1. Explicitly identified batch request/plan in input
+                $batchInputItems = null;
+                if (isset($input['items']) && is_array($input['items'])) {
+                    $batchInputItems = $input['items'];
+                } elseif (isset($input['order_plan']) && is_array($input['order_plan'])) {
+                    $batchInputItems = $input['order_plan'];
+                } elseif (isset($input['batch']) && is_array($input['batch'])) {
+                    $batchInputItems = $input['batch'];
+                } elseif (isset($input['items_requested']) && is_array($input['items_requested'])) {
+                    $batchInputItems = $input['items_requested'];
+                }
+
+                if ($batchInputItems !== null) {
+                    $distinctItemLines = max($distinctItemLines, $this->countDistinctItemMentions($batchInputItems));
+                }
+
+                // 2. Reliable provenance: output.items_added or result.items_added
                 $itemsAdded = $output['items_added'] ?? ($output['result']['items_added'] ?? null);
                 if (is_array($itemsAdded)) {
-                    $itemLinesCount = max($itemLinesCount, count($itemsAdded));
+                    $distinctItemLines = max($distinctItemLines, $this->countDistinctItemMentions($itemsAdded));
                 }
 
-                $outputItems = $output['items'] ?? ($output['result']['items'] ?? null);
-                if (is_array($outputItems)) {
-                    $itemLinesCount = max($itemLinesCount, count($outputItems));
-                }
+                // NOTE: Never infer from output.items because it represents the entire cart snapshot!
 
-                // Ordered quantity of 1 item line (e.g. 2 biryanis) is NOT multi-item!
-                if ($itemLinesCount >= 2) {
+                // Failed attempts without observable item lines must not silently disappear from denominator
+                $isExplicitBatchAttempt = ($distinctItemLines >= 2)
+                    || in_array($toolName, ['batch_add_to_cart'], true)
+                    || ! empty($input['is_batch'])
+                    || ($input['action'] ?? '') === 'batch_add'
+                    || str_contains((string) ($output['error'] ?? ''), 'BATCH_MUTATION');
+
+                if ($isExplicitBatchAttempt) {
                     $multiItemAttempts++;
-                    $hasError = ! empty($output['error']) || (isset($output['success']) && $output['success'] === false);
+                    $hasError = ! empty($output['error'])
+                        || (isset($output['success']) && $output['success'] === false)
+                        || ($tc->status === 'failed');
+
                     if ($tc->status !== 'failed' && ! $hasError) {
                         $multiItemSuccesses++;
                     }
@@ -106,10 +130,14 @@ class AiQualityEvaluationService
             }
         }
 
-        // When attempts are unobservable or zero, return NOT MEASURED rather than 100%!
-        $multiItemSuccessRate = $multiItemAttempts > 0
+        // When complete attempts cannot be measured or attempts are zero, return NOT MEASURED!
+        $multiItemSuccessRate = (! $hasUnmeasurableBatchAttempts && $multiItemAttempts > 0)
             ? round(($multiItemSuccesses / $multiItemAttempts) * 100, 1)
             : self::NOT_MEASURED;
+
+        $multiItemStatus = (! $hasUnmeasurableBatchAttempts && $multiItemAttempts > 0)
+            ? 'measured'
+            : 'not_measured';
 
         // 3. Factual & Menu Claims from Message Validations
         $messagesQuery = Message::query()->where('created_at', '>=', $since);
@@ -218,24 +246,36 @@ class AiQualityEvaluationService
             ->whereNotNull('billable_ai_total_pkr')
             ->sum('billable_ai_total_pkr');
 
-        // Verifiable denominator: confirmed non-cancelled/non-rejected orders
-        $ordersQuery = RestaurantOrder::query()->where('created_at', '>=', $since);
+        // Verifiable denominator: ONLY confirmed non-cancelled/non-rejected orders
+        // originating from AI interactions (source = whatsapp/ai/bot or linked to conversation), excluding test data!
+        $ordersQuery = RestaurantOrder::query()
+            ->where('is_test', false)
+            ->where('created_at', '>=', $since)
+            ->whereNotIn('status', ['cancelled', 'rejected'])
+            ->where(function ($q) {
+                $q->whereIn('source', ['whatsapp', 'ai', 'bot'])
+                    ->orWhereNotNull('conversation_id');
+            });
+
         if ($businessId !== null) {
             $ordersQuery->where('business_id', $businessId);
         }
-        $confirmedOrdersCount = (int) (clone $ordersQuery)->whereNotIn('status', ['cancelled', 'rejected'])->count();
-        $hasVerifiableDenominator = $confirmedOrdersCount > 0;
 
-        // Cost per successfully resolved interaction requires a verifiable denominator!
-        $costPerResolvedInteraction = ($hasVerifiableDenominator && $providerCostPkrSum > 0)
-            ? round($providerCostPkrSum / $confirmedOrdersCount, 2)
+        $confirmedAiOrdersCount = (int) (clone $ordersQuery)->count();
+
+        // Only use a denominator when AI-origin resolution is directly verifiable and appropriately linked to cost.
+        // Otherwise return NOT MEASURED!
+        $hasVerifiableDenominator = ($confirmedAiOrdersCount > 0) && ($providerCostPkrSum > 0 || $customerBillablePkrSum > 0);
+
+        $costPerResolvedInteraction = $hasVerifiableDenominator
+            ? round($providerCostPkrSum / $confirmedAiOrdersCount, 2)
             : self::NOT_MEASURED;
 
-        $billablePerResolvedInteraction = ($hasVerifiableDenominator && $customerBillablePkrSum > 0)
-            ? round($customerBillablePkrSum / $confirmedOrdersCount, 2)
-            : ($hasVerifiableDenominator ? 0.0 : self::NOT_MEASURED);
+        $billablePerResolvedInteraction = $hasVerifiableDenominator
+            ? round($customerBillablePkrSum / $confirmedAiOrdersCount, 2)
+            : self::NOT_MEASURED;
 
-        $isCostMeasured = $hasVerifiableDenominator && ($providerCostPkrSum > 0 || $customerBillablePkrSum > 0);
+        $isCostMeasured = $hasVerifiableDenominator;
 
         // Build cleanly structured response
         return [
@@ -263,8 +303,8 @@ class AiQualityEvaluationService
                 'multi_item_cart_success' => [
                     'attempts' => $multiItemAttempts,
                     'successes' => $multiItemSuccesses,
-                    'success_rate_percent' => $multiItemAttempts > 0 ? $multiItemSuccessRate : self::NOT_MEASURED,
-                    'status' => $multiItemAttempts > 0 ? 'measured' : 'not_measured',
+                    'success_rate_percent' => $multiItemSuccessRate,
+                    'status' => $multiItemStatus,
                     'unit' => 'percentage',
                 ],
                 'tool_failures' => [
@@ -306,8 +346,9 @@ class AiQualityEvaluationService
                     'provider_operating_cost_pkr' => round($providerCostPkrSum, 2),
                     'provider_operating_cost_usd' => round($providerCostUsdSum, 4),
                     'customer_billable_total_pkr' => round($customerBillablePkrSum, 2),
-                    'total_cost_pkr' => round($customerBillablePkrSum > 0 ? $customerBillablePkrSum : $providerCostPkrSum, 2),
-                    'verifiable_resolved_interactions_count' => $confirmedOrdersCount,
+                    // Documented fixed invariant: strictly customer billable total in PKR (zero fallback to provider operating cost)
+                    'total_cost_pkr' => round($customerBillablePkrSum, 2),
+                    'verifiable_resolved_interactions_count' => $confirmedAiOrdersCount,
                     'cost_per_resolved_interaction_pkr' => $costPerResolvedInteraction,
                     'billable_per_resolved_interaction_pkr' => $billablePerResolvedInteraction,
                     'status' => $isCostMeasured ? 'measured' : 'not_measured',
@@ -316,8 +357,8 @@ class AiQualityEvaluationService
             ],
             'inferred_values' => [
                 'inferred_resolved_interactions_estimate' => max(0, $totalConversations - $unansweredCustomerTurns - $humanHandoffFailures),
-                'estimated_cart_completion_rate' => $totalConversations > 0 && $confirmedOrdersCount > 0
-                    ? round(($confirmedOrdersCount / $totalConversations) * 100, 2)
+                'estimated_cart_completion_rate' => $totalConversations > 0 && $confirmedAiOrdersCount > 0
+                    ? round(($confirmedAiOrdersCount / $totalConversations) * 100, 2)
                     : null,
             ],
             'not_measurable' => [
@@ -326,6 +367,34 @@ class AiQualityEvaluationService
                 'unprompted_intent_discovery' => self::NOT_MEASURED,
             ],
         ];
+    }
+
+    /**
+     * Count distinct item mentions in an identified batch payload.
+     *
+     * @param array<int|string, mixed> $items
+     */
+    private function countDistinctItemMentions(array $items): int
+    {
+        $keys = [];
+        foreach ($items as $idx => $item) {
+            if (is_array($item)) {
+                $key = $item['menu_item_id']
+                    ?? ($item['item_id']
+                    ?? ($item['id']
+                    ?? ($item['name']
+                    ?? ($item['item'] ?? null))));
+
+                if ($key === null) {
+                    $key = 'line_' . $idx;
+                }
+            } else {
+                $key = (string) $item;
+            }
+            $keys[(string) $key] = true;
+        }
+
+        return count($keys);
     }
 
     /**
