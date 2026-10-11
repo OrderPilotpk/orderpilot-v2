@@ -2490,6 +2490,7 @@ class CustomerChoiceGrounder
         $actions = 'kr\s*do|kar\s*do|kardo|krdo|chahiye|mangwa\s*do|pack\s*kr\s*do|bhej\s*do|dedo|de\s*do';
         $quantities = '\d+|ek|do|teen|char|paanch|one|two|three|four|five';
         $addressMarkers = 'street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address';
+        $paymentMarkers = 'cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment';
 
         foreach ($rawSegments as $raw) {
             $trimmed = trim($raw);
@@ -2497,15 +2498,15 @@ class CustomerChoiceGrounder
                 continue;
             }
 
-            // Split on address boundary when preceded by item text e.g. "1 Zinger Burger Street 5" -> "1 Zinger Burger", "Street 5"
-            $addressSplit = (string) preg_replace(
-                '/(?<=[a-zA-Z\x{0600}-\x{06FF}0-9])\s+(?=\b(?:(?:'.$addressMarkers.')\s*#?\s*[a-z0-9\-]+|deliver\s+to|delivery\s+at|delivery\s+address)\b)/iu',
+            // Split on address or payment boundary when preceded by item/locality text e.g. "1 Zinger Burger Street 5" -> "1 Zinger Burger", "Street 5" or "dragon roll cod pe" -> "dragon roll", "cod pe"
+            $boundarySplit = (string) preg_replace(
+                '/(?<=[a-zA-Z\x{0600}-\x{06FF}0-9])\s+(?=\b(?:(?:'.$addressMarkers.')\s*#?\s*[a-z0-9\-]+|deliver\s+to|delivery\s+at|delivery\s+address|(?:'.$paymentMarkers.')(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?)\b)/iu',
                 '#SPLIT#',
                 $trimmed
             );
-            $addressSubSegments = explode('#SPLIT#', $addressSplit);
+            $boundarySubSegments = explode('#SPLIT#', $boundarySplit);
 
-            foreach ($addressSubSegments as $addrSub) {
+            foreach ($boundarySubSegments as $addrSub) {
                 $addrTrimmed = trim($addrSub);
                 if ($addrTrimmed === '') {
                     continue;
@@ -2656,10 +2657,40 @@ class CustomerChoiceGrounder
     }
 
     /**
-     * Determine if a text segment represents delivery address, fulfillment, payment,
-     * or conversational routing context rather than an intended menu item.
+     * Check if a segment has explicit structured address patterns or fulfillment landmark keywords.
      */
-    public function isDeliveryOrPaymentContextSegment(string $segmentText, bool $hasContextInMessage = false): bool
+    public function isStructuredAddressOrLandmark(string $segmentText): bool
+    {
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return false;
+        }
+
+        // Must not contain explicit order intent (e.g. "1 burger", "2 biryani")
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Structured address with numbers / letters (e.g. "Street 5", "Phase 2", "House 12", "Block B", "Sector F-7")
+        $addressStructuredPattern = '/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|unit|bldg|building|shop|plaza|sector|sec\.?|phase|block|plot|colony|society|town|scheme|mohallah|area|gate|chowk)\s*#?\s*[a-z0-9\-]+/iu';
+        if (preg_match($addressStructuredPattern, $clean)) {
+            return true;
+        }
+
+        // Address landmarks & fulfillment directives (e.g. "near hospital", "opposite mosque", "deliver to...", "call before arriving")
+        $addressKeywordPattern = '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|near|opposite|opp\.?|behind|beside|ke\s+paas|ke\s+pas|k\s+pas|k\s+paas|samne|ke\s+samne|call\s+before\s+arriving|call\s+krna|call\s+karna|jaldi\s+lana|jaldi\s+bhejo|address|pata|dropoff|drop\s+off)\b/iu';
+        if (preg_match($addressKeywordPattern, $clean)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Determine if a text segment represents direct delivery address, fulfillment, payment,
+     * or conversational routing context.
+     */
+    public function isDirectContextSegment(string $segmentText): bool
     {
         $clean = mb_strtolower(trim($segmentText));
         if ($clean === '') {
@@ -2671,39 +2702,77 @@ class CustomerChoiceGrounder
             return false;
         }
 
-        // 1. Payment methods & payment particles
-        $paymentPattern = '/\b(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment|cash)\b(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?/iu';
+        // 1. Dedicated payment methods & payment particles (anchored so partial matches with items don't falsely match)
+        $paymentPattern = '/^(?:cod|cash\s+on\s+delivery|pay\s+on\s+delivery|online\s+pay(?:ment)?|card|jazzcash|easypaisa|nayapay|sadapay|bank\s+transfer|advance\s+payment|cash)(?:\s+(?:pe|par|per|se|me|mein|k\s+sath|ke\s+sath))?$/iu';
         if (preg_match($paymentPattern, $clean)) {
             return true;
         }
 
-        // 2. Structured address patterns with numbers / letters
-        // e.g. "street 5", "phase 2", "unit 7", "sector f-11", "block b", "house 12", "flat 4a", "plot 123", "floor 3"
-        $addressStructuredPattern = '/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|unit|bldg|building|shop|plaza|sector|sec\.?|phase|block|plot|colony|society|town|scheme|mohallah|area|gate|chowk)\s*#?\s*[a-z0-9\-]+/iu';
-        if (preg_match($addressStructuredPattern, $clean)) {
+        // 2. Structured address or landmark
+        if ($this->isStructuredAddressOrLandmark($clean)) {
             return true;
         }
 
-        // 3. Address / delivery / fulfillment keywords & landmarks
-        // e.g. "near hospital", "opposite mosque", "deliver to...", "delivery address", "call before arriving"
-        $addressKeywordPattern = '/\b(?:deliver\s+to|delivery\s+at|delivery\s+address|delivery|deliver|pickup|pick\s+up|takeaway|take\s+away|near|opposite|opp\.?|behind|beside|ke\s+paas|ke\s+pas|k\s+pas|k\s+paas|samne|ke\s+samne|call\s+before\s+arriving|call\s+krna|call\s+karna|jaldi\s+lana|jaldi\s+bhejo|address|pata|dropoff|drop\s+off)\b/iu';
-        if (preg_match($addressKeywordPattern, $clean)) {
-            return true;
-        }
-
-        // 4. Standalone conversational pleasantries / filler
+        // 3. Standalone conversational pleasantries / filler
         $fillerPattern = '/^(?:please|plz|shukriya|thanks|thank\s+you|ok|theek\s+hai|thik\s+hai|ji|haan|yes|no|bhai|yar|yaar)$/iu';
         if (preg_match($fillerPattern, $clean)) {
             return true;
         }
 
-        // 5. If address/delivery context is already present in the overall message,
-        // any non-item segment without explicit order intent (e.g. area name without numbers) is address context
-        if ($hasContextInMessage) {
+        return false;
+    }
+
+    /**
+     * Determine if an unmatched segment is a credible continuation of an already active address clause.
+     */
+    public function isAddressContinuationSegment(string $segmentText, bool $addressClauseActive): bool
+    {
+        if (! $addressClauseActive) {
+            return false;
+        }
+
+        $clean = mb_strtolower(trim($segmentText));
+        if ($clean === '') {
+            return true;
+        }
+
+        // Must not contain explicit order intent or quantity
+        if ($this->containsExplicitItemOrderIntent($clean)) {
+            return false;
+        }
+
+        // Must not start with numeral/quantity (e.g. "1 ...", "2 ...", "ek ...")
+        if (preg_match('/^(?:\d+|ek|do|teen|char|paanch|one|two|three|four|five)\b/iu', $clean)) {
+            return false;
+        }
+
+        // Must not contain common culinary/food tokens (e.g. roll, burger, pizza, biryani, sushi, etc.)
+        $culinaryPattern = '/\b(?:burger|roll|pizza|biryani|pulao|karahi|tikka|handi|kebab|kabab|boti|fries|chips|pasta|sandwich|broast|zinger|chowmein|noodles|wings|nuggets|soup|salad|sushi|platter|wrap|paratha|naan|roti|chai|tea|coffee|shake|drink|soda|dessert|cake|ice\s*cream|sweet|mithai|sauce|dip|deal|combo)\b/iu';
+        if (preg_match($culinaryPattern, $clean)) {
+            return false;
+        }
+
+        // Credible evidence of being a geographical locality / area continuation:
+        // A) Suffixes typical of geographical locality names
+        if (preg_match('/\b[a-z\x{0600}-\x{06FF}]+(?:abad|town|colony|society|scheme|city|cantt|gate|chowk|road|street|nagar|bazaar|market|plaza|heights|villas)\b/iu', $clean)) {
+            return true;
+        }
+
+        // B) Short proper noun locality (1 to 3 words, letters only, no food verbs, following street/phase)
+        if (preg_match('/^[a-z\x{0600}-\x{06FF}\s\.\,\-]+$/iu', $clean) && str_word_count($clean) <= 3) {
             return true;
         }
 
         return false;
+    }
+
+    /**
+     * Determine if a text segment represents delivery address, fulfillment, payment,
+     * or conversational routing context rather than an intended menu item.
+     */
+    public function isDeliveryOrPaymentContextSegment(string $segmentText, bool $hasContextInMessage = false): bool
+    {
+        return $this->isDirectContextSegment($segmentText);
     }
 
     /**
@@ -2730,15 +2799,6 @@ class CustomerChoiceGrounder
             ->with(['items.menuItem.variants'])
             ->get();
 
-        $hasAddressOrPaymentInMessage = false;
-        foreach ($segments as $s) {
-            $sClean = mb_strtolower(trim($s));
-            if (preg_match('/\b(?:street|st\.?|gali|lane|road|rd\.?|house|hno|h#|makan|flat|apt\.?|apartment|floor|sector|sec\.?|phase|block|plot|unit|colony|deliver\s+to|delivery\s+at|delivery\s+address|cod|cash\s+on\s+delivery)\b/iu', $sClean)) {
-                $hasAddressOrPaymentInMessage = true;
-                break;
-            }
-        }
-
         $parsedSegments = [];
         $hasUnavailable = false;
         $unavailableItem = null;
@@ -2750,6 +2810,7 @@ class CustomerChoiceGrounder
         $hasUnmatched = false;
         $unmatchedSegments = [];
         $resolvedItems = [];
+        $addressClauseActive = false;
 
         foreach ($segments as $segment) {
             $isNegated = $this->isSegmentNegated($segment);
@@ -2768,6 +2829,7 @@ class CustomerChoiceGrounder
             $itemMatch = $this->matchPhraseToMenuItems($availableItems, $segment);
 
             if ($itemMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
                 /** @var MenuItem $item */
                 $item = $itemMatch['item'];
 
@@ -2844,6 +2906,7 @@ class CustomerChoiceGrounder
             // If not matched as MenuItem, check MenuDeals
             $dealMatch = $this->matchPhraseToMenuItems($activeDeals, $segment);
             if ($dealMatch['status'] === 'resolved') {
+                $addressClauseActive = false;
                 /** @var MenuDeal $deal */
                 $deal = $dealMatch['item'];
                 if (! $deal->is_available) {
@@ -2878,6 +2941,7 @@ class CustomerChoiceGrounder
             }
 
             if ($itemMatch['status'] === 'ambiguous') {
+                $addressClauseActive = false;
                 $hasAmbiguous = true;
                 $ambiguousCandidates = $itemMatch['candidate_items'];
                 $parsedSegments[] = [
@@ -2889,8 +2953,11 @@ class CustomerChoiceGrounder
                 continue;
             }
 
-            // If not matched as MenuItem or Deal, check if it's delivery address or payment context
-            if ($this->isDeliveryOrPaymentContextSegment($segment, $hasAddressOrPaymentInMessage)) {
+            // If not matched as MenuItem or Deal, check if it's direct delivery address or payment context
+            if ($this->isDirectContextSegment($segment)) {
+                if ($this->isStructuredAddressOrLandmark($segment)) {
+                    $addressClauseActive = true;
+                }
                 $parsedSegments[] = [
                     'span' => $segment,
                     'status' => 'context',
@@ -2899,8 +2966,19 @@ class CustomerChoiceGrounder
                 continue;
             }
 
+            // Check if it's a credible continuation of an already active address clause
+            if ($this->isAddressContinuationSegment($segment, $addressClauseActive)) {
+                $parsedSegments[] = [
+                    'span' => $segment,
+                    'status' => 'context',
+                    'context_type' => 'address_continuation',
+                ];
+                continue;
+            }
+
             $hasUnmatched = true;
             $unmatchedSegments[] = $segment;
+            $addressClauseActive = false;
             $parsedSegments[] = [
                 'span' => $segment,
                 'status' => 'unmatched',

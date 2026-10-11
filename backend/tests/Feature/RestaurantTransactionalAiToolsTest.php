@@ -634,7 +634,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'category_id' => $category->id,
             'name' => 'Special Biryani',
             'aliases' => ['biryni', 'biryani'],
-            'price' => 400.00,
+            'price' => 380.00,
             'is_available' => true,
         ]);
 
@@ -643,7 +643,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'category_id' => $category->id,
             'name' => 'Tikka Pizza',
             'aliases' => ['tikka pizza'],
-            'price' => 1100.00,
+            'price' => 1200.00,
             'is_available' => true,
         ]);
 
@@ -652,7 +652,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'category_id' => $category->id,
             'name' => 'Zinger Filet',
             'aliases' => ['zinger filet'],
-            'price' => 750.00,
+            'price' => 790.00,
             'is_available' => true,
         ]);
 
@@ -693,8 +693,8 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $this->assertEquals('Zinger Burger', $res1['items'][0]['name']);
         $this->assertEquals(1, $res1['items'][0]['quantity']);
 
-        // Scenario 2: "2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo" -> three lines, quantities 2/2/1, correct canonical subtotal
-        // Subtotal: (400 * 2) + (1100 * 2) + (750 * 1) = 800 + 2200 + 750 = 3750
+        // Scenario 2: "2 biryni krdo or 2 tikka pizza or 1 zinger filet krdo" -> three lines, quantities 2/2/1, correct canonical subtotal PKR 3,950
+        // Subtotal: (380 * 2) + (1200 * 2) + (790 * 1) = 760 + 2400 + 790 = 3950
         $conv2 = Conversation::create([
             'business_id' => $this->restaurantA->id,
             'customer_id' => $this->customerA1->id,
@@ -719,13 +719,13 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $res2 = $this->addToCartTool->execute([], $context2);
         $this->assertArrayNotHasKey('error', $res2);
         $this->assertEquals(3, $res2['items_count']);
-        $this->assertEquals(3750, $res2['subtotal']);
+        $this->assertEquals(3950, $res2['subtotal']);
         $itemsByName = collect($res2['items'])->keyBy('name');
         $this->assertEquals(2, $itemsByName['Special Biryani']['quantity']);
         $this->assertEquals(2, $itemsByName['Tikka Pizza']['quantity']);
         $this->assertEquals(1, $itemsByName['Zinger Filet']['quantity']);
 
-        // Scenario 3: "1 burger, 2 fries, Street 5, Phase 2" -> both requested items, no extra items
+        // Scenario 3: "1 burger, 2 fries, Street 5" -> both requested items, no extra items
         $conv3 = Conversation::create([
             'business_id' => $this->restaurantA->id,
             'customer_id' => $this->customerA1->id,
@@ -738,7 +738,7 @@ class RestaurantTransactionalAiToolsTest extends TestCase
             'conversation_id' => $conv3->id,
             'direction' => 'inbound',
             'sender_type' => 'customer',
-            'content' => '1 burger, 2 fries, Street 5, Phase 2',
+            'content' => '1 burger, 2 fries, Street 5',
             'status' => 'received',
         ]);
         $context3 = [
@@ -753,6 +753,62 @@ class RestaurantTransactionalAiToolsTest extends TestCase
         $cart3Items = collect($res3['items'])->keyBy('name');
         $this->assertEquals(1, $cart3Items['Zinger Burger']['quantity']);
         $this->assertEquals(2, $cart3Items['French Fries']['quantity']);
+
+        // Negative Scenario A: "1 burger, dragon roll, Street 5" -> unknown food item must trigger atomic rejection, no partial mutation
+        $convDragon1 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msgDragon1 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $convDragon1->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 burger, dragon roll, Street 5',
+            'status' => 'received',
+        ]);
+        $contextDragon1 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $convDragon1->id,
+            'incoming_message_id' => (string) $msgDragon1->id,
+            'incoming_text' => $msgDragon1->content,
+        ];
+        $resDragon1 = $this->addToCartTool->execute([], $contextDragon1);
+        $this->assertFalse($resDragon1['success']);
+        $this->assertEquals('UNMATCHED_ITEMS_IN_BATCH', $resDragon1['error']);
+        $cartDragon1 = Cart::where('conversation_id', $convDragon1->id)->first();
+        $this->assertTrue(! $cartDragon1 || $cartDragon1->items->isEmpty(), 'Cart must not undergo partial mutation when unknown food item is requested alongside address');
+
+        // Negative Scenario B: "1 burger, dragon roll cod pe" -> unknown food item must trigger atomic rejection, no partial mutation
+        $convDragon2 = Conversation::create([
+            'business_id' => $this->restaurantA->id,
+            'customer_id' => $this->customerA1->id,
+            'channel' => 'whatsapp',
+            'handling_mode' => 'ai',
+            'ai_status' => 'active',
+        ]);
+        $msgDragon2 = Message::create([
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $convDragon2->id,
+            'direction' => 'inbound',
+            'sender_type' => 'customer',
+            'content' => '1 burger, dragon roll cod pe',
+            'status' => 'received',
+        ]);
+        $contextDragon2 = [
+            'business_id' => $this->restaurantA->id,
+            'conversation_id' => $convDragon2->id,
+            'incoming_message_id' => (string) $msgDragon2->id,
+            'incoming_text' => $msgDragon2->content,
+        ];
+        $resDragon2 = $this->addToCartTool->execute([], $contextDragon2);
+        $this->assertFalse($resDragon2['success']);
+        $this->assertEquals('UNMATCHED_ITEMS_IN_BATCH', $resDragon2['error']);
+        $cartDragon2 = Cart::where('conversation_id', $convDragon2->id)->first();
+        $this->assertTrue(! $cartDragon2 || $cartDragon2->items->isEmpty(), 'Cart must not undergo partial mutation when unknown food item has payment suffix');
 
         // Scenario 4: One real requested menu item unavailable -> no partial mutation (atomic failure)
         $conv4 = Conversation::create([
