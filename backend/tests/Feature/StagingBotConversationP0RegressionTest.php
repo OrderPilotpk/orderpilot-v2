@@ -585,7 +585,7 @@ class StagingBotConversationP0RegressionTest extends TestCase
             );
         }
 
-        // 5. Mixed messages (Positive claims mixed with questions or other clauses MUST be caught!)
+        // 5. Mixed messages (Positive claims mixed with questions, negations, or other clauses MUST be caught!)
         $mixedMessages = [
             'Order confirm ho gaya hai! Kya aap cash dein ge?',
             'Your order has been placed. Do you need extra ketchup?',
@@ -594,6 +594,10 @@ class StagingBotConversationP0RegressionTest extends TestCase
             'Kya aap tayar hain? Order confirm ho gaya hai!',
             'Order confirm ho gaya hai, kya main receipt send kar doon?',
             'Your order is confirmed, would you like to add dessert?',
+            // Regression for PR #27 review blocker: negation clause followed by success clause
+            'Order confirm nahi hua lekin order confirm ho gaya hai',
+            'Your order could not be placed, however your order has been placed successfully',
+            'Order confirm nahi hua magar order book ho gaya hai',
         ];
         foreach ($mixedMessages as $phrase) {
             $this->assertTrue(
@@ -601,6 +605,22 @@ class StagingBotConversationP0RegressionTest extends TestCase
                 "Expected mixed message '{$phrase}' containing a positive claim to be detected."
             );
         }
+
+        // Outbound fake success with mixed negation/success must be intercepted when no order is committed
+        $uncommittedMixedResult = $validator->validate(
+            'Order confirm nahi hua lekin order confirm ho gaya hai',
+            'mera order kya hua?',
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'target_language' => CustomerLanguageResolver::LANG_ROMAN_URDU,
+            ],
+            []
+        );
+        $this->assertFalse($uncommittedMixedResult['is_valid']);
+        $this->assertSame('repaired', $uncommittedMixedResult['status']);
+        $this->assertContains('uncommitted_order_claimed_as_placed', $uncommittedMixedResult['violations']);
+        $this->assertStringContainsString('Is waqt order confirm nahi ho saka', $uncommittedMixedResult['reply']);
     }
 
     /**
@@ -741,6 +761,89 @@ class StagingBotConversationP0RegressionTest extends TestCase
 
         $this->assertStringNotContainsString('OP-WRONG-1234', $successResult['reply']);
         $this->assertStringContainsString('OP-REAL-7777', $successResult['reply']);
+
+        // SCENARIO D: Conflicting order_number and order_id must be rejected
+        $orderAlpha = RestaurantOrder::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'customer_id' => $this->customer->id,
+            'order_number' => 'OP-ALPHA-1001',
+            'subtotal' => 1000.00,
+            'delivery_fee' => 0.00,
+            'total' => 1000.00,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'status' => 'confirmed',
+            'placed_at' => now(),
+        ]);
+
+        $orderBeta = RestaurantOrder::create([
+            'business_id' => $this->business->id,
+            'conversation_id' => $this->conversation->id,
+            'customer_id' => $this->customer->id,
+            'order_number' => 'OP-BETA-2002',
+            'subtotal' => 2000.00,
+            'delivery_fee' => 0.00,
+            'total' => 2000.00,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'status' => 'confirmed',
+            'placed_at' => now(),
+        ]);
+
+        // 1. Conflicting pair: order_number from Alpha, order_id from Beta
+        $conflictingTraceResult = [
+            'order_number' => (string) $orderAlpha->order_number,
+            'order_id' => (string) $orderBeta->id,
+        ];
+        $this->assertNull(
+            $validator->verifyPersistedOrder(
+                (string) $this->business->id,
+                (string) $this->conversation->id,
+                $conflictingTraceResult
+            ),
+            'Conflicting order_number and order_id must return null.'
+        );
+
+        // 2. Outbound validation with conflicting trace must be blocked
+        $conflictingToolTraces = [
+            [
+                'tool' => 'Create_Order',
+                'result' => [
+                    'success' => true,
+                    'order_number' => (string) $orderAlpha->order_number,
+                    'order_id' => (string) $orderBeta->id,
+                    'total' => 1000,
+                ],
+            ],
+        ];
+
+        $conflictResult = $validator->validate(
+            'Aap ka order confirm ho gaya hai! Order #'.$orderAlpha->order_number.' note kar liya.',
+            'han krdo',
+            [
+                'business_id' => (string) $this->business->id,
+                'conversation_id' => (string) $this->conversation->id,
+                'target_language' => CustomerLanguageResolver::LANG_ROMAN_URDU,
+            ],
+            $conflictingToolTraces
+        );
+
+        $this->assertFalse($conflictResult['is_valid']);
+        $this->assertContains('uncommitted_order_claimed_as_placed', $conflictResult['violations']);
+
+        // 3. Matching pair succeeds and verifies authoritative record
+        $matchingTraceResult = [
+            'order_number' => (string) $orderAlpha->order_number,
+            'order_id' => (string) $orderAlpha->id,
+        ];
+        $matched = $validator->verifyPersistedOrder(
+            (string) $this->business->id,
+            (string) $this->conversation->id,
+            $matchingTraceResult
+        );
+        $this->assertNotNull($matched);
+        $this->assertEquals($orderAlpha->id, $matched->id);
     }
 
     /**

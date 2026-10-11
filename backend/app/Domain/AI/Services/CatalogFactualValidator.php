@@ -1187,7 +1187,8 @@ class CatalogFactualValidator
      */
     public function claimsOrderCreation(string $replyText): bool
     {
-        $segments = preg_split('/[.!?\n;,\x{060C}\x{061B}]+/u', $replyText, -1, PREG_SPLIT_NO_EMPTY);
+        $clauseDelimiters = '/(?:[.!?\n;,\x{060C}\x{061B}]+|\b(?:lekin|magar|however|but|yet|per|par|aur|and|though|although)\b|لیکن|مگر|اور)/iu';
+        $segments = preg_split($clauseDelimiters, $replyText, -1, PREG_SPLIT_NO_EMPTY);
         if (empty($segments)) {
             $segments = [$replyText];
         }
@@ -1278,18 +1279,14 @@ class CatalogFactualValidator
             $query->where('conversation_id', $conversationId);
         }
 
-        $query->where(function ($q) use ($orderNumber, $orderId) {
-            if ($orderNumber !== '') {
-                $q->where('order_number', $orderNumber);
-            }
-            if ($orderId !== '') {
-                if ($orderNumber !== '') {
-                    $q->orWhere('id', $orderId);
-                } else {
-                    $q->where('id', $orderId);
-                }
-            }
-        });
+        if ($orderNumber !== '' && $orderId !== '') {
+            $query->where('order_number', $orderNumber)
+                ->where('id', $orderId);
+        } elseif ($orderNumber !== '') {
+            $query->where('order_number', $orderNumber);
+        } else {
+            $query->where('id', $orderId);
+        }
 
         return $query->first();
     }
