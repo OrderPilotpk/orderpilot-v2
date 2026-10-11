@@ -58,6 +58,16 @@ return Application::configure(basePath: dirname(__DIR__))
             }
         });
 
+        $exceptions->render(function (\App\Exceptions\EmailVerificationRequiredException $e, $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return \App\Support\ApiResponse::error(
+                    'EMAIL_VERIFICATION_REQUIRED',
+                    $e->getMessage(),
+                    403
+                );
+            }
+        });
+
         $exceptions->render(function (\App\Exceptions\RegistrationPendingException $e, $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
                 return \App\Support\ApiResponse::error(

@@ -13,6 +13,7 @@ import { SuperAdminGuard } from '../components/layout/SuperAdminGuard';
 import { LoginPage } from '../features/auth/LoginPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
+import { VerifyEmailPage } from '../features/auth/VerifyEmailPage';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 
 // Super Admin Modules
@@ -395,6 +396,12 @@ export const router = createBrowserRouter([
         <ForgotPasswordPage />
       </PublicOnlyGuard>
     ),
+  },
+  {
+    // Public: user arrives here from the verification email link.
+    // No AuthGuard — the user is not logged in yet.
+    path: '/verify-email',
+    element: <VerifyEmailPage />,
   },
   {
     path: '/onboarding',

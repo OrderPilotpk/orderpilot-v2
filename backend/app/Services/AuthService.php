@@ -3,10 +3,12 @@
 namespace App\Services;
 
 use App\Exceptions\BusinessSuspendedException;
+use App\Exceptions\EmailVerificationRequiredException;
 use App\Exceptions\RegistrationPendingException;
 use App\Exceptions\RegistrationRejectedException;
 use App\Exceptions\TrialExpiredException;
 use App\Mail\ResetPasswordMail;
+use App\Mail\VerifyEmailMail;
 use App\Models\Business;
 use App\Models\BusinessHour;
 use App\Models\BusinessMember;
@@ -17,6 +19,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
@@ -24,12 +27,13 @@ class AuthService
 {
     public function signup(array $data): array
     {
-        return DB::transaction(function () use ($data) {
+        $result = DB::transaction(function () use ($data) {
             $user = User::create([
                 'name' => $data['name'],
                 'email' => $data['email'],
                 'phone' => $data['phone'] ?? null,
                 'password' => Hash::make($data['password']),
+                'email_verification_required' => true,
             ]);
 
             // Create default business for user with pending approval
@@ -87,14 +91,54 @@ class AuthService
                 'user' => $user,
                 'business' => $business,
                 'approval_pending' => true,
-                'message' => 'Your account registration has been submitted successfully and is pending SuperAdmin approval. You will receive access once approved.',
+                'email_verification_required' => true,
+                'message' => 'Your account registration has been submitted successfully and is pending SuperAdmin approval. A verification link has been sent to your email address.',
             ];
         });
+
+        // Send verification email after registration transaction has successfully committed
+        try {
+            $this->sendVerificationEmail($result['user']);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to dispatch signup email verification', [
+                'user_id' => $result['user']->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return $result;
+    }
+
+    public function sendVerificationEmail(User $user): void
+    {
+        $signedApiUrl = URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes(60),
+            ['id' => $user->id, 'hash' => sha1($user->email)]
+        );
+
+        $frontendBaseUrl = config('app.frontend_url') ?? env('FRONTEND_URL');
+        if (empty($frontendBaseUrl)) {
+            $appUrl = config('app.url') ?? env('APP_URL', 'https://app.orderpilot.pk');
+            $frontendBaseUrl = str_replace(['-api.orderpilot.pk', 'api.orderpilot.pk'], ['.orderpilot.pk', 'app.orderpilot.pk'], $appUrl);
+        }
+        $frontendBaseUrl = rtrim($frontendBaseUrl, '/');
+
+        $parsed = parse_url($signedApiUrl);
+        parse_str($parsed['query'] ?? '', $queryParams);
+
+        $expires = $queryParams['expires'] ?? '';
+        $signature = $queryParams['signature'] ?? '';
+        $hash = sha1($user->email);
+
+        $verificationUrl = "{$frontendBaseUrl}/verify-email?id={$user->id}&hash={$hash}&expires={$expires}&signature={$signature}";
+
+        Mail::to($user->email)->send(new VerifyEmailMail($user, $verificationUrl));
     }
 
     public function login(string $email, string $password, bool $rememberMe = true): ?array
     {
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             return null;
@@ -114,6 +158,14 @@ class AuthService
                 'remember_me' => $rememberMe,
             ];
         }
+
+        // Email verification required for new public signups before any token or workspace access
+        if ((bool) $user->email_verification_required && $user->email_verified_at === null) {
+            throw new EmailVerificationRequiredException(
+                'Your email address must be verified before accessing your account. Please check your inbox for the verification link.'
+            );
+        }
+
 
         // 1. First search for a fully active, approved, non-trial-expired business the user belongs to
         $activeBusiness = $user->businesses()
@@ -190,7 +242,7 @@ class AuthService
 
     public function forgotPassword(string $email): array
     {
-        $user = User::where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
 
         if (! $user) {
             // Return neutral response to prevent user enumeration
@@ -203,19 +255,31 @@ class AuthService
         // Generate 6-digit reset code
         $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
 
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $email],
-            [
-                'token' => Hash::make($resetCode),
-                'created_at' => now(),
-            ]
-        );
+        // Remove any legacy case-variant records that share the same lowercase email
+        // but differ in literal casing from the user's stored email (e.g. an old
+        // 'owner@x.com' record when $user->email is 'Owner@X.com'). Such rows won't
+        // be caught by the upsert's conflict key and would leave ambiguous token rows.
+        // Then upsert the canonical record atomically via a true SQL UPSERT statement
+        // (INSERT … ON CONFLICT (email) DO UPDATE on PG/SQLite;
+        //  INSERT … ON DUPLICATE KEY UPDATE on MySQL) — not a SELECT + UPDATE/INSERT.
+        DB::transaction(function () use ($user, $resetCode) {
+            DB::table('password_reset_tokens')
+                ->whereRaw('LOWER(email) = ?', [strtolower($user->email)])
+                ->where('email', '!=', $user->email)
+                ->delete();
 
-        // Send reset code via production email
+            DB::table('password_reset_tokens')->upsert(
+                [['email' => $user->email, 'token' => Hash::make($resetCode), 'created_at' => now()]],
+                ['email'],          // conflict key
+                ['token', 'created_at']  // columns to overwrite on conflict
+            );
+        });
+
+        // Send reset code via production email strictly to user's registered account email
         try {
-            Mail::to($email)->send(new ResetPasswordMail($resetCode, $user->name, $email));
+            Mail::to($user->email)->send(new ResetPasswordMail($resetCode, $user->name, $user->email));
         } catch (\Throwable $e) {
-            Log::error("Failed to send password reset email to {$email}: ".$e->getMessage());
+            Log::error("Failed to send password reset email to {$user->email}: ".$e->getMessage());
         }
 
         return [
@@ -236,7 +300,14 @@ class AuthService
             );
         }
 
-        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+        $user = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+        if (! $user) {
+            RateLimiter::hit($rateLimitKey, 900);
+
+            return false;
+        }
+
+        $record = DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
 
         if (! $record) {
             RateLimiter::hit($rateLimitKey, 900); // 15 min lock
@@ -247,7 +318,7 @@ class AuthService
         // Token expiry after 15 minutes (hardened from 60 mins)
         $createdAt = Carbon::parse($record->created_at);
         if ($createdAt->diffInMinutes(now()) > 15) {
-            DB::table('password_reset_tokens')->where('email', $email)->delete();
+            DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
             RateLimiter::hit($rateLimitKey, 900);
 
             return false;
@@ -264,18 +335,13 @@ class AuthService
 
         RateLimiter::clear($rateLimitKey);
 
-        $user = User::where('email', $email)->first();
-        if (! $user) {
-            return false;
-        }
-
-        // Update password and revoke all existing tokens
+        // Update password and revoke all existing tokens only for this resolved user
         $user->password = Hash::make($newPassword);
         $user->save();
         $user->tokens()->delete();
 
         // Delete reset token
-        DB::table('password_reset_tokens')->where('email', $email)->delete();
+        DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->delete();
 
         return true;
     }

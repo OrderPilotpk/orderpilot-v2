@@ -195,4 +195,71 @@ describe('Real Authentication Flow', () => {
     expect(capturedHeaders['Authorization']).toBeUndefined();
     expect(capturedHeaders['X-Business-Id']).toBeUndefined();
   });
+
+  it('authApi.verifyEmail calls signed verify endpoint', async () => {
+    let capturedUrl = '';
+    let capturedMethod = '';
+
+    global.fetch = vi.fn().mockImplementation((url: string, options: any) => {
+      capturedUrl = url;
+      capturedMethod = options.method;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ data: { verified: true, message: 'Email verified successfully!' } }),
+      });
+    });
+
+    const result = await authApi.verifyEmail('u123', 'hash456', '1730000000', 'sig789');
+
+    expect(capturedUrl).toContain('/auth/email/verify/u123/hash456');
+    expect(capturedUrl).toContain('expires=1730000000');
+    expect(capturedUrl).toContain('signature=sig789');
+    expect(capturedMethod).toBe('POST');
+    expect(result.verified).toBe(true);
+  });
+
+  it('authApi.resendVerificationEmail calls resend endpoint with email', async () => {
+    let capturedUrl = '';
+    let capturedBody = '';
+    let capturedMethod = '';
+
+    global.fetch = vi.fn().mockImplementation((url: string, options: any) => {
+      capturedUrl = url;
+      capturedMethod = options.method;
+      capturedBody = options.body;
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ data: { message: 'Verification link resent.' } }),
+      });
+    });
+
+    const result = await authApi.resendVerificationEmail('user@test.com');
+
+    expect(capturedUrl).toContain('/auth/email/resend');
+    expect(capturedMethod).toBe('POST');
+    expect(JSON.parse(capturedBody)).toEqual({ email: 'user@test.com' });
+    expect(result.message).toBe('Verification link resent.');
+  });
+
+  it('apiClient clears session and storage on EMAIL_VERIFICATION_REQUIRED 403', async () => {
+    localStorage.setItem('orderpilot_session_active', 'true');
+    localStorage.setItem('orderpilot_business_id', 'biz_123');
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({
+        error: {
+          code: 'EMAIL_VERIFICATION_REQUIRED',
+          message: 'Your email address must be verified before accessing your account.',
+        },
+      }),
+    } as any);
+
+    await expect(apiClient('/test-endpoint')).rejects.toThrow('Your email address must be verified before accessing your account.');
+
+    expect(localStorage.getItem('orderpilot_session_active')).toBeNull();
+    expect(localStorage.getItem('orderpilot_business_id')).toBeNull();
+  });
 });

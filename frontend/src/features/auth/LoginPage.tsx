@@ -23,6 +23,8 @@ export function LoginPage() {
     register,
     handleSubmit,
     setValue,
+    watch,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -63,6 +65,28 @@ export function LoginPage() {
 
 
 
+  const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [resendMsg, setResendMsg] = useState('');
+
+  const isVerificationError = apiError ? (apiError.toLowerCase().includes('verification') || apiError.toLowerCase().includes('verified')) : false;
+
+  const handleResend = async () => {
+    const emailVal = watch('email')?.trim();
+    if (!emailVal) {
+      setResendMsg('Please enter your email address first.');
+      return;
+    }
+    try {
+      setResendStatus('sending');
+      await authApi.resendVerificationEmail(emailVal);
+      setResendStatus('sent');
+      setResendMsg('Verification link resent! Please check your inbox.');
+    } catch (err: any) {
+      setResendStatus('error');
+      setResendMsg(err.message || 'Failed to resend verification link.');
+    }
+  };
+
   return (
     <div className="min-h-screen bg-grid-pattern flex items-center justify-center p-4 sm:p-6 text-brand-slate">
       <main className="w-full max-w-[440px] flex flex-col items-center">
@@ -88,20 +112,43 @@ export function LoginPage() {
 
           {apiError && (
             <div className={`p-3.5 mb-4 rounded-xl border text-xs font-medium flex items-start gap-2.5 ${
-              apiError.includes('pending SuperAdmin approval')
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : apiError.toLowerCase().includes('suspended') || (apiError.includes('trial period') && apiError.includes('expired'))
-                  ? 'bg-rose-50 border-rose-200 text-rose-900'
-                  : 'bg-red-50 border-red-200 text-red-700'
+              isVerificationError
+                ? 'bg-blue-50 border-blue-200 text-blue-900'
+                : apiError.includes('pending SuperAdmin approval')
+                  ? 'bg-amber-50 border-amber-200 text-amber-900'
+                  : apiError.toLowerCase().includes('suspended') || (apiError.includes('trial period') && apiError.includes('expired'))
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-red-50 border-red-200 text-red-700'
             }`}>
               <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
-                apiError.includes('pending SuperAdmin approval')
-                  ? 'text-amber-600'
-                  : apiError.toLowerCase().includes('suspended')
-                    ? 'text-rose-600'
-                    : 'text-red-600'
+                isVerificationError
+                  ? 'text-blue-600'
+                  : apiError.includes('pending SuperAdmin approval')
+                    ? 'text-amber-600'
+                    : apiError.toLowerCase().includes('suspended')
+                      ? 'text-rose-600'
+                      : 'text-red-600'
               }`} />
-              <div className="leading-relaxed whitespace-pre-line">{apiError}</div>
+              <div className="flex-1 leading-relaxed whitespace-pre-line">
+                <div>{apiError}</div>
+                {isVerificationError && (
+                  <div className="mt-2 pt-2 border-t border-blue-200/60 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={resendStatus === 'sending'}
+                      onClick={handleResend}
+                      className="font-semibold text-blue-700 hover:text-blue-900 underline disabled:opacity-50 text-left"
+                    >
+                      {resendStatus === 'sending' ? 'Sending...' : 'Resend verification link'}
+                    </button>
+                    {resendMsg && (
+                      <span className={`text-[11px] font-medium ${resendStatus === 'sent' ? 'text-emerald-700' : 'text-red-600'}`}>
+                        {resendMsg}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

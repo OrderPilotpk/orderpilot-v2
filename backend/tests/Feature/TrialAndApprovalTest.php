@@ -39,14 +39,25 @@ class TrialAndApprovalTest extends TestCase
         $this->assertEquals('pending', $business->approval_status);
         $this->assertFalse($business->is_active);
 
-        // Attempt login while pending
+        // Attempt login while unverified -> EMAIL_VERIFICATION_REQUIRED
         $loginRes = $this->postJson('/api/v1/auth/login', [
             'email' => 'newowner@test.com',
             'password' => 'Password123!',
         ]);
 
         $loginRes->assertStatus(403);
-        $loginRes->assertJsonPath('error.code', 'REGISTRATION_PENDING');
+        $loginRes->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
+
+        // Once email is verified, pending business approval blocks with REGISTRATION_PENDING
+        User::where('email', 'newowner@test.com')->update(['email_verified_at' => now()]);
+
+        $pendingLoginRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'newowner@test.com',
+            'password' => 'Password123!',
+        ]);
+
+        $pendingLoginRes->assertStatus(403);
+        $pendingLoginRes->assertJsonPath('error.code', 'REGISTRATION_PENDING');
     }
 
     public function test_superadmin_can_approve_pending_business_and_start_3_day_trial(): void
@@ -85,7 +96,17 @@ class TrialAndApprovalTest extends TestCase
         $this->assertEquals('approved', $business->approval_status);
         $this->assertNotNull($business->trial_ends_at);
 
-        // Login should now succeed
+        // SuperAdmin approval does NOT auto-verify email: unverified login is blocked
+        $unverifiedLogin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'trialuser@test.com',
+            'password' => 'Password123!',
+        ]);
+        $unverifiedLogin->assertStatus(403);
+        $unverifiedLogin->assertJsonPath('error.code', 'EMAIL_VERIFICATION_REQUIRED');
+
+        // Once email is verified, login succeeds
+        User::where('email', 'trialuser@test.com')->update(['email_verified_at' => now()]);
+
         $loginRes = $this->postJson('/api/v1/auth/login', [
             'email' => 'trialuser@test.com',
             'password' => 'Password123!',
@@ -117,6 +138,9 @@ class TrialAndApprovalTest extends TestCase
         // Manually simulate trial expiration (set trial_ends_at 4 days ago)
         $business->trial_ends_at = now()->subDays(4);
         $business->save();
+
+        // Verify owner's email so login can reach the trial check
+        User::where('email', 'expired@test.com')->update(['email_verified_at' => now()]);
 
         // Login should be blocked with TRIAL_EXPIRED 403
         $loginRes = $this->postJson('/api/v1/auth/login', [
