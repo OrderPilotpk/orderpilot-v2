@@ -84,7 +84,7 @@ class AnalyticsController extends Controller
             // Half-open interval: [start_date 00:00, end_date + 1 day 00:00)
             $currentStart = $startParsed;
             $currentEnd = $endParsed->copy()->addDay();
-            $durationSeconds = $currentEnd->diffInSeconds($currentStart);
+            $durationSeconds = (int) abs($currentEnd->diffInSeconds($currentStart, true));
             $activePreset = 'custom';
         } else {
             $activePreset = $preset ?: 'today';
@@ -104,11 +104,11 @@ class AnalyticsController extends Controller
             } elseif ($activePreset === 'thisMonth') {
                 $currentStart = $nowTz->copy()->startOfMonth()->startOfDay();
                 $currentEnd = $nowTz->copy()->startOfDay()->addDay();
-                $durationSeconds = $currentEnd->diffInSeconds($currentStart);
+                $durationSeconds = (int) abs($currentEnd->diffInSeconds($currentStart, true));
             } elseif ($activePreset === 'all') {
                 $currentStart = Carbon::parse('2020-01-01', $timezone)->startOfDay();
                 $currentEnd = $nowTz->copy()->startOfDay()->addDay();
-                $durationSeconds = $currentEnd->diffInSeconds($currentStart);
+                $durationSeconds = (int) abs($currentEnd->diffInSeconds($currentStart, true));
             } else {
                 // Default 'today'
                 $currentStart = $nowTz->copy()->startOfDay();
@@ -394,7 +394,7 @@ class AnalyticsController extends Controller
         }
 
         // 8. Orders Over Time (Database-side aggregation per bucket, zero order row hydration)
-        $diffInDays = max(1, (int) round($currentEnd->diffInDays($currentStart)));
+        $diffInDays = max(1, (int) round(abs($currentEnd->diffInDays($currentStart, true))));
         $buckets = [];
 
         if ($diffInDays <= 1) {

@@ -1421,4 +1421,75 @@ class AnalyticsHardeningTest extends TestCase
         $this->assertEquals($data['customers_today']['count'], $data['customersToday']);
         $this->assertEquals($data['pending_orders_count'], $data['pendingOrdersCount']);
     }
+
+    /** 53. Custom date range and thisMonth previous period durations are strictly positive */
+    public function test_53_custom_and_this_month_durations_are_strictly_positive(): void
+    {
+        [$business, $user, $token] = $this->createRestaurantBusinessWithUser();
+        $customer = Customer::create(['business_id' => $business->id, 'name' => 'Custom Range Cust', 'phone' => '923001111191']);
+
+        // 3-day custom range: 2026-10-01 to 2026-10-03
+        // Current window: [2026-10-01 00:00, 2026-10-04 00:00) => 3 days (259200s)
+        // Previous window: [2026-09-28 00:00, 2026-10-01 00:00)
+        $tz = 'Asia/Karachi';
+        $prevDate = Carbon::parse('2026-09-29 12:00:00', $tz)->setTimezone('UTC');
+        $currDate = Carbon::parse('2026-10-02 12:00:00', $tz)->setTimezone('UTC');
+
+        // 2 orders in previous period
+        for ($i = 0; $i < 2; $i++) {
+            $o = RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-PREV-{$i}",
+                'status' => 'confirmed',
+                'payment_status' => 'paid',
+                'payment_verified_at' => $prevDate,
+                'subtotal' => 200,
+                'total' => 200,
+                'placed_at' => $prevDate,
+            ]);
+            $o->created_at = $prevDate;
+            $o->save();
+        }
+
+        // 4 orders in current period
+        for ($i = 0; $i < 4; $i++) {
+            $o = RestaurantOrder::create([
+                'business_id' => $business->id,
+                'customer_id' => $customer->id,
+                'order_number' => "OP-CURR-{$i}",
+                'status' => 'confirmed',
+                'payment_status' => 'paid',
+                'payment_verified_at' => $currDate,
+                'subtotal' => 200,
+                'total' => 200,
+                'placed_at' => $currDate,
+            ]);
+            $o->created_at = $currDate;
+            $o->save();
+        }
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview?start_date=2026-10-01&end_date=2026-10-03');
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.ordersToday', 4)
+            ->assertJsonPath('data.ordersYesterday', 2)
+            ->assertJsonPath('data.orders_today.change_pct', 100)
+            ->assertJsonPath('data.orders_today.state', 'growth')
+            ->assertJsonPath('data.revenueToday', 800)
+            ->assertJsonPath('data.revenueYesterday', 400)
+            ->assertJsonPath('data.revenue_today.change_pct', 100);
+
+        // Also verify thisMonth preset returns valid positive period and does not fail
+        $thisMonthRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/analytics/overview?preset=thisMonth');
+
+        $thisMonthRes->assertStatus(200);
+        $period = $thisMonthRes->json('data.period');
+        $this->assertEquals('thisMonth', $period['preset']);
+    }
 }
+
