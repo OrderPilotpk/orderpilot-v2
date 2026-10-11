@@ -88,6 +88,18 @@ class WorkspaceService
             'closing_time' => $operatingStatus['today_close_time'] ?? null,
             'currency' => $profile['currency'],
             'timezone' => $profile['timezone'],
+            'prep_time_minutes' => isset($metadata['prep_time_minutes'])
+                ? (int) $metadata['prep_time_minutes']
+                : (isset($metadata['prep_time']) ? (int) $metadata['prep_time'] : 20),
+            'delivery_enabled' => array_key_exists('delivery_enabled', $metadata)
+                ? (bool) $metadata['delivery_enabled']
+                : true,
+            'takeaway_enabled' => array_key_exists('takeaway_enabled', $metadata)
+                ? (bool) $metadata['takeaway_enabled']
+                : true,
+            'dine_in_enabled' => array_key_exists('dine_in_enabled', $metadata)
+                ? (bool) $metadata['dine_in_enabled']
+                : true,
             'logo_url' => $profile['logo_url'],
             'tagline' => $profile['tagline'],
             'capabilities' => $business->capabilities(),
@@ -278,6 +290,20 @@ class WorkspaceService
         }
         if (array_key_exists('logo_url', $data)) {
             $updatedMeta['logo_url'] = $data['logo_url'];
+        }
+        if (array_key_exists('prep_time_minutes', $data)) {
+            $updatedMeta['prep_time_minutes'] = $data['prep_time_minutes'] !== null ? (int) $data['prep_time_minutes'] : 20;
+        } elseif (array_key_exists('prep_time', $data)) {
+            $updatedMeta['prep_time_minutes'] = $data['prep_time'] !== null ? (int) $data['prep_time'] : 20;
+        }
+        if (array_key_exists('delivery_enabled', $data)) {
+            $updatedMeta['delivery_enabled'] = (bool) $data['delivery_enabled'];
+        }
+        if (array_key_exists('takeaway_enabled', $data)) {
+            $updatedMeta['takeaway_enabled'] = (bool) $data['takeaway_enabled'];
+        }
+        if (array_key_exists('dine_in_enabled', $data)) {
+            $updatedMeta['dine_in_enabled'] = (bool) $data['dine_in_enabled'];
         }
 
         // Remove legacy metadata hours if still present

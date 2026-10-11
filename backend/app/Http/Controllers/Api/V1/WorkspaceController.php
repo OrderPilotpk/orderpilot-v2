@@ -35,8 +35,32 @@ class WorkspaceController extends Controller
             'description' => 'nullable|string',
             'opening_time' => 'nullable|string|max:10',
             'closing_time' => 'nullable|string|max:10',
-            'currency' => 'sometimes|string|size:3',
-            'timezone' => 'sometimes|string|max:50',
+            'currency' => [
+                'sometimes',
+                'string',
+                'size:3',
+                function ($attribute, $value, $fail) {
+                    $allowed = ['PKR', 'AED', 'USD', 'EUR', 'GBP', 'SAR', 'CAD', 'AUD', 'INR'];
+                    if (! in_array(strtoupper((string) $value), $allowed, true)) {
+                        $fail('The selected currency is invalid.');
+                    }
+                },
+            ],
+            'timezone' => [
+                'sometimes',
+                'string',
+                'max:100',
+                function ($attribute, $value, $fail) {
+                    if (! in_array($value, \DateTimeZone::listIdentifiers(), true)) {
+                        $fail('The selected timezone is invalid.');
+                    }
+                },
+            ],
+            'prep_time_minutes' => 'sometimes|integer|min:1|max:480',
+            'prep_time' => 'sometimes|integer|min:1|max:480',
+            'delivery_enabled' => 'sometimes|boolean',
+            'takeaway_enabled' => 'sometimes|boolean',
+            'dine_in_enabled' => 'sometimes|boolean',
             'address' => 'sometimes|nullable|string',
             'city' => 'sometimes|nullable|string',
             'area' => 'sometimes|nullable|string',

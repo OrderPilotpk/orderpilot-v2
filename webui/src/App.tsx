@@ -404,6 +404,20 @@ function StoreApp() {
   const isSessionOrdering = tableVisitState === "ordering"
   const isDineInMode = tableQrState === "valid" || isSessionOrdering
 
+  const effectiveFulfillmentMode: "delivery" | "pickup" | "dine_in" = useMemo(() => {
+    if (isDineInMode) return "dine_in"
+    const deliveryEnabled = storeCatalog?.restaurant.deliveryEnabled ?? true
+    const takeawayEnabled = storeCatalog?.restaurant.takeawayEnabled ?? true
+
+    if (!deliveryEnabled && takeawayEnabled) {
+      return "pickup"
+    }
+    if (!takeawayEnabled && deliveryEnabled) {
+      return "delivery"
+    }
+    return fulfillmentMode === "pickup" ? "pickup" : "delivery"
+  }, [isDineInMode, storeCatalog?.restaurant.deliveryEnabled, storeCatalog?.restaurant.takeawayEnabled, fulfillmentMode])
+
   useEffect(() => {
     if (currentSlug) return
     let isMounted = true
@@ -764,8 +778,8 @@ function StoreApp() {
         customerName: isSessionOrdering ? "" : (orderData?.customer?.fullName?.trim() || ""),
         customerPhone: isSessionOrdering ? "" : (orderData?.customer?.phone?.trim() || ""),
         paymentMethod,
-        fulfillmentType: isDineInMode ? "dine_in" : (fulfillmentMode === "pickup" ? "pickup" : "delivery"),
-        deliveryAddress: isDineInMode || fulfillmentMode === "pickup" ? "" : (orderData?.customer?.deliveryAddress?.trim() || ""),
+        fulfillmentType: effectiveFulfillmentMode,
+        deliveryAddress: effectiveFulfillmentMode === "delivery" ? (orderData?.customer?.deliveryAddress?.trim() || "") : "",
         items: orderItems,
       })
 
@@ -778,10 +792,10 @@ function StoreApp() {
         items: orderItems,
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       } : {
-        fulfillment_type: fulfillmentMode === "pickup" ? "pickup" : "delivery",
+        fulfillment_type: effectiveFulfillmentMode === "pickup" ? "pickup" : "delivery",
         customer_name: orderData?.customer?.fullName?.trim() || undefined,
         customer_phone: orderData?.customer?.phone?.trim() || undefined,
-        delivery_address: fulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
+        delivery_address: effectiveFulfillmentMode === "delivery" ? orderData?.customer?.deliveryAddress?.trim() || undefined : undefined,
         payment_method: paymentMethod, items: orderItems,
         idempotency_key: checkoutAttemptRef.current.idempotencyKey || undefined,
       }
@@ -817,6 +831,17 @@ function StoreApp() {
         navigate(`/order/${result.id}/track`)
       }
     } catch (err: unknown) {
+      if (err instanceof StorefrontApiError && (err.code === "DELIVERY_DISABLED" || err.code === "TAKEAWAY_DISABLED")) {
+        try {
+          const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
+          setStoreCatalog(refreshedCatalog)
+          setTenantState(refreshedCatalog.restaurant.isOpen ? "active" : "unavailable")
+        } catch {
+          // ignore error
+        }
+        alert(err.message || "The selected service channel is currently disabled for this restaurant.")
+        return
+      }
       if (err instanceof StorefrontApiError && err.code === "CART_CHANGED") {
         try {
           const refreshedCatalog = await fetchStorefrontMenu(currentSlug)
@@ -952,7 +977,7 @@ function StoreApp() {
                 currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
                 deals={storeCatalog?.deals as unknown as MenuDeal[]}
                 deliveryFee={0}
-                fulfillmentMode={isDineInMode ? "dine_in" : (fulfillmentMode as "delivery" | "pickup")}
+                fulfillmentMode={effectiveFulfillmentMode}
                 isDineIn={isDineInMode}
                 tableNumber={tableNumber || undefined}
                 onAddProduct={handleProductAdd}
@@ -1095,7 +1120,7 @@ function StoreApp() {
               activeMobileTab="cart"
               bankDetails={storeCatalog?.restaurant.bankDetails ?? undefined}
               currencyLabel={storeCatalog?.restaurant.currencyLabel || "Rs."}
-              deliveryFee={isDineInMode ? 0 : (fulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0)}
+              deliveryFee={effectiveFulfillmentMode === "delivery" ? (storeCatalog?.restaurant.deliveryFee ?? 150) : 0}
               initialCustomerDetails={{
                 fullName: "",
                 phone: "",
@@ -1104,7 +1129,12 @@ function StoreApp() {
               isDineIn={isDineInMode}
               isSupplementalOrder={isSessionOrdering}
               isSubmitting={isSubmittingOrder}
-              fulfillmentMode={isDineInMode ? "dine_in" : fulfillmentMode}
+              isWebOrderingDisabled={!isDineInMode && (
+                (storeCatalog?.restaurant.deliveryEnabled === false && storeCatalog?.restaurant.takeawayEnabled === false) ||
+                (effectiveFulfillmentMode === "delivery" && storeCatalog?.restaurant.deliveryEnabled === false) ||
+                (effectiveFulfillmentMode === "pickup" && storeCatalog?.restaurant.takeawayEnabled === false)
+              )}
+              fulfillmentMode={effectiveFulfillmentMode}
               items={checkoutItems}
               onMobileTabChange={(tab) => {
                 if (tab === "menu") navigate(withTenantQuery("/", searchParams))

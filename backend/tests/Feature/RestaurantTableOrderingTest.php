@@ -539,6 +539,86 @@ class RestaurantTableOrderingTest extends TestCase
         $this->assertSame($before, $this->counts());
     }
 
+    public function test_disabled_dine_in_rejects_qr_entry_and_new_orders_while_preserving_existing_sessions_and_idempotent_retries(): void
+    {
+        $token = TableToken::generate($this->business->id, '1');
+
+        // Initial state: dine-in metadata not set or enabled -> backward compatible
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")
+            ->assertOk()
+            ->assertJsonPath('data.valid', true);
+
+        // 1. Create an order with idempotency key while dine-in is enabled
+        $idempotencyKey = 'idem-dine-in-test-'.Str::uuid();
+        $initialRes = $this->postOrder(['idempotency_key' => $idempotencyKey])
+            ->assertStatus(201);
+        $orderId = $initialRes->json('data.id');
+        $sessionToken = $initialRes->json('data.tableSession.token');
+        $trackingToken = $initialRes->json('data.trackingToken');
+        $this->assertNotEmpty($sessionToken);
+        $this->assertNotEmpty($trackingToken);
+        $initialOrderCount = RestaurantOrder::count();
+
+        // 2. Disable dine-in in business metadata
+        $meta = $this->business->metadata ?? [];
+        $meta['dine_in_enabled'] = false;
+        $this->business->update(['metadata' => $meta]);
+
+        // A. Invalid QR token still returns 422 INVALID_TABLE_QR (preserves HMAC rules first)
+        $this->getJson('/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token=invalidtoken00000000000000000000000000000000000000000000000000000000')
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'INVALID_TABLE_QR');
+
+        // B. Valid QR token entry is rejected with 403 DINE_IN_DISABLED
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'DINE_IN_DISABLED');
+
+        // C. Existing authorized table visit can still view earlier orders and bill without credentials erased
+        $hubRes = $this->withHeader('X-Table-Session-Token', $sessionToken)
+            ->getJson('/api/v1/storefront/table-test-restaurant/table/session?table_number=1')
+            ->assertOk();
+        $this->assertSame('1', $hubRes->json('data.session.tableNumber'));
+        $this->assertCount(1, $hubRes->json('data.orders'));
+        $this->assertSame($orderId, $hubRes->json('data.orders.0.id'));
+
+        // D. Existing order tracking remains accessible
+        $this->withHeader('X-Order-Tracking-Token', $trackingToken)
+            ->getJson("/api/v1/storefront/orders/{$orderId}/status")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'new');
+
+        // E. Genuinely NEW dine-in order creation is rejected with 403 DINE_IN_DISABLED
+        $this->postOrder(['table_token' => $token])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'DINE_IN_DISABLED');
+        $this->assertSame($initialOrderCount, RestaurantOrder::count());
+
+        // F. New supplemental order on active session is also rejected with 403 DINE_IN_DISABLED
+        $this->postOrder([], ['X-Table-Session-Token' => $sessionToken])
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'DINE_IN_DISABLED');
+        $this->assertSame($initialOrderCount, RestaurantOrder::count());
+
+        // G. Retry of existing order retains original idempotent response (200 OK)
+        $retryRes = $this->postOrder(['idempotency_key' => $idempotencyKey])
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $orderId);
+        $this->assertSame($initialOrderCount, RestaurantOrder::count());
+
+        // H. Re-enabling dine-in restores normal QR ordering and entry
+        $meta['dine_in_enabled'] = true;
+        $this->business->update(['metadata' => $meta]);
+
+        $this->getJson("/api/v1/storefront/table-test-restaurant/table/validate?table=1&table_token={$token}")
+            ->assertOk()
+            ->assertJsonPath('data.valid', true);
+
+        $this->postOrder(['table_token' => $token])
+            ->assertStatus(201);
+        $this->assertSame($initialOrderCount + 1, RestaurantOrder::count());
+    }
+
     public function test_variant_required_item_rejects_missing_variant_without_creating_order(): void
     {
         MenuItemVariant::create([

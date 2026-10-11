@@ -45,6 +45,10 @@ function mapWorkspace(d: any): Workspace {
     whatsappConnected: d.whatsapp_status === 'connected',
     currency: d.currency || '',
     timezone: d.timezone || '',
+    prepTimeMinutes: d.prep_time_minutes !== undefined ? Number(d.prep_time_minutes) : 20,
+    deliveryEnabled: d.delivery_enabled !== undefined ? Boolean(d.delivery_enabled) : true,
+    takeawayEnabled: d.takeaway_enabled !== undefined ? Boolean(d.takeaway_enabled) : true,
+    dineInEnabled: d.dine_in_enabled !== undefined ? Boolean(d.dine_in_enabled) : true,
     deliveryFee: d.delivery_fee !== undefined ? d.delivery_fee : null,
     minOrder: d.min_order !== undefined ? d.min_order : null,
     logoUrl: d.logo_url || null,
@@ -101,6 +105,12 @@ export const workspaceApi = {
     if (updates.area !== undefined) payload.area = updates.area;
     if (updates.deliveryFee !== undefined) payload.delivery_fee = updates.deliveryFee;
     if (updates.minOrder !== undefined) payload.min_order = updates.minOrder;
+    if (updates.prepTimeMinutes !== undefined) payload.prep_time_minutes = updates.prepTimeMinutes;
+    if (updates.deliveryEnabled !== undefined) payload.delivery_enabled = updates.deliveryEnabled;
+    if (updates.takeawayEnabled !== undefined) payload.takeaway_enabled = updates.takeawayEnabled;
+    if (updates.dineInEnabled !== undefined) payload.dine_in_enabled = updates.dineInEnabled;
+    if (updates.currency !== undefined) payload.currency = updates.currency;
+    if (updates.timezone !== undefined) payload.timezone = updates.timezone;
     if (updates.logoUrl !== undefined) payload.logo_url = updates.logoUrl;
     if (updates.paymentMethods !== undefined) payload.payment_methods = updates.paymentMethods;
     if (updates.paymentSettings !== undefined) payload.payment_settings = updates.paymentSettings;

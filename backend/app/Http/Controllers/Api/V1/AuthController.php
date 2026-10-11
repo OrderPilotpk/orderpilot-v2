@@ -78,12 +78,33 @@ class AuthController extends Controller
             ],
             'requested_plan' => 'nullable|string|max:50',
             'plan' => 'nullable|string|max:50',
-            'currency' => 'nullable|string|size:3',
-            'timezone' => 'nullable|string|max:50',
+            'currency' => [
+                'nullable',
+                'string',
+                'size:3',
+                function ($attribute, $value, $fail) {
+                    if ($value !== null) {
+                        $allowed = ['PKR', 'AED', 'USD', 'EUR', 'GBP', 'SAR', 'CAD', 'AUD', 'INR'];
+                        if (! in_array(strtoupper((string) $value), $allowed, true)) {
+                            $fail('The selected currency is invalid.');
+                        }
+                    }
+                },
+            ],
+            'timezone' => [
+                'nullable',
+                'string',
+                'max:100',
+                function ($attribute, $value, $fail) {
+                    if ($value !== null && ! in_array($value, \DateTimeZone::listIdentifiers(), true)) {
+                        $fail('The selected timezone is invalid.');
+                    }
+                },
+            ],
             'city' => 'nullable|string|max:100',
             'area' => 'nullable|string|max:100',
             'cuisine' => 'nullable|string|max:100',
-            'prep_time' => 'nullable|integer',
+            'prep_time' => 'nullable|integer|min:1|max:480',
             'delivery' => 'nullable|boolean',
             'takeaway' => 'nullable|boolean',
             'dine_in' => 'nullable|boolean',

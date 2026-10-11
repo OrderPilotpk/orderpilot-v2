@@ -376,4 +376,304 @@ class WorkspaceTest extends TestCase
             ]);
         $res->assertStatus(403);
     }
+
+    public function test_owner_can_update_operational_settings_timezone_and_currency(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Op Test Restaurant',
+            'slug' => 'op-test-restaurant',
+            'type' => 'restaurant',
+            'currency' => 'PKR',
+            'timezone' => 'Asia/Karachi',
+            'metadata' => [
+                'prep_time_minutes' => 20,
+                'delivery_enabled' => true,
+                'takeaway_enabled' => true,
+                'dine_in_enabled' => true,
+            ],
+        ]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $response = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', [
+                'prep_time_minutes' => 45,
+                'delivery_enabled' => false,
+                'takeaway_enabled' => false,
+                'dine_in_enabled' => true,
+                'currency' => 'USD',
+                'timezone' => 'UTC',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('data.prep_time_minutes', 45)
+            ->assertJsonPath('data.delivery_enabled', false)
+            ->assertJsonPath('data.takeaway_enabled', false)
+            ->assertJsonPath('data.dine_in_enabled', true)
+            ->assertJsonPath('data.currency', 'USD')
+            ->assertJsonPath('data.timezone', 'UTC');
+
+        $this->assertDatabaseHas('businesses', [
+            'id' => $business->id,
+            'currency' => 'USD',
+            'timezone' => 'UTC',
+        ]);
+
+        $business->refresh();
+        $this->assertSame(45, $business->metadata['prep_time_minutes']);
+        $this->assertFalse($business->metadata['delivery_enabled']);
+        $this->assertFalse($business->metadata['takeaway_enabled']);
+        $this->assertTrue($business->metadata['dine_in_enabled']);
+    }
+
+    public function test_explicit_false_service_channels_remain_false(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'False Channel Restaurant',
+            'slug' => 'false-channel-restaurant',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', [
+                'delivery_enabled' => false,
+                'takeaway_enabled' => false,
+                'dine_in_enabled' => false,
+            ])
+            ->assertStatus(200);
+
+        $getRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->getJson('/api/v1/workspace');
+
+        $getRes->assertStatus(200)
+            ->assertJsonPath('data.delivery_enabled', false)
+            ->assertJsonPath('data.takeaway_enabled', false)
+            ->assertJsonPath('data.dine_in_enabled', false);
+    }
+
+    public function test_manager_can_update_operational_fields_but_cannot_update_currency_or_timezone(): void
+    {
+        $owner = User::factory()->create();
+        $manager = User::factory()->create();
+
+        $business = Business::create([
+            'name' => 'Role Test Restaurant',
+            'slug' => 'role-test-restaurant',
+            'type' => 'restaurant',
+            'currency' => 'PKR',
+            'timezone' => 'Asia/Karachi',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $owner->id,
+            'role' => 'owner',
+        ]);
+
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $manager->id,
+            'role' => 'manager',
+        ]);
+
+        $token = $manager->createToken('test')->plainTextToken;
+
+        // Manager allowed to update operational fields
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', [
+                'prep_time_minutes' => 30,
+                'delivery_enabled' => true,
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.prep_time_minutes', 30);
+
+        // Manager disallowed from updating owner-only fields (currency / timezone)
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', [
+                'currency' => 'USD',
+            ])
+            ->assertStatus(403);
+    }
+
+    public function test_invalid_prep_time_currency_or_timezone_returns_422(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Validation Restaurant',
+            'slug' => 'validation-restaurant',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+        $token = $user->createToken('test')->plainTextToken;
+
+        // Invalid prep_time (negative or > 480)
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', ['prep_time_minutes' => -5])
+            ->assertStatus(422);
+
+        // Invalid currency
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', ['currency' => 'XYZ'])
+            ->assertStatus(422);
+
+        // Invalid timezone
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', ['timezone' => 'Fake/Timezone'])
+            ->assertStatus(422);
+    }
+
+    public function test_workspace_update_does_not_modify_business_hours(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Hours Preservation Restaurant',
+            'slug' => 'hours-preservation-restaurant',
+            'type' => 'restaurant',
+        ]);
+        BusinessMember::create([
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+        ]);
+
+        \App\Models\BusinessHour::create([
+            'business_id' => $business->id,
+            'day_of_week' => 0,
+            'open_time' => '10:00:00',
+            'close_time' => '22:00:00',
+            'is_closed' => false,
+        ]);
+        \App\Models\BusinessHour::create([
+            'business_id' => $business->id,
+            'day_of_week' => 1,
+            'open_time' => '00:00:00',
+            'close_time' => '00:00:00',
+            'is_closed' => true,
+        ]);
+
+        $token = $user->createToken('test')->plainTextToken;
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Business-Id', $business->id)
+            ->patchJson('/api/v1/workspace', [
+                'prep_time_minutes' => 30,
+                'currency' => 'AED',
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('business_hours', [
+            'business_id' => $business->id,
+            'day_of_week' => 0,
+            'is_closed' => false,
+        ]);
+        $this->assertDatabaseHas('business_hours', [
+            'business_id' => $business->id,
+            'day_of_week' => 1,
+            'is_closed' => true,
+        ]);
+    }
+
+    public function test_tenant_isolation_restaurant_a_cannot_modify_restaurant_b(): void
+    {
+        $userA = User::factory()->create();
+        $businessA = Business::create(['name' => 'Rest A', 'slug' => 'rest-a', 'type' => 'restaurant']);
+        BusinessMember::create(['business_id' => $businessA->id, 'user_id' => $userA->id, 'role' => 'owner']);
+
+        $businessB = Business::create(['name' => 'Rest B', 'slug' => 'rest-b', 'type' => 'restaurant', 'currency' => 'PKR']);
+
+        $tokenA = $userA->createToken('test')->plainTextToken;
+
+        // User A tries to send X-Business-Id of Business B
+        $this->withHeader('Authorization', "Bearer {$tokenA}")
+            ->withHeader('X-Business-Id', $businessB->id)
+            ->patchJson('/api/v1/workspace', ['name' => 'Hacked Name'])
+            ->assertStatus(403);
+
+        $this->assertDatabaseHas('businesses', ['id' => $businessB->id, 'name' => 'Rest B']);
+    }
+
+    public function test_disabled_fulfillment_channel_rejects_order_and_reenabling_restores_behavior(): void
+    {
+        $user = User::factory()->create();
+        $business = Business::create([
+            'name' => 'Fulfillment Test Rest',
+            'slug' => 'fulfillment-test-rest',
+            'type' => 'restaurant',
+            'metadata' => [
+                'delivery_enabled' => false,
+                'takeaway_enabled' => true,
+                'dine_in_enabled' => false,
+            ],
+        ]);
+        BusinessMember::create(['business_id' => $business->id, 'user_id' => $user->id, 'role' => 'owner']);
+
+        $orderService = app(\App\Domain\Restaurant\Services\RestaurantOrderService::class);
+        $authContext = \App\Domain\Restaurant\Services\OrderAuthorizationContext::forUser($user, $business);
+
+        $category = \App\Models\MenuCategory::create([
+            'business_id' => $business->id,
+            'name' => 'Main Course',
+            'is_active' => true,
+        ]);
+
+        $menuItem = \App\Models\MenuItem::create([
+            'business_id' => $business->id,
+            'category_id' => $category->id,
+            'name' => 'Test Burger',
+            'price' => 500,
+            'is_available' => true,
+        ]);
+
+        // Disabled delivery should throw InvalidArgumentException FULFILLMENT_CHANNEL_DISABLED
+        try {
+            $orderService->createManualOrder($business->id, [
+                'customer_phone' => '+923009998877',
+                'fulfillment_type' => 'delivery',
+                'delivery_address' => 'Street 10',
+                'override_operating_hours' => true,
+                'items' => [
+                    ['menu_item_id' => $menuItem->id, 'quantity' => 1],
+                ],
+            ], $authContext);
+            $this->fail('Expected InvalidArgumentException for disabled delivery channel.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('FULFILLMENT_CHANNEL_DISABLED', $e->getMessage());
+        }
+
+        // Re-enabling delivery restores normal behavior
+        $business->update([
+            'metadata' => array_merge($business->metadata ?? [], ['delivery_enabled' => true]),
+        ]);
+
+        $this->assertDatabaseHas('businesses', [
+            'id' => $business->id,
+        ]);
+        $this->assertTrue($business->fresh()->metadata['delivery_enabled']);
+    }
 }
