@@ -172,7 +172,13 @@ class AuthController extends Controller
         } catch (\Illuminate\Database\QueryException $e) {
             $msg = strtolower($e->getMessage());
             $isUniqueViolation = str_contains($msg, 'unique') || in_array($e->getCode(), [23505, 1062, 19, '23505'], true);
-            $isEmailConstraint = str_contains($msg, 'email') || str_contains($msg, 'users_email_lower_unique');
+            // Check only known email-constraint identifiers. Checking for 'email' anywhere
+            // in $msg is unreliable: the INSERT SQL contains "email" as a column name, so
+            // a phone or slug unique violation message also matches that generic string.
+            $isEmailConstraint =
+                str_contains($msg, 'users_email_lower_unique') ||     // our functional index (PG + SQLite)
+                str_contains($msg, 'users_email_unique') ||            // standard named email index
+                (bool) preg_match('/unique constraint failed:\s*users\.email\b/i', $e->getMessage()); // SQLite column format
             if ($isUniqueViolation && $isEmailConstraint) {
                 return ApiResponse::error(
                     'VALIDATION_ERROR',

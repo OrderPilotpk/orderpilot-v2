@@ -255,12 +255,25 @@ class AuthService
         // Generate 6-digit reset code
         $resetCode = str_pad((string) random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
 
-        // Atomic upsert keyed to the stored account email — prevents duplicate-key errors on concurrent requests.
-        // Any existing record for this user (including case-variant emails from before normalization) is replaced.
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            ['token' => Hash::make($resetCode), 'created_at' => now()]
-        );
+        // Remove any legacy case-variant records that share the same lowercase email
+        // but differ in literal casing from the user's stored email (e.g. an old
+        // 'owner@x.com' record when $user->email is 'Owner@X.com'). Such rows won't
+        // be caught by the upsert's conflict key and would leave ambiguous token rows.
+        // Then upsert the canonical record atomically via a true SQL UPSERT statement
+        // (INSERT … ON CONFLICT (email) DO UPDATE on PG/SQLite;
+        //  INSERT … ON DUPLICATE KEY UPDATE on MySQL) — not a SELECT + UPDATE/INSERT.
+        DB::transaction(function () use ($user, $resetCode) {
+            DB::table('password_reset_tokens')
+                ->whereRaw('LOWER(email) = ?', [strtolower($user->email)])
+                ->where('email', '!=', $user->email)
+                ->delete();
+
+            DB::table('password_reset_tokens')->upsert(
+                [['email' => $user->email, 'token' => Hash::make($resetCode), 'created_at' => now()]],
+                ['email'],          // conflict key
+                ['token', 'created_at']  // columns to overwrite on conflict
+            );
+        });
 
         // Send reset code via production email strictly to user's registered account email
         try {

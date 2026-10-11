@@ -7,8 +7,12 @@ use App\Mail\VerifyEmailMail;
 use App\Models\Business;
 use App\Models\BusinessMember;
 use App\Models\User;
+use App\Services\AuthService;
+use App\Services\PlatformSettingsService;
 use Database\Seeders\PlanSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
@@ -562,68 +566,131 @@ class EmailVerificationTest extends TestCase
         $this->assertEquals(1, User::whereRaw('LOWER(email) = ?', ['atomicowner@restaurant.com'])->count());
     }
 
-    public function test_repeated_forgot_password_requests_overwrite_token_without_duplicate_key_error(): void
+    public function test_repeated_reset_requests_overwrite_token_and_clean_up_legacy_case_variant_records(): void
     {
         Mail::fake();
 
         $user = User::factory()->create([
-            'name'                       => 'Repeat Reset Owner',
-            'email'                      => 'RepeatReset@Example.com',
-            'password'                   => bcrypt('OriginalPass123!'),
+            'name'                        => 'Repeat Reset Owner',
+            'email'                       => 'RepeatReset@Example.com',
+            'password'                    => bcrypt('OriginalPass123!'),
             'email_verification_required' => false,
-            'email_verified_at'          => now(),
+            'email_verified_at'           => now(),
         ]);
 
-        // First request — creates token record
+        // Seed a legacy case-variant reset record (simulates a record written under
+        // a differently-cased email before account normalisation was introduced).
+        DB::table('password_reset_tokens')->insert([
+            'email'      => 'repeatreset@example.com',   // lowercase variant
+            'token'      => bcrypt('000000'),
+            'created_at' => now()->subHour(),
+        ]);
+        $this->assertEquals(1, DB::table('password_reset_tokens')
+            ->where('email', 'repeatreset@example.com')->count());
+
+        // First request — transaction DELETE removes the legacy variant, upsert creates
+        // the canonical record under $user->email ('RepeatReset@Example.com').
         $this->postJson('/api/v1/auth/forgot-password', ['email' => 'repeatreset@example.com'])
             ->assertStatus(200);
 
+        $this->assertEquals(
+            0,
+            DB::table('password_reset_tokens')->where('email', 'repeatreset@example.com')->count(),
+            'Legacy case-variant reset record must be removed by the cleanup DELETE.'
+        );
+        $this->assertEquals(
+            1,
+            DB::table('password_reset_tokens')->where('email', 'RepeatReset@Example.com')->count(),
+            'Exactly one reset record must exist under the stored account email.'
+        );
         Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
         Mail::fake();
 
-        // Second request — must overwrite atomically, no duplicate-key error
+        // Second request — upsert must overwrite, never insert a second row.
         $this->postJson('/api/v1/auth/forgot-password', ['email' => 'RepeatReset@Example.com'])
             ->assertStatus(200);
 
-        // Token record still exists; count is exactly 1 (not 2)
         $this->assertEquals(
             1,
-            \Illuminate\Support\Facades\DB::table('password_reset_tokens')
-                ->where('email', 'RepeatReset@Example.com')
-                ->count(),
-            'Repeated forgot-password must overwrite the token, not insert a duplicate row.'
+            DB::table('password_reset_tokens')->where('email', 'RepeatReset@Example.com')->count(),
+            'Repeated reset request must overwrite the token record, not insert a duplicate.'
         );
-
         Mail::assertSent(ResetPasswordMail::class, fn ($m) => $m->hasTo('RepeatReset@Example.com'));
     }
 
-    public function test_non_email_unique_constraint_violation_during_signup_is_not_mislabeled_as_email_duplicate(): void
+    /**
+     * Tests the controller's QueryException catch block directly, not app-layer validation.
+     *
+     * A phone unique constraint violation message looks like:
+     *   "UNIQUE constraint failed: users.phone (SQL: insert into "users" ("name", "email", ...)"
+     * Because the INSERT SQL contains "email" as a column name, a previous version's
+     * str_contains($msg, 'email') check incorrectly matched this message and returned
+     * a 422 email-duplicate response for non-email violations.
+     *
+     * This test injects that exact message via a mock (the only reliable way to exercise
+     * the catch block without a real concurrent race condition), and asserts the controller
+     * re-throws rather than swallowing the error as an email duplicate.
+     */
+    public function test_non_email_db_constraint_exception_is_rethrown_not_mislabeled_as_email_422(): void
     {
-        // Pre-insert a user with a specific phone number directly in the DB to
-        // simulate a race-condition unique-phone violation at the database layer,
-        // while the email address is brand new.
-        $existing = User::factory()->create([
-            'email' => 'existing-phone-holder@example.com',
-            'phone' => '+923001112233',
-        ]);
+        // Message deliberately includes 'email' in the SQL text (as a column name)
+        // but the violated constraint is users.phone — reproducing the exact false-positive
+        // that the generic str_contains($msg, 'email') guard produced.
+        $phoneConstraintSql  = 'insert into "users" ("name", "email", "phone") values (?, ?, ?)';
+        $phoneConstraintMsg  = 'UNIQUE constraint failed: users.phone';
 
-        // Application-layer validation catches duplicate phone before the DB, so we
-        // verify the controller correctly validates and returns a phone error, not email.
-        $response = $this->postJson('/api/v1/auth/signup', [
-            'name'          => 'New User',
-            'email'         => 'brand-new-email@example.com',
+        $this->mock(PlatformSettingsService::class, function ($mock) {
+            $mock->shouldReceive('isPublicSignupAllowed')->andReturn(true);
+        });
+
+        $this->mock(AuthService::class, function ($mock) use ($phoneConstraintSql, $phoneConstraintMsg) {
+            $mock->shouldReceive('signup')
+                ->once()
+                ->andThrow(new QueryException(
+                    'sqlite',
+                    $phoneConstraintSql,
+                    [],
+                    new \Exception($phoneConstraintMsg, 19) // 19 = SQLITE_CONSTRAINT_UNIQUE
+                ));
+        });
+
+        $this->withoutExceptionHandling();
+        $this->expectException(QueryException::class);
+
+        $this->postJson('/api/v1/auth/signup', [
+            'name'          => 'Test User',
+            'email'         => 'fresh-no-conflict@example.com',
             'password'      => 'SecurePass123!',
-            'phone'         => '+923001112233', // duplicate phone
+            'phone'         => '+923009876543',
             'business_name' => 'Test Bistro',
             'business_type' => 'restaurant',
-            'address'       => 'Plot 1, Main Road, Lahore',
+            'address'       => 'Test Address, Lahore',
             'requested_plan' => 'trial',
         ]);
+    }
 
-        // Must be 422 but the error must be about phone, NOT email
-        $response->assertStatus(422);
-        $details = $response->json('error.details') ?? $response->json('errors') ?? [];
-        $this->assertArrayHasKey('phone', $details, 'Duplicate phone must surface as a phone validation error.');
-        $this->assertArrayNotHasKey('email', $details, 'Duplicate phone must NOT be reported as an email error.');
+    /**
+     * Confirms the functional LOWER(email) index fires at the service layer when a
+     * differently-cased duplicate is inserted directly, bypassing the controller validator.
+     * This verifies the index is actually present and correctly configured.
+     */
+    public function test_functional_email_index_rejects_differently_cased_duplicate_at_service_layer(): void
+    {
+        // Seed a user with lowercase email directly — bypasses the HTTP layer entirely.
+        User::factory()->create(['email' => 'indexcheck@example.com']);
+
+        // Call the service directly. The controller validator (unique:users,email) does a
+        // case-sensitive check, so 'INDEXCHECK@EXAMPLE.COM' would pass it. Only the
+        // LOWER(email) functional index catches the duplicate at the database level.
+        $this->expectException(QueryException::class);
+
+        app(AuthService::class)->signup([
+            'name'          => 'Impostor',
+            'email'         => 'INDEXCHECK@EXAMPLE.COM',
+            'password'      => 'SecurePass123!',
+            'phone'         => '+923001122446',
+            'business_name' => 'Impostor Bistro',
+            'business_type' => 'restaurant',
+        ]);
     }
 }
