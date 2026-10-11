@@ -17,11 +17,20 @@ use Illuminate\Validation\Rules\Password;
 class AuthController extends Controller
 {
     public function __construct(
-        private readonly AuthService $authService
+        private readonly AuthService $authService,
+        private readonly PlatformSettingsService $platformSettingsService
     ) {}
 
     public function signup(Request $request): JsonResponse
     {
+        if (! $this->platformSettingsService->isPublicSignupAllowed()) {
+            return ApiResponse::error(
+                'PUBLIC_SIGNUPS_DISABLED',
+                'Public registration is currently disabled. Please contact support.',
+                403
+            );
+        }
+
         $type = $request->input('business_type');
         $isRestaurant = empty($type) || $type === 'restaurant';
         $rawPhone = $request->input('phone');

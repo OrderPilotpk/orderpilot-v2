@@ -25,6 +25,22 @@ class PlatformSettingsService
     }
 
     /**
+     * Determine whether public self-registration is allowed.
+     * Defaults to true if unconfigured or missing.
+     */
+    public function isPublicSignupAllowed(): bool
+    {
+        $settings = $this->getSettings();
+        $allowed = $settings['general']['allowPublicSignups'] ?? null;
+
+        if ($allowed === null) {
+            return true;
+        }
+
+        return filter_var($allowed, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+    }
+
+    /**
      * Get configured default plan for new signups.
      * Returns 'Starter' | 'Pro' | 'Business', or null if not configured.
      */

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Mail\ResetPasswordMail;
 use App\Models\Business;
 use App\Models\BusinessMember;
+use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -962,4 +963,206 @@ class AuthTest extends TestCase
         $resInvalid->assertStatus(422);
         $this->assertDatabaseMissing('users', ['email' => 'salon_invalid_phone@example.com']);
     }
+
+    public function test_public_signup_allowed_by_default_when_settings_missing(): void
+    {
+        DB::table('system_settings')->where('key', 'platform_settings')->delete();
+
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Default Settings User',
+            'email' => 'default_settings_user@example.com',
+            'password' => 'secretPassword123!',
+            'business_name' => 'Default Setting Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Street, Saddar, Karachi',
+            'phone' => '+923001112233',
+        ]);
+
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('users', ['email' => 'default_settings_user@example.com']);
+        $this->assertDatabaseHas('businesses', ['name' => 'Default Setting Cafe']);
+    }
+
+    public function test_public_signup_allowed_when_explicitly_enabled(): void
+    {
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            [
+                'value' => json_encode(['general' => ['allowPublicSignups' => true]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Enabled Settings User',
+            'email' => 'enabled_settings_user@example.com',
+            'password' => 'secretPassword123!',
+            'business_name' => 'Enabled Setting Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Street, Saddar, Karachi',
+            'phone' => '+923001112234',
+        ]);
+
+        $response->assertStatus(201);
+        $this->assertDatabaseHas('users', ['email' => 'enabled_settings_user@example.com']);
+        $this->assertDatabaseHas('businesses', ['name' => 'Enabled Setting Cafe']);
+    }
+
+    public function test_public_signup_blocked_with_403_and_zero_writes_when_disabled(): void
+    {
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            [
+                'value' => json_encode(['general' => ['allowPublicSignups' => false]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $initialUserCount = User::count();
+        $initialBusinessCount = Business::count();
+        $initialMemberCount = BusinessMember::count();
+
+        $response = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Blocked User',
+            'email' => 'blocked_user@example.com',
+            'password' => 'secretPassword123!',
+            'business_name' => 'Blocked Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Street, Saddar, Karachi',
+            'phone' => '+923001112235',
+        ]);
+
+        $response->assertStatus(403)
+            ->assertJsonPath('error.code', 'PUBLIC_SIGNUPS_DISABLED')
+            ->assertJsonPath('error.message', 'Public registration is currently disabled. Please contact support.');
+
+        $this->assertDatabaseMissing('users', ['email' => 'blocked_user@example.com']);
+        $this->assertDatabaseMissing('businesses', ['name' => 'Blocked Cafe']);
+        $this->assertEquals($initialUserCount, User::count());
+        $this->assertEquals($initialBusinessCount, Business::count());
+        $this->assertEquals($initialMemberCount, BusinessMember::count());
+    }
+
+    public function test_public_signup_allowed_again_when_re_enabled(): void
+    {
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            [
+                'value' => json_encode(['general' => ['allowPublicSignups' => false]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $responseDisabled = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Reenabled User',
+            'email' => 'reenabled_user@example.com',
+            'password' => 'secretPassword123!',
+            'business_name' => 'Reenabled Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Street, Saddar, Karachi',
+            'phone' => '+923001112236',
+        ]);
+        $responseDisabled->assertStatus(403)
+            ->assertJsonPath('error.code', 'PUBLIC_SIGNUPS_DISABLED');
+        $this->assertDatabaseMissing('users', ['email' => 'reenabled_user@example.com']);
+
+        // Re-enable public signups
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            [
+                'value' => json_encode(['general' => ['allowPublicSignups' => true]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $responseEnabled = $this->postJson('/api/v1/auth/signup', [
+            'name' => 'Reenabled User',
+            'email' => 'reenabled_user@example.com',
+            'password' => 'secretPassword123!',
+            'business_name' => 'Reenabled Cafe',
+            'business_type' => 'restaurant',
+            'address' => 'Main Street, Saddar, Karachi',
+            'phone' => '+923001112236',
+        ]);
+        $responseEnabled->assertStatus(201);
+        $this->assertDatabaseHas('users', ['email' => 'reenabled_user@example.com']);
+        $this->assertDatabaseHas('businesses', ['name' => 'Reenabled Cafe']);
+    }
+
+    public function test_existing_login_and_superadmin_business_creation_unaffected_when_public_signup_disabled(): void
+    {
+        DB::table('system_settings')->updateOrInsert(
+            ['key' => 'platform_settings'],
+            [
+                'value' => json_encode(['general' => ['allowPublicSignups' => false]]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        // 1. Existing user login remains unaffected
+        $user = User::factory()->create([
+            'email' => 'existing_active_user@example.com',
+            'password' => bcrypt('SecretPass123!'),
+        ]);
+        $business = Business::create([
+            'name' => 'Existing Active Store',
+            'slug' => 'existing-active-store',
+            'type' => 'restaurant',
+            'approval_status' => 'approved',
+            'is_active' => true,
+            'trial_ends_at' => now()->addDays(7),
+        ]);
+        BusinessMember::create([
+            'id' => (string) Str::uuid(),
+            'business_id' => $business->id,
+            'user_id' => $user->id,
+            'role' => 'owner',
+            'is_active' => true,
+        ]);
+
+        $loginResponse = $this->postJson('/api/v1/auth/login', [
+            'email' => 'existing_active_user@example.com',
+            'password' => 'SecretPass123!',
+        ]);
+        $loginResponse->assertStatus(200)
+            ->assertJsonStructure(['data' => ['token', 'user']]);
+
+        // 2. Superadmin business creation remains unaffected
+        Plan::create([
+            'id' => 'plan-business',
+            'name' => 'Business',
+            'slug' => 'business',
+            'price_monthly' => 99.00,
+            'price_yearly' => 990.00,
+            'currency' => 'PKR',
+            'max_staff_users' => 10,
+            'max_monthly_conversations' => 10000,
+            'features' => [],
+            'is_active' => true,
+            'is_public' => true,
+        ]);
+
+        $admin = User::factory()->create(['is_superadmin' => true]);
+        $adminCreateResponse = $this->actingAs($admin)
+            ->postJson('/api/v1/superadmin/businesses', [
+                'name' => 'Admin Created Owner',
+                'email' => 'admin_created_owner@example.com',
+                'password' => 'Password123!',
+                'business_name' => 'Admin Created Biz',
+                'business_type' => 'restaurant',
+                'phone' => '+923001234567',
+                'currency' => 'PKR',
+                'activate_immediately' => true,
+                'plan_id' => 'business',
+            ]);
+        $adminCreateResponse->assertStatus(201);
+        $this->assertDatabaseHas('businesses', ['name' => 'Admin Created Biz']);
+    }
 }
+
+
