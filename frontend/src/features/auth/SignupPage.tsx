@@ -152,7 +152,7 @@ export function SignupPage() {
       email: currentUser?.email || '',
       phone: currentUser?.phone ? currentUser.phone.replace(/^\+92\s?/, '') : '',
       password: '',
-      agreeTerms: true,
+      agreeTerms: false as unknown as true,
     },
   });
 
