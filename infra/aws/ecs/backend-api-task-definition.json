@@ -185,6 +185,10 @@
         {
           "name": "APP_URL",
           "value": "https://api.orderpilot.pk"
+        },
+        {
+          "name": "FRONTEND_URL",
+          "value": "https://app.orderpilot.pk"
         }
       ]
     }

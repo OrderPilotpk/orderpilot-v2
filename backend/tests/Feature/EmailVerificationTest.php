@@ -693,4 +693,126 @@ class EmailVerificationTest extends TestCase
             'business_type' => 'restaurant',
         ]);
     }
+
+    public function test_staging_environment_generates_staging_frontend_verification_url(): void
+    {
+        Mail::fake();
+        config([
+            'app.env' => 'staging',
+            'app.url' => 'https://staging-api.orderpilot.pk',
+            'app.frontend_url' => 'https://staging.orderpilot.pk',
+        ]);
+
+        $user = User::factory()->create([
+            'email' => 'staging-test@example.com',
+            'email_verification_required' => true,
+            'email_verified_at' => null,
+        ]);
+
+        app(AuthService::class)->sendVerificationEmail($user);
+
+        Mail::assertSent(VerifyEmailMail::class, function ($mail) use ($user) {
+            $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
+            $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
+            $this->assertStringNotContainsString('127.0.0.1', $mail->verificationUrl);
+            $this->assertStringContainsString('id=' . $user->id, $mail->verificationUrl);
+            $this->assertStringContainsString('hash=' . sha1($user->email), $mail->verificationUrl);
+            $this->assertStringContainsString('signature=', $mail->verificationUrl);
+            return true;
+        });
+    }
+
+    public function test_staging_environment_never_generates_localhost_links_even_if_frontend_url_is_localhost(): void
+    {
+        Mail::fake();
+        // Simulate staging environment where FRONTEND_URL was erroneously set to localhost:3000
+        config([
+            'app.env' => 'staging',
+            'app.url' => 'https://staging-api.orderpilot.pk',
+            'app.frontend_url' => 'http://localhost:3000',
+        ]);
+
+        $user = User::factory()->create([
+            'email' => 'staging-localhost-guard@example.com',
+            'email_verification_required' => true,
+            'email_verified_at' => null,
+        ]);
+
+        app(AuthService::class)->sendVerificationEmail($user);
+
+        Mail::assertSent(VerifyEmailMail::class, function ($mail) {
+            $this->assertStringStartsWith('https://staging.orderpilot.pk/verify-email?', $mail->verificationUrl);
+            $this->assertStringNotContainsString('localhost:3000', $mail->verificationUrl);
+            $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
+            return true;
+        });
+    }
+
+    public function test_staging_verification_signature_is_valid_when_called_via_api(): void
+    {
+        Mail::fake();
+        config([
+            'app.env' => 'staging',
+            'app.url' => 'https://staging-api.orderpilot.pk',
+            'app.frontend_url' => 'https://staging.orderpilot.pk',
+        ]);
+
+        $user = User::factory()->create([
+            'email' => 'staging-verify-flow@example.com',
+            'email_verification_required' => true,
+            'email_verified_at' => null,
+        ]);
+
+        app(AuthService::class)->sendVerificationEmail($user);
+
+        $sentMail = null;
+        Mail::assertSent(VerifyEmailMail::class, function ($mail) use (&$sentMail) {
+            $sentMail = $mail;
+            return true;
+        });
+
+        $this->assertNotNull($sentMail);
+        $parsedUrl = parse_url($sentMail->verificationUrl);
+        parse_str($parsedUrl['query'] ?? '', $queryParams);
+
+        $this->assertNotEmpty($queryParams['signature']);
+        $this->assertNotEmpty($queryParams['expires']);
+        $this->assertEquals((string) $user->id, $queryParams['id']);
+        $this->assertEquals(sha1($user->email), $queryParams['hash']);
+
+        // Frontend performs POST request to staging-api endpoint with query parameters
+        $verifyResponse = $this->postJson(
+            "/api/v1/auth/email/verify/{$user->id}/" . sha1($user->email) . "?expires={$queryParams['expires']}&signature={$queryParams['signature']}",
+            [],
+            ['HOST' => 'staging-api.orderpilot.pk']
+        );
+
+        $verifyResponse->assertStatus(200);
+        $verifyResponse->assertJsonPath('data.verified', true);
+        $this->assertNotNull($user->fresh()->email_verified_at);
+    }
+
+    public function test_production_environment_generates_production_frontend_url_and_rejects_localhost(): void
+    {
+        Mail::fake();
+        config([
+            'app.env' => 'production',
+            'app.url' => 'https://api.orderpilot.pk',
+            'app.frontend_url' => 'http://localhost:3000',
+        ]);
+
+        $user = User::factory()->create([
+            'email' => 'prod-test@example.com',
+            'email_verification_required' => true,
+            'email_verified_at' => null,
+        ]);
+
+        app(AuthService::class)->sendVerificationEmail($user);
+
+        Mail::assertSent(VerifyEmailMail::class, function ($mail) {
+            $this->assertStringStartsWith('https://app.orderpilot.pk/verify-email?', $mail->verificationUrl);
+            $this->assertStringNotContainsString('localhost', $mail->verificationUrl);
+            return true;
+        });
+    }
 }
