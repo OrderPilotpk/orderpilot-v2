@@ -44,6 +44,22 @@ class DeliveryZoneService
 
         $trimmedArea = trim((string) $areaString);
 
+        // Restricted coverage with zero configured zones must NEVER be eligible merely because default fee exists
+        if ($isExplicitlyRestricted && empty($zones)) {
+            return [
+                'status' => 'unsupported',
+                'is_eligible' => false,
+                'fee' => null,
+                'matched_zone_id' => null,
+                'matched_zone_name' => null,
+                'min_order' => $globalMinOrder,
+                'requires_clarification' => false,
+                'is_coordinates' => false,
+                'candidate_zones' => [],
+                'reason' => 'RESTRICTED_COVERAGE: Delivery is restricted to configured zones, but no zones are configured.',
+            ];
+        }
+
         // 1. Check for coordinates / location pin payloads
         if (!empty($trimmedArea) && $this->isCoordinatesOrPin($trimmedArea)) {
             return [
@@ -196,6 +212,21 @@ class DeliveryZoneService
         }
 
         // 3. No area provided or no zones configured
+        if ($isExplicitlyRestricted) {
+            return [
+                'status' => 'no_zone_match',
+                'is_eligible' => false,
+                'fee' => null,
+                'matched_zone_id' => null,
+                'matched_zone_name' => null,
+                'min_order' => $globalMinOrder,
+                'requires_clarification' => true,
+                'is_coordinates' => false,
+                'candidate_zones' => array_map(fn ($z) => $z['name'] ?? 'Zone', $zones),
+                'reason' => 'RESTRICTED_COVERAGE: Delivery area is required to verify eligible coverage.',
+            ];
+        }
+
         if ($hasDefaultFee) {
             return [
                 'status' => $defaultFee === 0.0 ? 'free' : 'configured',

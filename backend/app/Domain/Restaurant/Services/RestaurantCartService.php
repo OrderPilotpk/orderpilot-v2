@@ -894,6 +894,10 @@ class RestaurantCartService
     {
         $quote = app(DeliveryZoneService::class)->quote($business, $areaString);
 
+        if (isset($quote['is_eligible']) && $quote['is_eligible'] === false) {
+            return null;
+        }
+
         return $quote['fee'];
     }
 

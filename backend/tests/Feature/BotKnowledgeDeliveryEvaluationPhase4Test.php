@@ -556,4 +556,352 @@ class BotKnowledgeDeliveryEvaluationPhase4Test extends TestCase
         $response->assertJsonPath('data.measured_values.response_latency.p50_ms', 450)
             ->assertJsonPath('data.not_measurable.customer_sentiment_score', 'NOT MEASURED');
     }
+
+    /**
+     * 16. Restricted coverage with zero configured zones is ineligible and rejected at checkout.
+     */
+    public function test_16_restricted_coverage_with_zero_configured_zones_is_ineligible_and_enforced_at_checkout(): void
+    {
+        $bizZeroZones = Business::create([
+            'name' => 'Restricted Zero Zones Cafe',
+            'slug' => 'restricted-zero-zones-cafe',
+            'type' => 'restaurant',
+            'phone' => '+923001119999',
+            'is_active' => true,
+            'metadata' => [
+                'accept_orders_when_closed' => true,
+                'delivery_coverage_mode' => 'restricted',
+                'delivery_fee' => 150.0,
+                'min_order_amount' => 500.0,
+                'delivery_zones' => [], // Zero zones!
+            ],
+        ]);
+
+        $deliveryService = app(DeliveryZoneService::class);
+        $quoteWithArea = $deliveryService->quote($bizZeroZones, 'Saddar');
+
+        $this->assertEquals('unsupported', $quoteWithArea['status']);
+        $this->assertFalse($quoteWithArea['is_eligible']);
+        $this->assertNull($quoteWithArea['fee']);
+        $this->assertEquals('RESTRICTED_COVERAGE: Delivery is restricted to configured zones, but no zones are configured.', $quoteWithArea['reason']);
+
+        // Quote with no area provided also returns ineligible
+        $quoteNoArea = $deliveryService->quote($bizZeroZones, null);
+        $this->assertFalse($quoteNoArea['is_eligible']);
+        $this->assertNull($quoteNoArea['fee']);
+
+        // Cart service returns null fee for ineligible delivery
+        $cartService = app(RestaurantCartService::class);
+        $resolvedFee = $cartService->resolveDeliveryFee($bizZeroZones, 'Saddar');
+        $this->assertNull($resolvedFee);
+
+        $custZeroZones = Customer::create([
+            'business_id' => $bizZeroZones->id,
+            'name' => 'Zero Zones Customer',
+            'phone' => '+923001112222',
+        ]);
+        $catZeroZones = MenuCategory::create([
+            'business_id' => $bizZeroZones->id,
+            'name' => 'Main Courses',
+        ]);
+        $itemZeroZones = MenuItem::create([
+            'business_id' => $bizZeroZones->id,
+            'category_id' => $catZeroZones->id,
+            'name' => 'Zero Zone Biryani',
+            'price' => 380.0,
+            'is_available' => true,
+        ]);
+
+        // Checkout rejects with DELIVERY_AREA_UNSUPPORTED
+        $orderService = app(RestaurantOrderService::class);
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('DELIVERY_AREA_UNSUPPORTED: RESTRICTED_COVERAGE: Delivery is restricted to configured zones, but no zones are configured.');
+
+        $orderService->createManualOrder($bizZeroZones->id, [
+            'customer_id' => $custZeroZones->id,
+            'fulfillment_type' => 'delivery',
+            'delivery_address' => 'Saddar Block 2',
+            'items' => [
+                [
+                    'menu_item_id' => $itemZeroZones->id,
+                    'quantity' => 1,
+                    'price' => 380.0,
+                ],
+            ],
+        ]);
+    }
+
+    /**
+     * 17. Multi-item cart evaluation distinguishes item lines from quantity and returns NOT MEASURED when zero attempts.
+     */
+    public function test_17_multi_item_evaluation_distinguishes_item_lines_from_quantity(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+
+        // Case A: Fresh business with zero tool calls -> NOT MEASURED
+        $evalZero = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(0, $evalZero['measured_values']['multi_item_cart_success']['attempts']);
+        $this->assertEquals('not_measured', $evalZero['measured_values']['multi_item_cart_success']['status']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalZero['measured_values']['multi_item_cart_success']['success_rate_percent']);
+
+        // Case B: Tool call with 1 item line and quantity: 3 (NOT a multi-item batch!)
+        $conv = Conversation::create([
+            'business_id' => $this->businessB->id,
+            'customer_id' => $this->customerB->id,
+            'session_id' => 'eval_test_single_item_multi_qty',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $this->businessB->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'add_to_cart',
+            'input' => ['menu_item_id' => 'item_1', 'quantity' => 3], // 1 line, quantity 3
+            'output' => ['success' => true],
+            'status' => 'success',
+        ]);
+
+        $evalSingle = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(0, $evalSingle['measured_values']['multi_item_cart_success']['attempts'], 'Single item line with quantity > 1 must not be counted as multi-item attempt.');
+        $this->assertEquals('not_measured', $evalSingle['measured_values']['multi_item_cart_success']['status']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalSingle['measured_values']['multi_item_cart_success']['success_rate_percent']);
+
+        // Case C: Tool call with actual batch trace through result.items_added
+        AiToolCall::create([
+            'ai_run_id' => $run->id,
+            'tool_name' => 'add_to_cart',
+            'input' => ['notes' => 'batch order'],
+            'output' => [
+                'success' => true,
+                'items_added' => [
+                    ['name' => 'Biryani', 'quantity' => 2],
+                    ['name' => 'Pizza', 'quantity' => 1],
+                ],
+            ],
+            'status' => 'success',
+        ]);
+
+        $evalBatch = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(1, $evalBatch['measured_values']['multi_item_cart_success']['attempts']);
+        $this->assertEquals(1, $evalBatch['measured_values']['multi_item_cart_success']['successes']);
+        $this->assertEquals('measured', $evalBatch['measured_values']['multi_item_cart_success']['status']);
+        $this->assertEquals(100.0, $evalBatch['measured_values']['multi_item_cart_success']['success_rate_percent']);
+    }
+
+    /**
+     * 18. Cost evaluation distinguishes provider costs from billable amounts and requires verifiable denominator.
+     */
+    public function test_18_cost_evaluation_distinguishes_provider_cost_and_requires_verifiable_denominator(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+
+        $conv = Conversation::create([
+            'business_id' => $this->businessB->id,
+            'customer_id' => $this->customerB->id,
+            'session_id' => 'eval_test_cost_distinction',
+        ]);
+        $run = AiRun::create([
+            'business_id' => $this->businessB->id,
+            'conversation_id' => $conv->id,
+            'status' => 'completed',
+        ]);
+
+        // Seed provider call with provider operating cost AND customer billable amount
+        AiProviderCall::create([
+            'business_id' => $this->businessB->id,
+            'ai_run_id' => $run->id,
+            'conversation_id' => $conv->id,
+            'provider' => 'gemini',
+            'call_type' => 'chat',
+            'provider_mode' => 'managed',
+            'requested_model' => 'gemini-1.5-flash',
+            'actual_model' => 'gemini-1.5-flash',
+            'status' => 'success',
+            'metering_state' => 'finalized',
+            'provider_cost_pkr' => 12.00,
+            'provider_cost_usd' => 0.0432,
+            'billable_ai_total_pkr' => 20.00,
+        ]);
+
+        // When 0 confirmed orders exist: cost per resolved interaction is NOT MEASURED!
+        $evalNoOrders = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(12.00, $evalNoOrders['measured_values']['tracked_ai_cost']['provider_operating_cost_pkr']);
+        $this->assertEquals(0.0432, $evalNoOrders['measured_values']['tracked_ai_cost']['provider_operating_cost_usd']);
+        $this->assertEquals(20.00, $evalNoOrders['measured_values']['tracked_ai_cost']['customer_billable_total_pkr']);
+        $this->assertEquals(0, $evalNoOrders['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalNoOrders['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals('not_measured', $evalNoOrders['measured_values']['tracked_ai_cost']['status']);
+
+        // Inferred interactions estimate is in inferred_values, not measured_values
+        $this->assertArrayHasKey('inferred_resolved_interactions_estimate', $evalNoOrders['inferred_values']);
+
+        // Create verified confirmed order
+        RestaurantOrder::create([
+            'business_id' => $this->businessB->id,
+            'order_number' => 'ORD-TEST-001',
+            'customer_id' => $this->customerB->id,
+            'status' => 'confirmed',
+            'fulfillment_type' => 'pickup',
+            'subtotal' => 500.0,
+            'delivery_fee' => 0.0,
+            'total' => 500.0,
+            'payment_method' => 'cod',
+            'payment_status' => 'pending',
+            'source' => 'whatsapp',
+            'placed_at' => now(),
+        ]);
+
+        // Now denominator is verifiable (1 confirmed order)
+        $evalWithOrder = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(1, $evalWithOrder['measured_values']['tracked_ai_cost']['verifiable_resolved_interactions_count']);
+        $this->assertEquals(12.00, $evalWithOrder['measured_values']['tracked_ai_cost']['cost_per_resolved_interaction_pkr']);
+        $this->assertEquals(20.00, $evalWithOrder['measured_values']['tracked_ai_cost']['billable_per_resolved_interaction_pkr']);
+        $this->assertEquals('measured', $evalWithOrder['measured_values']['tracked_ai_cost']['status']);
+    }
+
+    /**
+     * 19. Factual audit reads outbound factual_violations and exposes evaluated/unevaluated counts.
+     */
+    public function test_19_factual_audit_reads_outbound_factual_violations_and_exposes_coverage(): void
+    {
+        $evalService = app(AiQualityEvaluationService::class);
+
+        $conv = Conversation::create([
+            'business_id' => $this->businessB->id,
+            'customer_id' => $this->customerB->id,
+            'session_id' => 'eval_test_audit_coverage',
+        ]);
+
+        // Seed an AI message without factual audit coverage
+        Message::create([
+            'business_id' => $this->businessB->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'Hello! How can I help you?',
+            'metadata' => ['sent_at' => now()->toIso8601String()], // No factual_violations key!
+        ]);
+
+        $evalUnaudited = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(0, $evalUnaudited['measured_values']['unsupported_factual_claims']['evaluated_messages_count']);
+        $this->assertEquals(1, $evalUnaudited['measured_values']['unsupported_factual_claims']['unevaluated_messages_count']);
+        $this->assertEquals(AiQualityEvaluationService::NOT_MEASURED, $evalUnaudited['measured_values']['unsupported_factual_claims']['count'], 'Never report 0 defects when audit coverage is missing.');
+        $this->assertEquals('not_measured', $evalUnaudited['measured_values']['unsupported_factual_claims']['status']);
+
+        // Seed an AI message with outbound factual_violations metadata
+        Message::create([
+            'business_id' => $this->businessB->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'outbound',
+            'sender_type' => 'ai',
+            'content' => 'We accept JazzCash',
+            'metadata' => [
+                'factual_violations' => [
+                    'disabled_payment_method:JazzCash',
+                ],
+            ],
+        ]);
+
+        $evalAudited = $evalService->evaluate($this->businessB->id, 30);
+        $this->assertEquals(1, $evalAudited['measured_values']['unsupported_factual_claims']['evaluated_messages_count']);
+        $this->assertEquals(1, $evalAudited['measured_values']['unsupported_factual_claims']['unevaluated_messages_count']);
+        $this->assertEquals(1, $evalAudited['measured_values']['unsupported_factual_claims']['count']);
+        $this->assertEquals('measured', $evalAudited['measured_values']['unsupported_factual_claims']['status']);
+    }
+
+    /**
+     * 20. CatalogFactualValidator never defaults to claiming COD when zero payment methods are enabled.
+     */
+    public function test_20_catalog_factual_validator_never_claims_cod_when_zero_methods_enabled(): void
+    {
+        $bizNoPayment = Business::create([
+            'name' => 'No Payment Business',
+            'slug' => 'no-payment-business',
+            'type' => 'restaurant',
+            'phone' => '+923001118888',
+            'is_active' => true,
+            'metadata' => [
+                'payment_settings' => [
+                    'cod_enabled' => false, // COD explicitly disabled!
+                    'jazzcash' => ['enabled' => false],
+                    'easypaisa' => ['enabled' => false],
+                ],
+            ],
+        ]);
+
+        $catNoPayment = MenuCategory::create([
+            'business_id' => $bizNoPayment->id,
+            'name' => 'Main Courses',
+        ]);
+        MenuItem::create([
+            'business_id' => $bizNoPayment->id,
+            'category_id' => $catNoPayment->id,
+            'name' => 'Chicken Karahi',
+            'price' => 1200.0,
+            'is_available' => true,
+        ]);
+
+        $validator = app(CatalogFactualValidator::class);
+
+        // Model claims COD is accepted
+        $result = $validator->validate(
+            'Aap Cash on Delivery ya JazzCash se adaigi kar sakte hain.',
+            'Payment options kya hain?',
+            ['business_id' => (string) $bizNoPayment->id, 'target_language' => 'romanUrdu']
+        );
+
+        $this->assertFalse($result['is_valid']);
+        $this->assertContains('disabled_payment_method:Cash on Delivery (COD)', $result['violations']);
+        $this->assertContains('disabled_payment_method:JazzCash', $result['violations']);
+
+        // Repaired reply must NEVER default to claiming "We only accept Cash on Delivery (COD)"
+        $this->assertStringNotContainsString('Hum sirf Cash on Delivery', $result['reply']);
+        $this->assertStringNotContainsString('We only accept: Cash on Delivery', $result['reply']);
+        $this->assertStringContainsString('koi payment method configured nahi hai', $result['reply']);
+
+        // Now test business with only EasyPaisa enabled (canonical configured method only)
+        $bizEasyPaisaOnly = Business::create([
+            'name' => 'EasyPaisa Only Business',
+            'slug' => 'easypaisa-only-business',
+            'type' => 'restaurant',
+            'phone' => '+923001117777',
+            'is_active' => true,
+            'metadata' => [
+                'payment_settings' => [
+                    'cod_enabled' => false,
+                    'easypaisa' => [
+                        'enabled' => true,
+                        'account_title' => 'EP Shop',
+                        'account_number' => '03121112222',
+                    ],
+                ],
+            ],
+        ]);
+
+        $catEP = MenuCategory::create([
+            'business_id' => $bizEasyPaisaOnly->id,
+            'name' => 'Main Courses',
+        ]);
+        MenuItem::create([
+            'business_id' => $bizEasyPaisaOnly->id,
+            'category_id' => $catEP->id,
+            'name' => 'Chicken Karahi',
+            'price' => 1200.0,
+            'is_available' => true,
+        ]);
+
+        $resEP = $validator->validate(
+            'Hum JazzCash accept karte hain.',
+            'Payment options kya hain?',
+            ['business_id' => (string) $bizEasyPaisaOnly->id, 'target_language' => 'romanUrdu']
+        );
+
+        $this->assertFalse($resEP['is_valid']);
+        $this->assertContains('disabled_payment_method:JazzCash', $resEP['violations']);
+        // Repaired reply must state canonical enabled method (EasyPaisa), NOT COD
+        $this->assertStringContainsString('EasyPaisa', $resEP['reply']);
+        $this->assertStringNotContainsString('Cash on Delivery', $resEP['reply']);
+    }
 }

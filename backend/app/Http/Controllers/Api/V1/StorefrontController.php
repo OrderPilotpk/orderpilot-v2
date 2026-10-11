@@ -927,7 +927,7 @@ class StorefrontController extends Controller
                 $quote = ['fee' => 0, 'matched_zone_name' => null, 'min_order' => null];
                 if ($data['fulfillment_type'] === 'delivery') {
                     $quote = app(DeliveryZoneService::class)->quote($business, $data['delivery_address']);
-                    if ($quote['fee'] === null) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
+                    if ($quote['fee'] === null || (isset($quote['is_eligible']) && $quote['is_eligible'] === false)) throw new \InvalidArgumentException('DELIVERY_UNAVAILABLE');
                 }
                 [$items, $subtotal] = $this->priceWebOrderItems($business, $data['items']);
                 if ($quote['min_order'] !== null && $subtotal < (float) $quote['min_order']) throw new \InvalidArgumentException('MINIMUM_ORDER');

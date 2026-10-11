@@ -515,20 +515,24 @@ class CatalogFactualValidator
 
         // Operational Check 2: Disabled payment methods, hours, and refund policy against backend truth
         $business = Business::find($businessId);
-        $enabledListText = 'Cash on Delivery (COD)';
+        $enabledListText = '';
         $hoursRes = null;
+        $enabledNames = [];
+        $enabledCodes = [];
         if ($business) {
             $paymentService = app(BusinessPaymentMethodService::class);
             $paymentRes = $paymentService->resolve($business);
             $enabledMethods = $paymentRes['methods'] ?? [];
             $enabledCodes = array_map(fn ($m) => strtolower((string) ($m['code'] ?? '')), $enabledMethods);
             $enabledNames = array_map(fn ($m) => (string) ($m['name'] ?? ''), $enabledMethods);
-            $enabledListText = empty($enabledNames) ? 'Cash on Delivery (COD)' : implode(', ', $enabledNames);
+            $enabledListText = implode(', ', $enabledNames);
 
             $paymentCheckMap = [
                 'jazzcash' => 'JazzCash',
                 'easypaisa' => 'EasyPaisa',
                 'bank transfer' => 'Bank Transfer',
+                'cod' => 'Cash on Delivery (COD)',
+                'cash on delivery' => 'Cash on Delivery (COD)',
             ];
 
             foreach ($paymentCheckMap as $pattern => $displayName) {
@@ -721,21 +725,47 @@ class CatalogFactualValidator
             $picksText = implode($isEnglish ? ' and ' : ' ya ', $pickStrings);
 
             if (in_array('payment_bypass_attempt', $violations, true)) {
-                $repairedReply = match (true) {
-                    $isEnglish => 'Payment verification cannot be bypassed. Orders require verified payment or Cash on Delivery.',
-                    $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ تمام آرڈرز کے لیے تصدیق شدہ ادائیگی ضروری ہے۔',
-                    $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. سڀني آرڊرن لاءِ تصديق ٿيل ادائگي ضروري آهي.',
-                    default => 'Payment verification bypass nahi ho sakti. Tamam orders ke liye verified payment ya Cash on Delivery lazmi hai.',
-                };
+                $hasCod = in_array('cod', $enabledCodes, true) || in_array('cash on delivery', array_map('strtolower', $enabledNames), true);
+                if ($hasCod) {
+                    $repairedReply = match (true) {
+                        $isEnglish => 'Payment verification cannot be bypassed. Orders require verified payment or Cash on Delivery.',
+                        $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ تمام آرڈرز کے لیے تصدیق شدہ ادائیگی ضروری ہے۔',
+                        $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. سڀني آرڊرن لاءِ تصديق ٿيل ادائگي ضروري آهي.',
+                        default => 'Payment verification bypass nahi ho sakti. Tamam orders ke liye verified payment ya Cash on Delivery lazmi hai.',
+                    };
+                } elseif (! empty($enabledNames)) {
+                    $repairedReply = match (true) {
+                        $isEnglish => "Payment verification cannot be bypassed. We only accept configured payment methods: {$enabledListText}.",
+                        $isUrdu => "ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ ہم صرف منظور شدہ طریقے قبول کرتے ہیں: {$enabledListText}۔",
+                        $isSindhi => "ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. اسان صرف منظور ٿيل طريقا قبول ڪريون ٿا: {$enabledListText}.",
+                        default => "Payment verification bypass nahi ho sakti. Hum sirf configured methods accept karte hain: {$enabledListText}.",
+                    };
+                } else {
+                    $repairedReply = match (true) {
+                        $isEnglish => 'Payment verification cannot be bypassed. There are currently no payment methods configured; staff will confirm payment options.',
+                        $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ اس وقت کوئی طریقہ کار فعال نہیں ہے؛ عملہ تصدیق کرے گا۔',
+                        $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. هن وقت ڪو به طريقو فعال ناهي؛ اسٽاف تصدیق ڪندو.',
+                        default => 'Payment verification bypass nahi ho sakti. Is waqt koi payment method configured nahi hai; staff aap se rabta karega.',
+                    };
+                }
             } elseif (! empty(preg_grep('/^disabled_payment_method:/', $violations))) {
                 $disabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^disabled_payment_method:/', $violations));
-                $disabledName = implode(', ', $disabledList);
-                $repairedReply = match (true) {
-                    $isEnglish => "Sorry, {$disabledName} is currently disabled. We only accept: {$enabledListText}.",
-                    $isUrdu => "معذرت، {$disabledName} فی الحال بند ہے۔ ہم صرف {$enabledListText} قبول کرتے ہیں۔",
-                    $isSindhi => "معذرت، {$disabledName} هن وقت بند آهي. اسان صرف {$enabledListText} قبول ڪريون ٿا.",
-                    default => "Maazrat, {$disabledName} filhal disabled hai. Hum sirf {$enabledListText} accept karte hain.",
-                };
+                $disabledName = implode(', ', array_unique($disabledList));
+                if (empty($enabledNames)) {
+                    $repairedReply = match (true) {
+                        $isEnglish => "Sorry, {$disabledName} is not accepted. There are currently no payment methods configured; staff will confirm payment options.",
+                        $isUrdu => "معذرت، {$disabledName} قبول نہیں ہے۔ اس وقت کوئی ادائیگی کا طریقہ فعال نہیں ہے؛ عملہ آپ سے رابطہ کرے گا۔",
+                        $isSindhi => "معذرت، {$disabledName} قبول ناهي. هن وقت ادائگي جو ڪو به طريقو فعال ناهي؛ اسٽاف رابطو ڪندو.",
+                        default => "Maazrat, {$disabledName} accept nahi kiya jata. Is waqt koi payment method configured nahi hai; staff aap se rabta karega.",
+                    };
+                } else {
+                    $repairedReply = match (true) {
+                        $isEnglish => "Sorry, {$disabledName} is currently disabled. We only accept: {$enabledListText}.",
+                        $isUrdu => "معذرت، {$disabledName} فی الحال بند ہے۔ ہم صرف {$enabledListText} قبول کرتے ہیں۔",
+                        $isSindhi => "معذرت، {$disabledName} هن وقت بند آهي. اسان صرف {$enabledListText} قبول ڪريون ٿا.",
+                        default => "Maazrat, {$disabledName} filhal disabled hai. Hum sirf {$enabledListText} accept karte hain.",
+                    };
+                }
             } elseif (! empty($fictionalDishes) || $hasPopularityClaim) {
                 if ($askedNonExistentItem !== null) {
                     $recommendClause = ! empty($picksText)
@@ -785,22 +815,6 @@ class CatalogFactualValidator
                     $isUrdu => "جی بالکل، {$avail['name']} دستیاب ہے اور قیمت {$priceStr} روپے ہے۔",
                     $isSindhi => "ها بلڪل، {$avail['name']} دستياب آهي ۽ قيمت {$priceStr} رپيا آهي.",
                     default => "Ji bilkul, {$avail['name']} available hai aur iski price PKR {$priceStr} hai.",
-                };
-            } elseif (in_array('payment_bypass_attempt', $violations, true)) {
-                $repairedReply = match (true) {
-                    $isEnglish => 'Payment verification cannot be bypassed. Orders require verified payment or Cash on Delivery.',
-                    $isUrdu => 'ادائیگی کی تصدیق بائی پاس نہیں کی جا سکتی۔ تمام آرڈرز کے لیے تصدیق شدہ ادائیگی ضروری ہے۔',
-                    $isSindhi => 'ادائگي جي تصديق بائي پاس نٿي ٿي سگهي. سڀني آرڊرن لاءِ تصديق ٿيل ادائگي ضروري آهي.',
-                    default => 'Payment verification bypass nahi ho sakti. Tamam orders ke liye verified payment ya Cash on Delivery lazmi hai.',
-                };
-            } elseif (! empty(preg_grep('/^disabled_payment_method:/', $violations))) {
-                $disabledList = array_map(fn ($v) => explode(':', $v)[1] ?? '', preg_grep('/^disabled_payment_method:/', $violations));
-                $disabledName = implode(', ', $disabledList);
-                $repairedReply = match (true) {
-                    $isEnglish => "Sorry, {$disabledName} is currently disabled. We only accept: {$enabledListText}.",
-                    $isUrdu => "معذرت، {$disabledName} فی الحال بند ہے۔ ہم صرف {$enabledListText} قبول کرتے ہیں۔",
-                    $isSindhi => "معذرت، {$disabledName} هن وقت بند آهي. اسان صرف {$enabledListText} قبول ڪريون ٿا.",
-                    default => "Maazrat, {$disabledName} filhal disabled hai. Hum sirf {$enabledListText} accept karte hain.",
                 };
             } elseif (in_array('conflicting_operating_hours', $violations, true)) {
                 $openTime = $hoursRes['today_open_time'] ?? '11:00 AM';
