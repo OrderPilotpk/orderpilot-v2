@@ -401,6 +401,9 @@ class StagingBotConversationP0RegressionTest extends TestCase
         $this->assertTrue($pending['prompt_issued']);
         $this->assertEquals('Gulshan block 13D', $pending['delivery_address']);
         $this->assertEquals(1000.00, (float) $pending['total']);
+        $metadata = $this->conversation->metadata;
+        $metadata['pending_order_confirmation']['notes'] = 'Please call upon arrival.';
+        $this->conversation->update(['metadata' => $metadata]);
 
         // TURN 5: Customer confirms with "han krdo" -> Section 4.1 intercepts and creates exactly 1 order
         $msg5 = Message::create([
@@ -426,6 +429,7 @@ class StagingBotConversationP0RegressionTest extends TestCase
         $this->assertEquals('cod', strtolower((string) $order->payment_method));
         $this->assertEquals('delivery', $order->fulfillment_type);
         $this->assertEquals(2, $order->items->sum('quantity'));
+        $this->assertSame('Please call upon arrival.', $order->notes);
 
         // Verify authoritative order number returned in outbound confirmation message
         $allOutbound = Message::where('conversation_id', $this->conversation->id)
@@ -438,6 +442,10 @@ class StagingBotConversationP0RegressionTest extends TestCase
             ->first();
         $this->assertNotNull($orderMsg);
         $this->assertStringContainsString($order->order_number, $orderMsg->content);
+        $this->assertNull(
+            $guard->getPending($this->conversation->fresh()),
+            'A successful confirmation must consume the server-side pending confirmation snapshot.'
+        );
 
         // TURN 6: Repeated confirmation attempt ("han krdo") must NOT create duplicate orders
         $msgRepeat = Message::create([

@@ -139,9 +139,21 @@ class CreateOrderTool implements AiToolInterface
             ];
         }
 
-        // 2. Ground Fulfillment Type
-        $rawFulfillment = $args['fulfillment_type'] ?? null;
         $customerText = $context['incoming_text'] ?? null;
+        $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
+        $isAwaitingExplicitConfirmation = $pendingConfirmation
+            && ($pendingConfirmation['state'] ?? '') === OrderConfirmationGuard::STATE_AWAITING
+            && ! empty($customerText)
+            && $this->confirmationGuard->isExplicitConfirmation($customerText);
+
+        // An explicit confirmation must resume only the persisted server-side checkout snapshot.
+        // Do not trust or require reconstructed tool arguments for that confirmation turn.
+        $rawFulfillment = $isAwaitingExplicitConfirmation
+            ? ($pendingConfirmation['fulfillment_type'] ?? null)
+            : ($args['fulfillment_type'] ?? null);
+        $notes = $isAwaitingExplicitConfirmation
+            ? ($pendingConfirmation['notes'] ?? null)
+            : ($args['notes'] ?? null);
 
         $groundedFulfillment = $this->grounder->resolveGroundedFulfillment($customerText, $cart->conversation, $business, $rawFulfillment);
 
@@ -162,7 +174,9 @@ class CreateOrderTool implements AiToolInterface
         $deliveryAddressSource = null;
 
         if ($fulfillmentType === 'delivery') {
-            $proposedAddress = $args['delivery_address'] ?? null;
+            $proposedAddress = $isAwaitingExplicitConfirmation
+                ? ($pendingConfirmation['delivery_address'] ?? null)
+                : ($args['delivery_address'] ?? null);
             $grounding = $this->addressGrounder->ground(
                 $cart->conversation,
                 $cart->customer,
@@ -198,7 +212,9 @@ class CreateOrderTool implements AiToolInterface
         }
 
         // 3. Validate & Ground Payment Method
-        $rawPaymentMethod = $args['payment_method'] ?? null;
+        $rawPaymentMethod = $isAwaitingExplicitConfirmation
+            ? ($pendingConfirmation['payment_method'] ?? null)
+            : ($args['payment_method'] ?? null);
         if (empty($rawPaymentMethod)) {
             return [
                 'error' => 'PAYMENT_METHOD_REQUIRED',
@@ -213,8 +229,6 @@ class CreateOrderTool implements AiToolInterface
                 'message' => "Invalid payment method '{$rawPaymentMethod}'. Supported options are: ".implode(', ', PaymentMethodResolver::SUPPORTED_METHODS).'.',
             ];
         }
-
-        $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
 
         if ($business) {
             $paymentService = new BusinessPaymentMethodService;
@@ -265,7 +279,7 @@ class CreateOrderTool implements AiToolInterface
                     'delivery_address' => $deliveryAddress,
                     'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
                     'payment_method' => $canonicalPaymentMethod,
-                    'notes' => $args['notes'] ?? null,
+                    'notes' => $notes,
                 ]
             );
             $pendingConfirmation = $this->confirmationGuard->getPending($cart->conversation);
@@ -277,8 +291,8 @@ class CreateOrderTool implements AiToolInterface
 
         // If not authorized yet:
         if (! $isAuthorized) {
-            // An explicit confirmation on a stale/invalid state must return actionable error, not an endless summary loop
-            if ($customerIsConfirming) {
+            // An explicit confirmation on an existing stale/invalid state must return actionable error, not an endless summary loop
+            if ($customerIsConfirming && $pendingConfirmation !== null) {
                 return [
                     'error' => 'STALE_CONFIRMATION_STATE',
                     'message' => 'The order confirmation state is invalid or has expired. Please review your cart before confirming.',
@@ -294,7 +308,7 @@ class CreateOrderTool implements AiToolInterface
                 'delivery_address' => $deliveryAddress,
                 'delivery_address_source' => $deliveryAddressSource,
                 'payment_method' => $canonicalPaymentMethod,
-                'notes' => $args['notes'] ?? null,
+                'notes' => $notes,
             ], $incomingMessageId);
 
             return $this->confirmationGuard->formatConfirmationRequiredResponse($snapshot);
@@ -313,7 +327,7 @@ class CreateOrderTool implements AiToolInterface
             'delivery_address' => $deliveryAddress,
             'delivery_address_source' => $pendingConfirmation['delivery_address_source'] ?? $deliveryAddressSource,
             'payment_method' => $canonicalPaymentMethod,
-            'notes' => $args['notes'] ?? null,
+            'notes' => $notes,
         ];
 
         try {
