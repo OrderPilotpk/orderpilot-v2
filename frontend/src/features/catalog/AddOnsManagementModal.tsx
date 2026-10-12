@@ -283,6 +283,14 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
     setIsSubmitting(true);
     setFormError(null);
 
+    // Resolve final target dish IDs:
+    // If user explicitly selected dishes, use those.
+    // Otherwise fall back to ALL normal dishes in the selected category.
+    const resolvedParentIds =
+      selectedParentDishIds.length > 0
+        ? selectedParentDishIds
+        : normalDishes.filter((d) => d.categoryId === resolvedCatId).map((d) => d.id);
+
     try {
       if (editingAddon) {
         // --- EDIT MODE ---
@@ -298,8 +306,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
 
           // 2. Transactionally update dish attachments
           const currentAttachedIds = editingAddon.attachedParentDishIds || [];
-          const toAttach = selectedParentDishIds.filter((id) => !currentAttachedIds.includes(id));
-          const toDetach = currentAttachedIds.filter((id) => !selectedParentDishIds.includes(id));
+          const toAttach = resolvedParentIds.filter((id) => !currentAttachedIds.includes(id));
+          const toDetach = currentAttachedIds.filter((id) => !resolvedParentIds.includes(id));
 
           for (const dishId of toDetach) {
             await catalogApi.detachAddOn(editingAddon.id, dishId);
@@ -310,7 +318,12 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
         }
 
         await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-        toast.success(`Add-on "${cleanName}" updated successfully!`);
+        const categoryName = categories.find((c) => c.id === resolvedCatId)?.name;
+        const successMsg =
+          selectedParentDishIds.length === 0 && categoryName
+            ? `Add-on "${cleanName}" updated and attached to all ${categoryName} dishes!`
+            : `Add-on "${cleanName}" updated successfully!`;
+        toast.success(successMsg);
         resetForm();
       } else {
         // --- CREATE MODE ---
@@ -333,10 +346,10 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
           setPendingCreatedItem({ id: targetItemId, name: targetItemName });
         }
 
-        // 2. Attach to selected parent dishes if any
-        if (selectedParentDishIds.length > 0) {
+        // 2. Attach to resolved dishes (explicit selection OR full category fallback)
+        if (resolvedParentIds.length > 0) {
           try {
-            await catalogApi.attachAddOn(targetItemId, selectedParentDishIds);
+            await catalogApi.attachAddOn(targetItemId, resolvedParentIds);
           } catch (attachErr: any) {
             await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
             toast.error(
@@ -350,7 +363,12 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
         }
 
         await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-        toast.success(`Add-on "${targetItemName}" created and saved!`);
+        const categoryName = categories.find((c) => c.id === resolvedCatId)?.name;
+        const successMsg =
+          selectedParentDishIds.length === 0 && categoryName
+            ? `Add-on "${targetItemName}" created and attached to all ${categoryName} dishes!`
+            : `Add-on "${targetItemName}" created and saved!`;
+        toast.success(successMsg);
         resetForm();
       }
     } catch (err: any) {
@@ -507,7 +525,9 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                         Attach to Dishes ({selectedParentDishIds.length})
                       </label>
                       <p className="text-[10px] text-slate-400">
-                        Select dishes where this add-on can be ordered.
+                        {selectedParentDishIds.length === 0
+                          ? 'No items selected — will attach to all dishes in the chosen category.'
+                          : 'Only selected dishes will receive this add-on.'}
                       </p>
                     </div>
                     {filteredDishes.length > 0 && (
@@ -697,10 +717,7 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
                           <div className="text-[11px] text-slate-500">
                             {attachedCount > 0 ? (
                               <span>
-                                Attached to <strong className="text-slate-700">{attachedCount}</strong> {attachedCount === 1 ? 'dish' : 'dishes'}:{' '}
-                                <span className="text-slate-600">
-                                  {addon.attachedItemNames.join(', ')}
-                                </span>
+                                Attached to <strong className="text-slate-700">{attachedCount}</strong> {attachedCount === 1 ? 'dish' : 'dishes'}
                               </span>
                             ) : (
                               <span className="italic text-slate-400">
