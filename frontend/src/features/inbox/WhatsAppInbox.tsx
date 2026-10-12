@@ -123,7 +123,7 @@ function MessageStatusIcon({ status }: { status?: MessageStatus | string }) {
 }
 
 export function WhatsAppInbox() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const targetCustomerId = searchParams.get('customer');
   const targetConvId = searchParams.get('conversation');
   const targetPhone = searchParams.get('phone');
@@ -203,6 +203,9 @@ export function WhatsAppInbox() {
         if (match) {
           setActiveConvId(match.id);
           setShowMobileChat(true);
+          if (targetCustomerId || targetPhone) {
+            setSearchParams({ conversation: match.id }, { replace: true });
+          }
           return;
         }
       }
@@ -211,6 +214,7 @@ export function WhatsAppInbox() {
         if (match) {
           setActiveConvId(match.id);
           setShowMobileChat(true);
+          setSearchParams({ conversation: match.id }, { replace: true });
           return;
         }
       }
@@ -224,6 +228,7 @@ export function WhatsAppInbox() {
           if (match) {
             setActiveConvId(match.id);
             setShowMobileChat(true);
+            setSearchParams({ conversation: match.id }, { replace: true });
             return;
           }
         }
@@ -241,7 +246,7 @@ export function WhatsAppInbox() {
     } else {
       setActiveConvId('');
     }
-  }, [conversations, targetCustomerId, targetConvId, targetPhone]);
+  }, [conversations, targetCustomerId, targetConvId, targetPhone, setSearchParams]);
 
   // Close menus on outside click
   useEffect(() => {
@@ -436,6 +441,7 @@ export function WhatsAppInbox() {
       if (newConv?.id) {
         setActiveConvId(newConv.id);
         setShowMobileChat(true);
+        setSearchParams({ conversation: newConv.id }, { replace: true });
       }
     } catch (err: any) {
       console.error('Failed to create test conversation:', err);
@@ -779,6 +785,7 @@ export function WhatsAppInbox() {
                     onClick={() => {
                       setActiveConvId(conv.id);
                       setShowMobileChat(true);
+                      setSearchParams({ conversation: conv.id }, { replace: true });
                       if (hasUnread) {
                         markAsRead(conv.id).catch((err) => {
                           console.warn(`[Inbox] markAsRead rejected for conversation ${conv.id}:`, err);
@@ -1933,7 +1940,13 @@ export function WhatsAppInbox() {
             </div>
             <button
               onClick={() => {
-                setActiveConvId(conversations[0]?.id || '');
+                const fallbackId = conversations[0]?.id || '';
+                setActiveConvId(fallbackId);
+                if (fallbackId) {
+                  setSearchParams({ conversation: fallbackId }, { replace: true });
+                } else {
+                  setSearchParams({}, { replace: true });
+                }
               }}
               className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition-colors"
             >

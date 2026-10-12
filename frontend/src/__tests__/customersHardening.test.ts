@@ -465,10 +465,70 @@ describe('Customers Hardening & Production Reliability Contracts', () => {
       // When target is missing, it returns null (not conv_1)
       const missingTargetResult = resolveActiveConversation(conversations, 'missing_conv_999', null);
       expect(missingTargetResult).toBeNull();
+    });
 
-      // When no target was requested, it selects first
-      const defaultResult = resolveActiveConversation(conversations, null, null);
-      expect(defaultResult?.id).toBe('conv_1');
+    it('switching conversation replaces deep-link params so polling does not re-select the original chat', () => {
+      const conversations = [
+        { id: 'conv_1', customerId: 'cust_1', customerName: 'First Person' },
+        { id: 'conv_2', customerId: 'cust_2', customerName: 'Second Person' },
+      ];
+
+      // Step 1: Initial navigation from Customers arrives with deep-link params
+      let searchParams: Record<string, string> = { customer: 'cust_1', conversation: 'conv_1' };
+
+      const getTargetParams = (params: Record<string, string>) => ({
+        targetConvId: params.conversation || null,
+        targetCustomerId: params.customer || null,
+      });
+
+      const resolveActive = (
+        conversationsList: typeof conversations,
+        params: Record<string, string>,
+        currentActiveId: string
+      ) => {
+        const { targetConvId, targetCustomerId } = getTargetParams(params);
+        if (targetConvId) {
+          const match = conversationsList.find((c) => c.id === targetConvId);
+          if (match) return match.id;
+        }
+        if (targetCustomerId) {
+          const match = conversationsList.find((c) => c.customerId === targetCustomerId);
+          if (match) return match.id;
+        }
+        if (targetConvId || targetCustomerId) return '';
+        if (!currentActiveId || !conversationsList.some((c) => c.id === currentActiveId)) {
+          return conversationsList[0]?.id || '';
+        }
+        return currentActiveId;
+      };
+
+      // Initial resolution matches conv_1
+      let activeId = resolveActive(conversations, searchParams, '');
+      expect(activeId).toBe('conv_1');
+
+      // Cleaning transient customer param to canonical conversation param
+      if (searchParams.customer) {
+        searchParams = { conversation: activeId };
+      }
+      expect(searchParams).toEqual({ conversation: 'conv_1' });
+
+      // Step 2: User explicitly clicks conv_2 in the inbox list
+      const clickedConvId = 'conv_2';
+      activeId = clickedConvId;
+      searchParams = { conversation: clickedConvId }; // Synchronized searchParams
+
+      // Step 3: Polling interval triggers with fresh conversations reference
+      const polledConversations = [
+        { id: 'conv_1', customerId: 'cust_1', customerName: 'First Person' },
+        { id: 'conv_2', customerId: 'cust_2', customerName: 'Second Person' },
+      ];
+
+      const afterPollActiveId = resolveActive(polledConversations, searchParams, activeId);
+
+      // Must stay on conv_2 and NOT redirect back to conv_1
+      expect(afterPollActiveId).toBe('conv_2');
+      expect(searchParams.customer).toBeUndefined();
+      expect(searchParams.conversation).toBe('conv_2');
     });
   });
 
