@@ -11,7 +11,7 @@ import {
   SecureDocumentLink,
 } from '../features/inbox/SecureMedia';
 import * as httpModule from '../api/http';
-import { apiBlob, ApiError } from '../api/http';
+import { apiBlob, ApiError, isTrustedApiUrl, getTrustedApiOrigins } from '../api/http';
 
 describe('INB-01 Secure WhatsApp Inbox Media Authentication', () => {
   const originalCreateObjectURL = URL.createObjectURL;
@@ -48,22 +48,35 @@ describe('INB-01 Secure WhatsApp Inbox Media Authentication', () => {
       expect(externalPresigned).toBe('https://s3.amazonaws.com/orderpilot/flyer.pdf?X-Amz-Signature=abc');
     });
 
-    it('correctly classifies private media vs external presigned or data URLs', () => {
+    it('correctly classifies private media vs external presigned, lookalike, or data URLs', () => {
+      // 1. Trusted relative private media
       expect(isPrivateMediaUrl('/api/v1/conversations/c1/messages/m1/media')).toBe(true);
-      expect(isPrivateMediaUrl('http://localhost:8000/api/v1/conversations/c1/messages/m1/media')).toBe(true);
-      expect(isPrivateMediaUrl('/api/v1/custom/endpoint')).toBe(true);
 
-      // External or data URLs are not private OrderPilot binary endpoints
+      // 2. Trusted absolute OrderPilot API URL (dynamic window.location.origin)
+      const trustedAbsolute = `${window.location.origin}/api/v1/conversations/c1/messages/m1/media`;
+      expect(isPrivateMediaUrl(trustedAbsolute)).toBe(true);
+
+      // 3. External URL containing /api/v1/conversations/.../media MUST NOT be classified as private
+      expect(isPrivateMediaUrl('https://attacker.com/api/v1/conversations/c1/messages/m1/media')).toBe(false);
+
+      // 4. Lookalike hostnames MUST be rejected
+      expect(isPrivateMediaUrl(`${window.location.origin}.attacker.com/api/v1/conversations/c1/messages/m1/media`)).toBe(false);
+      expect(isPrivateMediaUrl(`https://attacker-${window.location.host}/api/v1/conversations/c1/messages/m1/media`)).toBe(false);
+      expect(isPrivateMediaUrl(`http://${window.location.hostname}:9999/api/v1/conversations/c1/messages/m1/media`)).toBe(false);
+      expect(isPrivateMediaUrl('//attacker.com/api/v1/conversations/c1/messages/m1/media')).toBe(false);
+
+      // 5. External S3 presigned or data URLs are not private OrderPilot binary endpoints
       expect(isPrivateMediaUrl('https://s3.amazonaws.com/bucket/flyer.png?signature=123')).toBe(false);
       expect(isPrivateMediaUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(false);
       expect(isPrivateMediaUrl('data:audio/ogg;base64,T2dnUw==')).toBe(false);
-      expect(isPrivateMediaUrl('blob:http://localhost:5173/local-id')).toBe(false);
+      expect(isPrivateMediaUrl(`blob:${window.location.origin}/local-id`)).toBe(false);
       expect(isPrivateMediaUrl(null)).toBe(false);
+      expect(isPrivateMediaUrl('/non-conversation/path')).toBe(false);
     });
   });
 
-  describe('2. Authenticated binary fetch supplies supported authentication', () => {
-    it('calls fetch with credentials include and business/auth headers without query tokens', async () => {
+  describe('2. Authenticated binary fetch & origin protection', () => {
+    it('trusted relative private media URL: authenticated fetch works with credentials and auth headers', async () => {
       window.localStorage.setItem('orderpilot_business_id', 'biz-999');
       window.localStorage.setItem('orderpilot_token', 'token-abc');
 
@@ -79,16 +92,77 @@ describe('INB-01 Secure WhatsApp Inbox Media Authentication', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
       const [calledUrl, calledOptions] = mockFetch.mock.calls[0];
 
-      // Request URL has NO query-string token
       expect(calledUrl).not.toContain('token=');
       expect(calledUrl).not.toContain('token-abc');
-      // No duplicate /api/v1/api/v1
       expect(calledUrl).not.toContain('/api/v1/api/v1');
 
-      // Credentials and headers
       expect(calledOptions.credentials).toBe('include');
       expect(calledOptions.headers['X-Business-Id']).toBe('biz-999');
       expect(calledOptions.headers['Authorization']).toBe('Bearer token-abc');
+    });
+
+    it('trusted absolute OrderPilot API URL: authenticated fetch works', async () => {
+      window.localStorage.setItem('orderpilot_business_id', 'biz-999');
+      window.localStorage.setItem('orderpilot_token', 'token-abc');
+
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        blob: vi.fn().mockResolvedValue(new Blob(['test-audio'], { type: 'audio/ogg' })),
+      });
+      global.fetch = mockFetch;
+
+      const trustedAbsoluteUrl = `${window.location.origin}/api/v1/conversations/c1/messages/m1/media`;
+      const blob = await apiBlob(trustedAbsoluteUrl);
+      expect(blob).toBeInstanceOf(Blob);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [calledUrl, calledOptions] = mockFetch.mock.calls[0];
+      expect(calledUrl).toBe(trustedAbsoluteUrl);
+      expect(calledOptions.headers['Authorization']).toBe('Bearer token-abc');
+    });
+
+    it('external URL containing /api/v1/conversations/.../media: no bearer header is sent and apiBlob throws', async () => {
+      window.localStorage.setItem('orderpilot_token', 'super_secret_token');
+
+      const mockFetch = vi.fn();
+      global.fetch = mockFetch;
+
+      const attackerUrl = 'https://attacker.com/api/v1/conversations/c1/messages/m1/media';
+
+      // 1. apiBlob defense-in-depth rejects untrusted origin
+      await expect(apiBlob(attackerUrl)).rejects.toThrow('Untrusted API origin');
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      // 2. Component rendering bypasses apiBlob, ensuring NO fetch and NO bearer header sent
+      const apiBlobSpy = vi.spyOn(httpModule, 'apiBlob');
+      render(
+        <SecureAudioPlayer
+          mediaUrl={attackerUrl}
+          conversationId="c1"
+        />
+      );
+
+      // Media is passed directly as external media, apiBlob is never called
+      expect(apiBlobSpy).not.toHaveBeenCalled();
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('external URL with lookalike trusted hostname: rejected', async () => {
+      window.localStorage.setItem('orderpilot_token', 'token-123');
+
+      const lookalikes = [
+        `${window.location.origin}.evil.com/api/v1/conversations/c1/messages/m1/media`,
+        `https://evil-${window.location.host}/api/v1/conversations/c1/messages/m1/media`,
+        `http://${window.location.hostname}:9999/api/v1/conversations/c1/messages/m1/media`,
+        'https://not-orderpilot.pk/api/v1/conversations/c1/messages/m1/media',
+        '//attacker.com/api/v1/conversations/c1/messages/m1/media',
+      ];
+
+      for (const lookalikeUrl of lookalikes) {
+        expect(isTrustedApiUrl(lookalikeUrl)).toBe(false);
+        expect(isPrivateMediaUrl(lookalikeUrl)).toBe(false);
+        await expect(apiBlob(lookalikeUrl)).rejects.toThrow('Untrusted API origin');
+      }
     });
   });
 
@@ -216,6 +290,7 @@ describe('INB-01 Secure WhatsApp Inbox Media Authentication', () => {
         expect(el).not.toBeNull();
         return el!;
       });
+      expect(audioElement).not.toBeNull();
 
       // 3. Customer A late response arrives
       resolveCustA(new Blob(['customer-a-bytes'], { type: 'audio/ogg' }));

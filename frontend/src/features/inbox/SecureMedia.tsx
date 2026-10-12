@@ -1,40 +1,64 @@
 import React, { useState, useEffect } from 'react';
 import { Download, Loader2, ImageOff } from 'lucide-react';
-import { apiBlob } from '../../api/http';
+import { apiBlob, isTrustedApiUrl } from '../../api/http';
 
 /**
  * Determines whether a given URL points to private OrderPilot media
  * that requires authenticated binary retrieval.
+ * Uses strict URL parsing and an explicitly trusted OrderPilot API origin.
  */
 export function isPrivateMediaUrl(url?: string | null): boolean {
   if (!url || typeof url !== 'string') return false;
-  if (url.startsWith('data:') || url.startsWith('blob:')) return false;
-
-  // Explicit private conversation media endpoint pattern
-  if (url.includes('/api/v1/conversations/') && url.includes('/media')) {
-    return true;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('//') ||
+    trimmed.startsWith('/\\')
+  ) {
+    return false;
   }
 
-  // Relative API route
-  if (url.startsWith('/api/v1/')) {
-    return true;
+  // Relative OrderPilot private conversation media path
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('/api/v1/conversations/') && trimmed.includes('/media');
   }
 
-  return false;
+  // Absolute URL: Must be http/https, have trusted OrderPilot API origin, and match conversation media path
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (!isTrustedApiUrl(trimmed)) {
+      return false;
+    }
+    return parsed.pathname.startsWith('/api/v1/conversations/') && parsed.pathname.includes('/media');
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Safely resolves relative paths with origin without appending tokens.
- * Valid external presigned URLs and data URIs are left untouched.
+ * Valid external presigned URLs, data URIs, and protocol-relative URLs are left untouched.
  */
 export function resolveMediaUrl(url?: string | null): string {
   if (!url) return '';
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
-    return url;
+  const trimmed = url.trim();
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('//')
+  ) {
+    return trimmed;
   }
   const apiBase = (import.meta as any).env?.VITE_API_URL || '';
   const origin = apiBase.startsWith('http') ? new URL(apiBase).origin : '';
-  const fullPath = url.startsWith('/') ? url : `/${url}`;
+  const fullPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   return `${origin}${fullPath}`;
 }
 
