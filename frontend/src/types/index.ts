@@ -238,6 +238,7 @@ export interface MenuItem {
 export interface MenuCategory {
   id: string;
   name: string;
+  description?: string;
   itemCount: number;
   sortOrder: number;
 }

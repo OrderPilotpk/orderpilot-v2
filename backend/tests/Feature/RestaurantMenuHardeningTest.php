@@ -1138,4 +1138,77 @@ class RestaurantMenuHardeningTest extends TestCase
             'addon_item_id' => $realRaitaItem->id,
         ]);
     }
+
+    public function test_bulk_csv_import_disallows_duplicates_and_persists_all_fields(): void
+    {
+        $category = MenuCategory::create(['business_id' => $this->businessA->id, 'name' => 'Fast Food']);
+
+        // 1. Pre-create an item
+        MenuItem::create([
+            'business_id' => $this->businessA->id,
+            'category_id' => $category->id,
+            'name' => 'Existing Burger',
+            'price' => 500,
+        ]);
+
+        $payload = [
+            'items' => [
+                // Duplicate of pre-existing item (must be skipped)
+                [
+                    'name' => 'existing burger',
+                    'price' => 550,
+                    'category_id' => $category->id,
+                ],
+                // Brand new item with all fields populated
+                [
+                    'name' => 'Gourmet Beef Burger',
+                    'price' => 850,
+                    'category_id' => $category->id,
+                    'description' => 'Prime beef patty with cheddar cheese',
+                    'aliases' => ['smash beef', 'burger'],
+                    'ingredients' => ['Beef', 'Cheddar', 'Brioche'],
+                    'spice_level' => 'mild',
+                    'dietary_type' => 'halal',
+                    'serving_size' => '1 Person',
+                    'prep_time_minutes' => 15,
+                    'variants' => [
+                        ['name' => 'Single', 'price_override' => 850],
+                        ['name' => 'Double', 'price_override' => 1150],
+                    ],
+                ],
+                // Duplicate within the same batch (must be skipped)
+                [
+                    'name' => 'Gourmet Beef Burger',
+                    'price' => 900,
+                    'category_id' => $category->id,
+                ],
+            ],
+        ];
+
+        $response = $this->withHeaders($this->authHeaders($this->businessA->id))
+            ->postJson('/api/v1/restaurant/menu/bulk-import', $payload);
+
+        $response->assertStatus(200);
+
+        // Only 1 item should have been created (Gourmet Beef Burger)
+        $this->assertCount(1, $response->json('data.items'));
+
+        // Existing burger remains exactly 1 count
+        $this->assertEquals(1, MenuItem::where('business_id', $this->businessA->id)->where('name', 'Existing Burger')->count());
+
+        // Gourmet Beef Burger count is exactly 1 (duplicate in batch skipped)
+        $this->assertEquals(1, MenuItem::where('business_id', $this->businessA->id)->where('name', 'Gourmet Beef Burger')->count());
+
+        // Verify all fields are properly saved
+        $imported = MenuItem::where('business_id', $this->businessA->id)->where('name', 'Gourmet Beef Burger')->first();
+        $this->assertNotNull($imported);
+        $this->assertEquals('Prime beef patty with cheddar cheese', $imported->description);
+        $this->assertEquals(['smash beef', 'burger'], $imported->aliases);
+        $this->assertEquals(['Beef', 'Cheddar', 'Brioche'], $imported->ingredients);
+        $this->assertEquals('mild', $imported->spice_level);
+        $this->assertEquals('halal', $imported->dietary_type);
+        $this->assertEquals('1 Person', $imported->serving_size);
+        $this->assertEquals(15, $imported->prep_time_minutes);
+        $this->assertCount(2, $imported->variants);
+    }
 }

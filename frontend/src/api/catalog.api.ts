@@ -89,6 +89,7 @@ function formatCategory(c: any): MenuCategory {
   return {
     id: c.id,
     name: c.name,
+    description: c.description || '',
     itemCount: c.items_count || c.items?.length || c.itemCount || 0,
     sortOrder: c.sort_order ?? c.sortOrder ?? 0,
   };
@@ -368,13 +369,13 @@ export const catalogApi = {
         categoryName: catName,
         is_available: item.isAvailable ?? true,
         variants: (item as any).variants || item.aiDetails?.variants,
-        add_ons: item.aiDetails?.addOns,
-        aliases: item.aiDetails?.aliases,
-        ingredients: item.aiDetails?.ingredients,
-        spice_level: item.aiDetails?.spiceLevel,
-        dietary_type: item.aiDetails?.dietaryType,
-        serving_size: item.aiDetails?.servingSize,
-        prep_time_minutes: item.aiDetails?.prepTimeMinutes,
+        add_ons: (item as any).add_ons || item.aiDetails?.addOns,
+        aliases: (item as any).aliases || item.aiDetails?.aliases,
+        ingredients: (item as any).ingredients || item.aiDetails?.ingredients,
+        spice_level: (item as any).spice_level ?? (item as any).spiceLevel ?? item.aiDetails?.spiceLevel,
+        dietary_type: (item as any).dietary_type ?? (item as any).dietaryType ?? item.aiDetails?.dietaryType,
+        serving_size: (item as any).serving_size ?? (item as any).servingSize ?? item.aiDetails?.servingSize,
+        prep_time_minutes: (item as any).prep_time_minutes ?? (item as any).prepTimeMinutes ?? item.aiDetails?.prepTimeMinutes,
       };
     });
 
