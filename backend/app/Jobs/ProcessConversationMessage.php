@@ -261,6 +261,8 @@ class ProcessConversationMessage implements ShouldQueue
 
                     $this->sendDeterministicReply($conversation, $validation['reply'], [
                         'intent' => 'order_created',
+                        'source_message_id' => (string) $message->id,
+                        'reply_to_message_id' => (string) $message->id,
                         'payment_method' => $canonicalMethod,
                         'order_id' => (string) $verifiedOrder->id,
                         'order_number' => $orderNumber,
