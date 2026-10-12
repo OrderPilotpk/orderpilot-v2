@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useCatalog } from '../../hooks/useCatalog';
 import { catalogApi } from '../../api/catalog.api';
 import { useQueryClient } from '@tanstack/react-query';
@@ -16,13 +16,13 @@ import {
   Sparkles,
   Trash2,
   Search,
-  Package,
-  Utensils,
   Plus,
   Loader2,
   Check,
   X,
-  Link as LinkIcon,
+  Pencil,
+  AlertCircle,
+  Utensils,
 } from 'lucide-react';
 import { formatPKR, cn } from '../../lib/utils';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
@@ -35,13 +35,17 @@ interface AddOnsManagementModalProps {
 
 interface DisplayAddOn {
   key: string;
-  isRelational: boolean;
+  id?: string;
   addonItemId?: string;
+  name: string;
+  price: number;
+  categoryId?: string;
+  isAvailable: boolean;
+  isRelational: boolean;
   relationshipId?: string;
   parentItemId?: string;
   parentItemName?: string;
-  name: string;
-  price: number;
+  attachedParentDishIds: string[];
   attachedItemNames: string[];
 }
 
@@ -49,97 +53,185 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
   const { items, categories } = useCatalog();
   const queryClient = useQueryClient();
 
+  // Search & Filtering
   const [searchQuery, setSearchQuery] = useState('');
+  const [dishSearch, setDishSearch] = useState('');
   const [hiddenAddOnKeys, setHiddenAddOnKeys] = useState<Set<string>>(new Set());
 
-  // Creation Form State
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newAddonName, setNewAddonName] = useState('');
-  const [newAddonPrice, setNewAddonPrice] = useState('');
-  const [newAddonCategoryId, setNewAddonCategoryId] = useState('');
-  const [newAddonAvailable, setNewAddonAvailable] = useState(true);
-  const [createFormDishSearch, setCreateFormDishSearch] = useState('');
+  // Form State (Shared between Create and Edit modes)
+  const [editingAddon, setEditingAddon] = useState<DisplayAddOn | null>(null);
+  const [addonName, setAddonName] = useState('');
+  const [addonPrice, setAddonPrice] = useState<string | number>('');
+  const [addonCategoryId, setAddonCategoryId] = useState('');
+  const [addonAvailable, setAddonAvailable] = useState(true);
   const [selectedParentDishIds, setSelectedParentDishIds] = useState<string[]>([]);
-  const [isCreating, setIsCreating] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [pendingCreatedItem, setPendingCreatedItem] = useState<{ id: string; name: string } | null>(null);
 
-  // Attach Existing Catalog Item State
-  const [attachingCatalogItem, setAttachingCatalogItem] = useState<MenuItem | null>(null);
-  const [attachExistingDishSearch, setAttachExistingDishSearch] = useState('');
-  const [targetDishIds, setTargetDishIds] = useState<string[]>([]);
-  const [isAttaching, setIsAttaching] = useState(false);
+  const availableCategories = useMemo(
+    () => categories.filter((c) => c.id !== 'cat_all'),
+    [categories]
+  );
 
-  const availableCategories = categories.filter((c) => c.id !== 'cat_all');
+  // Normal dishes eligible to attach add-ons to (excludes add-on-only items)
+  const normalDishes = useMemo(() => {
+    return items.filter((item) => !item.is_addon);
+  }, [items]);
 
-  // Derive distinct active add-on relationships from live menu items
-  const relationalMap = new Map<string, DisplayAddOn>();
-  const legacyList: DisplayAddOn[] = [];
+  const filteredDishes = useMemo(() => {
+    if (!dishSearch.trim()) return normalDishes;
+    const q = dishSearch.toLowerCase();
+    return normalDishes.filter(
+      (d) => d.name.toLowerCase().includes(q) || d.categoryName?.toLowerCase().includes(q)
+    );
+  }, [normalDishes, dishSearch]);
 
-  items.forEach((item) => {
-    const itemAddOns = item.aiDetails?.addOns || (item as any).addOns || (item as any).add_ons || [];
-    itemAddOns.forEach((a: any, idx: number) => {
-      const cleanName = (a.name || '').trim();
-      if (!cleanName) return;
+  // Derive distinct active add-on entities from live catalog
+  const allActiveAddOns = useMemo(() => {
+    const relationalMap = new Map<string, DisplayAddOn>();
+    const legacyList: DisplayAddOn[] = [];
 
-      const addonItemId = a.addon_item_id || a.addonItemId;
-      if (addonItemId) {
-        // Relational add-on referencing a real catalog item
-        const key = `rel_${addonItemId.toLowerCase()}`;
-        const existing = relationalMap.get(key);
-        const catalogItem = items.find((it) => it.id === addonItemId);
-        const resolvedPrice = catalogItem ? Number(catalogItem.price) : Number(a.price || 0);
-        const resolvedName = catalogItem ? catalogItem.name : cleanName;
-
-        if (existing) {
-          if (!existing.attachedItemNames.includes(item.name)) {
-            existing.attachedItemNames.push(item.name);
-          }
-        } else {
-          relationalMap.set(key, {
-            key,
-            isRelational: true,
-            addonItemId,
-            name: resolvedName,
-            price: resolvedPrice,
-            attachedItemNames: [item.name],
-          });
-        }
-      } else {
-        // Legacy unlinked add-on row (scoped to this specific parent item)
-        const relId = a.id || `leg_${item.id}_${cleanName}_${idx}`;
-        legacyList.push({
-          key: `leg_${relId}`,
-          isRelational: false,
-          relationshipId: a.id,
-          parentItemId: item.id,
-          parentItemName: item.name,
-          name: cleanName,
-          price: Number(a.price || 0),
-          attachedItemNames: [item.name],
+    // 1. Explicit catalog add-ons (is_addon: true)
+    items.forEach((item) => {
+      if (item.is_addon) {
+        const key = `rel_${item.id.toLowerCase()}`;
+        relationalMap.set(key, {
+          key,
+          id: item.id,
+          addonItemId: item.id,
+          name: item.name,
+          price: Number(item.price),
+          categoryId: item.categoryId,
+          isAvailable: item.isAvailable,
+          isRelational: true,
+          attachedParentDishIds: [],
+          attachedItemNames: [],
         });
       }
     });
-  });
 
-  const allActiveAddOns = [...Array.from(relationalMap.values()), ...legacyList];
-  const filteredActiveAddOns = allActiveAddOns.filter(
-    (a) =>
-      !hiddenAddOnKeys.has(a.key) &&
-      (a.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        a.attachedItemNames.some((itemName) => itemName.toLowerCase().includes(searchQuery.toLowerCase())))
-  );
+    // 2. Scan all dishes to discover attached add-ons
+    items.forEach((dish) => {
+      const dishAddOns = dish.addOns || dish.add_ons || dish.aiDetails?.addOns || [];
+      dishAddOns.forEach((a: any, idx: number) => {
+        const addonItemId = a.addon_item_id || a.addonItemId;
+        const cleanName = (a.name || a.addon_item?.name || a.addonItem?.name || '').trim();
+
+        if (addonItemId) {
+          const key = `rel_${addonItemId.toLowerCase()}`;
+          const existing = relationalMap.get(key);
+          const catalogItem = items.find((it) => it.id === addonItemId);
+          const resolvedPrice = catalogItem ? Number(catalogItem.price) : Number(a.addon_item?.price ?? a.price ?? 0);
+          const resolvedName = catalogItem ? catalogItem.name : (cleanName || 'Unnamed Add-on');
+          const resolvedAvail = catalogItem ? catalogItem.isAvailable : Boolean(a.is_available ?? true);
+          const resolvedCatId = catalogItem ? catalogItem.categoryId : undefined;
+
+          if (existing) {
+            if (!existing.attachedParentDishIds.includes(dish.id)) {
+              existing.attachedParentDishIds.push(dish.id);
+              existing.attachedItemNames.push(dish.name);
+            }
+          } else {
+            relationalMap.set(key, {
+              key,
+              id: addonItemId,
+              addonItemId,
+              name: resolvedName,
+              price: resolvedPrice,
+              categoryId: resolvedCatId,
+              isAvailable: resolvedAvail,
+              isRelational: true,
+              attachedParentDishIds: [dish.id],
+              attachedItemNames: [dish.name],
+            });
+          }
+        } else if (cleanName) {
+          // Legacy unlinked add-on row
+          const relId = a.id || `leg_${dish.id}_${cleanName}_${idx}`;
+          legacyList.push({
+            key: `leg_${relId}`,
+            id: a.id,
+            relationshipId: a.id,
+            parentItemId: dish.id,
+            parentItemName: dish.name,
+            name: cleanName,
+            price: Number(a.price || 0),
+            isAvailable: Boolean(a.is_available ?? true),
+            isRelational: false,
+            attachedParentDishIds: [dish.id],
+            attachedItemNames: [dish.name],
+          });
+        }
+      });
+    });
+
+    return [...Array.from(relationalMap.values()), ...legacyList];
+  }, [items]);
+
+  const filteredAddOns = useMemo(() => {
+    return allActiveAddOns.filter(
+      (a) =>
+        !hiddenAddOnKeys.has(a.key) &&
+        (a.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          a.attachedItemNames.some((itemName) =>
+            itemName.toLowerCase().includes(searchQuery.toLowerCase())
+          ))
+    );
+  }, [allActiveAddOns, hiddenAddOnKeys, searchQuery]);
+
+  const resetForm = () => {
+    setEditingAddon(null);
+    setAddonName('');
+    setAddonPrice('');
+    setAddonCategoryId(availableCategories[0]?.id || '');
+    setAddonAvailable(true);
+    setSelectedParentDishIds([]);
+    setDishSearch('');
+    setFormError(null);
+    setPendingCreatedItem(null);
+  };
+
+  const handleEditClick = (addon: DisplayAddOn) => {
+    setEditingAddon(addon);
+    setAddonName(addon.name);
+    setAddonPrice(addon.price);
+    setAddonCategoryId(addon.categoryId || availableCategories[0]?.id || '');
+    setAddonAvailable(addon.isAvailable);
+    setSelectedParentDishIds([...addon.attachedParentDishIds]);
+    setDishSearch('');
+    setFormError(null);
+    setPendingCreatedItem(null);
+  };
+
+  const handleToggleDishSelection = (dishId: string) => {
+    setSelectedParentDishIds((prev) =>
+      prev.includes(dishId) ? prev.filter((id) => id !== dishId) : [...prev, dishId]
+    );
+  };
+
+  const handleSelectAllFilteredDishes = () => {
+    const filteredIds = filteredDishes.map((d) => d.id);
+    const allSelected = filteredIds.every((id) => selectedParentDishIds.includes(id));
+    if (allSelected) {
+      setSelectedParentDishIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
+    } else {
+      setSelectedParentDishIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
 
   const handleDeleteAddOn = (addon: DisplayAddOn) => {
     const key = addon.key;
 
-    // 1. Optimistic instant removal from UI
+    // 1. Optimistic removal from UI
     setHiddenAddOnKeys((prev) => new Set(prev).add(key));
+    if (editingAddon?.key === key) {
+      resetForm();
+    }
 
-    // 2. Trigger toast with live 10-second countdown & Undo action
+    // 2. Trigger 10-second countdown undo toast
     showDeleteUndoToast({
-      itemName: addon.isRelational
-        ? `Add-on "${addon.name}"`
-        : `Legacy Add-on "${addon.name}" (${addon.parentItemName})`,
+      itemName: `Add-on "${addon.name}"`,
       itemType: 'Add-on',
       durationSeconds: 10,
       onUndo: () => {
@@ -151,8 +243,8 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
       },
       onCommit: async () => {
         try {
-          if (addon.isRelational && addon.addonItemId) {
-            await catalogApi.detachAddOn(addon.addonItemId);
+          if (addon.isRelational && (addon.id || addon.addonItemId)) {
+            await catalogApi.detachAddOn(addon.id || addon.addonItemId!);
           } else if (addon.relationshipId) {
             await catalogApi.detachAddOn(addon.relationshipId, addon.parentItemId);
           }
@@ -164,604 +256,497 @@ export function AddOnsManagementModal({ isOpen, onClose }: AddOnsManagementModal
             next.delete(key);
             return next;
           });
-          toast.error(err?.response?.data?.message || err?.message || `Failed to detach "${addon.name}". Restored.`);
+          toast.error('Failed to detach add-on. Restored.');
         }
       },
     });
   };
 
-  const handleCreateAndAttach = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAddonName.trim()) {
-      toast.error('Add-on name is required');
+    const cleanName = addonName.trim();
+    if (!cleanName) {
+      setFormError('Add-on name is required.');
       return;
     }
-    const numericPrice = Number(newAddonPrice);
+    const numericPrice = Number(addonPrice);
     if (isNaN(numericPrice) || numericPrice < 0) {
-      toast.error('Price must be a non-negative number');
+      setFormError('Price must be a non-negative number.');
       return;
     }
-    const resolvedCatId = newAddonCategoryId || (availableCategories[0]?.id ?? '');
+    const resolvedCatId = addonCategoryId || (availableCategories[0]?.id ?? '');
     if (!resolvedCatId) {
-      toast.error('Please select a category');
+      setFormError('Please select a category.');
       return;
     }
 
-    setIsCreating(true);
+    setIsSubmitting(true);
+    setFormError(null);
+
     try {
-      let targetItemId = pendingCreatedItem?.id;
-      let targetItemName = pendingCreatedItem?.name || newAddonName.trim();
+      if (editingAddon) {
+        // --- EDIT MODE ---
+        if (editingAddon.id) {
+          // 1. Update the canonical catalog item
+          await catalogApi.updateMenuItem(editingAddon.id, {
+            name: cleanName,
+            price: numericPrice,
+            categoryId: resolvedCatId,
+            isAvailable: addonAvailable,
+            is_addon: true,
+          });
 
-      // 1. If not already created in catalog, create the real catalog item
-      if (!targetItemId) {
-        const createdItem = await catalogApi.createMenuItem({
-          name: newAddonName.trim(),
-          price: numericPrice,
-          categoryId: resolvedCatId,
-          categoryName: categories.find((c) => c.id === resolvedCatId)?.name || '',
-          description: '',
-          isAvailable: newAddonAvailable,
-        });
-        targetItemId = createdItem.id;
-        targetItemName = createdItem.name;
-        setPendingCreatedItem({ id: targetItemId, name: targetItemName });
-      }
+          // 2. Transactionally update dish attachments
+          const currentAttachedIds = editingAddon.attachedParentDishIds || [];
+          const toAttach = selectedParentDishIds.filter((id) => !currentAttachedIds.includes(id));
+          const toDetach = currentAttachedIds.filter((id) => !selectedParentDishIds.includes(id));
 
-      // 2. Attach to selected parent dishes if any
-      if (selectedParentDishIds.length > 0) {
-        try {
-          await catalogApi.attachAddOn(targetItemId, selectedParentDishIds);
-        } catch (attachErr: any) {
-          await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-          toast.error(
-            `Add-on "${targetItemName}" was created in catalog, but attaching to dishes failed: ` +
-              (attachErr?.response?.data?.message || attachErr?.message || 'Error') +
-              '. Click Retry to attach.'
-          );
-          setIsCreating(false);
-          return;
+          for (const dishId of toDetach) {
+            await catalogApi.detachAddOn(editingAddon.id, dishId);
+          }
+          if (toAttach.length > 0) {
+            await catalogApi.attachAddOn(editingAddon.id, toAttach);
+          }
         }
+
+        await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+        toast.success(`Add-on "${cleanName}" updated successfully!`);
+        resetForm();
+      } else {
+        // --- CREATE MODE ---
+        let targetItemId = pendingCreatedItem?.id;
+        let targetItemName = pendingCreatedItem?.name || cleanName;
+
+        // 1. If not already created in catalog, create the real catalog item
+        if (!targetItemId) {
+          const createdItem = await catalogApi.createMenuItem({
+            name: cleanName,
+            price: numericPrice,
+            categoryId: resolvedCatId,
+            categoryName: categories.find((c) => c.id === resolvedCatId)?.name || 'General',
+            description: '',
+            isAvailable: addonAvailable,
+            is_addon: true,
+          });
+          targetItemId = createdItem.id;
+          targetItemName = createdItem.name;
+          setPendingCreatedItem({ id: targetItemId, name: targetItemName });
+        }
+
+        // 2. Attach to selected parent dishes if any
+        if (selectedParentDishIds.length > 0) {
+          try {
+            await catalogApi.attachAddOn(targetItemId, selectedParentDishIds);
+          } catch (attachErr: any) {
+            await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+            toast.error(
+              `Add-on "${targetItemName}" was created in catalog, but attaching to dishes failed: ` +
+                (attachErr?.response?.data?.message || attachErr?.message || 'Error') +
+                '. Click Retry Attaching Add-on to complete.'
+            );
+            setIsSubmitting(false);
+            return;
+          }
+        }
+
+        await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
+        toast.success(`Add-on "${targetItemName}" created and saved!`);
+        resetForm();
       }
-
-      await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-      toast.success(`Add-on "${targetItemName}" created and saved!`);
-      // Reset form and clear pending state
-      setPendingCreatedItem(null);
-      setNewAddonName('');
-      setNewAddonPrice('');
-      setSelectedParentDishIds([]);
-      setShowCreateForm(false);
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || err?.message || 'Failed to create add-on.');
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to save add-on.';
+      setFormError(errMsg);
+      toast.error(errMsg);
     } finally {
-      setIsCreating(false);
+      setIsSubmitting(false);
     }
   };
 
-  const handleAttachExisting = async () => {
-    if (!attachingCatalogItem || targetDishIds.length === 0) return;
-    setIsAttaching(true);
-    try {
-      await catalogApi.attachAddOn(attachingCatalogItem.id, targetDishIds);
-      await queryClient.invalidateQueries({ queryKey: ['menu-items'] });
-      toast.success(`Attached "${attachingCatalogItem.name}" to ${targetDishIds.length} dishes.`);
-      setAttachingCatalogItem(null);
-      setTargetDishIds([]);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || err?.message || 'Failed to attach add-on.');
-    } finally {
-      setIsAttaching(false);
-    }
+  const handleClose = () => {
+    resetForm();
+    onClose();
   };
-
-  // Attachable catalog items (items that can serve as add-ons)
-  const attachableCatalogItems = items.filter((item) =>
-    item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    item.categoryName.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  // Dishes for Create Form (cannot be empty)
-  const createFormFilteredDishes = items.filter((item) =>
-    item.name.toLowerCase().includes(createFormDishSearch.toLowerCase())
-  );
-
-  // Dishes for Attach Existing (exclude the attaching item itself to prevent self-attachment)
-  const attachExistingFilteredDishes = attachingCatalogItem
-    ? items.filter(
-        (item) =>
-          item.id !== attachingCatalogItem.id &&
-          item.name.toLowerCase().includes(attachExistingDishSearch.toLowerCase())
-      )
-    : [];
 
   return (
-    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent
-        className="max-w-4xl max-h-[90vh] overflow-y-auto p-6 sm:p-7 rounded-2xl"
+        className="max-w-4xl p-0 overflow-hidden rounded-2xl border border-slate-200/80 shadow-2xl"
         onPointerDownOutside={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
       >
-        <DialogHeader className="pb-3.5 border-b border-slate-100 flex flex-row items-center justify-between">
-          <div>
-            <DialogTitle className="text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-[#16A34A]" />
-              Manage Add-on Item Relationships
-            </DialogTitle>
-            <p className="text-xs text-slate-500 mt-1">
-              Centralized add-on management. Create add-ons and attach canonical catalog items across your dishes.
-            </p>
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#16A34A] border border-emerald-100 flex items-center justify-center">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <DialogTitle className="text-lg font-bold text-slate-900">
+                Manage Add-on Items
+              </DialogTitle>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Centralized add-on management. Create, edit pricing, and attach add-ons across dishes.
+              </p>
+            </div>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              setShowCreateForm((prev) => !prev);
-              setPendingCreatedItem(null);
-            }}
-            className="text-xs bg-[#16A34A] hover:bg-[#15803D] text-white font-semibold gap-1.5 rounded-xl shrink-0"
-          >
-            {showCreateForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            <span>{showCreateForm ? 'Cancel' : 'New Add-on'}</span>
-          </Button>
-        </DialogHeader>
+        </div>
 
-        {/* Compact Add-on Creation Form */}
-        {showCreateForm && (
-          <form
-            onSubmit={handleCreateAndAttach}
-            className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-3.5 animate-in fade-in slide-in-from-top-2"
-          >
-            {/* Partial Success / Pending Attachment Banner */}
-            {pendingCreatedItem && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 text-xs flex items-center justify-between">
-                <div>
-                  <span className="font-bold">Item Created in Catalog:</span> "{pendingCreatedItem.name}".
-                  <p className="text-[11px] text-amber-800/80 mt-0.5">
-                    Attachment to dishes is pending. Retrying will only attach to selected dishes without creating a duplicate catalog item.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPendingCreatedItem(null)}
-                  className="text-[11px] text-amber-800 hover:text-amber-950 underline font-semibold ml-2 shrink-0"
-                >
-                  Start New
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
-                <Plus className="w-4 h-4 text-[#16A34A]" />
-                {pendingCreatedItem ? 'Retry Attaching Add-on to Dishes' : 'Create New Catalog Add-on & Attach to Dishes'}
+        {/* Partial Success / Pending Attachment Banner (Blocker 2 safe recovery) */}
+        {pendingCreatedItem && (
+          <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2.5 text-xs text-amber-900 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                <strong className="font-semibold">Item Created in Catalog:</strong> "{pendingCreatedItem.name}". Attachment to dishes is pending. Retrying will only attach without creating duplicates.
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCreateForm(false);
-                  setPendingCreatedItem(null);
-                }}
-                className="text-slate-400 hover:text-slate-600 text-xs"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setPendingCreatedItem(null)}
+              className="text-[11px] text-amber-800 hover:text-amber-950 underline font-semibold ml-2 shrink-0"
+            >
+              Start New
+            </button>
+          </div>
+        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Add-on Name <span className="text-rose-500">*</span>
-                </label>
-                <Input
-                  type="text"
-                  placeholder="e.g. Extra Cheese"
-                  value={newAddonName}
-                  onChange={(e) => setNewAddonName(e.target.value)}
-                  className="text-xs h-9 bg-white rounded-xl border-slate-200"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Price (PKR) <span className="text-rose-500">*</span>
-                </label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="100"
-                  value={newAddonPrice}
-                  onChange={(e) => setNewAddonPrice(e.target.value)}
-                  className="text-xs h-9 bg-white rounded-xl border-slate-200"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Category <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  value={newAddonCategoryId || availableCategories[0]?.id || ''}
-                  onChange={(e) => setNewAddonCategoryId(e.target.value)}
-                  className="w-full text-xs h-9 rounded-xl border border-slate-200 bg-white px-3 focus:outline-none focus:ring-2 focus:ring-[#16A34A]/20"
-                >
-                  {availableCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs font-medium text-slate-700">Available & In Stock</span>
-              <Switch checked={newAddonAvailable} onCheckedChange={setNewAddonAvailable} />
-            </div>
-
-            {/* Parent Dishes Multi-Select */}
-            <div className="space-y-1.5 pt-1">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-semibold text-slate-700">
-                  Attach To Parent Dishes ({selectedParentDishIds.length} selected)
-                </label>
-                <div className="flex gap-2">
+        {/* 2-Column Management Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100 bg-white min-h-[460px]">
+          {/* Left Column: Create / Edit Form */}
+          <div className="md:col-span-5 p-6 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                  {editingAddon ? 'Edit Add-on' : 'Add New Add-on'}
+                </span>
+                {editingAddon && (
                   <button
                     type="button"
-                    onClick={() => setSelectedParentDishIds(items.map((i) => i.id))}
-                    className="text-[10px] text-[#16A34A] hover:underline font-semibold"
+                    onClick={resetForm}
+                    className="text-xs font-medium text-[#16A34A] hover:underline flex items-center gap-1"
                   >
-                    Select All
+                    <X className="w-3.5 h-3.5" /> Cancel Edit
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedParentDishIds([])}
-                    className="text-[10px] text-slate-500 hover:underline"
-                  >
-                    Clear
-                  </button>
+                )}
+              </div>
+
+              <form id="addon-form" onSubmit={handleSubmit} className="space-y-3.5">
+                {/* Name */}
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Add-on Name <span className="text-rose-500">*</span>
+                  </label>
+                  <Input
+                    value={addonName}
+                    onChange={(e) => {
+                      setAddonName(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder="e.g. Extra Cheese, Dip Sauce, Raita"
+                    required
+                    className="w-full text-xs h-10 px-3.5 rounded-xl border-slate-200"
+                  />
                 </div>
-              </div>
 
-              <Input
-                type="text"
-                placeholder="Filter dishes..."
-                value={createFormDishSearch}
-                onChange={(e) => setCreateFormDishSearch(e.target.value)}
-                className="text-xs h-8 bg-white rounded-lg border-slate-200"
-              />
-
-              <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl bg-white p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {createFormFilteredDishes.map((dish) => {
-                  const isChecked = selectedParentDishIds.includes(dish.id);
-                  return (
-                    <label
-                      key={dish.id}
-                      className={cn(
-                        'flex items-center gap-2 p-1.5 rounded-lg border text-xs cursor-pointer transition-colors',
-                        isChecked
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
-                          : 'border-slate-100 hover:bg-slate-50 text-slate-700'
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedParentDishIds([...selectedParentDishIds, dish.id]);
-                          } else {
-                            setSelectedParentDishIds(selectedParentDishIds.filter((id) => id !== dish.id));
-                          }
-                        }}
-                        className="rounded border-slate-300 text-[#16A34A] focus:ring-[#16A34A]/20 cursor-pointer"
-                      />
-                      <span className="truncate">{dish.name}</span>
+                {/* Price & Category */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Price (PKR) <span className="text-rose-500">*</span>
                     </label>
-                  );
-                })}
-              </div>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={addonPrice}
+                      onChange={(e) => {
+                        setAddonPrice(e.target.value);
+                        if (formError) setFormError(null);
+                      }}
+                      placeholder="e.g. 100"
+                      required
+                      className="w-full text-xs h-10 px-3.5 rounded-xl border-slate-200"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Category <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={addonCategoryId || availableCategories[0]?.id || ''}
+                      onChange={(e) => setAddonCategoryId(e.target.value)}
+                      className="w-full text-xs h-10 px-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 outline-none focus:border-[#16A34A]"
+                    >
+                      {availableCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Availability Switch */}
+                <div className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50">
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800 block">Availability</span>
+                    <span className="text-[11px] text-slate-400">Available to customers</span>
+                  </div>
+                  <Switch
+                    checked={addonAvailable}
+                    onCheckedChange={setAddonAvailable}
+                  />
+                </div>
+
+                {/* Attached Dishes Selector */}
+                <div className="space-y-2 pt-1 border-t border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                        Attach to Dishes ({selectedParentDishIds.length})
+                      </label>
+                      <p className="text-[10px] text-slate-400">
+                        Select dishes where this add-on can be ordered.
+                      </p>
+                    </div>
+                    {filteredDishes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleSelectAllFilteredDishes}
+                        className="text-[11px] font-semibold text-[#16A34A] hover:underline"
+                      >
+                        {filteredDishes.every((d) => selectedParentDishIds.includes(d.id))
+                          ? 'Deselect All'
+                          : 'Select All'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Dish Search */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={dishSearch}
+                      onChange={(e) => setDishSearch(e.target.value)}
+                      placeholder="Filter dishes..."
+                      className="w-full text-[11px] h-8 pl-8 pr-2.5 rounded-lg border-slate-200"
+                    />
+                  </div>
+
+                  {/* Scrollable Dish List */}
+                  <div className="max-h-36 overflow-y-auto space-y-1 p-1 rounded-xl border border-slate-200/80 bg-slate-50/30">
+                    {filteredDishes.length === 0 ? (
+                      <p className="text-[11px] text-slate-400 italic p-2 text-center">
+                        No matching dishes found.
+                      </p>
+                    ) : (
+                      filteredDishes.map((dish) => {
+                        const isSelected = selectedParentDishIds.includes(dish.id);
+                        return (
+                          <div
+                            key={dish.id}
+                            onClick={() => handleToggleDishSelection(dish.id)}
+                            className={cn(
+                              'flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors border',
+                              isSelected
+                                ? 'bg-emerald-50/80 border-emerald-200 text-emerald-900 font-medium'
+                                : 'bg-white border-transparent text-slate-700 hover:bg-slate-100/80'
+                            )}
+                          >
+                            <div className="flex items-center gap-2 truncate pr-2">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => {}} // handled by parent onClick
+                                className="w-3.5 h-3.5 accent-[#16A34A] rounded"
+                              />
+                              <span className="truncate">{dish.name}</span>
+                            </div>
+                            <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                              PKR {dish.price}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {formError && (
+                  <p className="text-xs font-semibold text-rose-600 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{formError}</span>
+                  </p>
+                )}
+              </form>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            {/* Bottom Actions */}
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                onClick={() => {
-                  setShowCreateForm(false);
-                  setPendingCreatedItem(null);
-                }}
-                className="text-xs rounded-xl"
+                onClick={handleClose}
+                disabled={isSubmitting}
+                className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold h-9 px-3.5 text-xs"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
-                size="sm"
-                disabled={isCreating}
-                className="text-xs bg-[#16A34A] hover:bg-[#15803D] text-white font-bold rounded-xl gap-1.5"
+                form="addon-form"
+                disabled={isSubmitting || !addonName.trim()}
+                className="font-semibold flex items-center gap-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white h-9 px-4 text-xs shadow-xs"
               >
-                {isCreating ? (
+                {isSubmitting ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{pendingCreatedItem ? 'Attaching...' : 'Saving...'}</span>
+                    Saving...
+                  </>
+                ) : editingAddon ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" /> Save Changes
+                  </>
+                ) : pendingCreatedItem ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" /> Retry Attaching Add-on
                   </>
                 ) : (
                   <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>{pendingCreatedItem ? 'Retry Attaching Add-on' : 'Create & Attach Add-on'}</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
-        )}
-
-        {/* Attach Existing Item Sub-Dialog / Section */}
-        {attachingCatalogItem && (
-          <div className="p-4 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-3 animate-in fade-in slide-in-from-top-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
-                  <LinkIcon className="w-3.5 h-3.5 text-amber-600" />
-                  Attach Existing Catalog Item: "{attachingCatalogItem.name}" ({formatPKR(attachingCatalogItem.price)})
-                </span>
-                <p className="text-[11px] text-amber-800/80 mt-0.5">
-                  Select which dishes will have this item available as an add-on.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAttachingCatalogItem(null);
-                  setTargetDishIds([]);
-                }}
-                className="text-slate-400 hover:text-slate-600 text-xs"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <Input
-              type="text"
-              placeholder="Filter dishes..."
-              value={attachExistingDishSearch}
-              onChange={(e) => setAttachExistingDishSearch(e.target.value)}
-              className="text-xs h-8 bg-white rounded-lg border-amber-200"
-            />
-
-            <div className="max-h-36 overflow-y-auto border border-amber-200/80 rounded-xl bg-white p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {attachExistingFilteredDishes.map((dish) => {
-                const isChecked = targetDishIds.includes(dish.id);
-                return (
-                  <label
-                    key={dish.id}
-                    className={cn(
-                      'flex items-center gap-2 p-1.5 rounded-lg border text-xs cursor-pointer transition-colors',
-                      isChecked
-                        ? 'bg-amber-100/70 border-amber-300 text-amber-950 font-semibold'
-                        : 'border-slate-100 hover:bg-slate-50 text-slate-700'
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setTargetDishIds([...targetDishIds, dish.id]);
-                        } else {
-                          setTargetDishIds(targetDishIds.filter((id) => id !== dish.id));
-                        }
-                      }}
-                      className="rounded border-slate-300 text-amber-600 focus:ring-amber-500/20 cursor-pointer"
-                    />
-                    <span className="truncate">{dish.name}</span>
-                  </label>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setAttachingCatalogItem(null);
-                  setTargetDishIds([]);
-                }}
-                className="text-xs rounded-xl"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isAttaching || targetDishIds.length === 0}
-                onClick={handleAttachExisting}
-                className="text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl gap-1.5"
-              >
-                {isAttaching ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Attaching...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Attach to {targetDishIds.length} Selected Dishes</span>
+                    <Plus className="w-3.5 h-3.5" /> Create Add-on
                   </>
                 )}
               </Button>
             </div>
           </div>
-        )}
 
-        {/* Search Bar */}
-        <div className="relative pt-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-4.5 pointer-events-none" />
-          <Input
-            type="text"
-            placeholder="Search add-on names, attached dishes, or catalog items..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 text-xs h-10 rounded-xl border-slate-200"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-6 pt-1">
-          {/* Left Panel: Active Add-on Relationships */}
-          <div className="md:col-span-7 space-y-4 border-b md:border-b-0 md:border-r border-slate-100 pb-6 md:pb-0 md:pr-6">
-            <div className="flex items-center justify-between">
-              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#16A34A]" />
-                <span>Active Add-ons in Menu</span>
-                <span className="text-slate-400 font-normal font-mono text-xs">
-                  ({filteredActiveAddOns.length})
-                </span>
-              </h4>
-            </div>
-
-            <div className="max-h-96 overflow-y-auto space-y-2.5 pr-1">
-              {filteredActiveAddOns.length === 0 ? (
-                <div className="text-center py-10 border border-dashed border-slate-200 rounded-2xl">
-                  <Sparkles className="w-8 h-8 text-slate-300 mx-auto mb-1.5" />
-                  <p className="text-xs text-slate-500 font-semibold">No active add-on relationships found.</p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Create a new add-on or attach catalog items using the buttons above.
-                  </p>
+          {/* Right Column: Existing Add-ons List */}
+          <div className="md:col-span-7 p-6 flex flex-col justify-between">
+            <div>
+              {/* Header & Search */}
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                    Existing Add-ons
+                  </span>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold">
+                    {filteredAddOns.length}
+                  </span>
                 </div>
-              ) : (
-                filteredActiveAddOns.map((addon) => (
-                  <div
-                    key={addon.key}
-                    className="p-4 rounded-2xl border border-slate-200/80 bg-white hover:border-slate-300 transition-all shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-2"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3 min-w-0 pr-2">
-                        <div className="p-2 rounded-xl bg-emerald-50 text-[#16A34A] shrink-0 border border-emerald-100">
-                          <Package className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-slate-900 truncate">{addon.name}</span>
-                            {!addon.isRelational && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                Legacy
-                              </span>
-                            )}
-                            <span className="text-xs font-bold text-[#16A34A] shrink-0 font-mono">
-                              {formatPKR(addon.price)}
+                <div className="w-48">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search add-ons..."
+                      className="w-full text-xs h-8 pl-8 pr-2.5 rounded-lg border-slate-200"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Add-ons List */}
+              <div className="max-h-[380px] overflow-y-auto space-y-2.5 pr-1">
+                {filteredAddOns.length === 0 ? (
+                  <div className="p-8 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50">
+                    <Utensils className="w-6 h-6 text-slate-300 mx-auto mb-2" />
+                    <p className="text-xs font-semibold text-slate-600">No add-ons found</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {searchQuery
+                        ? 'Try a different search query.'
+                        : 'Use the form on the left to create and attach your first add-on.'}
+                    </p>
+                  </div>
+                ) : (
+                  filteredAddOns.map((addon) => {
+                    const isCurrentlyEditing = editingAddon?.key === addon.key;
+                    const attachedCount = addon.attachedItemNames.length;
+
+                    return (
+                      <div
+                        key={addon.key}
+                        className={cn(
+                          'p-3.5 rounded-xl border transition-all flex items-start justify-between gap-3',
+                          isCurrentlyEditing
+                            ? 'border-emerald-400 bg-emerald-50/40 shadow-xs'
+                            : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-xs'
+                        )}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {addon.name}
+                            </span>
+                            <span className="text-[11px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200/60">
+                              PKR {addon.price}
+                            </span>
+                            <span
+                              className={cn(
+                                'text-[10px] px-1.5 py-0.5 rounded font-medium',
+                                addon.isAvailable
+                                  ? 'bg-slate-100 text-slate-700'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              )}
+                            >
+                              {addon.isAvailable ? 'Available' : 'Sold Out'}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                            {addon.isRelational
-                              ? `Attached to ${addon.attachedItemNames.length} menu ${addon.attachedItemNames.length === 1 ? 'item' : 'items'}`
-                              : `Attached to: ${addon.parentItemName}`}
-                          </p>
+
+                          <div className="text-[11px] text-slate-500">
+                            {attachedCount > 0 ? (
+                              <span>
+                                Attached to <strong className="text-slate-700">{attachedCount}</strong> {attachedCount === 1 ? 'dish' : 'dishes'}:{' '}
+                                <span className="text-slate-600">
+                                  {addon.attachedItemNames.join(', ')}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="italic text-slate-400">
+                                Not attached to any dishes yet
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Row Actions */}
+                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEditClick(addon)}
+                            className={cn(
+                              'p-1.5 rounded-lg transition-colors',
+                              isCurrentlyEditing
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                            )}
+                            title="Edit Add-on"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAddOn(addon)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Detach / Remove Add-on"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
 
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteAddOn(addon)}
-                        className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg shrink-0"
-                        title={addon.isRelational ? 'Detach from all items' : `Detach from ${addon.parentItemName}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
-
-                    {/* Attached Dishes Tags */}
-                    {addon.attachedItemNames.length > 0 && (
-                      <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mr-1 self-center">
-                          Dishes:
-                        </span>
-                        {addon.attachedItemNames.map((itemName, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center text-[10px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium"
-                          >
-                            {itemName}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
+            {/* Footer Summary */}
+            <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
+              <span>Add-ons are canonical catalog-backed items</span>
+              <span>{allActiveAddOns.length} total add-ons</span>
             </div>
           </div>
-
-          {/* Right Panel: Available Attachable Menu Items */}
-          <div className="md:col-span-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <Utensils className="w-3.5 h-3.5 text-[#16A34A]" />
-                <span>Available Menu Items</span>
-                <span className="text-slate-400 font-normal font-mono text-xs">
-                  ({attachableCatalogItems.length})
-                </span>
-              </h4>
-            </div>
-
-            <p className="text-xs text-slate-400">
-              Any item from your catalog can be attached as an add-on to other dishes.
-            </p>
-
-            <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
-              {attachableCatalogItems.length === 0 ? (
-                <div className="text-center py-8 border border-dashed border-slate-200 rounded-2xl text-xs text-slate-400">
-                  No catalog items found.
-                </div>
-              ) : (
-                attachableCatalogItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 text-xs"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <p className="font-semibold text-slate-900 truncate">{item.name}</p>
-                      <p className="text-[10px] text-slate-400 truncate">
-                        {item.categoryName} • {item.isAvailable ? 'In Stock' : 'Sold Out'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-bold text-[#16A34A] font-mono">
-                        {formatPKR(item.price)}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setAttachingCatalogItem(item);
-                          setTargetDishIds([]);
-                        }}
-                        className="h-7 px-2.5 text-[11px] font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 rounded-lg"
-                      >
-                        Attach
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="pt-3 border-t border-slate-100 flex justify-end">
-          <Button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold h-10 px-5 text-xs shadow-xs"
-          >
-            Close
-          </Button>
         </div>
       </DialogContent>
     </Dialog>

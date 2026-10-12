@@ -21,6 +21,7 @@ class MenuItem extends Model
         'price',
         'image_url',
         'is_available',
+        'is_addon',
         'sort_order',
         'aliases',
         'ingredients',
@@ -35,6 +36,7 @@ class MenuItem extends Model
         return [
             'price' => 'decimal:2',
             'is_available' => 'boolean',
+            'is_addon' => 'boolean',
             'sort_order' => 'integer',
             'aliases' => 'array',
             'ingredients' => 'array',

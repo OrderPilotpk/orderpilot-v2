@@ -75,6 +75,7 @@ export function MenuPage() {
   };
 
   const filteredItems = items.filter((item) => {
+    if (item.is_addon) return false;
     if (hiddenItemIds.has(item.id)) return false;
     if (
       selectedCategory !== 'cat_all' &&
