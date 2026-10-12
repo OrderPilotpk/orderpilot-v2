@@ -172,11 +172,17 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
 
   // Generate downloadable sample CSV template
   const handleDownloadTemplate = () => {
-    const csvContent =
-      'Name,Category,Price,Description,Aliases,Ingredients,SpiceLevel,DietaryType,ServingSize,PrepTime\n' +
-      'Gourmet Beef Burger,Burgers,850,Prime beef with cheddar,smash beef;burger,Beef;Cheese;Brioche,mild,halal,1 Person,15\n' +
-      'Crispy Zinger Fillet,Burgers,690,Crispy spicy chicken breast,zinger;crispy,Chicken;Bun;Mayo,hot,halal,1 Person,12\n' +
-      'Cheesy Loaded Fries,Sides & Fries,490,Cheddar queso with jalapenos,cheese fries,Potatoes;Cheddar,medium,vegetarian,2 Persons,10\n';
+    const header = 'Name,Category,Price,Description,Aliases,Ingredients,SpiceLevel,DietaryType,ServingSize,PrepTime';
+    const rows = [
+      'Gourmet Beef Burger,Burgers,850,Prime beef patty with cheddar cheese and brioche bun,smash beef;burger;beef burger,Beef;Cheddar;Brioche;Lettuce;Tomato,mild,halal,1 Person,15',
+      'Crispy Zinger Fillet,Burgers,690,Crispy spicy chicken breast with coleslaw,zinger;crispy chicken;spicy burger,Chicken;Bun;Mayo;Cabbage,hot,halal,1 Person,12',
+      'Cheesy Loaded Fries,Sides & Fries,490,Golden fries topped with cheddar queso and jalapeños,cheese fries;loaded fries,Potatoes;Cheddar;Jalapeños,medium,vegetarian,2 Persons,10',
+      'Margherita Pizza - Small,Pizza,750,Classic tomato base with fresh mozzarella,margherita;classic pizza,Flour;Tomato;Mozzarella;Basil,mild,vegetarian,Small,18',
+      'Margherita Pizza - Large,Pizza,1200,Classic tomato base with fresh mozzarella,margherita;classic pizza,Flour;Tomato;Mozzarella;Basil,mild,vegetarian,Large,22',
+      'Chicken Tikka Roll,Rolls,380,Tender tikka chicken wrapped in paratha,tikka roll;chicken paratha,Chicken;Paratha;Chutney;Onion,hot,halal,1 Person,10',
+      'Mango Milkshake,Beverages,250,Fresh mango blended with milk and cream,mango shake;mango lassi,Mango;Milk;Cream,mild,vegetarian,1 Glass,5',
+    ];
+    const csvContent = [header, ...rows].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -429,7 +435,7 @@ export function CSVImportDialog({ isOpen, onClose }: CSVImportDialogProps) {
                     Download Official OrderPilot CSV Template
                   </h4>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Includes columns for Item Name, Price (PKR), Category, Description, and AI Aliases.
+                    Columns: Name, Category, Price, Description, Aliases (semicolon-separated), Ingredients, SpiceLevel, DietaryType, ServingSize, PrepTime
                   </p>
                 </div>
               </div>

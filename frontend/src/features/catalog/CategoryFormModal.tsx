@@ -50,7 +50,7 @@ export function CategoryFormModal({ isOpen, onClose, onSuccess }: CategoryFormMo
   const handleEditClick = (cat: MenuCategory) => {
     setEditingCategory(cat);
     setName(cat.name);
-    setDescription('');
+    setDescription(cat.description || '');
     setError(null);
   };
 

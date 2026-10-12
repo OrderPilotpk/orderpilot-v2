@@ -31,10 +31,16 @@ import {
   Loader2,
   Flame,
   ArrowLeft,
+  ChevronUp,
+  ChevronDown,
+  ChevronsUpDown,
 } from 'lucide-react';
 import { MenuItem } from '../../types';
 import { cn } from '../../lib/utils';
 import { showDeleteUndoToast } from '../../components/shared/DeleteUndoToast';
+
+type SortKey = 'name' | 'category' | 'price' | 'stock';
+type SortDir = 'asc' | 'desc';
 
 export function MenuPage() {
   const {
@@ -59,6 +65,26 @@ export function MenuPage() {
   const [csvOpen, setCsvOpen] = useState(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [addOnsModalOpen, setAddOnsModalOpen] = useState(false);
+
+  // Sort State — default: newest first (null = API order, which is created_at desc)
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
+
+  const SortIcon = ({ col }: { col: SortKey }) => {
+    if (sortKey !== col) return <ChevronsUpDown className="w-3 h-3 opacity-40" />;
+    return sortDir === 'asc'
+      ? <ChevronUp className="w-3 h-3 text-[#16A34A]" />
+      : <ChevronDown className="w-3 h-3 text-[#16A34A]" />;
+  };
 
   // Deletion & Selection States
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
@@ -92,6 +118,21 @@ export function MenuPage() {
       item.aiDetails?.aliases.some((a) => a.toLowerCase().includes(q))
     );
   });
+
+  // Sort: if no sortKey, keep API order (newest first)
+  const sortedItems = sortKey
+    ? [...filteredItems].sort((a, b) => {
+        let aVal: string | number = '';
+        let bVal: string | number = '';
+        if (sortKey === 'name') { aVal = a.name.toLowerCase(); bVal = b.name.toLowerCase(); }
+        else if (sortKey === 'category') { aVal = (a.categoryName || '').toLowerCase(); bVal = (b.categoryName || '').toLowerCase(); }
+        else if (sortKey === 'price') { aVal = Number(a.price); bVal = Number(b.price); }
+        else if (sortKey === 'stock') { aVal = a.isAvailable ? 1 : 0; bVal = b.isAvailable ? 1 : 0; }
+        if (aVal < bVal) return sortDir === 'asc' ? -1 : 1;
+        if (aVal > bVal) return sortDir === 'asc' ? 1 : -1;
+        return 0;
+      })
+    : filteredItems;
 
   const handleEdit = (item: MenuItem) => {
     setEditingItem(item);
@@ -138,7 +179,7 @@ export function MenuPage() {
   };
 
   // Visible item IDs based on active filter
-  const visibleItemIds = filteredItems.map((item) => item.id);
+  const visibleItemIds = sortedItems.map((item) => item.id);
 
   // Clear selection whenever category or search filter changes
   useEffect(() => {
@@ -420,10 +461,30 @@ export function MenuPage() {
                       />
                     </TableHead>
                     <TableHead className="w-[80px]">Item</TableHead>
-                    <TableHead>Details & AI Aliases</TableHead>
-                    <TableHead>Category</TableHead>
-                    <TableHead>Price (PKR)</TableHead>
-                    <TableHead>In Stock</TableHead>
+                    <TableHead
+                      className="cursor-pointer select-none hover:text-slate-900"
+                      onClick={() => handleSort('name')}
+                    >
+                      <span className="inline-flex items-center gap-1">Details & AI Aliases <SortIcon col="name" /></span>
+                    </TableHead>
+                    <TableHead
+                      className="cursor-pointer select-none hover:text-slate-900"
+                      onClick={() => handleSort('category')}
+                    >
+                      <span className="inline-flex items-center gap-1">Category <SortIcon col="category" /></span>
+                    </TableHead>
+                    <TableHead
+                      className="cursor-pointer select-none hover:text-slate-900"
+                      onClick={() => handleSort('price')}
+                    >
+                      <span className="inline-flex items-center gap-1">Price (PKR) <SortIcon col="price" /></span>
+                    </TableHead>
+                    <TableHead
+                      className="cursor-pointer select-none hover:text-slate-900"
+                      onClick={() => handleSort('stock')}
+                    >
+                      <span className="inline-flex items-center gap-1">In Stock <SortIcon col="stock" /></span>
+                    </TableHead>
                     <TableHead className="w-[100px] text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -475,7 +536,7 @@ export function MenuPage() {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    filteredItems.map((item) => {
+                    sortedItems.map((item) => {
                       const isSelected = selectedItemIds.includes(item.id);
                       const isDeletingThis = deletingItemId === item.id;
                       const hasAiStructuredData = Boolean(

@@ -89,6 +89,7 @@ function formatCategory(c: any): MenuCategory {
   return {
     id: c.id,
     name: c.name,
+    description: c.description || '',
     itemCount: c.items_count || c.items?.length || c.itemCount || 0,
     sortOrder: c.sort_order ?? c.sortOrder ?? 0,
   };
