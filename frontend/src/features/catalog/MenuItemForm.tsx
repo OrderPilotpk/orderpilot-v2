@@ -166,11 +166,22 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     e.preventDefault();
     if (isSubmitting || isCreatingItem || isUpdatingItem) return;
 
+    const trimmedName = name.trim();
+    if (!initialItem) {
+      const isDuplicate = catalogItems.some(
+        (it) => it.name.trim().toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (isDuplicate) {
+        setFormError(`An item named "${trimmedName}" already exists in your menu. Duplicate items are not allowed.`);
+        return;
+      }
+    }
+
     const selectedCategory = categories.find((c) => c.id === categoryId);
     const cleanImageUrl = imageUrl && imageUrl.trim() ? imageUrl.trim() : null;
 
     const payload: any = {
-      name: name.trim(),
+      name: trimmedName,
       categoryId,
       categoryName: selectedCategory?.name || 'General',
       price: Number(price) || 0,

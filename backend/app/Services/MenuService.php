@@ -147,7 +147,7 @@ class MenuService
                     $item->variants()->create([
                         'business_id' => $businessId,
                         'name' => trim($v['name']),
-                        'price_override' => isset($v['price_override']) && $v['price_override'] !== '' ? $v['price_override'] : null,
+                        'price_override' => isset($v['price_override']) && $v['price_override'] !== '' ? $v['price_override'] : ($v['price'] ?? null),
                         'sort_order' => $v['sort_order'] ?? $index,
                     ]);
                 }
@@ -535,8 +535,22 @@ class MenuService
         }
 
         return DB::transaction(function () use ($itemsData, $businessId, $idempotencyKey) {
+            // Prevent duplicate items: collect existing items for this business
+            $existingItemNames = MenuItem::where('business_id', $businessId)
+                ->pluck('name')
+                ->map(fn($n) => mb_strtolower(trim($n)))
+                ->flip()
+                ->all();
+
             $createdItems = [];
             foreach ($itemsData as $itemData) {
+                $cleanName = mb_strtolower(trim($itemData['name']));
+                // Disallow duplicate item creation: skip if already exists in catalog or earlier in this import
+                if (isset($existingItemNames[$cleanName])) {
+                    continue;
+                }
+                $existingItemNames[$cleanName] = true;
+
                 $createdItems[] = $this->createMenuItem($itemData);
             }
 

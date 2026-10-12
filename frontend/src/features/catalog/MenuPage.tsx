@@ -613,6 +613,30 @@ export function MenuPage() {
                                 ))}
                               </div>
                             )}
+                            {item.aiDetails && (item.aiDetails.dietaryType || item.aiDetails.spiceLevel || item.aiDetails.prepTimeMinutes || item.aiDetails.servingSize) && (
+                              <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10px]">
+                                {item.aiDetails.dietaryType && (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/60 font-medium text-emerald-700 capitalize">
+                                    {item.aiDetails.dietaryType}
+                                  </span>
+                                )}
+                                {item.aiDetails.spiceLevel && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/60 font-medium text-amber-700 capitalize">
+                                    {item.aiDetails.spiceLevel}
+                                  </span>
+                                )}
+                                {item.aiDetails.servingSize && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/60 font-medium text-slate-600">
+                                    {item.aiDetails.servingSize}
+                                  </span>
+                                )}
+                                {item.aiDetails.prepTimeMinutes ? (
+                                  <span className="text-slate-400">
+                                    ⏱ {item.aiDetails.prepTimeMinutes}m
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
                           </TableCell>
 
                           <TableCell className="text-xs font-medium text-slate-600">
