@@ -55,17 +55,19 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
     const firstRealCategory = categories.find((c) => c.id !== 'cat_all')?.id || categories[0]?.id || '';
     setFormError(null);
 
-    if (initialItem) {
-      setName(initialItem.name);
-      setCategoryId(initialItem.categoryId || firstRealCategory);
-      setPrice(initialItem.price);
-      setDescription(initialItem.description || '');
-      setImageUrl(initialItem.imageUrl ? initialItem.imageUrl : '');
-      setIsAvailable(initialItem.isAvailable);
+    const currentItem = initialItem ? (catalogItems.find((ci) => ci.id === initialItem.id) || initialItem) : null;
+
+    if (currentItem) {
+      setName(currentItem.name);
+      setCategoryId(currentItem.categoryId || firstRealCategory);
+      setPrice(currentItem.price);
+      setDescription(currentItem.description || '');
+      setImageUrl(currentItem.imageUrl ? currentItem.imageUrl : '');
+      setIsAvailable(currentItem.isAvailable);
 
       // Authoritative hydration of variants and add-ons from relational fields
-      const rawVariants = initialItem.aiDetails?.variants || (initialItem as any).variants || [];
-      const rawAddOns = initialItem.aiDetails?.addOns || (initialItem as any).addOns || (initialItem as any).add_ons || [];
+      const rawVariants = currentItem.aiDetails?.variants || (currentItem as any).variants || [];
+      const rawAddOns = currentItem.addOns || currentItem.add_ons || currentItem.aiDetails?.addOns || (currentItem as any).addOns || (currentItem as any).add_ons || [];
 
       setVariants(rawVariants.map((v: any) => ({
         id: String(v.id || `var_${Date.now()}_${Math.random()}`),
@@ -77,18 +79,23 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       const legacyList: { id: string; name: string; price: number }[] = [];
 
       rawAddOns.forEach((a: any) => {
-        if (a.addon_item_id) {
+        const addonItemId = a.addon_item_id || a.addonItemId;
+        const refItem = addonItemId ? catalogItems.find((ci) => ci.id === addonItemId) : null;
+        const resolvedName = (refItem?.name || a.name || a.addon_item?.name || a.addonItem?.name || '').trim();
+        const resolvedPrice = Number(refItem?.price ?? a.addon_item?.price ?? a.addonItem?.price ?? a.price ?? 0);
+
+        if (addonItemId) {
           validList.push({
             id: String(a.id || `add_${Date.now()}_${Math.random()}`),
-            addon_item_id: a.addon_item_id,
-            name: a.name || a.addonItem?.name || '',
-            price: Number(a.addonItem?.price ?? a.price ?? 0),
+            addon_item_id: addonItemId,
+            name: resolvedName || 'Unnamed Add-on',
+            price: resolvedPrice,
           });
         } else {
           legacyList.push({
             id: String(a.id),
-            name: a.name || 'Unnamed Add-on',
-            price: Number(a.price ?? 0),
+            name: resolvedName || 'Unnamed Add-on',
+            price: resolvedPrice,
           });
         }
       });
@@ -96,15 +103,15 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setAddOns(validList);
       setLegacyAddOns(legacyList);
 
-      const ai = initialItem.aiDetails || (initialItem as any);
-      const rawAliases = ai?.aliases || (initialItem as any).aliases || [];
-      const rawIngredients = ai?.ingredients || (initialItem as any).ingredients || [];
+      const ai = currentItem.aiDetails || (currentItem as any);
+      const rawAliases = ai?.aliases || (currentItem as any).aliases || [];
+      const rawIngredients = ai?.ingredients || (currentItem as any).ingredients || [];
       setAliases(Array.isArray(rawAliases) ? rawAliases.join(', ') : (rawAliases || ''));
       setIngredients(Array.isArray(rawIngredients) ? rawIngredients.join(', ') : (rawIngredients || ''));
-      setSpiceLevel(ai?.spiceLevel ?? (initialItem as any).spice_level ?? '');
-      setDietaryType((ai?.dietaryType ?? (initialItem as any).dietary_type ?? '') as any);
-      setServingSize(ai?.servingSize !== undefined && ai?.servingSize !== null ? ai.servingSize : ((initialItem as any).serving_size || ''));
-      const rawPrep = ai?.prepTimeMinutes ?? (initialItem as any).prep_time_minutes;
+      setSpiceLevel(ai?.spiceLevel ?? (currentItem as any).spice_level ?? '');
+      setDietaryType((ai?.dietaryType ?? (currentItem as any).dietary_type ?? '') as any);
+      setServingSize(ai?.servingSize !== undefined && ai?.servingSize !== null ? ai.servingSize : ((currentItem as any).serving_size || ''));
+      const rawPrep = ai?.prepTimeMinutes ?? (currentItem as any).prep_time_minutes;
       setPrepTimeMinutes(rawPrep !== undefined && rawPrep !== null && rawPrep !== '' ? Number(rawPrep) : '');
     } else {
       setName('');
@@ -122,7 +129,7 @@ export function MenuItemForm({ initialItem, isOpen, onClose }: MenuItemFormProps
       setVariants([]);
       setAddOns([]);
     }
-  }, [initialItem, isOpen, categories]);
+  }, [initialItem?.id, isOpen, categories, catalogItems]);
 
   const handleAddVariant = () => {
     setVariants([...variants, { id: `var_${Date.now()}`, name: '', price: 0 }]);

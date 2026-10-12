@@ -129,6 +129,7 @@ class MenuService
                 'price' => $data['price'],
                 'image_url' => isset($data['image_url']) && trim((string) $data['image_url']) !== '' ? trim((string) $data['image_url']) : null,
                 'is_available' => $data['is_available'] ?? true,
+                'is_addon' => (bool) ($data['is_addon'] ?? $data['isAddon'] ?? false),
                 'sort_order' => $data['sort_order'] ?? 0,
                 'aliases' => ! empty($data['aliases']) ? array_values(array_filter(array_map('trim', (array) $data['aliases']))) : null,
                 'ingredients' => ! empty($data['ingredients']) ? array_values(array_filter(array_map('trim', (array) $data['ingredients']))) : null,
@@ -228,7 +229,7 @@ class MenuService
         return DB::transaction(function () use ($item, $data) {
             $fieldsToUpdate = [];
             $allowedFields = [
-                'category_id', 'name', 'description', 'price', 'image_url', 'is_available', 'sort_order',
+                'category_id', 'name', 'description', 'price', 'image_url', 'is_available', 'is_addon', 'sort_order',
                 'aliases', 'ingredients', 'spice_level', 'dietary_type', 'serving_size', 'prep_time_minutes',
             ];
             foreach ($allowedFields as $field) {
@@ -368,6 +369,13 @@ class MenuService
                     $item->addOns()->whereNull('addon_item_id')->whereIn('id', $data['retired_legacy_addon_ids'])->delete();
                 }
             }
+
+            // If this menu item is attached as an add-on to other items, sync its name and price
+            MenuItemAddOn::where('addon_item_id', $item->id)->update([
+                'name' => $item->name,
+                'price' => (float) $item->price,
+                'is_available' => (bool) $item->is_available,
+            ]);
 
             return $item->fresh(['variants', 'addOns.addonItem', 'category']);
         });

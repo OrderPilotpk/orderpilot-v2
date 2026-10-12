@@ -198,6 +198,8 @@ export interface MenuItemAddOn {
   name: string;
   price: number;
   variations?: AddOnVariation[];
+  addon_item_id?: string;
+  is_available?: boolean;
 }
 
 export interface MenuItemAIDetails {
@@ -220,8 +222,11 @@ export interface MenuItem {
   description: string;
   imageUrl?: string | null;
   isAvailable: boolean;
+  is_addon?: boolean;
   updated_at?: string;
   aiDetails?: MenuItemAIDetails;
+  addOns?: MenuItemAddOn[];
+  add_ons?: MenuItemAddOn[];
   aliases?: string[];
   ingredients?: string[];
   spice_level?: string | null;

@@ -19,16 +19,21 @@ export function parsedAddOns(rawAddOns: any[]): Array<{
 }> {
   if (!Array.isArray(rawAddOns)) return [];
   return rawAddOns
-    .filter((a) => a && (a.name || a.addon_item_id))
-    .map((a: any) => ({
-      id: String(a.id || `add_${Math.random()}`),
-      addon_item_id: a.addon_item_id ? String(a.addon_item_id) : undefined,
-      name: a.name || '',
-      price: Number(a.price ?? 0),
-      is_available: a.is_available !== undefined ? Boolean(a.is_available) : true,
-      variations: Array.isArray(a.variations) ? a.variations : Array.isArray(a.options) ? a.options : undefined,
-    }))
-    .filter((a) => a.name.trim().length > 0 || Boolean(a.addon_item_id));
+    .filter((a) => a && (a.name || a.addon_item_id || a.addonItemId || a.addon_item?.name || a.addonItem?.name))
+    .map((a: any) => {
+      const resolvedAddonItemId = a.addon_item_id ? String(a.addon_item_id) : a.addonItemId ? String(a.addonItemId) : undefined;
+      const resolvedName = (a.name || a.addon_item?.name || a.addonItem?.name || '').trim();
+      const resolvedPrice = Number(a.addon_item?.price ?? a.addonItem?.price ?? a.price ?? 0);
+      return {
+        id: String(a.id || `add_${Math.random()}`),
+        addon_item_id: resolvedAddonItemId,
+        name: resolvedName,
+        price: resolvedPrice,
+        is_available: a.is_available !== undefined ? Boolean(a.is_available) : true,
+        variations: Array.isArray(a.variations) ? a.variations : Array.isArray(a.options) ? a.options : undefined,
+      };
+    })
+    .filter((a) => a.name.length > 0 || Boolean(a.addon_item_id));
 }
 
 function formatMenuItem(i: any): MenuItem {
@@ -57,7 +62,10 @@ function formatMenuItem(i: any): MenuItem {
     description: i.description || '',
     imageUrl: resolvedImageUrl,
     isAvailable: Boolean(i.is_available ?? i.isAvailable ?? true),
+    is_addon: Boolean(i.is_addon ?? i.isAddon ?? false),
     updated_at: i.updated_at || undefined,
+    addOns: parsedAddOnsList,
+    add_ons: parsedAddOnsList,
     aliases: i.aliases || i.aiDetails?.aliases || [],
     ingredients: i.ingredients || i.aiDetails?.ingredients || [],
     spice_level: i.spice_level !== undefined ? i.spice_level : (i.aiDetails?.spiceLevel || null),
@@ -188,6 +196,7 @@ export const catalogApi = {
         price: item.price,
         image_url: item.imageUrl && item.imageUrl.trim() ? item.imageUrl.trim() : null,
         is_available: item.isAvailable,
+        is_addon: Boolean(item.is_addon ?? (item as any).isAddon ?? false),
         aliases: item.aiDetails?.aliases || item.aliases || [],
         ingredients: item.aiDetails?.ingredients || item.ingredients || [],
         spice_level: item.aiDetails?.spiceLevel || item.spice_level || null,
@@ -201,7 +210,7 @@ export const catalogApi = {
           price_override: v.price,
           sort_order: idx,
         })),
-        add_ons: (item.aiDetails?.addOns || []).map((a: any) => ({
+        add_ons: (item.addOns || item.add_ons || item.aiDetails?.addOns || []).map((a: any) => ({
           addon_item_id: a.addon_item_id || a.addonItemId || (a.id && !String(a.id).startsWith('add_') ? a.id : undefined),
           name: a.name,
           price: a.price,
@@ -223,6 +232,8 @@ export const catalogApi = {
       payload.image_url = updates.imageUrl && updates.imageUrl.trim() ? updates.imageUrl.trim() : null;
     }
     if (updates.isAvailable !== undefined) payload.is_available = updates.isAvailable;
+    if (updates.is_addon !== undefined) payload.is_addon = updates.is_addon;
+    if ((updates as any).isAddon !== undefined) payload.is_addon = (updates as any).isAddon;
     if (updates.categoryId !== undefined && updates.categoryId !== 'cat_all') payload.category_id = updates.categoryId;
 
     // Authoritative synchronization of AI details
@@ -260,8 +271,9 @@ export const catalogApi = {
     }
 
     // Authoritative synchronization of add-ons
-    if (updates.aiDetails?.addOns !== undefined) {
-      payload.add_ons = updates.aiDetails.addOns.map((a: any) => ({
+    const rawIncomingAddOns = updates.addOns || updates.add_ons || updates.aiDetails?.addOns;
+    if (rawIncomingAddOns !== undefined) {
+      payload.add_ons = rawIncomingAddOns.map((a: any) => ({
         id: a.id && !String(a.id).startsWith('add_') ? a.id : undefined,
         addon_item_id: a.addon_item_id || a.addonItemId || (a.id && !String(a.id).startsWith('add_') ? a.id : undefined),
         name: a.name,

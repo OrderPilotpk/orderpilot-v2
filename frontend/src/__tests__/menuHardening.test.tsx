@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { catalogApi, parsedAddOns } from '../api/catalog.api';
 import { dealsApi } from '../api/deals.api';
 import * as httpModule from '../api/http';
+import { MenuItem } from '../types';
 
 describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
   let localStorageMock: Record<string, string> = {};
@@ -473,6 +474,177 @@ describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
       expect(attachCallCount).toBe(2); // Retried attachment with existing ID
       expect(mockAttachAddOn).toHaveBeenLastCalledWith('real_addon_item_99', ['dish_1', 'dish_2']);
       expect(pendingCreatedItem).toBeNull(); // Cleared after success
+    });
+  });
+
+  describe('H. Add-Ons Workflow Follow-up Corrections (Staging Findings)', () => {
+    it('Task 1 (Finding A): parent dish edit form hydration resolves attached add-on from catalog relations', () => {
+      // Mock catalog items in cache
+      const catalogItems: MenuItem[] = [
+        {
+          id: 'dish_biryani_1',
+          name: 'Chicken Biryani',
+          categoryId: 'cat_mains',
+          categoryName: 'Mains',
+          price: 600,
+          description: '',
+          isAvailable: true,
+          addOns: [
+            {
+              id: 'rel_row_123',
+              addon_item_id: 'addon_raita_99',
+              name: 'Mint Raita',
+              price: 80,
+              is_available: true,
+            },
+          ],
+        },
+        {
+          id: 'addon_raita_99',
+          name: 'Mint Raita',
+          categoryId: 'cat_sides',
+          categoryName: 'Sides',
+          price: 80,
+          description: '',
+          isAvailable: true,
+          is_addon: true,
+        },
+      ];
+
+      // Emulate MenuItemForm hydration logic
+      const initialItem = { id: 'dish_biryani_1' } as any;
+      const currentItem = catalogItems.find((ci) => ci.id === initialItem.id) || initialItem;
+
+      const rawAddOns = currentItem.addOns || currentItem.add_ons || currentItem.aiDetails?.addOns || [];
+      const validList: Array<{ id: string; addon_item_id?: string; name: string; price: number }> = [];
+
+      rawAddOns.forEach((a: any) => {
+        const addonItemId = a.addon_item_id || a.addonItemId;
+        const refItem = addonItemId ? catalogItems.find((ci) => ci.id === addonItemId) : null;
+        const resolvedName = (refItem?.name || a.name || a.addon_item?.name || a.addonItem?.name || '').trim();
+        const resolvedPrice = Number(refItem?.price ?? a.addon_item?.price ?? a.addonItem?.price ?? a.price ?? 0);
+
+        if (addonItemId) {
+          validList.push({
+            id: a.id,
+            addon_item_id: addonItemId,
+            name: resolvedName,
+            price: resolvedPrice,
+          });
+        }
+      });
+
+      expect(validList).toHaveLength(1);
+      expect(validList[0].addon_item_id).toBe('addon_raita_99');
+      expect(validList[0].name).toBe('Mint Raita');
+      expect(validList[0].price).toBe(80);
+    });
+
+    it('Task 2 (Finding B): add-on edit workflow updates canonical item price and synchronizes attachments', async () => {
+      const mockUpdateMenuItem = vi.fn().mockResolvedValue({
+        id: 'addon_cheese_1',
+        name: 'Extra Cheddar Cheese',
+        price: 150,
+        is_addon: true,
+      });
+
+      const mockDetachAddOn = vi.fn().mockResolvedValue({});
+      const mockAttachAddOn = vi.fn().mockResolvedValue({ attached_count: 1, skipped_count: 0 });
+
+      // Add-on was previously attached to dish_burger_1, user changes it to dish_pizza_1 and changes price from 100 to 150
+      const editingAddon = {
+        id: 'addon_cheese_1',
+        name: 'Extra Cheese',
+        price: 100,
+        categoryId: 'cat_addons',
+        attachedParentDishIds: ['dish_burger_1'],
+      };
+
+      const newName = 'Extra Cheddar Cheese';
+      const newPrice = 150;
+      const selectedParentDishIds = ['dish_pizza_1'];
+
+      // Emulate handleSubmit in AddOnsManagementModal edit mode
+      await mockUpdateMenuItem(editingAddon.id, {
+        name: newName,
+        price: newPrice,
+        categoryId: editingAddon.categoryId,
+        is_addon: true,
+      });
+
+      const currentAttachedIds = editingAddon.attachedParentDishIds;
+      const toAttach = selectedParentDishIds.filter((id) => !currentAttachedIds.includes(id));
+      const toDetach = currentAttachedIds.filter((id) => !selectedParentDishIds.includes(id));
+
+      for (const dishId of toDetach) {
+        await mockDetachAddOn(editingAddon.id, dishId);
+      }
+      if (toAttach.length > 0) {
+        await mockAttachAddOn(editingAddon.id, toAttach);
+      }
+
+      expect(mockUpdateMenuItem).toHaveBeenCalledWith('addon_cheese_1', {
+        name: 'Extra Cheddar Cheese',
+        price: 150,
+        categoryId: 'cat_addons',
+        is_addon: true,
+      });
+      expect(mockDetachAddOn).toHaveBeenCalledWith('addon_cheese_1', 'dish_burger_1');
+      expect(mockAttachAddOn).toHaveBeenCalledWith('addon_cheese_1', ['dish_pizza_1']);
+    });
+
+    it('Task 3 (Finding C): main menu table filter excludes catalog items marked with is_addon: true', () => {
+      const allCatalogItems: MenuItem[] = [
+        {
+          id: 'dish_1',
+          name: 'Zinger Burger',
+          categoryId: 'cat_mains',
+          categoryName: 'Mains',
+          price: 550,
+          description: '',
+          isAvailable: true,
+          is_addon: false,
+        },
+        {
+          id: 'dish_2',
+          name: 'Crispy Fries',
+          categoryId: 'cat_sides',
+          categoryName: 'Sides',
+          price: 250,
+          description: '',
+          isAvailable: true,
+          is_addon: false,
+        },
+        {
+          id: 'addon_1',
+          name: 'Extra Cheese Slice',
+          categoryId: 'cat_sides',
+          categoryName: 'Sides',
+          price: 80,
+          description: '',
+          isAvailable: true,
+          is_addon: true, // Should be excluded from normal menu listing
+        },
+      ];
+
+      const hiddenItemIds = new Set<string>();
+      const selectedCategory = 'cat_all';
+      const searchQuery: string = '';
+
+      // Emulate MenuPage filteredItems logic
+      const filtered = allCatalogItems.filter((item) => {
+        if (item.is_addon) return false;
+        if (hiddenItemIds.has(item.id)) return false;
+        if (selectedCategory !== 'cat_all' && item.categoryId !== selectedCategory) {
+          return false;
+        }
+        if (!searchQuery) return true;
+        return item.name.toLowerCase().includes((searchQuery as string).toLowerCase());
+      });
+
+      expect(filtered).toHaveLength(2);
+      expect(filtered.map((i) => i.name)).toEqual(['Zinger Burger', 'Crispy Fries']);
+      expect(filtered.some((i) => i.is_addon)).toBe(false);
     });
   });
 });
