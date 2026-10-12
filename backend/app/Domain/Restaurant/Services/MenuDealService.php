@@ -3,6 +3,7 @@
 namespace App\Domain\Restaurant\Services;
 
 use App\Models\MenuDeal;
+use App\Models\MenuDealGroup;
 use App\Models\MenuDealItem;
 use App\Models\MenuItem;
 use Illuminate\Support\Facades\DB;
@@ -188,29 +189,151 @@ class MenuDealService
     }
 
     /**
-     * Rename a deal group across all deals in the business.
+     * Get all deal groups for a business (persisted + derived from existing deals + default).
      */
-    public function renameGroup(string $businessId, string $oldGroup, string $newGroup): int
+    public function getDealGroups(string $businessId): array
     {
-        return MenuDeal::where('business_id', $businessId)
-            ->where('group_name', $oldGroup)
-            ->update(['group_name' => trim($newGroup)]);
+        $persisted = MenuDealGroup::where('business_id', $businessId)->orderBy('name')->pluck('name')->all();
+        $fromDeals = MenuDeal::where('business_id', $businessId)
+            ->whereNotNull('group_name')
+            ->distinct()
+            ->pluck('group_name')
+            ->all();
+
+        $all = array_merge(['Special Deals'], $persisted, $fromDeals);
+        $unique = [];
+        $seen = [];
+        foreach ($all as $group) {
+            $trimmed = trim((string) $group);
+            if ($trimmed === '') {
+                continue;
+            }
+            $lower = mb_strtolower($trimmed);
+            if (! isset($seen[$lower])) {
+                $seen[$lower] = true;
+                $unique[] = $trimmed;
+            }
+        }
+
+        return $unique;
     }
 
     /**
-     * Delete a deal group across all deals in the business (reassigns to 'Special Deals' or deletes).
+     * Persist a new deal group independently.
+     */
+    public function createDealGroup(string $businessId, string $name): string
+    {
+        $trimmed = trim($name);
+        if ($trimmed === '') {
+            throw ValidationException::withMessages([
+                'name' => ['Group name cannot be blank.'],
+            ]);
+        }
+
+        $lower = mb_strtolower($trimmed);
+        $exists = MenuDealGroup::where('business_id', $businessId)
+            ->whereRaw('LOWER(name) = ?', [$lower])
+            ->exists()
+            || MenuDeal::where('business_id', $businessId)
+            ->whereRaw('LOWER(group_name) = ?', [$lower])
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'name' => ['A deal group with this name already exists in this restaurant.'],
+            ]);
+        }
+
+        MenuDealGroup::create([
+            'business_id' => $businessId,
+            'name' => $trimmed,
+        ]);
+
+        return $trimmed;
+    }
+
+    /**
+     * Rename a deal group across persisted groups and all deals in the business.
+     */
+    public function renameGroup(string $businessId, string $oldGroup, string $newGroup): int
+    {
+        $trimmedOld = trim($oldGroup);
+        $trimmedNew = trim($newGroup);
+
+        if ($trimmedNew === '') {
+            throw ValidationException::withMessages([
+                'new_group' => ['New group name cannot be blank.'],
+            ]);
+        }
+
+        if (mb_strtolower($trimmedOld) === mb_strtolower($trimmedNew)) {
+            return 0;
+        }
+
+        $lowerNew = mb_strtolower($trimmedNew);
+        $duplicateExists = MenuDealGroup::where('business_id', $businessId)
+            ->where('name', '!=', $trimmedOld)
+            ->whereRaw('LOWER(name) = ?', [$lowerNew])
+            ->exists()
+            || MenuDeal::where('business_id', $businessId)
+            ->where('group_name', '!=', $trimmedOld)
+            ->whereRaw('LOWER(group_name) = ?', [$lowerNew])
+            ->exists();
+
+        if ($duplicateExists) {
+            throw ValidationException::withMessages([
+                'new_group' => ['A deal group with this name already exists in this restaurant.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($businessId, $trimmedOld, $trimmedNew) {
+            $groupRow = MenuDealGroup::where('business_id', $businessId)
+                ->where('name', $trimmedOld)
+                ->first();
+
+            if ($groupRow) {
+                $groupRow->update(['name' => $trimmedNew]);
+            } else {
+                MenuDealGroup::firstOrCreate([
+                    'business_id' => $businessId,
+                    'name' => $trimmedNew,
+                ]);
+            }
+
+            return MenuDeal::where('business_id', $businessId)
+                ->where('group_name', $trimmedOld)
+                ->update(['group_name' => $trimmedNew]);
+        });
+    }
+
+    /**
+     * Delete a deal group across persisted groups and deals in the business (reassigns to 'Special Deals' or deletes).
      */
     public function deleteGroup(string $businessId, string $groupName, bool $deleteDeals = false): int
     {
-        if ($deleteDeals) {
-            return MenuDeal::where('business_id', $businessId)
-                ->where('group_name', $groupName)
-                ->delete();
+        $trimmed = trim($groupName);
+
+        if (mb_strtolower($trimmed) === mb_strtolower('Special Deals')) {
+            throw ValidationException::withMessages([
+                'group_name' => ['The default group "Special Deals" cannot be deleted.'],
+            ]);
         }
 
-        return MenuDeal::where('business_id', $businessId)
-            ->where('group_name', $groupName)
-            ->update(['group_name' => 'Special Deals']);
+        return DB::transaction(function () use ($businessId, $trimmed, $deleteDeals) {
+            MenuDealGroup::where('business_id', $businessId)
+                ->where('name', $trimmed)
+                ->delete();
+
+            if ($deleteDeals) {
+                return MenuDeal::where('business_id', $businessId)
+                    ->where('group_name', $trimmed)
+                    ->delete();
+            }
+
+            return MenuDeal::where('business_id', $businessId)
+                ->where('group_name', $trimmed)
+                ->update(['group_name' => 'Special Deals']);
+        });
     }
 
     /**

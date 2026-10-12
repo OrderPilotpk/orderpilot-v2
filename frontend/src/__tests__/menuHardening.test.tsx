@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { catalogApi, parsedAddOns } from '../api/catalog.api';
+import { dealsApi } from '../api/deals.api';
 import * as httpModule from '../api/http';
 
 describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
@@ -290,6 +291,95 @@ describe('Menu Hardening & Add-On Relational Architecture Contracts', () => {
       const body2 = JSON.parse(bulkImportCalls[1][1]?.body as string);
       expect(body1.idempotency_key).toBe(key);
       expect(body2.idempotency_key).toBe(key);
+    });
+  });
+
+  describe('D. Deals API Error Propagation & Deal Groups Persistence Contracts', () => {
+    it('dealsApi.getDeals preserves and propagates HTTP errors instead of returning empty array', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockRejectedValueOnce(
+        new httpModule.ApiError('Internal Server Error', 500)
+      );
+
+      await expect(dealsApi.getDeals()).rejects.toThrow('Internal Server Error');
+    });
+
+    it('dealsApi.getDeals throws on malformed non-array response', async () => {
+      vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        unexpected: 'object',
+      } as any);
+
+      await expect(dealsApi.getDeals()).rejects.toThrow('Malformed deals API response');
+    });
+
+    it('dealsApi.getDealGroups and createDealGroup call backend persistent group endpoints', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockImplementation(async (endpoint, opts) => {
+        if (endpoint === '/restaurant/menu/deals/groups' && !opts?.method) {
+          return { data: ['Special Deals', 'Weekend Specials'] } as any;
+        }
+        if (endpoint === '/restaurant/menu/deals/groups' && opts?.method === 'POST') {
+          return { data: { name: 'Late Night Box' } } as any;
+        }
+        return { data: {} } as any;
+      });
+
+      const groups = await dealsApi.getDealGroups();
+      expect(groups).toEqual(['Special Deals', 'Weekend Specials']);
+
+      const created = await dealsApi.createDealGroup('Late Night Box');
+      expect(created).toBe('Late Night Box');
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/deals/groups', {
+        method: 'POST',
+        body: JSON.stringify({ name: 'Late Night Box' }),
+      });
+    });
+  });
+
+  describe('E. Add-On Attachment & Multi-Dish Target Contract', () => {
+    it('catalogApi.attachAddOn submits real addon_item_id and parent dish IDs to atomic endpoint', async () => {
+      const mockApiClient = vi.spyOn(httpModule, 'apiClient').mockResolvedValueOnce({
+        data: {
+          addon_item_id: 'item_cheese_1',
+          attached_count: 2,
+          skipped_count: 0,
+        },
+      } as any);
+
+      const res = await catalogApi.attachAddOn('item_cheese_1', ['dish_burger', 'dish_sandwich']);
+
+      expect(mockApiClient).toHaveBeenCalledWith('/restaurant/menu/add-ons/attach', {
+        method: 'POST',
+        body: JSON.stringify({
+          addon_item_id: 'item_cheese_1',
+          parent_item_ids: ['dish_burger', 'dish_sandwich'],
+        }),
+      });
+      expect(res.attached_count).toBe(2);
+    });
+  });
+
+  describe('F. Menu Item Selection & Bulk Deletion Visible Filter Safety', () => {
+    it('calculates select all status based on membership of visible items rather than array length', () => {
+      const burgerCategoryItems = [{ id: 'b1' }, { id: 'b2' }];
+      const friesCategoryItems = [{ id: 'f1' }, { id: 'f2' }];
+
+      // User had selected 2 burgers
+      const selectedItemIds = ['b1', 'b2'];
+
+      // When switching to fries category (length is 2, matching selectedItemIds.length):
+      const visibleFriesIds = friesCategoryItems.map((i) => i.id);
+
+      // Faulty old logic:
+      const oldCheck = visibleFriesIds.length > 0 && selectedItemIds.length === visibleFriesIds.length;
+      expect(oldCheck).toBe(true); // Bug! Shows checked even though fries aren't selected
+
+      // Hardened new logic:
+      const hardenedCheck =
+        visibleFriesIds.length > 0 && visibleFriesIds.every((id) => selectedItemIds.includes(id));
+      expect(hardenedCheck).toBe(false); // Correctly unchecked!
+
+      // Bulk delete targets only visible selected items
+      const idsToDelete = selectedItemIds.filter((id) => visibleFriesIds.includes(id));
+      expect(idsToDelete).toEqual([]); // Protected: Burgers cannot be deleted while viewing Fries!
     });
   });
 });

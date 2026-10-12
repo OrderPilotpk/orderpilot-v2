@@ -25,6 +25,7 @@ import {
   Tag,
   FolderEdit,
   Layers,
+  AlertCircle,
 } from 'lucide-react';
 
 interface DealsManagementSectionProps {
@@ -34,7 +35,11 @@ interface DealsManagementSectionProps {
 export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionProps) {
   const {
     deals,
+    groups,
     isLoading,
+    isError,
+    error,
+    refetch,
     createDealAsync,
     isCreating,
     updateDealAsync,
@@ -42,6 +47,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
     deleteDealAsync,
     bulkDeleteDeals,
     toggleAvailability,
+    createGroupAsync,
     renameGroupAsync,
     deleteGroupAsync,
   } = useDeals();
@@ -111,7 +117,7 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
   );
   const defaultGroupOptions = ['Special Deals', 'Dream Deals'];
   const existingGroups = Array.from(
-    new Set([...defaultGroupOptions, ...existingGroupsFromDeals, ...customGroups])
+    new Set([...defaultGroupOptions, ...(groups || []), ...existingGroupsFromDeals, ...customGroups])
   );
 
   const resetForm = () => {
@@ -857,6 +863,29 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
                 <Loader2 className="w-6 h-6 animate-spin mr-2 text-amber-500" />
                 <span>Loading active deals...</span>
               </div>
+            ) : isError ? (
+              <div className="text-center py-12 border border-rose-200 bg-rose-50/50 dark:bg-rose-950/20 rounded-2xl p-8 space-y-3">
+                <AlertCircle className="w-10 h-10 text-rose-500 mx-auto" />
+                <h3 className="text-sm font-semibold text-rose-700 dark:text-rose-400">
+                  {(error as any)?.status === 403
+                    ? 'Unauthorized: You do not have permission to view deals.'
+                    : (error as any)?.message || 'Failed to load deals.'}
+                </h3>
+                <p className="text-xs text-brand-muted">
+                  {(error as any)?.status === 403
+                    ? 'Please contact your administrator for access.'
+                    : 'There was an error communicating with the server.'}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => refetch()}
+                  className="text-xs border-rose-300 text-rose-700 hover:bg-rose-100"
+                >
+                  Retry
+                </Button>
+              </div>
             ) : filteredDeals.length === 0 ? (
               <div className="text-center py-12 border-2 border-dashed border-brand-border/60 rounded-2xl p-8">
                 <Flame className="w-10 h-10 text-amber-500/40 mx-auto mb-2" />
@@ -999,7 +1028,12 @@ export function DealsManagementSection({ onBackToMenu }: DealsManagementSectionP
           if (selectedGroupFilter === groupNameToDelete) setSelectedGroupFilter('all');
           showToast(`Group "${groupNameToDelete}" deleted`);
         }}
-        onGroupAdded={(newGroup) => {
+        onGroupAdded={async (newGroup) => {
+          try {
+            await createGroupAsync(newGroup);
+          } catch (err: any) {
+            console.error('Failed to persist deal group:', err);
+          }
           const updated = Array.from(new Set([...customGroups, newGroup]));
           saveCustomGroups(updated);
           setGroupName(newGroup);

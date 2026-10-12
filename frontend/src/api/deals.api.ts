@@ -8,13 +8,12 @@ interface ApiResponse<T> {
 
 export const dealsApi = {
   getDeals: async (): Promise<MenuDeal[]> => {
-    try {
-      const res = await apiClient<any>('/restaurant/menu/deals');
-      const data = res?.data ?? res;
-      return Array.isArray(data) ? data : [];
-    } catch {
-      return [];
+    const res = await apiClient<any>('/restaurant/menu/deals');
+    const data = res?.data ?? res;
+    if (!Array.isArray(data)) {
+      throw new Error('Malformed deals API response');
     }
+    return data;
   },
 
   createDeal: async (data: Partial<MenuDeal>): Promise<MenuDeal> => {
@@ -65,5 +64,19 @@ export const dealsApi = {
       method: 'POST',
       body: JSON.stringify({ group_name: groupName, delete_deals: deleteDeals }),
     });
+  },
+
+  getDealGroups: async (): Promise<string[]> => {
+    const res = await apiClient<any>('/restaurant/menu/deals/groups');
+    const data = res?.data ?? res;
+    return Array.isArray(data) ? data : [];
+  },
+
+  createDealGroup: async (name: string): Promise<string> => {
+    const res = await apiClient<any>('/restaurant/menu/deals/groups', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+    return res?.data?.name ?? name;
   },
 };
